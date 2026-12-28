@@ -557,8 +557,9 @@ test('the view follows the child: history buttons, record, blocked notice, error
 
 // ---- the card in webcard.js ---------------------------------------------------------------
 // v2 joins the card to the real relay of a browser.v2 shell; t.page has its bridge calls.
-function card({ bridge = true, v2 = false } = {}) {
-  const f = v2 ? connected() : frame({ bridge }), posts = [], opened = [], kinds = {}, list = [];
+// shell joins it to another one (connected's options). A joined card has a board card's header.
+function card({ bridge = true, v2 = false, shell, composer = false } = {}) {
+  const joined = !!(v2 || shell), f = joined ? connected(shell) : frame({ bridge }), posts = [], opened = [], kinds = {}, list = [];
   const WsCards = {
     icon: n => '<svg>' + n + '</svg>', register: (n, k) => { kinds[n] = k; }, list: kind => list.filter(c => !kind || c.kind === kind),
     open: (kind, data) => { const c = make(kind, data); kinds[kind].open(c); return c; },
@@ -568,17 +569,36 @@ function card({ bridge = true, v2 = false } = {}) {
       kind, data, body: el(), saved: 0, shown: 0, title(p) { this.head = p; }, save() { this.saved++; }, show() { this.shown++; }, fold() {},
       actions(acts) { this.acts = acts; return acts.map(a => { const b = el(); b.className = a.cls || ''; b.addEventListener('click', () => a.run(c)); return b; }); },
     };
+    if (joined) framed(c);
     list.push(c);
     return c;
   }
+  function framed(c) {
+    const doc = f.ctx.document, add = (parent, cls, tag = 'div') => {
+      const e = parent.appendChild(doc.createElement(tag));
+      e.className = cls;
+      return e;
+    };
+    const inner = add(doc.body, 'bc-in');
+    c.hd = add(inner, 'bc-hd');
+    for (const cls of ['bc-ic', 'bc-nm', 'bc-sub', 'bc-kind']) add(c.hd, cls, 'span');
+    c.buttons = add(c.hd, 'bc-acts', 'span');
+    c.body = add(inner, 'bc-body');
+    c.actions = acts => acts.map(a => {
+      const b = add(c.buttons, a.cls || '', 'button');
+      b.addEventListener('click', () => a.run(c));
+      return b;
+    });
+  }
+  if (!joined) f.ctx.setTimeout = () => 0;
   Object.assign(f.ctx, {
-    WsCards: { ...f.ctx.WsCards, ...WsCards }, setTimeout: () => 0, open: (...a) => opened.push(a),
+    WsCards: { ...f.ctx.WsCards, ...WsCards }, open: (...a) => opened.push(a),
     location: { origin: 'http://localhost:4242', hostname: 'localhost', port: '4242', protocol: 'http:' },
   });
   f.ctx.document.documentElement.hasAttribute = n => n === 'data-sysopen' || f.attrs.has(n);
   f.ctx.document.documentElement.getAttribute = n => (n === 'data-rid' ? 'rid1' : null);
   vm.runInContext(read('webcard.js'), f.ctx);
-  f.ctx.WsWeb.setup({ rid: 'rid1', toast() {}, post: (route, body, done) => posts.push({ route, body: plain(body), done }) });
+  f.ctx.WsWeb.setup({ rid: 'rid1', toast() {}, ...(composer ? { addPick() {}, addConsole() {} } : {}), post: (route, body, done) => posts.push({ route, body: plain(body), done }) });
   return { ...f, api: f.ctx.WsWeb, kinds, posts, opened };
 }
 const frameOf = c => c.w.frame;
@@ -1248,4 +1268,570 @@ test('retired controller keeps peer frames and filters stale ids while hidden', 
   eq([O.length, O[1].targets.has(a.slot)], [2, true]);
   const opens = f.calls.filter(([op]) => op === 'open');
   eq([opens.length, opens[0][1] !== idA, opens[0][2], a.opened()], [1, true, 'https://a.test/a', true]);
+});
+
+// ---- browser.v2: the card's controls --------------------------------------------------------
+const PAGE = 'https://example.com/a', LINK = 'https://example.org/link';
+// native opens a web card on PAGE over the real relay. Its slot stands at box in the
+// session frame; arrange lays the card out before the first measurement, by
+// default wide enough for every button.
+function native({ box = { left: 100, top: 50, right: 500, bottom: 250 }, arrange = toolbar, ...options } = {}) {
+  const t = card({ v2: true, ...options }), c = t.api.open({ url: PAGE }), doc = t.ctx.document;
+  const find = name => c.body.querySelector('.' + name), slot = find('wc-native-slot');
+  slot.box = box;
+  arrange?.(c, find);
+  t.settle();
+  const opened = t.lastOpen(), [, id, , , , key] = opened, say = event => t.page.emit({ id, ...event });
+  t.page.calls.length = 0;
+  return {
+    t, c, doc, id, key, slot, find, say, opened,
+    state: event => say({ event: 'state', url: PAGE, loading: false, zoomPercent: 100, ...event }),
+    failed: event => say({ event: 'load-failed', url: PAGE, code: -105, description: 'ERR_NAME_NOT_RESOLVED', ...event }),
+    sent: () => { t.settle(); return t.page.calls.splice(0); },
+  };
+}
+const pageMenu = h => h.ctx.document.body.querySelector('.wc-context');
+const item = (h, name) => pageMenu(h).querySelector('.wc-' + name);
+const rightClick = event => ({
+  event: 'context-menu', x: 30, y: 40, linkUrl: '', pageUrl: PAGE, selectionText: '', isEditable: false,
+  canGoBack: false, canGoForward: false, ...event,
+});
+// Every listener a menu may leave behind, in the session frame and in the top page.
+const watching = h => menuListeners(h).concat((h.page.docListeners.pointerdown || []).length, h.ctx.wsDashboardScroll.size);
+
+test('one button reloads, stops and retries, and the globe turns into a spinner only for a page in view', () => {
+  const n = native(), { reload } = n.c.w, status = n.find('wc-status');
+  const shows = () => [reload.title, reload.getAttribute('aria-label'), status.getAttribute('data-loading')];
+  assert.match(status.innerHTML, /globe/);
+  for (const [say, title, loading, op] of [
+    [() => n.state({ loading: true }), 'js.web.native.stop', 'true', 'stop'],
+    [() => n.state(), 'js.web.reload', 'false', 'reload'],
+    [() => n.failed(), 'js.web.native.retry', 'false', 'reload'],
+    [() => n.state({ loading: true }), 'js.web.native.stop', 'true', 'stop'],
+  ]) {
+    say();
+    assert.deepEqual(shows(), [title, title, loading]);
+    click(reload);
+    assert.deepEqual(n.sent(), [[op, n.id]]);
+  }
+  assert.deepEqual([n.t.pending(), n.t.page.pending(), n.t.timers()], [0, 0, 0], 'a spinner asks for no script work');
+  n.slot.rects = [];
+  n.t.resize(n.slot);
+  n.t.settle();
+  assert.equal(status.getAttribute('data-loading'), 'false', 'nothing spins out of view');
+  assert.equal(n.t.images.length, 0, 'no icon is fetched for the page');
+});
+
+test('a right click on Reload reloads past the cache, but not over Stop or Retry', () => {
+  const n = native(), { reload } = n.c.w;
+  const hard = () => {
+    let taken = 0;
+    reload.fire('contextmenu', { preventDefault() { taken++; }, stopPropagation() {} });
+    return [taken, n.sent()];
+  };
+  n.state();
+  assert.deepEqual(hard(), [1, [['hardReload', n.id]]]);
+  n.state({ loading: true });
+  assert.deepEqual(hard(), [0, []]);
+  n.failed();
+  assert.deepEqual(hard(), [0, []]);
+});
+
+test('a failed load is explained in the slot as plain text, with a guarded way out', () => {
+  const n = native(), markup = '<img src=x onerror=alert(1)>';
+  n.state();
+  n.failed({ description: markup });
+  const panel = n.find('wc-failure');
+  assert.ok(panel.parentElement === n.slot);
+  assert.equal(panel.getAttribute('role'), 'alert');
+  assert.deepEqual(panel.children.map(e => e.textContent), [
+    'js.web.native.load_failed', 'js.web.native.load_help', markup + ' (-105)', 'js.web.native.retry', 'js.web.native.system',
+  ]);
+  assert.ok(panel.children.every(e => e.innerHTML === ''));
+  assert.deepEqual([n.c.w.note.hidden, n.c.w.ext.live()], [true, true], 'not a refusal: the card holds its view');
+  click(panel.querySelector('.wc-system'));
+  click(n.c.w.tab);
+  assert.deepEqual(n.sent(), [['openExternal', n.id, PAGE], ['openExternal', n.id, PAGE]]);
+  assert.deepEqual(n.t.opened, [], 'the dashboard opens nothing itself');
+  for (const url of ['', 'file:///etc/hosts', 'javascript:alert(1)', 'http://localhost:5173/']) {
+    n.failed({ url });
+    assert.equal(n.slot.children.length, 1, 'one panel at a time');
+    assert.deepEqual([n.find('wc-failure').querySelector('.wc-system').disabled, n.c.w.tab.disabled], [true, true], url || 'no address');
+  }
+});
+
+test('a retry keeps the panel until the page is about to show, and a stopped one can be tried again', () => {
+  const n = native(), panel = () => n.find('wc-failure'), retry = () => panel().querySelector('.wc-retry');
+  n.state();
+  n.say({ event: 'reveal', gen: 4 });
+  n.say({ event: 'shown', gen: 4 });
+  n.failed();
+  for (const event of [{ event: 'shown', gen: 4 }, { event: 'reveal', gen: 4 }, { event: 'reveal', gen: 3 }]) n.say(event);
+  assert.ok(panel(), 'words from before the failure dismiss nothing');
+  click(retry());
+  assert.deepEqual(n.sent(), [['reload', n.id]]);
+  n.state({ loading: true });
+  assert.equal(retry().disabled, true, 'under way');
+  click(n.c.w.reload);
+  assert.deepEqual(n.sent(), [['stop', n.id]]);
+  // The shell ends a stopped retry with the last failure again.
+  n.state();
+  n.failed();
+  assert.equal(retry().disabled, false);
+  click(retry());
+  n.state({ loading: true });
+  n.say({ event: 'reveal', gen: 5 });
+  assert.ok(!panel());
+  assert.equal(n.c.w.reload.title, 'js.web.native.stop', 'the page shows and still loads');
+  n.say({ event: 'shown', gen: 5 });
+  n.state();
+  assert.deepEqual([!!panel(), n.c.w.reload.title], [false, 'js.web.reload']);
+});
+
+test('a refusal and a crash speak in the note, never in the failure panel', () => {
+  const n = native();
+  n.state();
+  n.say({ event: 'error', code: 'private_address' });
+  assert.deepEqual([!!n.find('wc-failure'), n.c.w.note.textContent], [false, 'js.web.native.refused']);
+  n.failed();
+  n.say({ event: 'error', code: 'renderer-crashed' });
+  assert.deepEqual([!!n.find('wc-failure'), n.c.w.note.textContent], [false, 'js.web.native.crashed']);
+  n.failed();
+  n.say(rightClick());
+  assert.deepEqual([!!n.find('wc-failure'), !!pageMenu(n.t)], [false, false], 'a crashed page has no more to say');
+});
+
+// ---- folding ---------------------------------------------------------------------------------
+// wide gives e a width, none while hidden, as a laid-out page would.
+const wide = (e, width) => {
+  e.width = width;
+  e.getBoundingClientRect = () => ({ left: 0, top: 0, right: e.hidden ? 0 : e.width, bottom: 20, width: e.hidden ? 0 : e.width, height: 20 });
+  return e;
+};
+const MORE = 28;
+function toolbar(c, find) {
+  const row = wide(find('wc-bar'), 600), chrome = find('wc-native');
+  row.style = { columnGap: '6px', paddingLeft: '4px', paddingRight: '4px' };
+  chrome.style = { columnGap: '2px' };
+  c.w.bar.style = { fontSize: '12px' };
+  const [badge, back, fwd] = [62, 28, 28].map((w, i) => wide(chrome.children.filter(e => !e.matches('.wc-status'))[i], w));
+  wide(find('wc-status'), 20);
+  wide(find('wc-more'), MORE);
+  wide(find('wc-zoom-chip'), 46);
+  for (const b of [c.w.reload, c.w.tab, c.w.pick, c.w.att]) if (b) wide(b, 28);
+  if (c.hd) {
+    wide(c.hd, 600).style = { columnGap: '8px', fontSize: '13px' };
+    c.buttons.style = { columnGap: '4px' };
+    for (const e of c.hd.children) if (e !== c.buttons) wide(e, { 'bc-ic': 16, 'bc-kind': 40 }[e.className] || 300);
+  }
+  return Object.assign(c, { row, badge, back, fwd });
+}
+const at = (n, box, width) => { box.width = width; n.t.resize(box); n.t.settle(); };
+
+for (const [name, box, items, room, least] of [
+  // The address keeps 10em, the title 8em, whatever is left standing beside them.
+  ['address row', c => c.row, c => [c.badge, c.fwd, c.back], (w, shown) => w - 8 - 20 - MORE - 2 * 6 - shown.reduce((sum, e) => sum + e.width + 2, 0), 120],
+  ['card header', c => c.hd, c => [c.w.att, c.w.pick, c.w.tab, c.w.reload],
+    (w, shown) => w - 16 - 40 - 4 * 8 - shown.reduce((sum, e) => sum + e.width + 4, -4), 104],
+]) {
+  test('the ' + name + ' folds the least needed button first, keeps its text usable, and never flickers', () => {
+    const n = native({ composer: true }), all = items(n.c), folded = new Map(), unfolded = new Map();
+    n.state();
+    n.t.settle();
+    assert.ok(all.every(e => !e.hidden), 'a wide card shows them all');
+    for (let w = 600; w >= 60; w--) {
+      at(n, box(n.c), w);
+      const shown = all.filter(e => !e.hidden);
+      if (shown.length) assert.ok(room(w, shown) >= least, w + 'px leaves ' + room(w, shown));
+      all.forEach((e, i) => { if (e.hidden && !folded.has(i)) folded.set(i, w); });
+    }
+    assert.deepEqual([...folded.keys()], all.map((_, i) => i), 'folded in the order of need');
+    for (let w = 60; w <= 600; w++) {
+      at(n, box(n.c), w);
+      all.forEach((e, i) => { if (!e.hidden && !unfolded.has(i)) unfolded.set(i, w); });
+    }
+    assert.deepEqual([...unfolded.keys()], all.map((_, i) => i).reverse(), 'and back in reverse');
+    all.forEach((_, i) => assert.ok(unfolded.get(i) - folded.get(i) >= MORE / 2, 'button ' + i + ' needs clear room to return'));
+    assert.deepEqual([n.t.pending(), n.t.page.pending()], [0, 0]);
+  });
+}
+
+test('a card without a header of its own folds every button of its one row', () => {
+  const t = card({ v2: true }), body = t.ctx.document.body.appendChild(t.ctx.document.createElement('div'));
+  const c = t.api.mountGlobal({ id: 'g1', body, data: { url: PAGE } }).card, find = name => body.querySelector('.' + name);
+  toolbar(c, find);
+  t.settle();
+  const n = { t }, all = [c.w.tab, c.badge, c.fwd, c.back, c.w.reload], order = [];
+  for (let w = 600; w >= 60; w--) {
+    at(n, c.row, w);
+    for (const e of all) if (e.hidden && !order.includes(e)) order.push(e);
+  }
+  assert.deepEqual(order.map(e => all.indexOf(e)), [0, 1, 2, 3, 4]);
+  assert.equal(find('wc-more').hidden, false, 'the way to the folded ones stays');
+});
+
+test('a folded button works from the overflow menu, under its name and state of the moment', () => {
+  const n = native(), more = n.find('wc-more'), menu = n.find('wc-overflow');
+  const entry = name => menu.querySelector('.wc-' + name), run = name => {
+    click(more);
+    click(entry(name));
+    assert.equal(menu.hidden, true, name + ' closes the menu');
+    return n.sent();
+  };
+  n.state({ canGoBack: true });
+  n.t.settle();
+  assert.deepEqual(['back', 'forward', 'reload'].map(name => entry(name).hidden), [true, true, true], 'nothing is offered twice');
+  assert.deepEqual(run('hard-reload'), [['hardReload', n.id]]);
+  assert.deepEqual(run('system'), [['openExternal', n.id, PAGE]]);
+  at(n, n.c.row, 100);
+  at(n, n.c.hd, 100);
+  assert.deepEqual(['back', 'forward', 'reload'].map(name => [entry(name).hidden, entry(name).disabled]), [[false, false], [false, true], [false, false]]);
+  assert.deepEqual(run('back'), [['back', n.id]]);
+  assert.deepEqual([entry('reload').textContent, run('reload')], ['js.web.reload', [['reload', n.id]]]);
+  n.state({ loading: true });
+  assert.deepEqual([entry('reload').textContent, run('reload')], ['js.web.native.stop', [['stop', n.id]]]);
+  n.failed();
+  assert.deepEqual([entry('reload').textContent, run('reload')], ['js.web.native.retry', [['reload', n.id]]]);
+});
+
+test('folding hands the focus of a button that goes away to the overflow button, in both directions', () => {
+  const n = native(), more = n.find('wc-more');
+  n.state({ canGoBack: true });
+  n.t.settle();
+  n.c.back.focus();
+  focusOn(n.doc, n.c.back);
+  at(n, n.c.row, 100);
+  focusOn(n.doc, more);
+  click(more);
+  n.find('wc-overflow').querySelector('.wc-back').focus();
+  at(n, n.c.row, 600);
+  focusOn(n.doc, more);
+});
+
+test('a view without card actions keeps to its zoom steps', () => {
+  const h = connected(), c = h.view();
+  c.say({ event: 'state', url: 'https://example.com/', loading: true, zoomPercent: 100 });
+  assert.deepEqual(part(c, 'wc-overflow').children.map(e => e.className), ['wc-zoom-stepper']);
+});
+
+// ---- the address, the mode ---------------------------------------------------------------------
+test('focus-address selects the address of a card in view and closes its menus', () => {
+  const n = native(), bar = n.c.w.bar;
+  n.state();
+  click(n.find('wc-more'));
+  n.say({ event: 'focus-address' });
+  focusOn(n.doc, bar);
+  assert.deepEqual([bar.selected, n.find('wc-overflow').hidden], [1, true]);
+  bar.blur();
+  n.slot.rects = [];
+  n.t.resize(n.slot);
+  n.t.settle();
+  n.say({ event: 'focus-address' });
+  assert.ok(n.doc.activeElement !== bar, 'a card out of view takes no focus');
+});
+
+test('a move to a loopback page gives the plain card back whole and leaves no key behind', () => {
+  for (const [name, arrange, want] of [
+    ['live', () => {}, n => ['close', n.id]],
+    ['evicted', n => n.say({ event: 'closed', reason: 'evicted' }), n => ['discard', n.key]],
+  ]) {
+    const n = native(), go = url => {
+      n.c.w.bar.value = url;
+      n.c.w.bar.fire('keydown', { key: 'Enter', preventDefault() {} });
+    };
+    n.state({ loading: true });
+    at(n, n.c.row, 100);
+    at(n, n.c.hd, 100);
+    n.failed();
+    arrange(n);
+    n.sent();
+    go('http://localhost:5173/x');
+    assert.deepEqual(n.sent(), [want(n)], name);
+    assert.deepEqual(['wc-status', 'wc-zoom', 'wc-failure'].map(cls => !!n.find(cls)), [false, false, false], name);
+    const { reload, tab } = n.c.w;
+    assert.deepEqual([reload.hidden, tab.hidden, reload.title, tab.title], [false, false, 'js.web.reload', 'js.web.tab'], name);
+    assert.equal(n.t.page.host.count(), 0);
+    let taken = 0;
+    reload.fire('contextmenu', { preventDefault() { taken++; }, stopPropagation() {} });
+    assert.deepEqual([taken, reload.listeners.contextmenu.length], [0, 0], 'the proxied page has no hard reload');
+    n.t.posts.shift().done(true, { id: 'abc', kind: 'dev', base: 'http://localhost:5173', path: '/x' });
+    click(reload);
+    click(tab);
+    assert.deepEqual(n.t.posts.map(p => p.body), [{ url: 'http://localhost:5173/x' }]);
+    assert.deepEqual(n.t.opened, [['http://localhost:5173/x', '_blank', 'noopener']]);
+    assert.deepEqual(n.sent(), []);
+    // Back off this machine: one set of controls, and a key that never met the old page.
+    go(PAGE);
+    n.t.settle();
+    const [, , url, , , key] = n.t.lastOpen();
+    assert.equal(url, PAGE);
+    assert.notEqual(key, n.key);
+    assert.deepEqual(['.wc-status', '.wc-zoom'].map(sel => [n.find('wc-native'), n.c.row].flatMap(e => e.children).filter(e => e.matches(sel)).length), [1, 1]);
+  }
+});
+
+test('a shell or a preload that knows only v1 gets v1 words and draws nothing new', () => {
+  for (const [name, shell] of [['new host, old preload', { v2: true, oldPreload: true }], ['no declaration, new preload', { v2: false }]]) {
+    const n = native({ shell, arrange: null });
+    assert.deepEqual([n.opened.length, n.key], [5, undefined], name + ': no key, no cover');
+    n.state({ loading: true });
+    n.failed();
+    n.say(rightClick({ linkUrl: LINK }));
+    for (const event of ['focus', 'focus-address']) n.say({ event });
+    for (const [gen, event] of ['snapshot', 'reveal', 'shown', 'snapshot-cleared'].entries()) n.say({ event, gen: gen + 1, dataUrl: jpeg(1) });
+    assert.deepEqual([...['wc-status', 'wc-zoom', 'wc-failure', 'wc-snapshot'].map(n.find), pageMenu(n.t)].map(Boolean), Array(5).fill(false), name);
+    assert.ok(n.doc.activeElement !== n.c.w.bar);
+    click(n.c.w.reload);
+    assert.deepEqual(n.sent(), [['reload', n.id]], name + ': Reload stays Reload');
+    n.slot.box = { left: 110, top: 50, right: 500, bottom: 250 };
+    n.t.resize(n.slot);
+    assert.deepEqual(n.sent(), [['bounds', n.id, { x: 310, y: 150, w: 390, h: 200 }]]);
+    n.t.attrs.add('data-lifted');
+    n.t.mutate(undefined, 'data-lifted');
+    assert.deepEqual(n.sent(), [['visible', n.id, false]], name + ': a popover hides it');
+    click(n.c.w.tab);
+    assert.deepEqual(n.t.opened, [[PAGE, '_blank', 'noopener']]);
+  }
+});
+
+// ---- the page's own menu --------------------------------------------------------------------------
+test('the page menu covers its card once, however long it stays, and uncovers it when it goes', async () => {
+  const n = native(), h = n.t;
+  n.state();
+  const before = watching(h);
+  n.say(rightClick());
+  assert.ok(pageMenu(h).parentElement === n.doc.body, 'a portal, outside every clip of the card');
+  assert.equal(pageMenu(h).getAttribute('role'), 'menu');
+  assert.deepEqual(n.sent(), [['cover', n.id, true]]);
+  n.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  await decoded(h.images[0]);
+  assert.deepEqual(n.sent(), [['snapshotReady', n.id, 1]]);
+  h.resize(n.slot);
+  h.fireWindow('resize');
+  assert.deepEqual([n.sent(), h.images.length, h.pending(), h.page.pending(), h.timers()], [[], 1, 0, 0, 0], 'one still, then rest');
+  click(item(h, 'reload'));
+  assert.deepEqual([!!pageMenu(h), n.sent()], [false, [['reload', n.id], ['cover', n.id, false]]]);
+  assert.deepEqual(watching(h), before);
+});
+
+test('the page menu offers only what the shell allows and never repeats the page\'s text', () => {
+  const n = native(), h = n.t, text = '<img src=x onerror=alert(1)>';
+  const offered = event => {
+    n.say(rightClick(event));
+    return pageMenu(h).children.filter(b => !b.disabled).map(b => b.className.replace('wc-', '')).join(' ');
+  };
+  n.state();
+  assert.equal(offered({}), 'reload copy-page');
+  assert.equal(offered({ canGoBack: true, canGoForward: true }), 'back forward reload copy-page');
+  assert.equal(offered({ selectionText: text }), 'reload copy copy-page');
+  assert.equal(offered({ isEditable: true }), 'reload paste copy-page');
+  assert.equal(offered({ isEditable: true, selectionText: text, linkUrl: LINK + '?' + text }),
+    'reload copy cut paste copy-link open-link open-link-system copy-page');
+  assert.ok(pageMenu(h).children.every(b => b.innerHTML === '' && b.textContent.startsWith('js.web.') && b.getAttribute('role') === 'menuitem'));
+  for (const linkUrl of ['javascript:alert(1)', 'file:///etc/hosts', 'http://localhost:5173/', undefined]) {
+    assert.equal(offered({ linkUrl, pageUrl: linkUrl }), 'reload', String(linkUrl));
+  }
+  assert.equal(n.doc.body.children.filter(e => e.matches('.wc-context')).length, 1, 'a new menu takes the place of the last');
+});
+
+test('each command of the page menu closes it, then reaches the card it was opened on', () => {
+  for (const [name, want] of [
+    ['back', ['back']], ['forward', ['forward']], ['copy', ['edit', 'copy']], ['cut', ['edit', 'cut']], ['paste', ['edit', 'paste']],
+    ['open-link', ['navigate', LINK]], ['open-link-system', ['openExternal', LINK]],
+  ]) {
+    const n = native();
+    n.state();
+    n.say(rightClick({ linkUrl: LINK, selectionText: 'word', isEditable: true, canGoBack: true, canGoForward: true }));
+    n.sent();
+    const button = item(n.t, name);
+    click(button);
+    button.fire('click');
+    const [op, ...rest] = want;
+    assert.deepEqual([!!pageMenu(n.t), n.sent()], [false, [[op, n.id, ...rest], ['cover', n.id, false]]], name);
+    assert.deepEqual([n.t.opened, n.t.copied], [[], []], name);
+  }
+});
+
+test('copying an address goes through the dashboard\'s clipboard and says when it failed', async () => {
+  const n = native(), h = n.t, note = n.c.w.note, copy = name => {
+    n.say(rightClick({ linkUrl: LINK }));
+    click(item(h, name));
+  };
+  n.state();
+  copy('copy-link');
+  copy('copy-page');
+  assert.deepEqual([h.copied, note.hidden], [[LINK, PAGE], true]);
+  let refused;
+  h.ctx.navigator.clipboard.writeText = () => (refused = Promise.reject(new Error('denied')));
+  copy('copy-link');
+  await refused.catch(() => {});
+  assert.equal(note.textContent, 'js.web.native.copy_failed');
+  h.advance(6000);
+  assert.equal(note.hidden, true);
+  h.ctx.navigator.clipboard = undefined;
+  copy('copy-page');
+  assert.equal(note.textContent, 'js.web.native.copy_failed');
+});
+
+test('the keyboard walks the usable entries of the page menu and Escape gives the page its focus back', () => {
+  const n = native(), h = n.t, taken = [];
+  const key = (key, isComposing = false) => h.fireDoc('keydown', n.doc.activeElement, {
+    key, isComposing, preventDefault: () => taken.push('default'), stopPropagation: () => taken.push('propagation'),
+  });
+  n.state();
+  n.say(rightClick({ canGoForward: true, isEditable: true }));
+  n.sent();
+  const [forward, reload, paste, last] = ['forward', 'reload', 'paste', 'copy-page'].map(name => item(h, name));
+  focusOn(n.doc, forward, 'the first one that works');
+  for (const [name, want] of [
+    ['ArrowDown', reload], ['ArrowDown', paste], ['ArrowDown', last], ['ArrowDown', forward], ['ArrowUp', last], ['Home', forward], ['End', last],
+  ]) {
+    key(name);
+    focusOn(n.doc, want, name);
+  }
+  taken.length = 0;
+  key('a');
+  key('Escape', true);
+  assert.deepEqual([!!pageMenu(h), taken], [true, []], 'other keys and an IME\'s Escape pass by');
+  key('Escape');
+  assert.deepEqual([!!pageMenu(h), taken], [false, ['default', 'propagation']]);
+  assert.deepEqual(n.sent(), [['edit', n.id, 'focus'], ['cover', n.id, false]]);
+});
+
+for (const [name, leave] of [
+  ['a press elsewhere in the session frame', n => n.t.fireDoc('pointerdown', n.slot)],
+  ['a press in the top page', n => n.t.page.fireDoc('pointerdown')],
+  ['focus elsewhere', n => n.t.fireDoc('focusin', n.c.w.bar)],
+  ['the window losing focus', n => n.t.fireWindow('blur')],
+  ['focus in a native page', n => n.say({ event: 'focus' })],
+  ['a scroll that moves the card', n => n.t.fireDoc('scroll', n.c.body)],
+  ['another address', n => n.state({ url: 'https://example.com/b' })],
+  ['a load that starts', n => n.state({ loading: true })],
+  ['a page that went away', n => n.say({ event: 'snapshot-cleared', gen: 9 })],
+  ['a failed load', n => n.failed()],
+  ['a crash', n => n.say({ event: 'error', code: 'renderer-crashed' })],
+  ['eviction', n => n.say({ event: 'closed', reason: 'evicted' })],
+  ['the card leaving the view', n => { n.slot.rects = []; n.t.resize(n.slot); n.t.settle(); }],
+  ['a hidden session frame', n => n.t.WN.frameHidden(true)],
+  ['the card closing', n => n.t.kinds.web.close(n.c)],
+  ['the page unloading', n => n.t.fireWindow('pagehide')],
+]) {
+  test(name + ' takes the page menu down with all it listened to, and no focus goes to the card', () => {
+    const n = native(), h = n.t;
+    n.state();
+    n.say(rightClick());
+    n.sent();
+    h.fireDoc('pointerdown', item(h, 'reload'));
+    h.fireDoc('scroll', pageMenu(h));
+    h.fireDoc('scroll', el());
+    assert.ok(pageMenu(h), 'a press or scroll in the menu, or a scroll elsewhere, leaves it');
+    leave(n);
+    assert.ok(!pageMenu(h));
+    assert.deepEqual(watching(h).slice(0, 5), [0, 0, 0, 0, 0]);
+    assert.ok(h.ctx.wsDashboardScroll.size <= 1, 'at most the geometry listens to scroll');
+    const calls = n.sent();
+    assert.ok(!calls.some(([op]) => op === 'edit'), JSON.stringify(calls));
+    assert.ok(!calls.some(([op, , value]) => op === 'cover' && value), 'not covered again');
+    assert.deepEqual([h.pending(), h.page.pending()], [0, 0]);
+  });
+}
+
+test('a card whose menu went while it was out of view comes back uncovered', () => {
+  const n = native();
+  n.state();
+  n.say(rightClick());
+  assert.deepEqual(n.sent(), [['cover', n.id, true]]);
+  n.slot.rects = [];
+  n.t.resize(n.slot);
+  assert.deepEqual(n.sent(), [['visible', n.id, false]]);
+  n.slot.rects = [1];
+  n.t.resize(n.slot);
+  assert.deepEqual(n.sent(), [['bounds', n.id, { x: 300, y: 150, w: 400, h: 200 }], ['cover', n.id, false], ['visible', n.id, true]]);
+});
+
+test('going into a card of another session frame closes the menu here, without telling what was clicked there', () => {
+  for (const event of [{ event: 'focus' }, { event: 'focus-address' }, rightClick({ selectionText: 'private' })]) {
+    const h = connected(), here = h.view(), other = connected({ page: h.page }), there = other.view();
+    here.say(rightClick());
+    h.settle();
+    there.say(event);
+    assert.ok(!pageMenu(h), event.event);
+    assert.equal(!!pageMenu(other), event.event === 'context-menu');
+  }
+  const r = relay({ v2: true }), heard = [[], []];
+  heard.forEach((list, i) => r.host.open(r.shell(), 'c1', PAGE, BOX, ev => list.push(plain(ev)), 'key' + i, false));
+  r.frames();
+  r.emit({ id: r.calls[1][1], ...rightClick({ selectionText: 'private' }) });
+  assert.deepEqual(heard[0], [{ id: 'c1', event: 'focus' }]);
+  assert.equal(heard[1][0].selectionText, 'private');
+});
+
+test('the page menu opens at the pointer and stays inside the part of the frame that shows', () => {
+  const place = (box, pointer, frameBox) => {
+    const h = connected();
+    Object.assign(h.ctx, { innerWidth: 800, innerHeight: 600 });
+    if (frameBox) h.frameElement.box = frameBox;
+    const c = h.view({ box });
+    c.say(rightClick(pointer));
+    const menu = pageMenu(h);
+    menu.box = { left: 0, top: 0, right: 160, bottom: 220 };
+    const read = () => {
+      h.settle();
+      return Object.fromEntries(menu.style.cssText.split(';').map(rule => rule.split(':')).map(([k, v]) => [k, parseFloat(v)]));
+    };
+    return { h, c, read };
+  };
+  const card = { left: 100, top: 50, right: 500, bottom: 250 };
+  assert.deepEqual(place(card, {}).read(), { 'max-width': 792, 'max-height': 592, left: 130, top: 90 });
+  const corner = place({ left: 500, top: 400, right: 790, bottom: 590 }, { x: 280, y: 180 }).read();
+  assert.deepEqual([corner.left, corner.top], [636, 376], '4px off the lower right corner');
+  // A half-size frame the window cuts on the left: the native view, and so its
+  // pointer, starts at the cut, 200px into the frame.
+  const half = { left: -100, top: 100, width: 400, height: 300 };
+  const scaled = place(card, { x: 10, y: 20 }, half);
+  assert.deepEqual(scaled.read(), { 'max-width': 592, 'max-height': 592, left: 220, top: 90 });
+  scaled.h.frameElement.box = { ...half, left: -150 };
+  scaled.h.page.resize(scaled.h.frameElement);
+  assert.equal(scaled.read().left, 320, 'it follows the frame');
+  assert.equal(place(card, { x: 0, y: 20 }, half).read().left, 204, 'not under the cut');
+});
+
+// ---- both schedulers ----------------------------------------------------------------------------------
+test('a still cut by the top page keeps its place until the top page has measured again', async () => {
+  const h = connected();
+  h.frameElement.box = { left: -150, top: 100, width: 800, height: 600 };
+  const c = h.view();
+  c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  await decoded(h.images[0]);
+  h.settle();
+  const still = c.slot.children[0], was = still.style.cssText;
+  assert.match(was, /^left:12\.5%;.*width:87\.5%/);
+  c.slot.box = { left: 50, top: 50, right: 450, bottom: 250 };
+  h.resize(c.slot);
+  h.frames();
+  assert.equal(still.style.cssText, was, 'the session frame alone does not know the cut');
+  h.settle();
+  assert.match(still.style.cssText, /^left:25%;.*width:75%/);
+});
+
+test('closed cards leave nothing in either scheduler, observer or listener', async () => {
+  const h = connected(), residents = () => [h, h.page].map(side => plain(side.ctx.wsLayoutScheduler.residency()));
+  const cards = [0, 1, 2].map(i => h.view({ box: { left: 100, top: 50 + 200 * i, right: 500, bottom: 200 + 200 * i } }));
+  for (const [i, c] of cards.entries()) {
+    c.say({ event: 'state', url: 'https://example.com/', zoomPercent: 125 });
+    c.say(rightClick());
+    c.say({ event: 'snapshot', gen: i + 1, dataUrl: jpeg(i) });
+    await decoded(h.images[i]);
+    h.settle();
+    assert.deepEqual(c.stills(), [jpeg(i)]);
+  }
+  const none = { owners: 0, keys: 0 };
+  assert.deepEqual(residents(), [none, none], 'at rest');
+  for (const c of cards) c.v.stop(true);
+  h.settle();
+  assert.deepEqual(residents(), [none, none]);
+  assert.deepEqual([h, h.page].map(side => [side.observers.some(o => o.live), side.ctx.wsDashboardScroll.size, side.timers(), side.pending()]),
+    [[false, 0, 0, 0], [false, 0, 0, 0]]);
+  assert.deepEqual([!!pageMenu(h), h.page.host.count(), ...cards.map(c => c.stills().length)], [false, 0, 0, 0, 0]);
+  assert.ok(!h.page.calls.some(([op]) => op === 'discard'), 'a live close needs no discard');
 });

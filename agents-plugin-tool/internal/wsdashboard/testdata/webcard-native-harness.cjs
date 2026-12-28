@@ -46,6 +46,8 @@ function el(over = {}) {
       d.activeElement = null;
       this.fire('blur', { relatedTarget: null });
     },
+    click() { if (!this.disabled) this.fire('click'); },
+    select() { this.selected = (this.selected || 0) + 1; },
     contains(x) { for (let n = x; n; n = n.parentElement) if (n === this) return true; return false; },
     matches(list) {
       return list.split(',').some(part => {
@@ -150,7 +152,8 @@ function install(ctx, docListeners, windowListeners, overlays, floats) {
 
 // ---- the top page's relay ----------------------------------------------------------------
 // topVisible, when given, is dashboard.js's corrected window state (wsTopVisible).
-function relay({ send = true, topVisible, v2 = false } = {}) {
+// oldPreload is a new shell's declaration over a preload that knows only the v1 words.
+function relay({ send = true, topVisible, v2 = false, oldPreload = false } = {}) {
   const calls = [], attrs = new Set(), classes = new Set(), overlays = [], floats = [], docListeners = {};
   let listener = null;
   const bridge = {
@@ -161,10 +164,15 @@ function relay({ send = true, topVisible, v2 = false } = {}) {
     goForward: (...a) => calls.push(['forward', ...a]), reload: (...a) => calls.push(['reload', ...a]),
     // A v2 shell's words. An undeclared one has them here too, so that a
     // message the capability should have held back shows up in calls.
-    ...Object.fromEntries(['snapshotReady', 'setPageZoom', 'resetPageZoom', 'discard'].map(op =>
+    ...Object.fromEntries([
+      'snapshotReady', 'setPageZoom', 'resetPageZoom', 'stop', 'hardReload', 'edit', 'openExternal', 'discard',
+    ].map(op =>
       [op, (...a) => { calls.push([op, ...a]); }])),
     close: (...a) => calls.push(['close', ...a]), onState: fn => { listener = fn; return () => {}; },
   };
+  if (oldPreload) {
+    for (const op of ['setCover', 'snapshotReady', 'setPageZoom', 'resetPageZoom', 'stop', 'hardReload', 'edit', 'openExternal', 'discard']) delete bridge[op];
+  }
   const root = el({ hasAttribute: n => attrs.has(n), classList: { contains: n => classes.has(n) } });
   const document = {
     documentElement: root, hidden: false,
@@ -190,7 +198,7 @@ const BOX = { x: 10, y: 20, w: 300, h: 200 };
 // topVisible, when given, is the top page's corrected window state (wsTopVisible).
 // page and frameElement, when given, put the frame under a real relay instead of the mock.
 function frame({ bridge = true, wsCards = {}, topVisible, v2 = false, page, frameElement } = {}) {
-  const calls = [], attrs = new Set(), overlays = [], floats = [], images = [], windowListeners = {}, docListeners = {};
+  const calls = [], attrs = new Set(), overlays = [], floats = [], images = [], copied = [], windowListeners = {}, docListeners = {};
   let scrim = null;
   const host = {
     v2: () => v2, on: bridge, readyFns: [], cb: null,
@@ -224,19 +232,21 @@ function frame({ bridge = true, wsCards = {}, topVisible, v2 = false, page, fram
   const ctx = {
     document, URL, JSON, Math, Array, String, wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''),
     innerWidth: 1000, innerHeight: 800, getComputedStyle: e => e.style,
+    navigator: { clipboard: { writeText: text => { copied.push(text); return Promise.resolve(); } } },
     top, parent: top, frameElement, WsCards: { icon: n => '<svg>' + n + '</svg>', ...wsCards },
   };
   const tools = install(ctx, docListeners, windowListeners, overlays, floats);
   vm.runInContext(read('webcard-native.js'), ctx);
   const setScrim = s => { scrim = s; };
-  return { WN: ctx.WsWebNative, host, calls, attrs, overlays, floats, images, docListeners, ctx, setScrim, ...tools };
+  return { WN: ctx.WsWebNative, host, calls, attrs, overlays, floats, images, copied, docListeners, ctx, setScrim, ...tools };
 }
 
 // ---- both sides --------------------------------------------------------------------------
 // The owner frame's tools, with the top page's as page. A card's own window id
 // never leaves the owner: say() speaks as the main process, by the bridge's id.
-function connected({ v2 = true, wsCards } = {}) {
-  const page = relay({ v2 }), frameElement = page.shell().frameElement;
+// page, when given, is another owner's: two session frames under one top page.
+function connected({ v2 = true, oldPreload = false, wsCards, page = relay({ v2, oldPreload }) } = {}) {
+  const frameElement = page.shell().frameElement;
   // A script's own window is its context's global, which is not the ctx object.
   const owner = frame({ wsCards, page: page.global, frameElement }), document = owner.ctx.document;
   function settle() {
