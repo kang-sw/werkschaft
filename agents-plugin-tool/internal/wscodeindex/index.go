@@ -3,6 +3,7 @@
 package wscodeindex
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -69,18 +70,46 @@ func (r Result) ServedAll() bool {
 	})
 }
 
-// TruncationNote is the disclosure for an incomplete definition extraction.
-// The caller places it alongside the text-tier notices so it survives the
-// direct reply's note budget. Neither case discloses a path.
-func (r Result) TruncationNote() string {
+// truncationBound names the bounds an extraction can stop at. The first is
+// maxExtractSymbols.
+const truncationBound = "20,000 symbols or nesting/node bound"
+
+// maxTruncationNotePaths is how many files TruncationNoteFor names.
+const maxTruncationNotePaths = 3
+
+// TruncationNote is the disclosure for an incomplete definition extraction,
+// or "" when there is none. It names no path; TruncationNoteFor does.
+func (r Result) TruncationNote() string { return r.TruncationNoteFor(nil) }
+
+// TruncationNoteFor is TruncationNote naming the first truncated files, each
+// as display shows its root-relative path. They are files the query's Scope
+// and Include admit. An overflowed set knows no path, so its note names none.
+// The caller places the note alongside the text-tier notices so it survives
+// the direct reply's note budget, and the paths come last because that reply
+// cuts a long note at its end.
+func (r Result) TruncationNoteFor(display func(string) string) string {
+	const lead = "definition extraction was truncated at the per-file bound (" + truncationBound + ")"
 	switch {
 	case r.truncated.overflow:
-		return "definition extraction was truncated and the path tracking limit was exceeded. In-scope definitions may be missing"
-	case len(r.truncated.paths) != 0:
-		return "definition extraction was truncated in this scope. Some definitions may be missing"
-	default:
+		return lead + " and the path tracking limit was exceeded. In-scope definitions may be missing"
+	case len(r.truncated.paths) == 0:
 		return ""
+	case display == nil:
+		return lead + ". Some definitions may be missing"
 	}
+	paths := sortedKeys(r.truncated.paths)
+	more := len(paths) - maxTruncationNotePaths
+	if more > 0 {
+		paths = paths[:maxTruncationNotePaths]
+	}
+	for i, p := range paths {
+		paths[i] = display(p)
+	}
+	note := lead + ". Some definitions may be missing: " + strings.Join(paths, ", ")
+	if more > 0 {
+		note += fmt.Sprintf(" (+%d more)", more)
+	}
+	return note
 }
 
 // LocalPath reports whether rel is a clean, relative, slash-separated path
