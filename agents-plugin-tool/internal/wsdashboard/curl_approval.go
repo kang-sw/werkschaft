@@ -38,8 +38,8 @@ type httpAuthApproval struct {
 // it, so it holds the service and bounded slot metadata only.
 type httpAuthApprovalBinding struct {
 	slot   wshttpauth.Slot
-	gen    uint64 // the stored slot's or the linked key's generation
-	policy httpAuthPolicy
+	gen    uint64         // the slot's generation
+	policy httpAuthPolicy // also pins a linked slot's key
 }
 
 // current reports whether nothing changed. It admits no token refresh: an
@@ -47,9 +47,6 @@ type httpAuthApprovalBinding struct {
 func (b httpAuthApprovalBinding) current() bool {
 	if !b.policy.current() {
 		return false
-	}
-	if b.slot.ID == wshttpauth.LinkedOpenRouterID {
-		return true
 	}
 	slot, _, gen, err := b.policy.a.store.Lookup(b.slot.ID)
 	return err == nil && gen == b.gen && httpAuthSameBinding(slot, b.slot)
@@ -65,7 +62,7 @@ func (a *HTTPAuth) resolveApproval(u *url.URL, requested string, session CurlSes
 		return s.Visibility == wshttpauth.DefaultShared || s.Visibility == wshttpauth.ExplicitGrant
 	})
 	if err != nil {
-		for _, plain := range []error{errHTTPAuthUnavailable, errCurlTarget, errHTTPAuthUnsafePath, errHTTPAuthDowngrade, errHTTPAuthChanged} {
+		for _, plain := range []error{errHTTPAuthUnavailable, errCurlTarget, errHTTPAuthUnsafePath, errHTTPAuthDowngrade, errHTTPAuthChanged, errHTTPAuthNoOpenRouter} {
 			if errors.Is(err, plain) {
 				return nil, nil, err
 			}
@@ -77,9 +74,6 @@ func (a *HTTPAuth) resolveApproval(u *url.URL, requested string, session CurlSes
 	}
 	b := httpAuthApprovalBinding{slot: t.slot, gen: t.gen.Load(), policy: a.policy(t.slot.ID)}
 	b.slot.Scopes = nil // unused, and shared with the store's copy
-	if t.slot.ID == wshttpauth.LinkedOpenRouterID {
-		b.gen = b.policy.LinkedGeneration
-	}
 	t.live, t.session, t.approval = session.Authorize, true, &httpAuthApproval{binding: b}
 	return out, t, nil
 }
@@ -92,9 +86,6 @@ func (t *httpAuthTarget) checkPrepared(advanced bool) error {
 	}
 	if !t.approval.binding.policy.current() {
 		return errHTTPAuthChanged
-	}
-	if t.slot.ID == wshttpauth.LinkedOpenRouterID {
-		return nil // the policy pins the linked key
 	}
 	_, err := t.checkStored(advanced)
 	return err

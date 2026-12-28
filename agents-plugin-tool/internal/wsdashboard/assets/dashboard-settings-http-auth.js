@@ -5,9 +5,9 @@
  * http-auth-modal-classic.mjs) to add, sign in with GitHub/GitLab, edit, or
  * rotate. Deletion is an inline strip with a 1.5s hold-confirm bar that only
  * fires from a trusted pointer or key gesture; it mints a single-use nonce
- * (POST registrations {slot_id}) and posts delete. The linked OpenRouter slot
- * links to Account for key edits. Delegation is a separate owner setting
- * even for that linked slot. Rules come from window.WsHTTPAuthModel
+ * (POST registrations {slot_id}) and posts delete. Linked OpenRouter slots
+ * use Account for key edits. Delegation is a separate owner setting.
+ * Rules come from window.WsHTTPAuthModel
  * (frontend/src/http-auth-requests-model.ts); without it the section stays
  * hidden. Loaded before dashboard-settings.js. */
 (function () {
@@ -30,7 +30,7 @@
     var now = ctx.now || function () { return Date.now(); };
     var state = {
       filter: "all", query: "", slots: null, failure: "", notice: "", deleting: "", busy: "", delError: "",
-      gen: 0, open: false, flash: "", delegation: null, toggling: false, toggleError: ""
+      linkedKeyConfigured: false, gen: 0, open: false, flash: "", delegation: null, toggling: false, toggleError: ""
     };
 
     var root = el("div", "hs-store");
@@ -102,11 +102,14 @@
       return fetchFn(API + "/slots", {headers: {"Accept": "application/json"}, credentials: "same-origin"}).then(function (res) {
         return res.json().catch(function () { return null; }).then(function (body) {
           if (gen !== state.gen) return;
+          acts.hidden = [401, 403, 404].includes(res.status);
           if (res.ok && body && Array.isArray(body.slots)) {
             state.slots = body.slots;
+            state.linkedKeyConfigured = body.linked_key_configured === true;
             state.delegation = body.delegation;
             state.failure = "";
           } else {
+            if (acts.hidden) state.slots = null;
             state.failure = M.errorCode(res.status, body);
           }
           render();
@@ -220,7 +223,10 @@
       var label = tr(shared ? "js.http_auth.store.badge.shared" : "js.http_auth.store.badge.explicit");
       put(access, pill(shared ? "ok" : "tech", label));
       put(access, tips.create(doc, tr(shared ? "js.http_auth.modal.vis.shared_sub" : "js.http_auth.modal.vis.explicit_sub"), label).el);
-      if (linked) put(l2, pill("pri", tr("js.http_auth.store.badge.linked")));
+      if (linked) {
+        put(l2, pill("pri", tr("js.http_auth.store.badge.linked")));
+        if (!state.linkedKeyConfigured) put(l2, pill("warn", tr("js.http_auth.store.badge.linked_key_missing")));
+      }
       if (M.isOAuth(s.auth_method) && s.scopes && s.scopes.length) put(l2, pill("ghost", tr("js.http_auth.store.badge.scopes", s.scopes.join(", "))));
       var mins = M.expiresIn(s.expires_at, now());
       if (mins !== null) put(l2, pill(mins < 0 ? "warn" : "ghost num", mins < 0 ? tr("js.http_auth.store.badge.expired") : tr("js.http_auth.store.badge.expires_in", mins)));
@@ -238,14 +244,17 @@
       var policy = state.failure ? null : M.delegationFor(state.delegation, s.id);
       if (policy !== null) put(main, delegationControl(s, policy));
 
-      var rot = tr(ROTATE_KEYS[M.rotateKind(s)]);
+      function manageKey(e) {
+        if (e.isTrusted && state.open && typeof ctx.selectSection === "function") ctx.selectSection("account", "openrouter");
+      }
+      var rot = linked ? tr("js.http_auth.store.linked_manage") : tr(ROTATE_KEYS[M.rotateKind(s)]);
       var actions = put(row, el("div", "hs-row-acts"));
       actions.setAttribute("data-ws-dom-exclude", "1");
-      put(actions, iconButton("", "i-pencil", linked ? tr("js.http_auth.store.linked_edit") : tr("js.http_auth.store.edit"), "edit:" + s.id, linked,
+      put(actions, iconButton("", "i-pencil", linked ? tr("js.http_auth.store.linked_edit") : tr("js.http_auth.store.edit"), "edit:" + s.id, false,
         function (e) { openModal(e, {slot_id: s.id, entry: "settings"}); }));
-      put(actions, iconButton("", "i-refresh", linked ? tr("js.http_auth.store.linked_edit") : rot, "rotate:" + s.id, linked,
-        function (e) { openModal(e, {slot_id: s.id, entry: "settings", rotate: true}); }));
-      put(actions, iconButton("danger", "i-trash", linked ? tr("js.http_auth.store.linked_delete") : tr("js.http_auth.store.delete"), "delete:" + s.id, linked,
+      put(actions, iconButton("", "i-refresh", rot, "rotate:" + s.id, linked && !ctx.selectSection,
+        linked ? manageKey : function (e) { openModal(e, {slot_id: s.id, entry: "settings", rotate: true}); }));
+      put(actions, iconButton("danger", "i-trash", linked ? tr("js.http_auth.store.linked_delete") : tr("js.http_auth.store.delete"), "delete:" + s.id, false,
         function (e) {
           if (!e || !e.isTrusted) return;
           state.deleting = state.deleting === s.id ? "" : s.id;
@@ -253,15 +262,13 @@
           renderList();
         }));
       if (linked) {
-        var note = put(l2, el("span", "hs-readonly-note"));
-        var link = put(note, ctx.button("hs-link", tr("js.http_auth.store.linked_manage"), function () {
-          if (typeof ctx.selectSection === "function") ctx.selectSection("account", "pi");
-        }));
+        var note = put(l2, el("span", "hs-linked-note"));
+        var link = put(note, ctx.button("hs-link", rot, manageKey));
         link.setAttribute("data-hs-key", "linked:" + s.id);
         link.setAttribute("data-hs-account", "");
         put(note, tips.create(doc, tr("js.http_auth.store.linked_note"), tr("js.http_auth.store.badge.linked")).el);
       }
-      if (state.deleting === s.id && !linked) row.append(deleteStrip(s, t));
+      if (state.deleting === s.id) row.append(deleteStrip(s, t));
       return row;
     }
 
@@ -312,7 +319,7 @@
       strip.setAttribute("aria-label", tr("js.http_auth.store.del.label"));
       strip.setAttribute("data-ws-dom-exclude", "1");
       var name = (t ? t.host : s.target_url) + " · " + s.slot;
-      put(strip, el("p", "", tr("js.http_auth.store.del.text", name)));
+      put(strip, el("p", "", tr(M.isLinked(s) ? "js.http_auth.store.del.linked_text" : "js.http_auth.store.del.text", name)));
       if (state.delError) {
         var err = put(strip, el("p", "hs-del-err", tr("js.http_auth.store.del.failed", errText(state.delError))));
         err.setAttribute("role", "alert");
@@ -380,7 +387,10 @@
         state.deleting = "";
         state.toggleError = "";
         state.notice = tr("js.http_auth.store.deleted", s.slot);
-        return load();
+        if (M.isLinked(s)) {
+          // Account may now be open. The list's own listener reloads it once if still visible.
+          win.dispatchEvent(new win.CustomEvent("ws:http-auth-changed", {detail: {action: "deleted", slot: s}}));
+        } else if (state.open) return load();
       }, function (err) {
         state.busy = "";
         state.delError = err && err.code || "unknown";
@@ -390,9 +400,9 @@
 
     function onChanged(e) {
       var d = e && e.detail || {};
-      state.flash = d.slot && d.slot.id ? d.slot.id : "";
+      state.flash = d.action !== "deleted" && d.slot && d.slot.id ? d.slot.id : "";
       state.toggleError = "";
-      state.notice = "";
+      if (d.action !== "deleted") state.notice = "";
       if (state.open) load();
     }
 

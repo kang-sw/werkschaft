@@ -16,10 +16,10 @@ import (
 var errCurlManagedConnect = errors.New("CONNECT cannot be sent to an HTTP auth slot's target; its path scope would not apply")
 
 // curlManagedProvider is the managed_provider metadata of a pinned slot: the
-// linked provider ID (openrouter), or http_auth:<immutable slot ID>.
+// provider whose key a linked slot sends (openrouter), or http_auth:<immutable slot ID>.
 func curlManagedProvider(s wshttpauth.Slot) string {
-	if s.ProviderRef != "" {
-		return s.ProviderRef
+	if s.Linked {
+		return wshttpauth.ProviderOpenRouter
 	}
 	return "http_auth:" + s.ID
 }

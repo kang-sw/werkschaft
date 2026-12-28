@@ -1357,7 +1357,8 @@ test('New Session curl slot grants serialize end to end only for fresh explicit 
   const curlLead = { harness: 'claude', lead: true, available: true, curl_slots: true, approval_capabilities: {}, models: [{ id: 'opus' }], efforts: ['high'] };
   const slots = [
     { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
-    { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' }
+    { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', linked_provider: 'openrouter' },
+    { id: 'slt_or', slot: 'openrouter', target_url: 'https://openrouter.ai/', visibility: 'explicit-grant', auth_method: 'bearer', linked_provider: 'openrouter' }
   ];
   const slotReads = [];
   function launch() {
@@ -1386,6 +1387,10 @@ test('New Session curl slot grants serialize end to end only for fresh explicit 
   assert.equal(row().attrs['aria-checked'], 'false', 'a synthetic click never grants a slot');
   trusted(row());
   assert.equal(row().attrs['aria-checked'], 'true');
+  const linked = () => f.panelHost.querySelector('[data-curl-slot="slt_or"]');
+  assert.equal(linked().attrs['aria-checked'], 'false');
+  trusted(linked());
+  assert.equal(linked().attrs['aria-checked'], 'true');
   f.start.listeners.click();
   await flush();
   f.choicesReady();
@@ -1394,7 +1399,7 @@ test('New Session curl slot grants serialize end to end only for fresh explicit 
   assert.equal(f.requests[0].route, '/agents/leads');
   assert.equal('curl_access' in f.requests[0].body, false);
   assert.equal(slotReads.length, 2, 'launch refreshes the slot list');
-  assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body.curl_slot_grants)), ['gh:ci']);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body.curl_slot_grants)), ['gh:ci', 'slt_or']);
 
   // Revoking the last grant leaves no slot field on the create request.
   const g = launch();

@@ -19,11 +19,11 @@ import (
 )
 
 // HTTPAuth is the daemon's one HTTP auth service: the sealed per-target slot
-// store, the linked OpenRouter provider key, the in-memory OAuth token cache,
-// and the resolvers that pick a slot for a request. ws/curl reaches it
-// through the session resolver (resolveSession); trusted daemon extensions
-// use Resolve and RoundTripper (http_auth_consumer.go). Raw secrets never
-// leave this file's credential values and the guarded transport.
+// store, the account OpenRouter key that linked slots send, the in-memory
+// OAuth token cache, and the resolvers that pick a slot for a request. ws/curl
+// reaches it through the session resolver (resolveSession); trusted daemon
+// extensions use Resolve and RoundTripper (http_auth_consumer.go). Raw secrets
+// never leave this file's credential values and the guarded transport.
 type HTTPAuth struct {
 	store    httpAuthStore
 	source   wscred.Source
@@ -86,7 +86,7 @@ func (d *Daemon) HTTPAuth() *HTTPAuth { return d.httpAuth }
 
 // explicitGrantable is the runner's grant validator: only a present
 // explicit-grant slot that is not being deleted may be newly granted.
-// Default-shared slots need no grant and the linked slot is never granted.
+// Default-shared slots need no grant.
 func (a *HTTPAuth) explicitGrantable(id string) bool {
 	if a == nil || a.store == nil {
 		return false
@@ -108,7 +108,15 @@ var (
 	errHTTPAuthLeadOnly = errors.New("stored HTTP auth credentials are available only to a top-level lead session; ask the lead to send this request")
 	// errHTTPAuthRerouted ends an unmanaged request whose target a slot now governs.
 	errHTTPAuthRerouted = errors.New("HTTP target became governed by an HTTP auth slot during the request; it was not rerouted")
+	// errHTTPAuthNoOpenRouter refuses the former built-in alias while nothing
+	// is registered for it.
+	errHTTPAuthNoOpenRouter = errors.New("the openrouter alias is no longer built in and no HTTP auth slot provides it, so nothing was sent; the user can add an OpenRouter slot in Settings HTTP Auth")
 )
+
+// httpAuthOpenRouterAlias was a built-in alias. While no slot has it as its
+// alias or target host, a request for it is refused instead of being sent to
+// whatever host the local network answers for that name.
+const httpAuthOpenRouterAlias = "openrouter"
 
 // httpAuthLabel names a slot in errors: its name and immutable ID only.
 func httpAuthLabel(s wshttpauth.Slot) string { return fmt.Sprintf("%q [%s]", s.Name, s.ID) }
@@ -122,18 +130,34 @@ func httpAuthLabels(slots []wshttpauth.Slot) string {
 	return strings.Join(names, ", ")
 }
 
-// httpAuthLinkedScope refuses a linked provider slot's host off its own
-// scheme and port.
-func httpAuthLinkedScope(s wshttpauth.Slot) error {
-	target, err := url.Parse(s.TargetURL)
-	if err != nil || target.Host == "" {
-		return errHTTPAuthUnavailable
+// httpAuthLinkedScope refuses a request to the linked slots' host that is
+// outside every one of them. All linked slots share one scheme and port.
+func httpAuthLinkedScope(linked []wshttpauth.Slot) error {
+	var scheme, port string
+	scopes := make([]string, 0, len(linked))
+	for _, s := range linked {
+		target, err := url.Parse(s.TargetURL)
+		if err != nil || target.Host == "" {
+			return errHTTPAuthUnavailable
+		}
+		scheme, port = strings.ToUpper(target.Scheme), curlURLPort(target)
+		path := target.EscapedPath()
+		if path == "" {
+			path = "/"
+		}
+		scopes = append(scopes, httpAuthLabel(s)+" at "+path)
 	}
-	return fmt.Errorf("managed HTTP provider slot %s requires %s on port %s", httpAuthLabel(s), strings.ToUpper(target.Scheme), curlURLPort(target))
+	sort.Strings(scopes)
+	return fmt.Errorf("the host of a linked HTTP auth slot requires %s on port %s and a path inside the slot's own: %s", scheme, port, strings.Join(scopes, ", "))
 }
 
-// httpAuthLinkedUnavailable is the linked provider slot's fail-closed error;
-// it names the slot and where its key is configured, never the key.
+// httpAuthSecretMissing names a stored slot that has nothing to send.
+func httpAuthSecretMissing(s wshttpauth.Slot) error {
+	return fmt.Errorf("HTTP auth slot %s has no stored secret; enter it again or delete the slot in Settings HTTP Auth", httpAuthLabel(s))
+}
+
+// httpAuthLinkedUnavailable is a linked slot's fail-closed error; it names
+// the slot and where its key is configured, never the key.
 func httpAuthLinkedUnavailable(s wshttpauth.Slot) error {
 	return fmt.Errorf("managed HTTP provider credential for HTTP auth slot %s is unavailable; configure it in Settings Account", httpAuthLabel(s))
 }
@@ -165,7 +189,7 @@ func noneUsable(wshttpauth.Slot) bool { return false }
 // Slot usability, the requested selector, and every later re-check read the
 // session's live state; session.Authorize is re-run at every pin check. A
 // session without live managed access is refused every slot, default-shared
-// and linked ones included, whatever its grants say, unless it can ask for an
+// ones included, whatever its grants say, unless it can ask for an
 // approval: then the pin stays unusable until one is consumed.
 func (a *HTTPAuth) resolveSession(u *url.URL, requested string, session CurlSession) (*url.URL, *httpAuthTarget, error) {
 	if !session.managedAllowed() {
@@ -196,7 +220,7 @@ func (a *HTTPAuth) resolveUnmanaged(u *url.URL, refusal error) (*url.URL, error)
 	switch {
 	case err == nil && t == nil:
 		return out, nil
-	case errors.Is(err, errHTTPAuthUnavailable), errors.Is(err, errCurlTarget),
+	case errors.Is(err, errHTTPAuthUnavailable), errors.Is(err, errCurlTarget), errors.Is(err, errHTTPAuthNoOpenRouter),
 		errors.Is(err, errHTTPAuthUnsafePath), errors.Is(err, errHTTPAuthDowngrade):
 		return nil, err
 	}
@@ -205,6 +229,7 @@ func (a *HTTPAuth) resolveUnmanaged(u *url.URL, refusal error) (*url.URL, error)
 
 // resolve picks the slot governing u. Rules, all failing closed:
 //   - an alias host names its slot; it keeps the slot's scheme and port;
+//   - the openrouter alias is refused while no slot provides it;
 //   - on a managed host an unsafe path or an http downgrade is refused,
 //     never sent unauthenticated;
 //   - requested (an ID or name) must select exactly one matching slot;
@@ -241,20 +266,22 @@ func (a *HTTPAuth) resolve(u *url.URL, requested string, usable func(wshttpauth.
 		}
 		out.Scheme, out.Host = target.Scheme, target.Host
 	}
-	var matched []wshttpauth.Slot
-	var linked *wshttpauth.Slot
+	var matched, linked []wshttpauth.Slot
 	managedHost, httpsHost := false, false
-	for i, s := range slots {
+	for _, s := range slots {
 		if wshttpauth.SameHost(s, &out) {
 			managedHost = true
 			httpsHost = httpsHost || strings.HasPrefix(s.TargetURL, "https:")
-			if s.ProviderRef != "" && linked == nil {
-				linked = &slots[i]
+			if s.Linked {
+				linked = append(linked, s)
 			}
 		}
 		if wshttpauth.Matches(s, &out) {
 			matched = append(matched, s)
 		}
+	}
+	if host == httpAuthOpenRouterAlias && alias == nil && !managedHost {
+		return nil, nil, errHTTPAuthNoOpenRouter
 	}
 	if managedHost && !wshttpauth.SafeRequestPath(&out) {
 		return nil, nil, errHTTPAuthUnsafePath
@@ -262,11 +289,10 @@ func (a *HTTPAuth) resolve(u *url.URL, requested string, usable func(wshttpauth.
 	if managedHost && len(matched) == 0 && httpsHost && !strings.EqualFold(out.Scheme, "https") {
 		return nil, nil, errHTTPAuthDowngrade
 	}
-	if linked != nil && len(matched) == 0 {
-		// A linked provider host (openrouter.ai) is reachable only on its
-		// slot's own scheme and port unless a stored slot governs the other
-		// port, never as an unauthenticated pass-through.
-		return nil, nil, httpAuthLinkedScope(*linked)
+	if len(linked) != 0 && len(matched) == 0 {
+		// A linked slot's host is reachable only inside a slot's scope, never
+		// as an unauthenticated pass-through.
+		return nil, nil, httpAuthLinkedScope(linked)
 	}
 	if alias != nil {
 		if requested != "" && requested != alias.ID && requested != alias.Name {
@@ -331,13 +357,14 @@ func (a *HTTPAuth) resolve(u *url.URL, requested string, usable func(wshttpauth.
 }
 
 // pin binds the selected slot's ID, generation, and visibility. A slot
-// edited between List and Lookup is refused rather than re-resolved.
+// edited between List and Lookup is refused rather than re-resolved, and a
+// slot without its secret is refused by name.
 func (a *HTTPAuth) pin(listed wshttpauth.Slot) (*httpAuthTarget, error) {
 	t := &httpAuthTarget{a: a, slot: listed}
-	if listed.ID == wshttpauth.LinkedOpenRouterID {
-		return t, nil
-	}
 	slot, _, gen, err := a.store.Lookup(listed.ID)
+	if errors.Is(err, wshttpauth.ErrNoSecret) {
+		return nil, httpAuthSecretMissing(slot)
+	}
 	if err != nil || gen == 0 || !httpAuthSameBinding(slot, listed) {
 		return nil, errHTTPAuthChanged
 	}
@@ -349,7 +376,7 @@ func (a *HTTPAuth) pin(listed wshttpauth.Slot) (*httpAuthTarget, error) {
 // httpAuthSameBinding compares what decides where and how a secret is sent
 // and who may use it.
 func httpAuthSameBinding(a, b wshttpauth.Slot) bool {
-	return a.ID == b.ID && a.TargetURL == b.TargetURL && a.AllowHTTPPlaintext == b.AllowHTTPPlaintext &&
+	return a.ID == b.ID && a.Linked == b.Linked && a.TargetURL == b.TargetURL && a.AllowHTTPPlaintext == b.AllowHTTPPlaintext &&
 		a.Visibility == b.Visibility && a.Method == b.Method && a.Field == b.Field && a.Prefix == b.Prefix &&
 		a.TokenEndpoint == b.TokenEndpoint && a.ClientID == b.ClientID
 }
@@ -388,16 +415,12 @@ func (t *httpAuthTarget) check(advanced bool) error {
 		return t.checkApproved(advanced)
 	}
 	if t.session {
-		// Before the linked slot's early return: no slot is exempt.
 		if t.managed == nil || !t.managed() {
 			return errHTTPAuthLeadOnly
 		}
 		if t.live == nil || t.live() != nil {
 			return errors.New("HTTP access is no longer authorized")
 		}
-	}
-	if t.slot.ID == wshttpauth.LinkedOpenRouterID {
-		return nil
 	}
 	slot, err := t.checkStored(advanced)
 	if err != nil {
@@ -546,15 +569,15 @@ func newHTTPAuthCredential(header, query, value string, secrets ...string) httpA
 }
 
 // Credential re-checks the pin, then builds the injection: stored material,
-// the linked provider key, or an OAuth access token (fetched or refreshed
-// under the same pin). Errors never carry secret material.
+// the account key of a linked slot, or an OAuth access token (fetched or
+// refreshed under the same pin). Errors never carry secret material.
 func (t *httpAuthTarget) Credential(ctx context.Context) (httpAuthCredential, error) {
 	slot := t.slot
 	rotatable := slot.Method == wshttpauth.Device || slot.Method == wshttpauth.PKCE
 	if err := t.check(rotatable); err != nil {
 		return httpAuthCredential{}, err
 	}
-	if slot.ID == wshttpauth.LinkedOpenRouterID {
+	if slot.Linked {
 		if t.a.source == nil {
 			return httpAuthCredential{}, httpAuthLinkedUnavailable(slot)
 		}
@@ -627,8 +650,8 @@ func (t *httpAuthTarget) Credential(ctx context.Context) (httpAuthCredential, er
 }
 
 // managedDestination reports whether u's host is a stored slot's target host
-// or alias, for the unmanaged-redirect refusal. A store that cannot be read
-// counts as managed (fail closed).
+// or alias, or the openrouter alias, for the unmanaged-redirect refusal. A
+// store that cannot be read counts as managed (fail closed).
 func (a *HTTPAuth) managedDestination(u *url.URL) bool {
 	if a == nil || a.store == nil || u == nil {
 		return true
@@ -638,6 +661,9 @@ func (a *HTTPAuth) managedDestination(u *url.URL) bool {
 		return true
 	}
 	host := strings.ToLower(u.Hostname())
+	if host == httpAuthOpenRouterAlias {
+		return true
+	}
 	for _, s := range slots {
 		if (s.Alias != "" && s.Alias == host) || wshttpauth.SameHost(s, u) {
 			return true

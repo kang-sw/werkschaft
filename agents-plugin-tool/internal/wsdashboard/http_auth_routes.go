@@ -238,10 +238,29 @@ func (d *Daemon) httpAuthSlotsView() (any, error) {
 	if err != nil {
 		return nil, httpAuthStoreError(err)
 	}
-	if slots == nil {
-		slots = []wshttpauth.Slot{}
+	views := make([]httpAuthSlotView, 0, len(slots))
+	for _, s := range slots {
+		views = append(views, newHTTPAuthSlotView(s))
 	}
-	return map[string]any{"slots": slots, "delegation": a.delegationViews(slots)}, nil
+	return map[string]any{
+		"slots": views, "delegation": a.delegationViews(slots), "linked_key_configured": a.linkedKey().configured,
+	}, nil
+}
+
+// httpAuthSlotView is a slot as the owner's routes return it. LinkedProvider
+// names the provider whose account key a linked slot sends; the slot itself
+// never serializes that.
+type httpAuthSlotView struct {
+	wshttpauth.Slot
+	LinkedProvider string `json:"linked_provider,omitempty"`
+}
+
+func newHTTPAuthSlotView(s wshttpauth.Slot) httpAuthSlotView {
+	v := httpAuthSlotView{Slot: s}
+	if s.Linked {
+		v.LinkedProvider = wshttpauth.ProviderOpenRouter
+	}
+	return v
 }
 
 // httpAuthRequestsView lists the durable secret requests beside the in-memory
@@ -289,15 +308,16 @@ type httpAuthRegistrationBody struct {
 
 type httpAuthRegistration struct {
 	Nonce    string            `json:"nonce"`
-	Existing *wshttpauth.Slot  `json:"existing,omitempty"`
+	Existing *httpAuthSlotView `json:"existing,omitempty"`
 	Request  *HTTPAuthProposal `json:"request,omitempty"`
 }
 
 // httpAuthRegister opens one owner form. With request_id it binds the
 // pending request's requester and target slot; the nonce is minted even when
-// that target is missing, stale, or unreadable, so the owner can always
-// reject. With only slot_id it binds that stored slot's generation for an
-// edit or delete; with neither it opens a new slot.
+// that target is missing, stale, unreadable, or a linked slot, which no
+// request may change, so the owner can always reject. With only slot_id it
+// binds that stored slot's generation for an edit or delete; with neither it
+// opens a new slot.
 func (d *Daemon) httpAuthRegister(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body httpAuthRegistrationBody
 	if err := decodeHTTPAuthBody(w, r, &body); err != nil {
@@ -322,20 +342,19 @@ func (d *Daemon) httpAuthRegister(w http.ResponseWriter, r *http.Request) (any, 
 		intent.Requester, intent.Target = p.Requester, target
 		out.Request = &p
 		if target != "" {
-			if slot, _, gen, err := a.store.Lookup(target); err == nil && slot.ProviderRef == "" {
-				out.Existing, intent.Generation = &slot, gen
+			if slot, _, gen, err := a.ownerLookup(target); err == nil && !slot.Linked {
+				view := newHTTPAuthSlotView(slot)
+				out.Existing, intent.Generation = &view, gen
 			}
 		}
 	case body.SlotID != "":
-		slot, _, gen, err := a.store.Lookup(body.SlotID)
+		slot, _, gen, err := a.ownerLookup(body.SlotID)
 		if err != nil {
 			return nil, httpAuthStoreError(err)
 		}
-		if slot.ProviderRef != "" {
-			return nil, wshttpauth.ErrReadOnly
-		}
 		intent.Target, intent.Generation = slot.ID, gen
-		out.Existing = &slot
+		view := newHTTPAuthSlotView(slot)
+		out.Existing = &view
 	}
 	if out.Nonce = d.httpAuthNonces.mint(intent); out.Nonce == "" {
 		return nil, httpAuthFail(http.StatusServiceUnavailable, "nonce_unavailable")
@@ -377,12 +396,15 @@ type httpAuthSaveBody struct {
 	// OAuthFlowID saves an authorized interactive sign-in (Settings only);
 	// the token comes from the daemon-held flow, never from this body.
 	OAuthFlowID string `json:"oauth_flow_id,omitempty"`
+	// LinkedProvider asks for a new slot that sends this provider's account
+	// key (Settings only). An edit follows the stored slot instead.
+	LinkedProvider string `json:"linked_provider,omitempty"`
 }
 
 type httpAuthSaveResult struct {
-	Slot       wshttpauth.Slot `json:"slot"`
-	Granted    *bool           `json:"granted,omitempty"`
-	GrantError string          `json:"grant_error,omitempty"`
+	Slot       httpAuthSlotView `json:"slot"`
+	Granted    *bool            `json:"granted,omitempty"`
+	GrantError string           `json:"grant_error,omitempty"`
 }
 
 func interactiveOAuth(method string) bool {
@@ -429,8 +451,13 @@ func (d *Daemon) httpAuthSave(w http.ResponseWriter, r *http.Request) (any, erro
 	switch {
 	case !m.IsZero() && body.KeepSecret:
 		return nil, httpAuthFail(http.StatusBadRequest, "secret_conflict")
-	case body.Profile.ProviderRef != "" || !body.Profile.ExpiresAt.IsZero():
+	case !body.Profile.ExpiresAt.IsZero(), body.LinkedProvider != "" && body.LinkedProvider != wshttpauth.ProviderOpenRouter:
 		return nil, httpAuthFail(http.StatusBadRequest, "invalid_profile")
+	case body.LinkedProvider != "" && body.RequestID != "":
+		// The agent behind the request would have started the link.
+		return nil, httpAuthFail(http.StatusBadRequest, "linked_requires_settings")
+	case body.LinkedProvider != "" && (!m.IsZero() || body.OAuthFlowID != ""):
+		return nil, httpAuthFail(http.StatusBadRequest, "secret_conflict")
 	case body.GrantSession && body.RequestID == "":
 		return nil, httpAuthFail(http.StatusBadRequest, "grant_requires_request")
 	}
@@ -445,14 +472,14 @@ func (d *Daemon) httpAuthSave(w http.ResponseWriter, r *http.Request) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		return httpAuthSaveResult{Slot: saved}, nil
+		return httpAuthSaveResult{Slot: newHTTPAuthSlotView(saved)}, nil
 	}
 	if body.RequestID == "" {
-		saved, err := d.httpAuthSettingsSave(writer, intent, body, m)
+		saved, err := httpAuthSettingsSave(a, writer, intent, body, m)
 		if err != nil {
 			return nil, err
 		}
-		return httpAuthSaveResult{Slot: saved}, nil
+		return httpAuthSaveResult{Slot: newHTTPAuthSlotView(saved)}, nil
 	}
 	var saved wshttpauth.Slot
 	p, err := d.DecideHTTPAuthProposal(body.RequestID, func(p HTTPAuthProposal) (string, error) {
@@ -463,7 +490,7 @@ func (d *Daemon) httpAuthSave(w http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	out := httpAuthSaveResult{Slot: saved}
+	out := httpAuthSaveResult{Slot: newHTTPAuthSlotView(saved)}
 	if body.GrantSession {
 		// The slot is saved and the request decided whatever happens here:
 		// a failed grant is reported, never retried by saving again.
@@ -482,8 +509,9 @@ func (d *Daemon) httpAuthSave(w http.ResponseWriter, r *http.Request) (any, erro
 
 // httpAuthSettingsSave creates or edits a slot from Settings. An edit keeps
 // the stored secret only on an explicit keep_secret, and the store refuses
-// that when a protected field changes.
-func (d *Daemon) httpAuthSettingsSave(writer httpAuthWriter, intent httpAuthNonceIntent, body httpAuthSaveBody, m wshttpauth.Material) (wshttpauth.Slot, error) {
+// that when a protected field changes. A linked slot has no secret to keep:
+// only creating one needs the account key, so it stays editable without it.
+func httpAuthSettingsSave(a *HTTPAuth, writer httpAuthWriter, intent httpAuthNonceIntent, body httpAuthSaveBody, m wshttpauth.Material) (wshttpauth.Slot, error) {
 	prof := body.Profile
 	if prof.ID != body.SlotID {
 		return wshttpauth.Slot{}, httpAuthFail(http.StatusBadRequest, "slot_mismatch")
@@ -491,9 +519,23 @@ func (d *Daemon) httpAuthSettingsSave(writer httpAuthWriter, intent httpAuthNonc
 	if interactiveOAuth(prof.Method) && (body.SlotID == "" || !body.KeepSecret) {
 		return wshttpauth.Slot{}, httpAuthFail(http.StatusBadRequest, "interactive_oauth_unsupported")
 	}
-	if m.IsZero() && (body.SlotID == "" || !body.KeepSecret) {
+	linked := body.LinkedProvider != ""
+	if body.SlotID != "" {
+		old, _, _, err := a.ownerLookup(body.SlotID)
+		switch {
+		case err != nil:
+			return wshttpauth.Slot{}, httpAuthStoreError(err)
+		case linked && !old.Linked:
+			return wshttpauth.Slot{}, wshttpauth.ErrReadOnly
+		}
+		linked = old.Linked
+	} else if linked && !a.linkedKey().configured {
+		return wshttpauth.Slot{}, httpAuthFail(http.StatusConflict, "linked_key_missing")
+	}
+	if !linked && m.IsZero() && (body.SlotID == "" || !body.KeepSecret) {
 		return wshttpauth.Slot{}, wshttpauth.ErrSecretRequired
 	}
+	prof.Linked = linked
 	return writer.SaveIfGeneration(prof, m, intent.Generation)
 }
 
@@ -523,11 +565,11 @@ func httpAuthRequestSave(a *HTTPAuth, writer httpAuthWriter, intent httpAuthNonc
 		}
 		return writer.SaveIfGeneration(cand, m, intent.Generation)
 	}
-	old, oldM, gen, err := a.store.Lookup(rec.TargetSlotID)
+	old, oldM, gen, err := a.ownerLookup(rec.TargetSlotID)
 	switch {
 	case err != nil:
 		return wshttpauth.Slot{}, httpAuthStoreError(err)
-	case old.ProviderRef != "":
+	case old.Linked:
 		return wshttpauth.Slot{}, wshttpauth.ErrReadOnly
 	case gen != intent.Generation:
 		return wshttpauth.Slot{}, wshttpauth.ErrStale
@@ -637,9 +679,6 @@ func (d *Daemon) httpAuthDelete(w http.ResponseWriter, r *http.Request) (any, er
 	intent, err := d.consumeHTTPAuthNonce(body.Nonce, "", body.SlotID)
 	if err != nil {
 		return nil, err
-	}
-	if body.SlotID == wshttpauth.LinkedOpenRouterID {
-		return nil, wshttpauth.ErrReadOnly
 	}
 	if err := writer.DeleteIfGeneration(body.SlotID, intent.Generation); err != nil {
 		return nil, err
