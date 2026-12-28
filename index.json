@@ -721,7 +721,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T14:04:44Z"
+        "touched_at": "2026-12-28T14:05:20Z",
+        "impl": {
+          "branch": "impl/develop/word-silt-mower"
+        }
       }
     },
     "261228-feat-ws-curl-raw-and-byte-range-upload": {
