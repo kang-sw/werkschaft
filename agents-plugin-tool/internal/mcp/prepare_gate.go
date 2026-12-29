@@ -8,6 +8,37 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
+// prepareGateLedger retains only U, grace and a fail-closed read verdict, never
+// delivered rules, schemas or notes. Its lifetime is one serialized ws/do pass.
+type prepareGateLedger struct {
+	unlocked  []string
+	confirmed bool
+	err       error
+}
+
+func (s *Server) prepareLedgerForGate(key string, opts dispatchOptions) prepareGateLedger {
+	static := opts.preflight && opts.doInner && opts.doCall != nil
+	if static {
+		if ledger, ok := opts.doCall.preparePreflight[key]; ok {
+			return ledger
+		}
+	}
+	ledger, _, err := s.sessions.loadPrepareLedger(key)
+	state := prepareGateLedger{unlocked: ledger.UnlockedTools, confirmed: ledger.EnforceConfirmed, err: err}
+	if static {
+		// Overflow reads fresh rather than evicting an earlier key's first read.
+		// The script byte limit bounds sites too; keep the retained key set small.
+		const maxPreparePreflightKeys = 64
+		if opts.doCall.preparePreflight == nil {
+			opts.doCall.preparePreflight = make(map[string]prepareGateLedger)
+		}
+		if len(opts.doCall.preparePreflight) < maxPreparePreflightKeys {
+			opts.doCall.preparePreflight[key] = state
+		}
+	}
+	return state
+}
+
 // prepareGate checks E before B/U. Its inputs are the original caller, before
 // sublead rewriting or fs.write/fs.edit's transport-only key is stripped.
 func (s *Server) prepareGate(name string, args map[string]any, key string, entry sessionEntry, found bool, opts dispatchOptions) (refusal, warning string) {
@@ -72,16 +103,16 @@ func (s *Server) prepareGate(name string, args map[string]any, key string, entry
 		name == "mailbox.send" && opts.doInner && s.prepareReportingExempt(snapshot) {
 		return "", ""
 	}
-	ledger, _, err := s.sessions.loadPrepareLedger(key)
-	if err != nil {
+	ledger := s.prepareLedgerForGate(key, opts)
+	if ledger.err != nil {
 		// Do not include the underlying decoder error: it can contain a key or
 		// raw stored data, and cannot be repaired by unlocking this tool.
 		return fmt.Sprintf("prepare_ledger_unavailable: cannot read preparation state for %s; restore session storage or revive the session.", name), ""
 	}
-	if slices.Contains(ledger.UnlockedTools, name) {
+	if slices.Contains(ledger.unlocked, name) {
 		return "", ""
 	}
-	if mode == PrepareModeWarn || !ledger.EnforceConfirmed {
+	if mode == PrepareModeWarn || !ledger.confirmed {
 		return "", fmt.Sprintf("prepare_warning: %s has not been prepared; call %s/prepare with an intent before using this tool.", name, s.runtimeNamespace())
 	}
 	return fmt.Sprintf("prepare_locked: %s is locked; call %s/prepare with an intent to unlock it first.", name, s.runtimeNamespace()), ""

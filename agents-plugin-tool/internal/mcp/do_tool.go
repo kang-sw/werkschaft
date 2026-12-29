@@ -57,6 +57,9 @@ type doCallState struct {
 	callerKey      string
 	caller         sessionEntry
 	callerFound    bool
+	// Only static preflight uses this bounded, per-key snapshot. Runtime gates
+	// always read storage again, even for a key checked earlier in this script.
+	preparePreflight map[string]prepareGateLedger
 }
 
 // doUnknown marks statically named properties whose values need runtime checks.

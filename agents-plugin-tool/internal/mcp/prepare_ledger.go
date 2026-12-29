@@ -14,21 +14,24 @@ import (
 // error, for a session that never stored one and for a database without the
 // prepare_state column.
 func (s *sessionStore) loadPrepareLedger(key string) (ledger PrepareLedger, found bool, err error) {
+	var raw []byte
 	err = s.withPrepareLedgerDB(key, func(db *sessionDB) error {
 		db.mu.Lock()
 		defer db.mu.Unlock()
-		raw, err := readPrepareState(context.Background(), db.db, key)
+		var err error
+		raw, err = readPrepareState(context.Background(), db.db, key)
 		if isMissingPrepareStateColumn(err) {
 			return nil
 		}
-		if err != nil || len(raw) == 0 {
-			return err
-		}
-		ledger, err = decodePrepareLedger(key, raw)
-		found = err == nil
 		return err
 	})
-	return ledger, found, err
+	if err != nil || len(raw) == 0 {
+		return ledger, false, err
+	}
+	// Scan into *[]byte owns these bytes; decode after releasing both the SQL
+	// lock and the shared store handle, without extending either critical section.
+	ledger, err = decodePrepareLedger(key, raw)
+	return ledger, err == nil, err
 }
 
 // updatePrepareLedger applies fn to key's ledger in one write transaction, so
