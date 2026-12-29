@@ -31,6 +31,10 @@ function emitAuditEvent() {} function mermaid() {} function math() {}
 function hydrateRestoreBundles() {} function convoResidencyClear() {} function evictEntries() { return false; } function syncPairedToolRows() {} function queueConvoResidency() {}
 function convoEntrySpacer(node) { return !!(node.hasAttribute && node.hasAttribute("data-convo-spacer")); }
 var convoEntryHTML = null;
+function boardSwapIsolated(hash, input, still, explicit, { batch, forced }) {
+  var apply = prepareSwap("board", hash, input, still, forced);
+  if (apply) batch.push(function () { try { apply(); } finally { apply.dispose(); } });
+}
 function boardRead(fn) { return fn(); } function readAnswers() {} function frameHeights() {} function captureBoardHistory() {}
 function anchorCards() {} function boardKeep() { return null; } function boardStageInput(i) { return i; }
 function morphBoard(el, input) { el.replaceChildren(...boardNodes(input)); return Array.from(el.children); }

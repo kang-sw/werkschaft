@@ -219,7 +219,7 @@
         if (deferred && !editing()) {
           var next = deferred;
           deferred = null;
-          swap("board", next.hash, next.html, true);
+          boardSwapIsolated(next.hash, next.html, true, false);
         }
       }
     });
@@ -311,7 +311,7 @@
         if (deferred && !editing()) {
           var next = deferred;
           deferred = null;
-          swap("board", next.hash, next.html, true);
+          boardSwapIsolated(next.hash, next.html, true, false);
         }
       }
     });

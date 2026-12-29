@@ -417,7 +417,7 @@
           if (on) return;
           var h = boardDragHeld;
           boardDragHeld = null;
-          if (h) swap("board", h.hash, h.html, true);
+          if (h) boardSwapIsolated(h.hash, h.html, true, false);
         }
       });
       // A page without the conversation gallery cannot see that gallery's
@@ -601,7 +601,7 @@
       // After a keyed patch the shown input can be the canonical one itself.
       // Detach its topics and hashes once, so this write stays off both it and
       // the accessors older inputs share.
-      if (!boardRendered.staged) {
+      if (boardRendered === prev || !boardRendered.staged) {
         var shown = Object.create(boardRendered);
         shown.staged = true;
         shown.topics = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(boardRendered.topics));

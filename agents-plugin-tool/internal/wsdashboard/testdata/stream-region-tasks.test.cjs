@@ -88,7 +88,9 @@ test('skipped equal-hash and lazy applies release only their own title previews'
   Object.assign(w.c, {
     TL_REGIONS: { board: 1, tree: 1, convlive: 1 },
     tlHeld: { board: { count: 2 }, tree: { count: 3 }, convlive: { count: 5 } },
-    boardReturnTimer: 0, boardPending: {}, boardReturnApply() {},
+    boardReturnTimer: 0, boardPending: {}, boardReturnApply() {}, boardRelease: false,
+    boardSeen: {}, boardOwn: {}, boardImmediate: {}, boardUserCloses: new Map(),
+    boardFailed: null, boardLatest: null, boardRendered: null,
     streamInputResolve: (name, hash, html) => html, keyedInputDropNodes() {},
     region: () => ({ getAttribute: () => 'same' }),
     treeLazyDrop: () => true,
@@ -100,7 +102,7 @@ test('skipped equal-hash and lazy applies release only their own title previews'
     assert.ok(at >= 0);
     return source.slice(at, source.indexOf('\n  }\n', at) + 4);
   };
-  vm.runInContext(extract('prepareSwap') + '\n' + extract('applyRegions'), w.c);
+  vm.runInContext(['prepareSwap', 'boardSwapIsolated', 'applyRegions'].map(extract).join('\n'), w.c);
   w.queue('board', 'same'); w.queue('tree', 'lazy'); w.queue('convlive', 'same');
   w.task();
   assert.deepEqual(Object.keys(w.c.tlHeld), ['tree', 'convlive']);

@@ -546,6 +546,7 @@ function coalescedBoardWorld() {
   // Only parsing/DOM installation are host fixtures; transport, patch, queue,
   // prepareSwap and guarded staging below execute shipped code.
   Object.assign(c, {
+    boardSeen: {}, boardUserCloses: new Map(), boardFailed: null, boardJsonInput: null,
     hiddenRegions: {}, docHidden: () => !!w.doc.hidden, tlHeld: {}, tlHold() {}, tlCount() {}, tlShown() {},
     onSessionReset: fn => resets.push(fn), sessionRaf: fn => frames.push(fn),
     frag(html) {
@@ -573,7 +574,7 @@ function coalescedBoardWorld() {
   });
   for (const n of Object.values(original)) n.setAttribute('data-th', 'old');
   run(c, source('dashboard-stream-input.js') +
-    functions('dashboard-board.js', ['boardInputFull', 'applyRegions']));
+    functions('dashboard-board.js', ['boardInputFull', 'boardSwapIsolated', 'boardRestoreSwap', 'boardInputHash', 'boardKeepFailed', 'boardApplyError', 'applyRegions']));
   const stream = source('dashboard-stream.js');
   run(c, stream.slice(stream.indexOf('  var pendingRegions ='), stream.indexOf('  var lastBootId =')) +
     functions('dashboard-session-swap.js', ['showRegions']));

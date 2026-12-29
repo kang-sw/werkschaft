@@ -99,11 +99,12 @@ function queueWorld() {
     restoreScroll(){}, doc:{activeElement:null}, pinned:()=>false, boardRead:f=>f(),
     syncSpinnerPhases(){}, restoreOpen(){}, fmtTimes(){}, sweepOutImgs(){},
     live:false, TAB:{}, TL_REGIONS:{}, sseOn:true, labelSwapped(){}, leadSwapped(){}, gpSwapped(){}, apScan(){},
-    boardPending:{}, treeRendered:null, entryRendered:null, panelRendered:null,
+    boardPending:{}, boardSeen:{}, boardOwn:{}, boardImmediate:{}, boardUserCloses:new Map(), boardFailed:null, boardJsonActive:false,
+    treeRendered:null, entryRendered:null, panelRendered:null,
   };
   const s=scheduler(c); Object.assign(c,s.c); // use the scope's context directly below
   const ctx=s.c;
-  for(const n of ["prepareSwap","swap","applyRegions","topicKey"]) if (source("dashboard-board.js").includes("function "+n+"(")) vm.runInContext(fn("dashboard-board.js",n),ctx);
+  for(const n of ["prepareSwap","swap","boardSwapIsolated","boardRestoreSwap","boardInputHash","boardKeepFailed","boardApplyError","applyRegions","topicKey"]) if (source("dashboard-board.js").includes("function "+n+"(")) vm.runInContext(fn("dashboard-board.js",n),ctx);
   for(const n of ["boardChoiceResets","boardCanonicalItem"]) if (source("dashboard.js").includes("function "+n+"(")) vm.runInContext(fn("dashboard.js",n),ctx);
   const stream=source("dashboard-stream.js");
   const start=stream.indexOf("  var pendingRegions =");

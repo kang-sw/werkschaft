@@ -33,7 +33,13 @@ function environment(pending) {
   context = vm.createContext({ assert, events,
     paletteNav: null, AbortController, sessionCurrent: () => () => true,
     anchorUserScroll: 0, virtualComposing: null, boardJsonComposition: null,
-    region: () => ({}), loadClosedTopic: () => Promise.resolve(true),
+    boardFailed: null, boardJsonActive: false, boardOwn: {}, boardSeen: {}, boardImmediate: {}, boardRendered: null, boardUserCloses: new Map(),
+    prepareSwap(...args) {
+      const apply = () => { context.swap(...args); context.boardPendingBadge(); return true; };
+      apply.dispose = () => {};
+      return apply;
+    },
+    region: () => ({ getAttribute: () => 'old' }), loadClosedTopic: () => Promise.resolve(true),
     boardStubTarget: () => Promise.resolve(nodes['topic-aa']), ignorePendingAck: false,
     BoardViewport: { beginUpdate() { return {}; }, commitUpdate() {} },
     boardNoteMeta: topic => ({ kind: "topic", topic, key: "topic:" + topic }), window: { wbPill: {}, WsCards: null },
@@ -54,7 +60,7 @@ function environment(pending) {
     loadClosed() { throw Error('applied topic must exist before closed-page lookup'); },
     go() { throw Error('not a session navigation'); }
   });
-  vm.runInContext(['boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
+  vm.runInContext(['boardSwapIsolated', 'boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
   context.window.wbHistory = { loadTarget(root, id) {
     if (!context.ignorePendingAck) assert.equal(Object.keys(context.boardPending).length, 0, 'apply before materialization');
     events.push('load:' + id); if (nodes[id]) nodes[id].scrollIntoView(); return nodes[id] || null;

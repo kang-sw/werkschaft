@@ -1044,6 +1044,11 @@ function retainedDraftFixture() {
     syncBoardNote: noop, indexFrames: noop, bindCapsuleNotes: noop, applySent: noop, syncChips: noop,
     requestAnimationFrame: (fn: () => void) => queued.push(fn),
     queueRegionApply: (ev: { hash: string; html: unknown }) => queued.push(() => ctx.swap("board", ev.hash, ev.html)),
+    boardSwapIsolated(hash: string, html: unknown, _still: boolean, explicit: boolean) {
+      const previous = ctx.boardRelease;
+      ctx.boardRelease = explicit;
+      try { ctx.swap("board", hash, html); } finally { ctx.boardRelease = previous; }
+    },
     swap(_region: string, hash: string, html: unknown) {
       const apply = ctx.boardJsonPrepare(hash, html);
       if (apply) return apply();

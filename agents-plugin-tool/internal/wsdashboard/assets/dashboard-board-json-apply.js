@@ -53,7 +53,7 @@
   }
   function boardJsonPrepare(hash, input, still) {
     if (boardJsonLegacyApply || !boardJsonActive || !input || !input.boardJson) return null;
-    if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return function () {}; }
+    if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return function () { return "coalesced"; }; }
     var el = region("board"), fallback = false;
     // A matching first snapshot adopts SSR without parsing or patching any topic.
     var allMatch = !input.forced && input.initial && input.order.every(function (name) {
@@ -75,16 +75,18 @@
       try {
         if (input !== boardJsonInput || (token && token.gen !== BoardScroll.generation())) {
           boardJsonStats.slowReasons.coalesced++;
-          return;
+          return input !== boardJsonInput ? "coalesced" : "generation";
         }
         var fresh = !boardLatest || boardLatest.hash !== hash;
-        patch();
+        var result = patch();
+        if (fallback && result !== true) return result;
         if (token) {
           token.arrivals = fresh ? change.arrivals : 0;
           if (still) token.follow = false;
         }
       } finally { finish(); boardMotionPrune(); }
       if (fresh && !still && !input.snapshot) boardMotionPlay(change, input);
+      return true;
     }
     apply.dispose = finish;
     return apply;
@@ -146,7 +148,7 @@
         }
         var incoming = source.cloneNode(true), h = input.hashes[name] || incoming.getAttribute("data-th");
         if (boardRendered && boardRendered.topics) {
-          if (!boardRendered.staged) {
+          if (boardRendered === previous || !boardRendered.staged) {
             var shown = Object.create(boardRendered);
             shown.staged = true;
             shown.topics = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(boardRendered.topics));
@@ -355,7 +357,7 @@
         boardJsonLegacyApply = { token: token, change: change };
         // Offer against the prior canonical input.
         boardLatest = latest;
-        try { swap("board", hash, input, true); }
+        try { return swap("board", hash, input, true); }
         finally { boardJsonLegacyApply = false; }
         return;
       }

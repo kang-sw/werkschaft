@@ -256,6 +256,166 @@
       if (jTok) WsJank.end(jTok, { count: ins.length });
     }
   }
+  // A board transaction owns its input even if preparation fails before
+  // boardLatest changes. In a stream batch only prepare here, then run the
+  // write (or recovery from a failed prepare) in the original region slot.
+  function boardSwapIsolated(hash, input, still, explicit, options) {
+    var el = region("board"), batch = options?.batch, forced = options?.forced;
+    if (!el) return;
+    var before = {
+      hash: el.getAttribute("data-h"), latest: boardLatest, rendered: boardRendered,
+      pending: boardPending, seen: boardSeen, immediate: boardImmediate,
+      scope: boardOwn, own: Object.assign(Object.create(null), boardOwn),
+      closes: new Map(boardUserCloses), forced: !!input?.forced
+    };
+    var retry = boardFailed && boardFailed.html === input && boardFailed.hash === hash;
+    if (retry) forced = forced || boardFailed.forced;
+    else boardFailed = null;
+    var apply, failed = false, failure, phase = "prepare";
+    function skipped(reason) {
+      if (explicit && !options?.lifecycle) console.warn("Board apply skipped", reason);
+    }
+    function currentJson() {
+      if (!boardJsonActive || !boardJsonInput) return;
+      if (input !== boardJsonInput) skipped("coalesced");
+      input = boardJsonInput;
+      hash = input.rev;
+      before.forced = !!input.forced;
+    }
+    function run(write) {
+      if (!write) return;
+      phase = "apply";
+      try { return write(); }
+      finally {
+        try { write.dispose(); }
+        catch (error) { phase = "dispose"; throw error; }
+      }
+    }
+    function restore() {
+      // A raw event can fail before its topics are known. Keep keys from
+      // either prepare, without parsing a third time to refresh the badge.
+      if (boardLatest !== before.latest && boardLatest?.html) before.canonical = boardLatest.html;
+      boardRestoreSwap(before, el, input);
+    }
+    function keepFailed() {
+      if (before.scope !== boardOwn) return;
+      try { restore(); }
+      catch (error) { boardApplyError("Board apply failed", "restore", error); }
+      try { boardKeepFailed(hash, input, forced, before.canonical); }
+      catch (error) { boardApplyError("Board apply failed", "badge", error); }
+    }
+    function recover() {
+      if (failed) boardApplyError(batch ? "Dashboard region apply failed" : "Board apply failed", phase, failure);
+      if (before.scope !== boardOwn) return;
+      try {
+        restore();
+        currentJson();
+        // A partially patched projection cannot prove what the DOM shows.
+        // Rebuild from canonical sections with all normal staging guards.
+        phase = "prepare";
+        if (run(prepareSwap("board", hash, input, true, forced, true)) === true) {
+          boardFailed = null;
+          return;
+        }
+        console.error("Board apply failed", "resync skipped");
+      } catch (error) { boardApplyError("Board apply failed", "resync " + phase, error); }
+      keepFailed();
+    }
+    function commit() {
+      var release = boardRelease;
+      boardRelease = !!explicit;
+      try {
+        if (!failed) {
+          try {
+            var result = run(apply);
+            if (result === true) boardFailed = null;
+            if (result === "generation") { skipped(result); keepFailed(); }
+            if (result !== "coalesced" || !explicit) return;
+          } catch (error) { failed = true; failure = error; }
+        }
+        recover();
+      } finally { boardRelease = release; }
+    }
+    var release = boardRelease;
+    boardRelease = !!explicit;
+    try {
+      if (explicit) currentJson();
+      apply = prepareSwap("board", hash, input, still, forced, retry);
+    } catch (error) { failed = true; failure = error; }
+    finally { boardRelease = release; }
+    if (batch) batch.push(commit);
+    else commit();
+  }
+  function boardApplyError(prefix, phase, error) {
+    // Error messages, stack headers and source URLs may contain board text.
+    // Keep the exception class and source positions for bundle attribution.
+    var type = "exception", positions = [];
+    try {
+      if (/^(?:Error|TypeError|RangeError|ReferenceError|SyntaxError|DOMException)$/.test(error?.name)) type = error.name;
+      if (typeof error?.stack === "string") error.stack.split("\n", 9).forEach(function (line) {
+        var location = /:(\d+:\d+)\)?$/.exec(line);
+        if (location) positions.push(location[1]);
+      });
+    } catch (_) {}
+    console.error(prefix, phase, type, positions.join(" "));
+  }
+  function boardRestoreSwap(before, el, input) {
+    var attempted = boardSeen;
+    boardRendered = before.rendered;
+    boardPending = before.pending;
+    boardLatest = before.latest;
+    boardImmediate = before.immediate;
+    boardOffered = null;
+    Object.assign(boardOwn, before.own);
+    before.closes.forEach(function (marker, key) {
+      if (!boardUserCloses.has(key) && marker.scope === boardOwn) boardCloseArm(key, marker);
+    });
+    if (before.forced) input.forced = true;
+    if (input?.boardJson) boardJsonSlow = true;
+    // A graft can stamp data-th before replacing the body. Only trust
+    // unchanged live sections that agree with both sides of the attempt.
+    boardSeen = Object.create(null);
+    if (el.getAttribute("data-h") !== before.hash) {
+      if (before.hash === null) el.removeAttribute("data-h");
+      else el.setAttribute("data-h", before.hash);
+    }
+    function verify(n) {
+      var name = topicKey(n), key = "t:" + name;
+      if (name === null) return;
+      var h = n.getAttribute("data-th");
+      // JSON writes seen in place. Cross-check the immutable prior input
+      // without walking or parsing the lazy topic map on every stream event.
+      var prior = boardInputHash(boardRendered, name) || before.seen[key];
+      if (h && h === prior && h === attempted[key] && h === before.seen[key]) boardSeen[key] = h;
+    }
+    Array.prototype.forEach.call(el.children, verify);
+    window.WsCards?.docked().forEach(verify);
+    var preview = window.WsOverview?.previewNode?.();
+    if (preview) verify(preview);
+    before.seen = boardSeen;
+    boardRecordPending();
+  }
+  function boardInputHash(input, key) {
+    if (!input?.topics) return;
+    return input.hashes?.[key] || Object.getOwnPropertyDescriptor(input.topics, key)?.value?.getAttribute("data-th");
+  }
+  function boardKeepFailed(hash, input, forced, canonical) {
+    if (typeof input !== "string") canonical = input;
+    // With no keys the next board event owns the retry. An older
+    // boardLatest must not clear a pre-existing badge in the meantime.
+    boardFailed = canonical?.topics ? { hash: hash, html: input, forced: forced } : { hash: hash };
+    if (canonical?.topics) {
+      var keys = new Set(Object.keys(canonical.topics).concat(Object.keys(boardRendered?.topics || {})));
+      keys.forEach(function (key) {
+        if (boardPending[key]) return;
+        var old = boardInputHash(boardRendered, key) || boardSeen["t:" + key];
+        var next = boardInputHash(canonical, key);
+        if (!old || !next || old !== next) boardPending[key] = true;
+      });
+    }
+    boardRecordPending();
+    boardPendingBadge();
+  }
   // --- incremental board inputs ---------------------------------------------
   // These are immutable incoming snapshots, not the live DOM. Hidden pages,
   // editing, overview and dragging may defer several events; the newest input

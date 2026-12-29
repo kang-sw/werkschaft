@@ -6,7 +6,17 @@ const { readAssetSource } = require('./asset-source.cjs');
 const source = readAssetSource('wsdashboard', 'dashboard.js');
 const animation = readAssetSource('wsdashboard', 'dashboard-animation.js');
 function funcs(names) {
-  return names.map(name => {
+  return `
+    var boardFailed = null, boardOwn = {}, boardUserCloses = new Map(), boardJsonActive = false;
+    var boardSeen = {}, boardImmediate, boardRendered;
+    ${names.includes('prepareSwap') ? '' : `
+      function region() { return { getAttribute() { return 'old'; } }; }
+      function prepareSwap(...args) {
+        const apply = () => { swap(...args); boardPendingBadge(); return true; };
+        apply.dispose = () => {};
+        return apply;
+      }`}
+  ` + ['boardSwapIsolated', ...names].map(name => {
     const found = source.match(new RegExp('\\n  function ' + name + '\\([^\\n]*\\{[^\\n]*\\}\\n|\\n  function ' + name + '\\([\\s\\S]*?\\n  \\}\\n'));
     assert.ok(found, 'missing shipped function ' + name);
     return found[0];

@@ -603,7 +603,8 @@ test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout an
       boardReleaseTimer: 0,
       pageHidden: () => hidden,
       boardPendingBadge() {},
-      swap: (...args) => flushes.push(args),
+      boardFailed: null, boardDragHeld: null,
+      boardSwapIsolated: (...args) => flushes.push(args),
       draftDetached: false,
       noteWarn() {},
       window: {},
@@ -624,7 +625,7 @@ test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout an
   assert.equal(timers.timerCount, 0);
   timers.flushRaf();
   assert.equal(vis.flushes.length, 1, 'rAF callback must flush once');
-  assert.equal(vis.flushes[0][3], true, 'deferred flush passes explicit=true swap flag');
+  assert.equal(vis.flushes[0][2], true, 'deferred flush lands still');
 
   // Explicit flush before scheduled rAF cancels the rAF (no double-flush).
   const cancelCase = runCase({ hidden: false });
