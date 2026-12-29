@@ -366,14 +366,20 @@ func RenderWorkerDirectTools(env []string, root string, render HostedRender, key
 	if !s.codeModeEnabledForKey(key) || s.codeModeBypassConnection() {
 		return nil, nil
 	}
-	entry, _ := s.lookupSession(key)
+	entry, found := s.lookupSession(key)
 	if s.codeModeBypassEntry(entry) {
 		return nil, nil
 	}
 	s.prepareCodeModeAuthority(key, entry)
 	direct := []string{}
 	visible := map[string]bool{}
-	for _, tool := range s.filterCodeModeTier0(s.connectionDescriptor(), s.filteredTools()) {
+	var listed []map[string]any
+	if projection, enforce := s.prepareListingFor(key, entry, found); enforce {
+		listed = projection.direct
+	} else {
+		listed = s.filterCodeModeTier0(s.connectionDescriptor(), s.filteredTools())
+	}
+	for _, tool := range listed {
 		visible[s.connectionDescriptor().aliases.canonical(tool["name"].(string))] = true
 	}
 	for _, name := range allowed {

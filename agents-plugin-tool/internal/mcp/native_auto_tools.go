@@ -34,7 +34,9 @@ func ClaudeNativeAutoAllowedTools(opts ServerOptions, reg wsagent.BackendRegistr
 	listed := s.callDiscoveryTools(key, entry, true)
 	// Code mode exposes only Tier 0 directly. Ordinary tools stay fast inside
 	// do, whose dispatch separately refuses protected exec operations.
-	if s.codeModeEnabledForKey(key) && !s.codeModeBypassEntry(entry) {
+	if projection, enforce := s.prepareListingFor(key, entry, true); enforce {
+		listed = projection.direct
+	} else if s.codeModeEnabledForKey(key) && !s.codeModeBypassEntry(entry) {
 		listed = s.filterCodeModeTier0(s.descriptor, listed)
 	} else if reg.DirectTools != nil {
 		listed = slices.DeleteFunc(listed, func(tool map[string]any) bool {

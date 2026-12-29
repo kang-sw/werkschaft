@@ -663,6 +663,7 @@ func (s *Server) renderCallToolIndex(key string, entry sessionEntry) string {
 		return definitions[i]["name"].(string) < definitions[j]["name"].(string)
 	})
 	descriptor := s.connectionDescriptor()
+	listing, enforceListing := s.prepareListingFor(key, entry, true)
 	var b strings.Builder
 	b.WriteString("## Callable ws tools\n\n")
 	for _, tool := range definitions {
@@ -675,7 +676,7 @@ func (s *Server) renderCallToolIndex(key string, entry sessionEntry) string {
 		}
 		marker := ""
 		name := descriptor.aliases.canonical(tool["name"].(string))
-		if descriptor.directTools != nil && s.isDirectTool(descriptor, name) {
+		if enforceListing && listing.directNames[name] || !enforceListing && descriptor.directTools != nil && s.isDirectTool(descriptor, name) {
 			marker = " [direct]"
 		}
 		fmt.Fprintf(&b, "%s%s - %s\n", tool["name"], marker, description)

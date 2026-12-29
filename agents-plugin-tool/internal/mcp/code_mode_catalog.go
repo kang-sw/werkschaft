@@ -25,6 +25,8 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TS type annotations, `as`, or `interface`); `ws.*` calls are sync (return values/throw; use `try/catch`, not `.catch()`) per the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
+	PrepareListing                                                     bool `json:",omitempty"`
+	PrepareReporting                                                   bool `json:",omitempty"`
 	WorkflowMode                                                       string
 	Board                                                              boardDiscovery
 	Role                                                               toolRole
@@ -256,6 +258,10 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 	s.initCodeModeConnection()
 	s.ensureCodeModeAuthority(key, entry, found)
 	ck, sk := s.codeModeCapabilityKeys(key, entry, found)
+	listing, enforceListing := s.prepareListingFor(key, entry, found)
+	if enforceListing {
+		ck, sk = listing.ck, listing.sk
+	}
 	s.codeCatalog.mu.RLock()
 	catalog, hit := s.codeCatalog.catalogs[ck]
 	s.codeCatalog.mu.RUnlock()
@@ -264,9 +270,16 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 		s.codeCatalog.mu.Lock()
 		catalog, hit = s.codeCatalog.catalogs[ck]
 		if !hit {
-			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			if enforceListing {
+				visible = listing.catalog
+			} else {
+				visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			}
 			guidance := codeModeJSGuidance
 			signatures := s.renderExecCodeCatalog(visible)
+			if enforceListing {
+				signatures = s.renderPrepareListingCatalog(listing)
+			}
 			if ck.CompanionRole == CompanionRoleRigStudio {
 				guidance = "Write plain ES6+ JS; use ws/do to batch pack-confined reads, edits, previews and captures. Destructive studio.file_delete must be called directly, outside ws/do."
 				signatures = s.renderRigStudioCodeCatalog(visible)
@@ -290,7 +303,11 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 			if !auth.GlobalRead && !auth.LocalRead {
 				stateGuidance = "Persistent JSON state is unavailable for this role."
 			}
-			body := guidance + "\n" + stateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + s.renderTier2BriefIndex(visible, ck.CompanionRole)
+			tier2 := s.renderTier2BriefIndex(visible, ck.CompanionRole)
+			if enforceListing {
+				tier2 = s.renderPrepareDirectIndex(listing)
+			}
+			body := guidance + "\n" + stateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + tier2
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {
@@ -307,7 +324,11 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 	s.codeCatalog.mu.RUnlock()
 	if !hit {
 		if visible == nil {
-			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			if enforceListing {
+				visible = listing.catalog
+			} else {
+				visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			}
 		}
 		var tier2 []string
 		for _, tool := range visible {

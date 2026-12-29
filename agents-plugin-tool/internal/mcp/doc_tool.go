@@ -14,6 +14,7 @@ type docEntry struct {
 	Tier          ToolTier `json:"tier"`
 	Brief         string   `json:"brief"`
 	ReturnType    string   `json:"return_type"`
+	Locked        bool     `json:"locked,omitempty"`
 }
 
 type docFilters struct {
@@ -88,6 +89,18 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 			visible = append(visible, tool)
 		}
 	}
+	locked := map[string]bool{}
+	if s.effectivePrepareMode(key) == PrepareModeEnforce {
+		snapshot := s.livePrepareEligibilitySnapshot(key, caller, found)
+		visible = s.projectEligibleTools(snapshot, false)
+		locked = s.prepareDocLocks(snapshot)
+		direct = map[string]bool{}
+		for _, tool := range visible {
+			name := catalogCanonicalName(tool["name"].(string), opts)
+			e := s.sessionToolEligibility(snapshot, name)
+			direct[name] = prepareBaseline(name, snapshot.ck.TopLevelLead, snapshot.ck.ReadOnly) || e.DirectOnly
+		}
+	}
 	requested := strings.TrimSpace(textArg("tool"))
 	if requested != "" {
 		// A mode-hidden tool gets the mode refusal, not the generic
@@ -101,6 +114,17 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 			canonical := catalogCanonicalName(display, opts)
 			if name != normalizeDocToolName(display, s.runtimeNamespace()) && name != normalizeDocToolName(canonical, s.runtimeNamespace()) {
 				continue
+			}
+			if locked[canonical] {
+				meta, _ := ToolCatalogMetadata(canonical)
+				brief := catalogText(meta.Brief, opts) + " " + prepareDocLockMarker
+				if wantsJSON(args) {
+					return toolJSONResponse(id, map[string]any{
+						"name": display, "canonical_name": canonical, "tier": meta.Tier,
+						"brief": brief, "locked": true,
+					}, nil)
+				}
+				return toolTextResponse(id, display+" "+brief, nil)
 			}
 			// Ferrule's public sentence is its entire documentation contract.
 			// Never surface its signature, parameters, or static detail here.
@@ -148,7 +172,13 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		if query != "" && !docOverviewMatchesQuery(name, canonical, brief, description, meta, opts, query) {
 			continue
 		}
-		overview.Tools = append(overview.Tools, docEntry{name, canonical, meta.Tier, brief, meta.ReturnType})
+		if locked[canonical] {
+			brief += " " + prepareDocLockMarker
+		}
+		overview.Tools = append(overview.Tools, docEntry{
+			Name: name, CanonicalName: canonical, Tier: meta.Tier, Brief: brief,
+			ReturnType: meta.ReturnType, Locked: locked[canonical],
+		})
 	}
 	sort.Slice(overview.Tools, func(i, j int) bool {
 		a, b := overview.Tools[i], overview.Tools[j]
