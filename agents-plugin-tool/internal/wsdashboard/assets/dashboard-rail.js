@@ -224,7 +224,7 @@
   // railMarks applies the page's marks to the rail as rendered: after
   // load and after every rail swap.
   function railMarks(arg) {
-    if (arg === RAIL_DROP_REVEAL_FRAME) {
+    if (arg && arg === RAIL_DROP_REVEAL_FRAME) {
       // Second reveal frame. Requested here, not nested in the first frame's
       // callback, so both acquisitions belong to railMarks.
       railDropAfterSwapRaf = requestAnimationFrame(function () {
