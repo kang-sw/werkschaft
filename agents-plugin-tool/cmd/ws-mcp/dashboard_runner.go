@@ -177,6 +177,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		LeadManualWithMode: func(backend, dir, key string, mode wsflowmode.ModeID) (string, error) {
 			return renderLeadManualWithMode(withConversation(render(backends[backend]), key), dir, key, mode)
 		},
+		LeadManualWithExposure: func(backend, dir, key string, mode wsflowmode.ModeID, exposure wsagent.WorkerToolExposure) (string, error) {
+			return renderLeadManualWithMode(withPrepareExposure(withConversation(render(backends[backend]), key), exposure), dir, key, mode)
+		},
 		WorkerNotes: workerNotesHook(notes),
 		WorkerToolProjection: func(backend, dir, key string, allowed []string, permission wsagent.PermissionLevel, forwards bool, exposure wsagent.WorkerToolExposure) (wsagent.WorkerToolProjection, error) {
 			projection := render(backends[backend])
@@ -234,6 +237,12 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		},
 		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
 			return renderWorkerRestoreBundle(restoreRender(backend, key, cause), dir, key, cause, children, allowed, permission, workerForwards)
+		},
+		WorkerRestoreBundleWithExposure: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel, workerForwards bool, exposure wsagent.WorkerToolExposure) (string, error) {
+			return renderWorkerRestoreBundle(withPrepareExposure(restoreRender(backend, key, cause), exposure), dir, key, cause, children, allowed, permission, workerForwards)
+		},
+		RestoreBundleWithExposure: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, exposure wsagent.WorkerToolExposure) (string, error) {
+			return renderHostedRestoreBundle(withPrepareExposure(restoreRender(backend, key, cause), exposure), dir, key, cause, children)
 		},
 		LeadSessionState: func(backend, dir, key string) (wsagent.LeadStartState, error) {
 			return renderHostedLeadStartState(render(backends[backend]), dir, key)

@@ -289,11 +289,14 @@ func composeCompanionInstructionsWithBytes(dir string, rec Record) (string, int,
 // applied mode; a launch passes its captured target to
 // leadManualWithMode instead.
 func (c *conv) leadManual(rec Record) string {
+	if exposure := c.restoreToolExposure(); exposure.Conversation != "" {
+		return c.leadManualWithMode(rec, appliedWorkflowMode(rec), exposure)
+	}
 	return c.leadManualWithMode(rec, appliedWorkflowMode(rec))
 }
 
-func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID) string {
-	text, err := c.renderLeadManual(rec, mode)
+func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID, exposure ...WorkerToolExposure) string {
+	text, err := c.renderLeadManual(rec, mode, exposure...)
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: workflow manual not rendered, the lead's prompt carries its key alone: %v\n", rec.ReplyID, err)
 		return ""
@@ -301,7 +304,10 @@ func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID) string {
 	return text
 }
 
-func (c *conv) renderLeadManual(rec Record, mode wsflowmode.ModeID) (string, error) {
+func (c *conv) renderLeadManual(rec Record, mode wsflowmode.ModeID, exposure ...WorkerToolExposure) (string, error) {
+	if len(exposure) > 0 && c.r.opts.LeadManualWithExposure != nil {
+		return c.r.opts.LeadManualWithExposure(rec.Backend, rec.workDir(), rec.WSKey, mode, exposure[0])
+	}
 	if c.r.opts.LeadManualWithMode != nil {
 		return c.r.opts.LeadManualWithMode(rec.Backend, rec.workDir(), rec.WSKey, mode)
 	}

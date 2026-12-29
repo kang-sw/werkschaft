@@ -112,6 +112,9 @@ type Options struct {
 	// will publish, never a second resolution. When set it takes
 	// precedence over LeadManual; nil keeps the legacy callback.
 	LeadManualWithMode func(backend, dir, key string, mode wsflowmode.ModeID) (string, error)
+	// LeadManualWithExposure takes precedence at launch when supplied. Exposure
+	// describes the planned connection; renderers apply it only in enforce.
+	LeadManualWithExposure func(backend, dir, key string, mode wsflowmode.ModeID, exposure WorkerToolExposure) (string, error)
 	// WorkerNotes renders the "# Worker Notes" block appended to every
 	// non-lead agent.spawn child's instructions (composeInstructions),
 	// resolved against the child record's Root. Nil, or an empty return,
@@ -156,6 +159,11 @@ type Options struct {
 	// WorkerRestoreBundle preserves the active worker MCP profile on restore.
 	WorkerRestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
 	RestoreBundle       func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
+	// These optional refinements supplement the existing restore providers,
+	// preserving their availability checks and callback compatibility. Facts
+	// come from the bound live connection, never the supplied session key.
+	RestoreBundleWithExposure       func(backend, dir, key string, cause RestoreCause, children []AgentChild, exposure WorkerToolExposure) (string, error)
+	WorkerRestoreBundleWithExposure func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel, workerForwards bool, exposure WorkerToolExposure) (string, error)
 	// PlaybookCommands lists the lead playbooks a hosted lead of a backend
 	// with BackendRegistration.PlaybookCommands offers as dashboard
 	// commands. The runner reads it once and keeps the list for its

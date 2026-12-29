@@ -61,6 +61,9 @@ type HostedRender struct {
 	ExecCutover        string
 	// ApprovalStrategy is the trusted strategy derived for this launch.
 	ApprovalStrategy wsagent.ApprovalStrategy
+	// PrepareExposure supplies current launch or bound restore facts. Apply
+	// only under effective enforce so legacy render bytes remain unchanged.
+	PrepareExposure  *wsagent.WorkerToolExposure
 	DashboardControl bool
 	// WorkerForwards reports whether a worker launch will receive a forwarding
 	// capability token (wsagent's mayHoldToken), so RenderWorkerToolCatalog
@@ -138,11 +141,6 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	}
 	s.descriptor = connectionDescriptor{manualHarness: render.Harness, playbookCommands: render.PlaybookCommands, preferNativeSubagent: render.PreferNativeSubagent, resolveLeadSubagent: render.ResolveLeadSubagent, aliases: aliases, callFallback: render.CallFallback, directTools: render.DirectTools, leadRender: true}
 	s.descriptorResolved = true
-	// Launch strategy affects the new enforce projection only. Legacy renders
-	// retain their established catalog and direct-tool exposure.
-	if render.ApprovalStrategy != "" && s.effectivePrepareMode(key) == PrepareModeEnforce {
-		s.approvalStrategy = func() string { return string(render.ApprovalStrategy) }
-	}
 	if render.ExecCutover != "" {
 		s.execCutover = render.ExecCutover
 	}
@@ -159,6 +157,18 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 			} else if rec.DashboardControlAccess || isCompanionWorkRecord(rec) {
 				s.dashboardControlEffective = true
 			}
+		}
+	}
+	// Effective-mode evaluation primes the connection's forwarding latch.
+	// Install all legacy facts first, including worker forwarding, before
+	// either launch strategy or optional exposure evaluates effective mode.
+	if (render.ApprovalStrategy != "" || render.PrepareExposure != nil) && s.effectivePrepareMode(key) == PrepareModeEnforce {
+		s.approvalStrategy = func() string { return string(render.ApprovalStrategy) }
+		if exposure := render.PrepareExposure; exposure != nil {
+			s.fileWrites = exposure.FileWrites
+			s.nativeReadsRemoved = exposure.NativeReadsRemoved
+			s.execCutover = exposure.ExecCutover
+			s.approvalStrategy = func() string { return string(exposure.ApprovalStrategy) }
 		}
 	}
 	// A render may start the session-start tracker check (a background
