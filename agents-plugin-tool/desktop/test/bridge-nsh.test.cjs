@@ -21,6 +21,32 @@ function section(start, end) {
 
 const indexOf = (lines, pattern) => lines.findIndex(line => pattern.test(line));
 
+test('SignPath export copies the compiler uninstaller and import embeds signed bytes with a local WriteUninstaller fallback', () => {
+  const exported = section('!ifdef WS_EXPORT_UNINSTALLER', '!include "MUI2.nsh"').join('\n');
+  assert.match(exported, /!uninstfinalize 'copy \/B "%1" "\$\{WS_EXPORT_UNINSTALLER\}"' = 0/);
+  assert.match(exported, /!ifdef WS_SIGNED_UNINSTALLER\n!error/);
+  assert.equal((exported.match(/!if \$\{NSIS_PACKEDVERSION\} < 0x03008000/g) || []).length, 2);
+  // Find the install-time branch, rather than the earlier version guard.
+  const at = LINES.findIndex(line => line.startsWith('File "/oname=$WSStageDir\\uninstall.exe"'));
+  assert.ok(at > 0);
+  assert.deepEqual(LINES.slice(at - 1, at + 4), [
+    '!ifdef WS_SIGNED_UNINSTALLER',
+    'File "/oname=$WSStageDir\\uninstall.exe" "${WS_SIGNED_UNINSTALLER}"',
+    '!else', 'WriteUninstaller "$WSStageDir\\uninstall.exe"', '!endif',
+  ]);
+  assert.match(CODE, /!ifndef WS_SIGNED_UNINSTALLER\nFunction un\.onInit/);
+  assert.match(CODE, /!ifndef WS_EXPORT_UNINSTALLER\nClearErrors\nFile \/r "\$\{SOURCE_DIR\}\\\*"/);
+});
+
+test('installer display metadata keeps the established registry manufacturer and publisher', () => {
+  assert.ok(LINES.includes('VIAddVersionKey "CompanyName" "Werkschaft"'));
+  assert.ok(LINES.includes('VIAddVersionKey "InternalName" "Werkschaft-setup"'));
+  assert.ok(LINES.includes('VIAddVersionKey "OriginalFilename" "Werkschaft-win32-x64-setup.exe"'));
+  assert.ok(LINES.includes('!define MANUFACTURER "werkschaft"'));
+  assert.ok(LINES.includes('!define MANUPRODUCTKEY "Software\\${MANUFACTURER}\\${PRODUCTNAME}"'));
+  assert.ok(LINES.includes('WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"'));
+});
+
 test('identity: Werkschaft, werkschaft-desktop.exe, AUMID dev.werkschaft.desktop, user-level Unicode installer', () => {
   assert.ok(LINES.includes('Unicode true'));
   assert.ok(LINES.includes('RequestExecutionLevel user'));
