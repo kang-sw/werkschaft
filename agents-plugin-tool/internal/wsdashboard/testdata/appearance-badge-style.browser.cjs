@@ -28,11 +28,14 @@ async function open(page) {
 }
 
 async function appearance(scope, selector) {
-  return scope.locator(selector).first().evaluate(node => {
+  const handle = await scope.waitForFunction(sel => {
+    const node = document.querySelector(sel);
+    if (!(node instanceof Element) || !node.isConnected) return false;
     const s = getComputedStyle(node);
     return { bg: s.backgroundColor, ink: s.color, image: s.backgroundImage, shadow: s.boxShadow,
       opacity: s.opacity, label: getComputedStyle(node, '::before').content };
-  });
+  }, selector);
+  return handle.jsonValue();
 }
 
 async function verifyBridge(page, denied) {
