@@ -110,6 +110,9 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     constructor(options) { super(); this.options = options || {}; }
     pin = { url: PIN + '/', origin: PIN };
     pinned() { return this.pin; }
+    webcardProof = Object.freeze({});
+    webcardPin(origin) { return this.pin?.origin === origin ? this.webcardProof : null; }
+    async lookupWebcard() { return false; }
     async connect() { order.push('connect'); return this.pin; }
     async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
     nudgeWatch() { nudges.push(clock.now()); }
@@ -156,6 +159,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   Window.fromWebContents = (contents) => windows.find((window) => window.webContents === contents) || null;
   const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing,
     dialog: {
+      showOpenDialog: (...args) => { dialogCalls.push(args); return dialogResponder(...args); },
       showMessageBox: (...args) => { dialogCalls.push(args); return dialogResponder(...args); },
       showMessageBoxSync: (...args) => { syncDialogCalls.push(args); return syncDialogResponder(...args); },
     },
@@ -240,6 +244,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
     './remote-lock-rescue.cjs', './i18n.cjs', './renderer-recovery.cjs', './about.cjs', './leave-guard.cjs',
     './reload-overlay.cjs', './runtime-manager-helpers.cjs', './portable-contract.cjs',
+    './webcard-subframe.cjs',
   ]);
   require('node:vm').runInNewContext(source + `
 Object.assign(hooks, {

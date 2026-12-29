@@ -87,6 +87,7 @@ let portable = null; // portable-sweep.cjs, on Windows portable installs
 let exitCtl = null;
 let closeModule = null;
 let reloadOverlayModule = null;
+let webcardSubframes = null;
 let leaveGuard = null;
 let bridges = null;
 let menus = null;
@@ -285,6 +286,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
     speechTeardown('minimized');
   });
   window.on('closed', () => {
+    webcardSubframes?.clear();
     forget();
     audioDuckRestore('closed');
     unwatchConnectionLoss(host);
@@ -408,13 +410,15 @@ function wireContents(window, isMainWindow) {
   });
   contents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame) return;
-    if (!navigation.frameAllowed(event.url, state.pin)) event.preventDefault();
+    if (!navigation.frameAllowed(event.url, state.pin) &&
+        !(event.isMainFrame === false && isMainWindow && contents === mainContents() && webcardSubframes?.allows(event.url))) event.preventDefault();
   });
   contents.on('will-redirect', (event, url, _inPlace, isMainFrame) => {
     const main = typeof event.isMainFrame === 'boolean' ? event.isMainFrame : isMainFrame;
     const target = typeof event.url === 'string' ? event.url : url;
     if (main) guardMain(event, target);
-    else if (!navigation.frameAllowed(target, state.pin)) event.preventDefault();
+    else if (!navigation.frameAllowed(target, state.pin) &&
+        !(main === false && isMainWindow && contents === mainContents() && webcardSubframes?.allows(target))) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
     switch (navigation.popup(url, state.pin)) {
@@ -516,6 +520,7 @@ function wireContents(window, isMainWindow) {
   }
   contents.on('did-navigate', (_event, url, httpResponseCode) => {
     if (!current()) return;
+    webcardSubframes?.clear();
     // A committed replacement starts its own sequence, including reloads
     // of the same URL. In-page and cancelled navigations keep the ring.
     state.main.breadcrumbs.reset();
@@ -537,6 +542,7 @@ function wireContents(window, isMainWindow) {
     if (!isMain || !current()) return;
     clearOnDeparture(details?.url || url);
     if (same) return;
+    webcardSubframes?.clear();
     // The page left the dashboard: nothing is left to overlay. A reload of the
     // same dashboard (its own boot-id reload included) keeps the probe, which
     // still has to pin the new daemon.
@@ -661,6 +667,7 @@ function connectionBlocked() {
 
 function connect(intent, { reload = false } = {}) {
   if (connectionBlocked() || !runtime) return Promise.resolve({ ok: false, error: 'unavailable' });
+  webcardSubframes?.clear();
   const host = state.main;
   // Any other connect replaces the overlay's own reconnect.
   dropReload(host);
@@ -1539,6 +1546,10 @@ async function start() {
       confirmCutoverStopHolders,
       confirmCutoverForceStop,
       confirmRemoteLockRescue,
+    });
+    webcardSubframes = require('./webcard-subframe.cjs').installWebcardSubframes({
+      ipcMain, runtime, dialog, getMainWindow: mainHandle, getPin: () => state.pin, isDashboardSender,
+      isBlocked: () => connectionBlocked() || !!state.connecting || !!state.main?.reloading || !!updater?.installing,
     });
   }
   reloadOverlayModule = optional('reload-overlay');
