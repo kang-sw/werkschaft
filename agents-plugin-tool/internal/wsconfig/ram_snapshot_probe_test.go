@@ -93,7 +93,7 @@ func TestRAMSnapshotAliasStalledProbe(t *testing.T) {
 			}
 			writeSnapshotFixture(t, reader, "external")
 			if operation != "publish" {
-				events[dir]("config.json")
+				events[reader]()
 			}
 			finish()
 

@@ -15,7 +15,9 @@ import (
 
 // Keep canonical watches healthy but deliver events only at explicit test
 // boundaries. The real writer's NotifyChanged must never refresh the reader.
-func quietSnapshotWatches(t *testing.T) map[string]func(string) {
+// Events are keyed by the exact watch target: the config file of a direct watch,
+// or the missing component of a parent watch.
+func quietSnapshotWatches(t *testing.T) map[string]func() {
 	t.Helper()
 	cache := wstestutil.CanonicalTempDir(t)
 	t.Setenv(wsstate.EnvCacheHome, cache)
@@ -24,10 +26,10 @@ func quietSnapshotWatches(t *testing.T) map[string]func(string) {
 	CloseWatchers()
 	original := startConfigWatch
 	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
-	events := make(map[string]func(string))
-	startConfigWatch = func(dir string, changed func(string), _ func()) (func(), error) {
-		events[dir] = changed
-		return func() { delete(events, dir) }, nil
+	events := make(map[string]func())
+	startConfigWatch = func(target string, changed func(), _ func()) (func(), error) {
+		events[target] = changed
+		return func() { delete(events, target) }, nil
 	}
 	return events
 }
@@ -201,7 +203,7 @@ func TestRAMSnapshotPublicationCannotSwallowExternalEventAlias(t *testing.T) {
 			raw := writeSnapshotFixture(t, alias, "writer")
 			writeSnapshotFixture(t, real, "external")
 			if boundary == "event" {
-				events[dir]("config.json")
+				events[real]()
 			} else {
 				// A replacement subscription may reuse the old revision number.
 				CloseWatchers()
@@ -433,6 +435,9 @@ func TestRAMSnapshotAliasMissingTarget(t *testing.T) {
 				checkSnapshotValue(t, reader, "")
 				if readerKind == "missing-canonical" {
 					pinSnapshotLeases(t, filepath.Dir(reader))
+					if events[dir] == nil || events[real] != nil {
+						t.Fatalf("expected a parent watch on the missing %q", dir)
+					}
 				} else {
 					pinSnapshotLeases(t)
 				}
@@ -452,12 +457,12 @@ func TestRAMSnapshotAliasMissingTarget(t *testing.T) {
 					t.Errorf("admitted absent writer spelling %q", writer)
 				}
 				if readerKind == "missing-canonical" {
-					changed := events[dir]
+					changed := events[real]
 					if changed == nil {
 						t.Fatal("mutation did not re-arm a direct watch on the new directory")
 					}
 					writeSnapshotFixture(t, real, "external")
-					changed("config.json")
+					changed()
 					checkSnapshotValue(t, reader, "external")
 				}
 			})
@@ -479,9 +484,12 @@ func TestRAMSnapshotAliasDanglingWatchRetries(t *testing.T) {
 	quietSnapshotWatches(t)
 	quietStart := startConfigWatch
 	starts := 0
-	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
+	startConfigWatch = func(target string, changed func(), failed func()) (func(), error) {
+		if target != path {
+			t.Errorf("watch target = %q, want %q", target, path)
+		}
 		starts++
-		return quietStart(dir, changed, failed)
+		return quietStart(target, changed, failed)
 	}
 	t.Cleanup(func() { startConfigWatch = quietStart })
 
@@ -555,11 +563,15 @@ func TestRAMSnapshotAliasReplacedDirectDirectory(t *testing.T) {
 			quietSnapshotWatches(t)
 			quietStart := startConfigWatch
 			var aFailed func()
-			startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
-				if dir == aDir {
+			startConfigWatch = func(target string, changed func(), failed func()) (func(), error) {
+				switch target {
+				case filepath.Join(aDir, "config.json"):
 					aFailed = failed
+				case filepath.Join(bDir, "config.json"):
+				default:
+					t.Errorf("unexpected watch target %q", target)
 				}
-				return quietStart(dir, changed, failed)
+				return quietStart(target, changed, failed)
 			}
 			t.Cleanup(func() { startConfigWatch = quietStart })
 			withNotifyCanonicalClock(t)
@@ -610,14 +622,14 @@ func cachedSnapshotCandidate(t *testing.T, path string) configCandidate {
 	return c
 }
 
-func parentWatchedSnapshot(t *testing.T, dir string) (string, func(string)) {
+func parentWatchedSnapshot(t *testing.T, dir string) (string, func()) {
 	t.Helper()
 	events := quietSnapshotWatches(t)
 	withNotifyCanonicalClock(t)
 	path := filepath.Join(dir, "config.json")
 	checkSnapshotValue(t, path, "")
 	pinSnapshotLeases(t, dir)
-	changed := events[filepath.Dir(dir)]
+	changed := events[dir]
 	c := cachedSnapshotCandidate(t, path)
 	if changed == nil || c.watchedID != (wsstate.FileID{}) || c.canonicalDir != dir {
 		t.Fatalf("expected a parent watch for %q, got %+v", dir, c)
@@ -766,7 +778,7 @@ func TestRAMSnapshotAliasMissingDirectoryBecomesSymlink(t *testing.T) {
 	if err := os.Symlink(target, dir); err != nil {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
-	changed(filepath.Base(dir))
+	changed()
 	checkSnapshotValue(t, reader, "target")
 }
 
