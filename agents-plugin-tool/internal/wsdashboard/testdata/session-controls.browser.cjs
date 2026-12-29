@@ -1364,7 +1364,11 @@ async function workflowCase(frame, S, tap, holdMode) {
     if (!(await page.locator('html').evaluate(el => el.classList.contains('rail-open')))) {
       await page.locator('#railbtn').click();
     }
-    await page.locator('#rail .rnew').first().click();
+    const newSession = page.locator('#rail .rnew').first();
+    await newSession.waitFor();
+    const newSessionBar = newSession.locator('xpath=ancestor::div[@class="wsbar"]');
+    if (await newSessionBar.count()) await newSessionBar.hover();
+    await newSession.click();
     const modal = page.locator('.rpop.ns-modal:not([hidden])');
     await modal.waitFor();
     await modal.evaluate(el => {
