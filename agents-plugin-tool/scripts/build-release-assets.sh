@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-tool_dir=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+tool_dir=$(CDPATH='' cd -- "$script_dir/.." && pwd -P)
 
 # Usage: build-release-assets.sh [version]
 #        build-release-assets.sh <version> --prepare-signing
