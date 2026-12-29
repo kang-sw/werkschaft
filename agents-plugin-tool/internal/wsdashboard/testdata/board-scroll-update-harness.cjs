@@ -49,6 +49,7 @@ function createWorld(count = 24, options = {}) {
     n.matches = s => matches(n, s);
     n.querySelectorAll = s => { const out = []; const walk = p => { for (const ch of p.children) { if (matches(ch, s)) out.push(ch); walk(ch); } }; walk(n); return out; };
     n.querySelector = s => n.querySelectorAll(s)[0] || null;
+    n.focus = () => { document.activeElement = n; };
     n.remove = () => n.parentNode?.removeChild(n);
     n.replaceWith = other => { const p = n.parentNode; p.insertBefore(other, n); p.removeChild(n); };
     n.replaceChild = (a, b) => { n.insertBefore(a, b); n.removeChild(b); return b; };

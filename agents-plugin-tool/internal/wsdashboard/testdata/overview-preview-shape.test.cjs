@@ -408,6 +408,69 @@ test('Overview exit restores the live preview and releases callbacks through ind
   assert.doesNotMatch(JSON.stringify(errors), /SECRET/);
 });
 
+// WsOverview.after exits synchronously. Observe the waiting slot inside notifyDone,
+// then verify the real staging continuation has already freed it at dispatch.
+for (const phase of ['agents exit', 'unbind preview', 'preview holds', 'preview blur', 'preview host',
+  'overlay layer', 'place', 'save', 'changed', 'release callback', 'shell retry']) {
+  test('Overview releases navigation and the live topic after isolated ' + phase + ' failure', () => {
+    const errors = [], events = [];
+    const fail = () => { throw Error('SECRET topic body'); };
+    let leaving = false;
+    const { ctx, win, body, board, topic, bgal, doc } = openPreview({
+      place(on) { leaving = !on; if (!on && phase === 'place') fail(); },
+      changed() { if (leaving && phase === 'changed') fail(); },
+    }, { enter() {}, onLayoutMode() {}, refreshRows() {}, exit() { if (phase === 'agents exit') fail(); } });
+    const overview = win.WsOverview;
+    const docked = bgal.querySelectorAll('.gal-viewport, .gal-rail');
+    assert.ok(overview.previewNode() === topic && topic.parentNode !== board);
+    assert.ok(docked.length === 2 && docked.every(el => el.inert));
+    Object.assign(ctx, {
+      doc, framed: false, onSessionReset() {}, boardAfterApply: [], boardPending: {}, boardChanges: [],
+      q: (selector, box) => box.querySelectorAll(selector), boardDragHeld: null,
+      boardQ: selector => board.querySelectorAll(selector), boardBoxes: () => [board],
+      anchorUserScroll: 0, anchorCards: () => board.querySelectorAll('section.topic[data-topic]'),
+      topicKey: n => n.getAttribute('data-topic'),
+      anchorSelect(n) { events.push(['land', n === topic, ctx.boardAfterApply.overviewNav == null]); },
+      console: { error: (...args) => errors.push(args) },
+    });
+    const reporter = readAssetSource('wsdashboard', 'dashboard-board.js')
+      .match(/^  function boardApplyError\([\s\S]*?^  \}/m)[0];
+    vm.runInContext(reporter + '\n' + readAssetSource('wsdashboard', 'dashboard-board-staging.js'), ctx);
+    ctx.boardPendingBadge();
+    if (phase === 'unbind preview') win.removeEventListener = fail;
+    if (phase === 'preview holds') win.WsCards.syncHoldAll = () => { delete win.WsCards.syncHoldAll; fail(); };
+    if (phase === 'preview blur') { doc.activeElement = topic; topic.blur = fail; }
+    if (phase === 'preview host') body.querySelector('.overview-preview').remove = fail;
+    if (phase === 'overlay layer') body.querySelector('.d-ov-layer').remove = fail;
+    if (phase === 'save') ctx.sessionStorage.removeItem = fail;
+    if (phase === 'release callback') overview.onRelease(fail);
+    const shell = phase === 'shell retry';
+    overview.onRelease(() => events.push(['release', !!ctx.boardAfterApply[shell ? 0 : 'overviewNav']]));
+    if (shell) {
+      assert.equal(win.wbPill.apply(() => {
+        events.push(['shell', ctx.boardAfterApply.length]);
+        fail();
+      }, { lifecycle: true }), false);
+    }
+    win.wbPill.home();
+    assert.deepEqual(events, [['release', true], ...(shell ? [['shell', 0]] : []), ['land', true, true]]);
+    assert.equal(leaving, true);
+    assert.equal(overview.active(), false);
+    assert.equal(overview.holding(), false);
+    assert.equal(overview.previewNode(), null);
+    assert.equal(ctx.boardAfterApply.length, 0);
+    assert.ok(ctx.boardAfterApply.overviewNav == null);
+    assert.equal(doc.documentElement.hasAttribute('data-overview'), false);
+    assert.equal(doc.documentElement.hasAttribute('data-overview-preview'), false);
+    assert.equal(body.querySelector('.d-ov-layer, .overview-preview, .overview-placeholder'), null);
+    assert.ok(topic.parentNode === board && !topic.hasAttribute('data-overview-live'));
+    assert.ok(docked.every(el => !el.inert && !el.hasAttribute('aria-hidden')));
+    doc.dispatch('click', { target: body, preventDefault: fail, stopImmediatePropagation: fail });
+    assert.deepEqual(errors.map(args => args.slice(0, 2)), [['Board navigation failed', phase]]);
+    assert.doesNotMatch(JSON.stringify(errors), /SECRET/);
+  });
+}
+
 test('a cancelled landing releases its preview lease and runs done despite a failed hold sync', () => {
   const { ctx, win, body, board, topic } = openPreview();
   const errors = [], events = [];
