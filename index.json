@@ -666,7 +666,14 @@
       "registered_at": "2026-12-29T12:11:20Z"
     },
     "261229-feat-windows-signpath-signing-prerequisites": {
-      "registered_at": "2026-12-29T11:52:20Z"
+      "registered_at": "2026-12-29T11:52:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-29T14:10:11Z"
+      }
     }
   }
 }
