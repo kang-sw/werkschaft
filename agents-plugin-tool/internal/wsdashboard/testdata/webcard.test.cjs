@@ -21,7 +21,13 @@ function el(tag) {
     setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
     hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
     addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); },
-    fire(t, ev = {}) { for (const fn of this.listeners[t] || []) fn(ev); },
+    fire(t, ev = {}) {
+      let result;
+      for (const fn of this.listeners[t] || []) result = fn(ev);
+      if (ev.bubbles && this.parentNode) this.parentNode.fire(t, ev);
+      return result;
+    },
+    click() { return this.fire('click'); },
     focus() {}, blur() {}, contains(x) { return x === this; }, getBoundingClientRect() { return { left: 100 }; },
   };
   return e;
@@ -32,12 +38,12 @@ function el(tag) {
 function boot({ sysopen = true, port = '4242', composer = true, top, shell = {} } = {}) {
   const posts = [], picks = [], consoles = [], toasts = [], opened = [], timers = [], winListeners = [];
   const kinds = {}, list = [];
-  const attrs = { 'data-rid': 'rid1' };
+  const attrs = { 'data-rid': 'rid1', 'data-mode': 'live' }, slot = el('span');
   if (sysopen) attrs['data-sysopen'] = '1';
   const document = {
     documentElement: { hasAttribute: n => n in attrs, getAttribute: n => attrs[n] ?? null },
     createElement: el, body: el('body'), activeElement: null,
-    getElementById: () => null, querySelector: () => null, addEventListener() {},
+    getElementById: id => id === 'board-web-slot' ? slot : null, querySelector: () => null, addEventListener() {},
   };
   const WsCards = {
     icon: n => '<svg>' + n + '</svg>',
@@ -71,6 +77,7 @@ function boot({ sysopen = true, port = '4242', composer = true, top, shell = {} 
     open: (...a) => opened.push(a), getComputedStyle: () => ({ right: '0' }),
   };
   ctx.window = ctx;
+  ctx.top ||= ctx;
   vm.createContext(ctx);
   vm.runInContext(caps, ctx);
   vm.runInContext(source, ctx);
@@ -83,7 +90,7 @@ function boot({ sysopen = true, port = '4242', composer = true, top, shell = {} 
   const message = (source, origin, data) => { for (const l of winListeners) if (l.type === 'message') l.fn({ source, origin, data }); };
   const tick = () => { timers.splice(0).forEach(fn => fn?.()); };
   const fire = type => winListeners.slice().forEach(l => { if (l.type === type) l.fn({ type }); });
-  return { ctx, fire, api, kinds, list, posts, picks, consoles, toasts, opened, message, tick, card };
+  return { ctx, attrs, slot, fire, api, kinds, list, posts, picks, consoles, toasts, opened, message, tick, card };
 }
 
 // openCard opens a card on target t, answers its registration with reg,
@@ -483,6 +490,163 @@ function enter(card, value) {
   card.w.bar.value = value;
   card.w.bar.fire('keydown', { key: 'Enter', preventDefault() {} });
 }
+
+function folderSession() {
+  const host = boot({ shell: electron() });
+  host.ctx.__wsDesktopCaps.features.push('folder-picker.v1', 'folder-drop.v1');
+  const b = boot({ top: host.ctx }), col = { getClientRects: () => [] };
+  b.api.mount(col);
+  const [web, pop] = b.slot.children;
+  const row = pop.children[1], [input, go] = row.children;
+  const folder = () => row.children.find(n => n.className.includes('wc-folder'));
+  return { host, b, col, web, pop, input, go, folder };
+}
+
+test('a late top-window picker uses click activation and opens immediately without confirmation', async () => {
+  const { host, b, web, pop, folder } = folderSession(), pick = deferred();
+  let calls = 0;
+  web.click();
+  assert.equal(folder(), undefined);
+  host.ctx.werkschaftFolderPicker = { pick() { calls++; return pick.promise; } };
+  host.fire('werkschaft-folder-picker-ready');
+  assert.equal(folder().getAttribute('aria-label'), 'js.web.folder');
+  const clicked = folder().click();
+  folder().click();
+  assert.equal(calls, 1);
+  pick.resolve({ canceled: false, path: OUTSIDE.base });
+  await clicked;
+  assert.equal(pop.hidden, true);
+  assert.deepEqual(b.posts.map(p => [p.route, p.body.path]), [['web', OUTSIDE.base]]);
+  assert.equal(b.list[0].shown, 1);
+  assert.equal(host.posts.length, 0);
+});
+
+test('cancel, unavailable preload and a rejected picker preserve typed paths', async () => {
+  const { host, b, web, pop, folder, input, go } = folderSession();
+  web.click();
+  input.value = 'docs/site';
+  for (const pick of [async () => ({ canceled: true, path: '/ignored' }), async () => { throw Error(); }]) {
+    host.ctx.werkschaftFolderPicker = { pick };
+    host.fire('werkschaft-folder-picker-ready');
+    await folder().click();
+    assert.equal(pop.hidden, false);
+    assert.equal(input.value, 'docs/site');
+    assert.equal(b.posts.length, 0);
+  }
+  host.ctx.__wsDesktopCaps.features = [];
+  host.fire('werkschaft-folder-picker-ready');
+  assert.equal(folder(), undefined);
+  go.click();
+  assert.equal(b.posts[0].body.path, 'docs/site');
+});
+
+test('pending folder selections cannot cross a session, login or popover change', async () => {
+  for (const change of ['session', 'login', 'close', 'pagehide', 'capability']) {
+    const { host, b, col, web, folder } = folderSession(), pick = deferred();
+    host.ctx.werkschaftFolderPicker = { pick: () => pick.promise };
+    web.click();
+    const clicked = folder().click();
+    if (change === 'session') {
+      b.api.unmount();
+      b.api.setup({ rid: 'rid1', post: () => b.posts.push('wrong session') });
+      b.api.mount(col);
+    } else if (change === 'login') host.attrs['data-login-gate'] = '1';
+    else if (change === 'close') web.click();
+    else if (change === 'pagehide') b.fire('pagehide');
+    else host.ctx.__wsDesktopCaps.features = [];
+    pick.resolve({ canceled: false, path: '/ignored' });
+    await clicked;
+    assert.equal(b.list.length, 0, change);
+    assert.equal(b.posts.length, 0, change);
+  }
+});
+
+function drag(file, directory = true) {
+  const item = { kind: 'file', type: '', getAsFile: () => file, webkitGetAsEntry: () => ({ isDirectory: directory }) };
+  return { bubbles: true, dataTransfer: { items: [item], types: ['Files'] }, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; } };
+}
+
+test('a folder dropped on Web opens a session card, and dragging across its frame retargets that card', async () => {
+  const { host, b, web } = folderSession(), paths = [], file = { name: 'site' };
+  host.ctx.werkschaftFolderDrop = { pathFor(f) { paths.push(f); return OUTSIDE.base; } };
+  const first = drag(file);
+  web.fire('drop', first);
+  assert.equal(first.defaultPrevented, true);
+  assert.equal(paths[0], file);
+  assert.equal(b.posts[0].body.path, OUTSIDE.base);
+  const c = b.list[0];
+  host.ctx.werkschaftWebcard = { admit: async () => true, revoke: async () => true };
+  answer(b.posts.shift(), OUTSIDE);
+  await waitUntil('the admitted iframe is mounted', () => c.w.frame.parentNode === c.body);
+  const over = drag(file);
+  c.w.bar.fire('dragenter', over);
+  assert.equal(over.defaultPrevented, true);
+  assert.equal(c.w.frame.style.pointerEvents, 'none');
+  c.body.fire('dragleave', { relatedTarget: null });
+  assert.equal(c.w.frame.style.pointerEvents, '');
+  c.w.bar.fire('dragover', drag(file));
+  assert.equal(c.w.frame.style.pointerEvents, 'none');
+  enter(c, 'new.html');
+  c.body.fire('drop', drag(file));
+  assert.equal(b.posts.shift().body.path, 'new.html');
+  assert.equal(b.posts.length, 0, 'a drag cannot replace a newer navigation');
+  assert.equal(paths.length, 1);
+  c.w.bar.fire('dragover', drag(file));
+  host.ctx.werkschaftFolderDrop = { pathFor: () => 'C:\\work\\dist' };
+  c.body.fire('drop', drag(file));
+  assert.equal(c.w.frame.style.pointerEvents, '');
+  assert.equal(b.posts[0].body.path, 'C:\\work\\dist');
+  assert.equal(b.posts[0].body.card_instance_id, c.w.instance);
+  assert.equal(b.list.length, 1);
+});
+
+test('folder drop ignores files, text, multiple items, other surfaces, disposed and global cards', () => {
+  const { host, b, web, input } = folderSession();
+  let calls = 0;
+  host.ctx.werkschaftFolderDrop = { pathFor() { calls++; return '/ignored'; } };
+  const text = drag({}), multi = drag({}), ordinary = drag({}, false);
+  text.dataTransfer.items[0].kind = 'string';
+  multi.dataTransfer.items.push(text.dataTransfer.items[0]);
+  for (const event of [text, multi, ordinary]) {
+    input.fire('drop', event);
+    assert.equal(event.defaultPrevented, false);
+  }
+  b.ctx.document.body.fire('drop', drag({}));
+  const c = b.api.open({ path: 'site' });
+  b.kinds.web.close(c);
+  c.w.bar.fire('drop', drag({}));
+  const global = { id: 'gp', body: el('div'), data: { url: DEV.base }, post() {} };
+  b.api.mountGlobal(global);
+  global.w.bar.fire('drop', drag({}));
+  assert.equal(global.data.url, DEV.base);
+  assert.equal(global.data.path, undefined);
+  b.api.unmount();
+  web.fire('drop', drag({}));
+  assert.equal(calls, 0);
+  assert.equal(b.posts.length, 1);
+});
+
+test('folder controls require a live, same-origin, declared Desktop host outside both login gates', () => {
+  for (const guard of ['origin', 'feature', 'shell', 'session', 'viewer', 'login', 'host-login', 'native']) {
+    const { host, b, web, folder } = folderSession();
+    let calls = 0;
+    host.ctx.werkschaftFolderPicker = { pick() { calls++; } };
+    host.ctx.werkschaftFolderDrop = { pathFor() { calls++; return '/ignored'; } };
+    if (guard === 'origin') host.ctx.location.origin = 'https://elsewhere.example';
+    if (guard === 'feature') host.ctx.__wsDesktopCaps.features = [];
+    if (guard === 'shell') delete host.ctx.__wsDesktopCaps;
+    if (guard === 'session') b.attrs['data-rid'] = 'rid2';
+    if (guard === 'viewer') delete b.attrs['data-sysopen'];
+    if (guard === 'login') b.attrs['data-login-gate'] = '1';
+    if (guard === 'host-login') host.attrs['data-login-gate'] = '1';
+    if (guard === 'native') b.ctx.WsFilesDnd = { nativePaths: () => ['/internal'] };
+    host.fire('werkschaft-folder-picker-ready');
+    if (guard !== 'native') assert.equal(folder(), undefined, guard);
+    web.fire('drop', drag({}));
+    assert.equal(calls, 0, guard);
+  }
+});
 
 test('outside registration binds the wrapper origin, keeps the folder and diagnoses missing inner readiness', () => {
   const b = boot(), o = openCard(b, { path: OUTSIDE.base });

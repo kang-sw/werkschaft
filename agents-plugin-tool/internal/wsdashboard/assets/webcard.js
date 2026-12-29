@@ -621,6 +621,7 @@
     w.note.hidden = true;
     w.frame = makeFrame(card);
     [bar, w.note].forEach(function (n) { card.body.appendChild(n); });
+    if (!card._global) folderDrop(card.el || card.body, card);
     w.bar.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") { e.preventDefault(); w.keepAddress = false; go(card); }
@@ -773,12 +774,115 @@
     dispose: stop
   });
 
+  // Folder bridges live on the dashboard, never on the proxied page.
+  function folderHost() {
+    var mode = root.getAttribute("data-mode");
+    if (!sessionActive || !hooks.rid || hooks.rid !== root.getAttribute("data-rid") ||
+        (mode !== "live" && mode !== "board") || root.hasAttribute("data-worktree") ||
+        root.getAttribute("data-sysopen") !== "1" || root.hasAttribute("data-login-gate")) return null;
+    var host = dashboardHost();
+    if (host !== window.top || host.document.documentElement.hasAttribute("data-login-gate")) return null;
+    return host;
+  }
+  function picker() {
+    var host = folderHost();
+    return host && window.WsDesktopCaps.forWindow(host).folderPicker();
+  }
+  function syncPicker() {
+    if (picker()) {
+      if (!ui.folder.parentNode) ui.row.appendChild(ui.folder);
+    } else if (ui.folder.parentNode) ui.folder.remove();
+  }
+  function stopPicker() {
+    ui.picking = null;
+    if (!ui.host) return;
+    ui.host.removeEventListener("werkschaft-folder-picker-ready", syncPicker);
+    window.removeEventListener("pagehide", pickerPageHide);
+    ui.host = null;
+  }
+  function pickerPageHide(e) {
+    ui.picking = null;
+    if (!e.persisted) stopPicker();
+  }
+  function watchPicker() {
+    stopPicker();
+    ui.host = folderHost();
+    if (ui.host) {
+      ui.host.addEventListener("werkschaft-folder-picker-ready", syncPicker);
+      window.addEventListener("pagehide", pickerPageHide);
+    }
+    syncPicker();
+  }
+  async function pickFolder() {
+    var bridge = picker(), session = hooks;
+    if (!bridge || ui.pop.hidden || ui.picking) return;
+    var request = ui.picking = {}, result;
+    // Keep the native call in the click's user activation.
+    try { result = await bridge.pick(); }
+    catch (e) { /* the typed address remains available */ }
+    if (request !== ui.picking) return;
+    ui.picking = null;
+    if (session !== hooks || picker() !== bridge || result?.canceled !== false || !str(result.path)) return;
+    closePop(false);
+    open({ path: result.path });
+  }
+  function folderDrop(zone, card) {
+    var w = card && card.w, drag;
+    function bridge(e) {
+      var items = e.dataTransfer?.items;
+      if (e.defaultPrevented || items?.length !== 1 || items[0].kind !== "file" || items[0].type ||
+          window.WsFilesDnd?.nativePaths() || (drag && drag.rid !== rid()) ||
+          (card && (!current(card, w, drag ? drag.turn : w.turn) || w.rid !== rid()))) return null;
+      var host = folderHost();
+      if (!host) return null;
+      var caps = window.WsDesktopCaps.forWindow(host);
+      if (caps.shell() !== "electron" || !caps.has("folder-drop.v1")) return null;
+      var drop = host.werkschaftFolderDrop;
+      return typeof drop?.pathFor === "function" ? drop : null;
+    }
+    // Drag events in the page iframe do not bubble to the session. Once a
+    // possible folder enters the card chrome, keep the drop on that card.
+    function restore() {
+      if (drag && w) w.frame.style.pointerEvents = "";
+      drag = null;
+    }
+    function over(e) {
+      if (!bridge(e)) return;
+      if (!drag) drag = { rid: rid(), turn: w?.turn };
+      if (w && w.frame.style.pointerEvents !== "none") w.frame.style.pointerEvents = "none";
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    }
+    zone.addEventListener("dragenter", over);
+    zone.addEventListener("dragover", over);
+    zone.addEventListener("dragleave", function (e) {
+      if (!zone.contains(e.relatedTarget)) restore();
+    });
+    zone.addEventListener("dragend", restore);
+    zone.addEventListener("drop", function (e) {
+      var drop = bridge(e), path;
+      restore();
+      if (!drop) return;
+      try {
+        var item = e.dataTransfer.items[0];
+        if (!item.webkitGetAsEntry()?.isDirectory) return;
+        var file = item.getAsFile();
+        if (file) path = str(drop.pathFor(file));
+      } catch (err) { return; }
+      if (!path) return;
+      e.preventDefault();
+      if (card) register(card, { path: path });
+      else { closePop(false); open({ path: path }); }
+    });
+  }
+
   // --- the toolbar's web button and URL/path popover --------------------------------
   // The button lives in the toolbar's #board-web-slot, right after the
   // terminal slot (Decision 41). The popover opens below the button.
   function closePop(refocus) {
     if (!ui.pop || ui.pop.hidden) return;
     ui.pop.hidden = true;
+    ui.picking = null;
     ui.btn.setAttribute("aria-expanded", "false");
     if (refocus) ui.btn.focus();
   }
@@ -804,6 +908,7 @@
     pop.style.maxHeight = Math.max(0, bounds.bottom - top) + "px";
   }
   function openPop() {
+    syncPicker();
     ui.in.value = "";
     ui.pop.hidden = false;
     placePop();
@@ -827,7 +932,7 @@
     pop.setAttribute("aria-label", wsT("js.web.pop.label"));
     pop.hidden = true;
     pop.appendChild(mk("div", "lb", wsT("js.web.pop.label")));
-    var row = mk("div", "tprow");
+    var row = ui.row = mk("div", "tprow");
     ui.in = mk("input", "fpin");
     ui.in.type = "text";
     ui.in.spellcheck = false;
@@ -840,6 +945,13 @@
     row.appendChild(ui.go);
     pop.appendChild(row);
     slot.appendChild(pop);
+    ui.folder = mk("button", "ibtn wc-folder");
+    ui.folder.type = "button";
+    ui.folder.innerHTML = cards.icon("folder-open");
+    ui.folder.title = wsT("js.web.folder");
+    ui.folder.setAttribute("aria-label", ui.folder.title);
+    ui.folder.addEventListener("click", pickFolder);
+    folderDrop(slot);
 
     ui.btn.addEventListener("click", function () { if (pop.hidden) openPop(); else closePop(true); });
     ui.go.addEventListener("click", function () {
@@ -940,6 +1052,7 @@
     setup: function (h) { hooks = h || {}; sessionActive = true; },
     unmount: function () {
       sessionActive = false;
+      stopPicker();
       closePop(false);
       if (ui.in) ui.in.value = "";
       cards.list(KIND).forEach(function (card) { stop(card, false); });
@@ -948,9 +1061,10 @@
     // mount adds the toolbar's web button. The page mounts the card
     // framework (and the terminal kind, whose button stands first) before it.
     mount: function (col) {
-      if (ui.btn || !col) return;
+      if (!col) return;
       ui.col = col;
-      button();
+      if (!ui.btn) button();
+      if (ui.btn) watchPicker();
     },
     open: open,
     reload: reload,

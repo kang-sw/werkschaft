@@ -73,7 +73,48 @@ if (bad.length) console.log(bad.join("\n"));
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(preview), `if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });`) {
-		t.Error("the preview card offers no web card on an HTML file")
-	}
+	// Exercise the assembled preview actions inside their closure. A retained
+	// button must recheck the current card even if the renderer hid it.
+	runNode(t, "preview web card action", `
+const assert = require("node:assert/strict");
+const attrs = {"data-project": "/work/app", "data-sysopen": "1"};
+const document = {documentElement: {hasAttribute: n => n in attrs, getAttribute: n => attrs[n] || null}};
+const opened = [];
+const window = {WsCards: {register() {}}, WsWeb: {open: target => opened.push(target)}};
+function wsT(key) { return key; }
+`+strings.TrimSuffix(strings.TrimSpace(string(preview)), "})();")+`
+  const preview = {data: {path: "site/index.HTML"}, _isPane: true};
+  const action = () => actions(preview).find(a => a.icon === "globe");
+  const button = action();
+  assert.ok(button);
+  button.run(preview);
+  assert.deepEqual(opened.pop(), {path: "site/index.HTML"});
+  function check(data, expected, global = false) {
+    preview.data = data;
+    preview._global = global;
+    assert.equal(!!action(), !!expected, JSON.stringify(data));
+    button.run(preview);
+    assert.deepEqual(opened.splice(0), expected ? [{path: expected}] : [], JSON.stringify(data));
+  }
+  check({path: "index.html", out: true});
+  check({path: "/tmp/index.html", out: true});
+  check({path: "index.html", root: "/tmp"});
+  check({path: "app/index.html", root: "/work"});
+  check({path: "/work/app-copy/index.html"});
+  check({path: "/tmp/index.html", root: "/work/app"});
+  check({path: "site/../../index.html"});
+  check({path: "../index.html", root: "/work/app"});
+  check({path: "~/index.html"});
+  check({path: "index.html"}, undefined, true);
+  check({path: "notes.md"});
+  check({path: "index.htm", root: "/work/app/site/"}, "/work/app/site/index.htm");
+  check({path: "/work/app/index.html"}, "/work/app/index.html");
+  attrs["data-project"] = "C:\\Work\\App";
+  check({path: "index.html", root: "c:/work/app"}, "c:/work/app/index.html");
+  check({path: "C:\\Work\\App2\\index.html"});
+  check({path: "D:\\Work\\App\\index.html"});
+  delete attrs["data-project"];
+  check({path: "/tmp/index.html"});
+})();
+`)
 }
