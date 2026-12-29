@@ -277,6 +277,8 @@ async function captureReference(browser, mode, width, out) {
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
     await page.route('**/rail/usage/heatmap*', route => route.fulfill({ json: pricedHistory(payload.tokenMatrix) }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
+    // Live host telemetry resizes the bottom bar and moves the popover's anchor mid-assertion.
+    await page.route('**/api/locks/metrics*', route => route.fulfill({ status: 404 }));
     await page.goto(base + '/s/livesession');
     await page.locator('.usage-toggle').click();
 

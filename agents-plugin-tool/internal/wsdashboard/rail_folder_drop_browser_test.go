@@ -51,7 +51,8 @@ func TestRailFolderDropBrowser(t *testing.T) {
 	broker := newBroker(stats)
 	broker.after = func(time.Duration, func()) {}
 
-	base := t.TempDir()
+	// The daemon answers with symlink-resolved paths; macOS TMPDIR sits under /var -> /private/var.
+	base := wstestutil.CanonicalTempDir(t)
 	const fillerCount = 24
 	fillerDirs := make([]string, fillerCount)
 	for i := range fillerDirs {
