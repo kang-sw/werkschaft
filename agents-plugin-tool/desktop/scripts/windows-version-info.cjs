@@ -13,12 +13,12 @@ function numericVersion(version) {
 
 function strings(version, kind) {
   numericVersion(version);
-  if (!['daemon', 'desktop'].includes(kind)) throw new Error(`Invalid executable kind: ${kind}`);
+  if (!['daemon', 'desktop', 'speech'].includes(kind)) throw new Error(`Invalid executable kind: ${kind}`);
   return {
     ProductName: 'Werkschaft', CompanyName: 'Werkschaft',
-    FileDescription: kind === 'daemon' ? 'Werkschaft ws-mcp runtime' : 'Werkschaft Desktop',
-    InternalName: kind === 'daemon' ? 'ws-mcp' : 'werkschaft-desktop',
-    OriginalFilename: kind === 'daemon' ? 'ws-mcp.exe' : 'werkschaft-desktop.exe',
+    FileDescription: kind === 'daemon' ? 'Werkschaft ws-mcp runtime' : kind === 'speech' ? 'Werkschaft Speech' : 'Werkschaft Desktop',
+    InternalName: kind === 'daemon' ? 'ws-mcp' : kind === 'speech' ? 'werkschaft-speech' : 'werkschaft-desktop',
+    OriginalFilename: kind === 'daemon' ? 'ws-mcp.exe' : kind === 'speech' ? 'werkschaft-speech.node' : 'werkschaft-desktop.exe',
     FileVersion: version, ProductVersion: version, LegalCopyright: LEGAL_COPYRIGHT,
   };
 }
@@ -41,6 +41,7 @@ function verify(bytes, version, kind) {
   if (!infos.length) throw new Error('Windows executable has no VERSIONINFO');
   for (const info of infos) {
     const f = info.fixedInfo;
+    if (f.fileType !== (kind === 'speech' ? 2 : 1)) throw new Error('Windows VERSIONINFO file type differs from executable kind');
     const ms = ((numeric[0] << 16) | numeric[1]) >>> 0, ls = (numeric[2] << 16) >>> 0;
     if (f.fileVersionMS !== ms || f.fileVersionLS !== ls || f.productVersionMS !== ms || f.productVersionLS !== ls)
       throw new Error('Windows fixed version differs from release');
@@ -62,6 +63,7 @@ function stamp(file, version, kind, { iconPath } = {}) {
   if (!infos.length) infos.push(Resource.VersionInfo.create({ lang: 1033,
     fixedInfo: { fileOS: 0x40004, fileType: 1, fileFlagsMask: 0x3f }, strings: [] }));
   for (const info of infos) {
+    info.fixedInfo.fileType = kind === 'speech' ? 2 : 1;
     let languages = info.getAllLanguagesForStringValues();
     if (!languages.length) languages = [{ lang: 1033, codepage: 1200 }];
     for (const language of languages) {

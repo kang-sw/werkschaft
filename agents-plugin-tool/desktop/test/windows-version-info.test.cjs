@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { NtExecutable, NtExecutableResource } = require('resedit');
+const { NtExecutable, NtExecutableResource, Resource } = require('resedit');
 const { stamp, verify, retained, resources } = require('../scripts/windows-version-info.cjs');
 
 test('VERSIONINFO stamps both executables and preserves icons, manifests and arbitrary resources', t => {
@@ -63,6 +63,49 @@ test('icon override replaces every group/language and orphan while retaining oth
         const entry = entries.find(e => e.type === 3 && e.id === frame.iconID && e.lang === group.lang);
         assert.deepEqual(Buffer.from(entry.bin), ico.subarray(offset, offset + size));
       });
+    }
+  }
+});
+
+test('speech VERSIONINFO updates existing resources to release VFT_DLL and rejects type, numeric and string mismatches', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-speech-version-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const originalType of [1, 2]) {
+    const exe = NtExecutable.createEmpty(false), res = NtExecutableResource.from(exe);
+    const info = Resource.VersionInfo.create({ lang: 1033, fixedInfo: { fileType: originalType }, strings: [] });
+    for (const lang of [1033, 1041]) info.setStringValues({ lang, codepage: 1200 }, { ProductName: 'old addon' });
+    info.outputToResourceEntries(res.entries);
+    res.entries.push({ type: 24, id: 1, lang: 1033, codepage: 0, bin: Uint8Array.from([1, 2, 3]).buffer });
+    res.outputResource(exe);
+    const file = path.join(root, `speech-${originalType}.node`);
+    fs.writeFileSync(file, Buffer.from(exe.generate()));
+    const before = retained(resources(fs.readFileSync(file)).res.entries);
+    stamp(file, '9.8.7', 'speech');
+    const stamped = fs.readFileSync(file);
+    assert.equal(verify(stamped, '9.8.7', 'speech').kind, 'speech');
+    assert.deepEqual(retained(resources(stamped).res.entries), before);
+    const actual = Resource.VersionInfo.fromEntries(resources(stamped).res.entries)[0];
+    assert.equal(actual.fixedInfo.fileType, 2);
+    assert.equal(actual.getAllLanguagesForStringValues().length, 2);
+    for (const language of actual.getAllLanguagesForStringValues()) {
+      const values = actual.getStringValues(language);
+      assert.equal(values.OriginalFilename, 'werkschaft-speech.node');
+      assert.equal(values.FileVersion, '9.8.7');
+      assert.equal(values.ProductVersion, '9.8.7');
+    }
+    assert.throws(() => verify(stamped, '9.8.6', 'speech'), /version differs/);
+    assert.throws(() => verify(stamped, '9.8.7', 'desktop'), /file type/);
+    for (const [mutate, expected] of [
+      [value => { value.fixedInfo.fileType = 1; }, /file type/],
+      [value => { value.fixedInfo.fileVersionLS = 0; }, /fixed version/],
+      [value => value.setStringValues({ lang: 1041, codepage: 1200 }, { OriginalFilename: 'wrong.node' }), /OriginalFilename/],
+    ]) {
+      const { exe: changed, res: entries } = resources(stamped);
+      const value = Resource.VersionInfo.fromEntries(entries.entries)[0];
+      mutate(value);
+      value.outputToResourceEntries(entries.entries);
+      entries.outputResource(changed);
+      assert.throws(() => verify(Buffer.from(changed.generate()), '9.8.7', 'speech'), expected);
     }
   }
 });

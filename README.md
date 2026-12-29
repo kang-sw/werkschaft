@@ -69,11 +69,12 @@ reviewers** check the result, and the lead carries it to merge and release.
   Git remote you choose.
 - **In-App Onboarding** — the desktop app opens with a 7-chapter Home Tutorial
   Hub for interactive setup, plus embedded Release Notes in 11 languages.
-- **Local-First & Private by Design** — the daemon listens on `127.0.0.1`
-  only, with zero telemetry. Opt-in extras stay under your control: Remote
-  Chat through a relay you deploy to your own Cloudflare account, desktop
-  control (computer use) through the optional `gotto-hando` helper, and an
-  optional 3D VRM ambient companion.
+- **Local-First & Private by Design** — the daemon listens on `127.0.0.1` by
+  default (LAN binding is optional and off unless enabled), with zero
+  telemetry. Opt-in extras stay under your control, including Remote Chat
+  through a relay you configure (deployed to your own Cloudflare account or a
+  custom relay URL), desktop control (computer use) through the optional
+  `gotto-hando` helper, and an optional 3D VRM ambient companion.
 
 ## Supported Harnesses & Platforms
 
@@ -203,26 +204,38 @@ Watch the 4-language video tour:
 ## Security, Privacy & Code Signing
 
 > [!NOTE]
-> Werkschaft runs entirely on your machine. The `ws` daemon binds to
-> `127.0.0.1` only; there is no telemetry, no analytics, no account, and no
-> Werkschaft-operated cloud service or relay. Werkschaft transfers no
-> information to other networked systems unless you request it — running your
-> own AI harnesses (which talk to their own providers under your accounts),
-> enabling an optional external service such as Remote Chat on your own
-> Cloudflare account, or checking GitHub Releases for updates.
+> Werkschaft runs on your machine. The `ws` daemon binds to `127.0.0.1` by
+> default (LAN binding is optional and off unless enabled). There is no
+> telemetry, no analytics, no account, and no Werkschaft-operated cloud
+> service or relay. Release builds of the desktop app perform scheduled
+> background update checks against GitHub Releases for this repository. Beyond
+> those checks, Werkschaft transfers no information to other networked systems
+> unless you request or enable it — running your own AI harnesses (which talk
+> to their own providers under your accounts), enabling optional Remote Chat
+> through a relay you configure (deployed to your own Cloudflare account or a
+> custom relay URL), enabling an optional external service, or downloading
+> updates.
 >
-> Read [SECURITY.md](SECURITY.md) for the privacy policy and vulnerability
+> Read [SECURITY.md](SECURITY.md) for the full privacy policy and vulnerability
 > reporting instructions.
 
 ### Code Signing Policy
 
-Windows builds are unsigned while SignPath Foundation enrollment is pending;
-macOS builds are unsigned and not notarized. Signing approval has not been
-confirmed. Our [Code Signing Policy](SECURITY.md#code-signing-policy) describes
-the current status and the intended Windows signing process under the
-[official SignPath Foundation requirements](https://signpath.org/terms).
-Updater Minisign signatures verify update integrity separately from Windows
-Authenticode or Apple Developer ID signing.
+SignPath signing has not yet been applied, and current official Windows
+downloads are unsigned.
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+Werkschaft has not yet applied to the SignPath Foundation OSS program, and
+signing approval has not been granted. macOS builds are unsigned and not
+notarized. SignPath Foundation approval must also confirm eligibility of the
+Electron-derived renamed shell (`werkschaft-desktop.exe`) alongside
+third-party exclusions (relabeling does not transfer ownership of upstream
+Electron code). Our [Code Signing Policy](SECURITY.md#code-signing-policy)
+lists the planned roles (`@kang-sw`), first-party signing inventory,
+third-party exclusions, and privacy details under the
+[SignPath Foundation terms](https://signpath.org/terms). Updater Minisign
+signatures verify update integrity separately from Windows Authenticode or
+Apple Developer ID signing.
 
 ## Repository Layout
 

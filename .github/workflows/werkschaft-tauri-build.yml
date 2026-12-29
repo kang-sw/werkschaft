@@ -50,7 +50,41 @@ on:
         type: string
         required: false
         default: ""
+      signpath_enabled:
+        type: boolean
+        required: false
+        default: false
+      signpath_organization_id:
+        type: string
+        required: false
+        default: ""
+      signpath_project_slug:
+        type: string
+        required: false
+        default: ""
+      signpath_signing_policy_slug:
+        type: string
+        required: false
+        default: ""
+      signpath_artifact_configuration_runtime:
+        type: string
+        required: false
+        default: ""
+      signpath_artifact_configuration_inner:
+        type: string
+        required: false
+        default: ""
+      signpath_artifact_configuration_outer:
+        type: string
+        required: false
+        default: ""
+      signpath_wait_seconds:
+        type: string
+        required: false
+        default: ""
     secrets:
+      signpath_api_token:
+        required: false
       signing_key:
         required: true
       signing_password:
@@ -109,6 +143,7 @@ jobs:
     timeout-minutes: 50
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -190,6 +225,82 @@ jobs:
           cache: npm
           cache-dependency-path: agents-plugin-tool/desktop/package-lock.json
 
+      - name: Resolve the stable SignPath route
+        id: signpath-route
+        shell: bash
+        env:
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CHECKOUT_REF: ${{ inputs.checkout_ref }}
+          BUMP_CORE: ${{ inputs.bump_core }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+          RUNTIME_MANIFEST: ../../agents-plugin-wsflow/runtime.json
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const e = process.env;
+          const stable = /^(?:v)(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(e.PUBLISH_TAG)
+            && ['push', 'workflow_dispatch'].includes(e.GITHUB_EVENT_NAME)
+            && e.DRY_RUN !== 'true' && !e.BUMP_CORE
+            && ![e.GITHUB_REF, e.CHECKOUT_REF].some(ref => /^refs\/tags\/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-canary\.(?:0|[1-9][0-9]*)$/.test(ref || ''));
+          if (stable) {
+            const version = JSON.parse(fs.readFileSync(e.RUNTIME_MANIFEST, 'utf8')).plugin_version;
+            if (e.PUBLISH_TAG !== `v${version}` || (e.EXPECTED_VERSION && version !== e.EXPECTED_VERSION)) {
+              console.error('::error::Stable signing route requires publish_tag to match the checkout and package version.');
+              process.exit(1);
+            }
+          }
+          fs.appendFileSync(e.GITHUB_OUTPUT, `stable=${stable}\n`);
+          NODE
+
+      # Validate inline before any release-source scripts see signing configuration.
+      - name: Validate SignPath configuration
+        id: signpath
+        shell: bash
+        env:
+          SIGNPATH_STABLE_ROUTE: ${{ steps.signpath-route.outputs.stable }}
+          SIGNPATH_ENABLED: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_enabled && 'true' || 'false' }}
+          SIGNPATH_WAIT_SECONDS: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_wait_seconds || '' }}
+          SIGNPATH_ORGANIZATION_ID: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_organization_id || '' }}
+          SIGNPATH_PROJECT_SLUG: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_project_slug || '' }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_signing_policy_slug || '' }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_RUNTIME: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_artifact_configuration_runtime || '' }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_INNER: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_artifact_configuration_inner || '' }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_OUTER: ${{ steps.signpath-route.outputs.stable == 'true' && inputs.signpath_artifact_configuration_outer || '' }}
+          SIGNPATH_TOKEN_PRESENT: ${{ steps.signpath-route.outputs.stable == 'true' && secrets.signpath_api_token != '' }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const e = process.env;
+          const fail = message => { console.error(`::error::${message}`); process.exit(1); };
+          if (!['true', 'false'].includes(e.SIGNPATH_STABLE_ROUTE)) fail('Missing SignPath route decision.');
+          let mode = 'disabled', wait = '300';
+          if (e.SIGNPATH_STABLE_ROUTE === 'true') {
+            if (!['', 'false', 'true'].includes(e.SIGNPATH_ENABLED)) fail('SIGNPATH_ENABLED must be unset, false or true.');
+            const rawWait = e.SIGNPATH_WAIT_SECONDS;
+            if (rawWait !== '') {
+              if (!/^[1-9][0-9]*$/.test(rawWait) || Number(rawWait) > 600) fail('SIGNPATH_WAIT_SECONDS must be an integer from 1 to 600.');
+              wait = rawWait;
+            }
+            const names = ['ORGANIZATION_ID', 'PROJECT_SLUG', 'SIGNING_POLICY_SLUG',
+              'ARTIFACT_CONFIGURATION_RUNTIME', 'ARTIFACT_CONFIGURATION_INNER', 'ARTIFACT_CONFIGURATION_OUTER'];
+            const values = names.map(name => e[`SIGNPATH_${name}`]);
+            if (!['true', 'false'].includes(e.SIGNPATH_TOKEN_PRESENT)) fail('Missing SignPath token presence decision.');
+            const count = values.filter(value => value !== '').length + Number(e.SIGNPATH_TOKEN_PRESENT === 'true');
+            if (count !== 0 && count !== 7) fail('Partial SignPath configuration; supply the token and all six configuration variables.');
+            if (count === 7) {
+              if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(values[0])) fail('Invalid SIGNPATH_ORGANIZATION_ID.');
+              if (values.slice(1).some(value => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value))) fail('Invalid SignPath project, policy or artifact configuration slug.');
+            }
+            if (e.SIGNPATH_ENABLED === 'true') {
+              if (count !== 7) fail('Enabled SignPath requires complete configuration.');
+              mode = 'enabled';
+            }
+          }
+          if (mode === 'disabled') console.log('::notice::SignPath signing is off; preserving the unsigned release path.');
+          fs.appendFileSync(e.GITHUB_OUTPUT, `mode=${mode}\nwait_seconds=${wait}\n`);
+          NODE
+
       - name: Apply ephemeral canary core version
         if: inputs.bump_core != ''
         working-directory: ${{ github.workspace }}
@@ -268,6 +379,13 @@ jobs:
         if: runner.os != 'Linux'
         run: node native/speech/build.cjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
 
+      - name: Verify the bundled Windows runtime signature
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $signature = Get-AuthenticodeSignature -LiteralPath "${{ runner.temp }}/ws-mcp-assets/${{ matrix.binary }}"
+          if ($signature.Status -ne 'Valid') { throw "Bundled Windows runtime signature is invalid" }
+
       - name: Assemble and validate the wsflow daemon input without executing it
         run: >-
           node scripts/assemble-daemon-input.cjs
@@ -284,7 +402,7 @@ jobs:
           --output "${{ runner.temp }}/ws-mcp-runtime-${{ matrix.runtime }}.${{ matrix.runtime_format }}"
 
       - name: Build and sign updater artifacts without launching the app
-        if: runner.os != 'Linux'
+        if: runner.os == 'macOS' || (runner.os == 'Windows' && steps.signpath.outputs.mode == 'disabled')
         env:
           WERKSCHAFT_DAEMON_INPUT: ${{ runner.temp }}/tauri-daemon-input
           WERKSCHAFT_RELEASE_OUTPUT: ${{ runner.temp }}/tauri-output
@@ -296,6 +414,151 @@ jobs:
         run: >-
           node scripts/package.cjs --release
           --speech-addon "native/speech/dist/${{ matrix.platform }}-${{ matrix.arch }}/werkschaft-speech.node"
+
+      - name: Prepare Windows inner signing artifacts
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        env:
+          WERKSCHAFT_SIGNPATH_DIR: ${{ runner.temp }}/signpath
+          WERKSCHAFT_DAEMON_INPUT: ${{ runner.temp }}/tauri-daemon-input
+          WERKSCHAFT_RELEASE_OUTPUT: ${{ runner.temp }}/tauri-output
+          WERKSCHAFT_EXPECTED_VERSION: ${{ inputs.version }}
+          WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ inputs.updater_public_key }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ((Test-Path $env:WERKSCHAFT_SIGNPATH_DIR) -or (Test-Path $env:WERKSCHAFT_RELEASE_OUTPUT)) { throw "SignPath root and release output must be absent before prepare" }
+          node scripts/package.cjs --release --signpath-stage prepare --speech-addon "native/speech/dist/win32-x64/werkschaft-speech.node"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path (Join-Path $env:WERKSCHAFT_SIGNPATH_DIR 'inner-signed')) { throw "SignPath inner return directory must be fresh" }
+
+      - name: Upload unsigned Windows inner artifacts
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        id: signpath-inner-upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: signpath-inner-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/signpath/inner/werkschaft-desktop.exe
+            ${{ runner.temp }}/signpath/inner/werkschaft-speech.node
+            ${{ runner.temp }}/signpath/inner/uninstall.exe
+          if-no-files-found: error
+
+      - name: Sign Windows inner artifacts
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        uses: signpath/github-action-submit-signing-request@v3
+        timeout-minutes: 11
+        with:
+          api-token: ${{ steps.signpath.outputs.mode == 'enabled' && secrets.signpath_api_token || '' }}
+          organization-id: ${{ inputs.signpath_organization_id }}
+          project-slug: ${{ inputs.signpath_project_slug }}
+          signing-policy-slug: ${{ inputs.signpath_signing_policy_slug }}
+          artifact-configuration-slug: ${{ inputs.signpath_artifact_configuration_inner }}
+          github-artifact-id: ${{ steps.signpath-inner-upload.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ steps.signpath.outputs.wait_seconds }}
+          output-artifact-directory: ${{ runner.temp }}/signpath/inner-signed
+
+      - name: Verify returned Windows inner signatures
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $returned = Join-Path $env:RUNNER_TEMP 'signpath/inner-signed'
+          node ../scripts/signpath-artifacts.cjs inner "$returned"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in Get-ChildItem -LiteralPath $returned -File) {
+            $verify = $file.FullName
+            # Windows' SIP dispatch recognizes DLLs, but may not recognize .node.
+            $temporary = $null
+            try {
+              if ($file.Extension -eq '.node') {
+                $temporary = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString() + '.dll')
+                Copy-Item -LiteralPath $verify -Destination $temporary
+                $verify = $temporary
+              }
+              $signature = Get-AuthenticodeSignature -LiteralPath $verify
+              if ($signature.Status -ne 'Valid') { throw "Invalid inner Authenticode signature: $($file.Name)" }
+            } finally {
+              if ($temporary) { Remove-Item -LiteralPath $temporary -Force }
+            }
+          }
+
+      - name: Package the signed Windows inner artifacts
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        env:
+          WERKSCHAFT_SIGNPATH_DIR: ${{ runner.temp }}/signpath
+          WERKSCHAFT_DAEMON_INPUT: ${{ runner.temp }}/tauri-daemon-input
+          WERKSCHAFT_RELEASE_OUTPUT: ${{ runner.temp }}/tauri-output
+          WERKSCHAFT_EXPECTED_VERSION: ${{ inputs.version }}
+          WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ inputs.updater_public_key }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          node scripts/package.cjs --release --signpath-stage package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path (Join-Path $env:WERKSCHAFT_SIGNPATH_DIR 'outer-signed')) { throw "SignPath outer return directory must be fresh" }
+
+      - name: Upload unsigned Windows outer artifacts
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        id: signpath-outer-upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: signpath-outer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/signpath/outer/Werkschaft-win32-x64-setup.exe
+            ${{ runner.temp }}/signpath/outer/Werkschaft-win32-x64.msi
+          if-no-files-found: error
+
+      - name: Sign Windows outer artifacts
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        uses: signpath/github-action-submit-signing-request@v3
+        timeout-minutes: 11
+        with:
+          api-token: ${{ steps.signpath.outputs.mode == 'enabled' && secrets.signpath_api_token || '' }}
+          organization-id: ${{ inputs.signpath_organization_id }}
+          project-slug: ${{ inputs.signpath_project_slug }}
+          signing-policy-slug: ${{ inputs.signpath_signing_policy_slug }}
+          artifact-configuration-slug: ${{ inputs.signpath_artifact_configuration_outer }}
+          github-artifact-id: ${{ steps.signpath-outer-upload.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ steps.signpath.outputs.wait_seconds }}
+          output-artifact-directory: ${{ runner.temp }}/signpath/outer-signed
+
+      - name: Verify returned Windows outer signatures
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $returned = Join-Path $env:RUNNER_TEMP 'signpath/outer-signed'
+          node ../scripts/signpath-artifacts.cjs outer "$returned"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in Get-ChildItem -LiteralPath $returned -File) {
+            $verify = $file.FullName
+            # Windows' SIP dispatch recognizes DLLs, but may not recognize .node.
+            $temporary = $null
+            try {
+              if ($file.Extension -eq '.node') {
+                $temporary = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString() + '.dll')
+                Copy-Item -LiteralPath $verify -Destination $temporary
+                $verify = $temporary
+              }
+              $signature = Get-AuthenticodeSignature -LiteralPath $verify
+              if ($signature.Status -ne 'Valid') { throw "Invalid outer Authenticode signature: $($file.Name)" }
+            } finally {
+              if ($temporary) { Remove-Item -LiteralPath $temporary -Force }
+            }
+          }
+
+      - name: Finish Windows updater artifacts after Authenticode
+        if: runner.os == 'Windows' && steps.signpath.outputs.mode == 'enabled'
+        env:
+          WERKSCHAFT_SIGNPATH_DIR: ${{ runner.temp }}/signpath
+          WERKSCHAFT_DAEMON_INPUT: ${{ runner.temp }}/tauri-daemon-input
+          WERKSCHAFT_RELEASE_OUTPUT: ${{ runner.temp }}/tauri-output
+          WERKSCHAFT_EXPECTED_VERSION: ${{ inputs.version }}
+          WERKSCHAFT_UPDATER_PUBLIC_KEY: ${{ inputs.updater_public_key }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.signing_key }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.signing_password }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          node scripts/package.cjs --release --signpath-stage finish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and sign the AppImage
         if: runner.os == 'Linux'
@@ -325,10 +588,11 @@ jobs:
           --app "${{ runner.temp }}/tauri-output/Werkschaft-darwin-arm64.dmg"
           --expect-feature speech.v1
 
-      - name: Inspect both Windows VERSIONINFO resources
+      - name: Inspect Windows VERSIONINFO resources
         if: runner.os == 'Windows'
         env:
           RELEASE_VERSION: ${{ inputs.version }}
+          SIGNPATH_MODE: ${{ steps.signpath.outputs.mode }}
         run: |
           $ErrorActionPreference = "Stop"
           $unpacked = Join-Path $env:RUNNER_TEMP "portable-inspect"
@@ -339,6 +603,17 @@ jobs:
             if ($info.FileVersion -ne $env:RELEASE_VERSION -or $info.ProductVersion -ne $env:RELEASE_VERSION -or $info.ProductName -ne "Werkschaft") { throw "VERSIONINFO mismatch: $file" }
             $info | Format-List FileName,FileVersion,ProductVersion,ProductName,OriginalFilename
           }
+
+          $addon = Join-Path $unpacked "Werkschaft/resources/native/werkschaft-speech.node"
+          $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($addon)
+          $supportsSpeech = (& node -e "const v = require('./scripts/windows-version-info.cjs'); try { v.strings('0.0.0', 'speech'); console.log('true'); } catch { console.log('false'); }")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($supportsSpeech -eq 'true' -or $env:SIGNPATH_MODE -eq 'enabled') {
+            if ($info.FileVersion -ne $env:RELEASE_VERSION -or $info.ProductVersion -ne $env:RELEASE_VERSION -or $info.ProductName -ne "Werkschaft" -or $info.OriginalFilename -ne "werkschaft-speech.node") { throw "Speech addon VERSIONINFO mismatch" }
+          } else {
+            Write-Host '::notice::Legacy unsigned release checkout has no speech VERSIONINFO support.'
+          }
+          $info | Format-List FileName,FileVersion,ProductVersion,ProductName,OriginalFilename
 
       - name: Launch the extracted portable app with its bundled daemon
         if: runner.os == 'Windows'

@@ -6,6 +6,10 @@
 //   node scripts/package.cjs --release [--electron-dist DIR] [--speech-addon FILE]
 //     Signed updater assets plus platform.json in WERKSCHAFT_RELEASE_OUTPUT,
 //     the layout scripts/release.cjs combines (see RELEASE.md).
+//   node scripts/package.cjs --release --signpath-stage prepare|package|finish
+//     Stable Windows releases pause for external inner and outer signing in
+//     WERKSCHAFT_SIGNPATH_DIR; only prepare takes --speech-addon, only finish
+//     receives the private updater key. The workflow verifies Authenticode.
 //
 // The updater contract is the Tauri one, kept permanently so 0.54.x installs
 // update into this shell: feed werkschaft-tauri-update.json, platform keys
@@ -122,6 +126,11 @@ function verifyWinTree(tree, daemon, version) {
   const { verify } = require('./windows-version-info.cjs');
   verify(fs.readFileSync(path.join(tree, 'werkschaft-desktop.exe')), version, 'desktop');
   verify(fs.readFileSync(path.join(tree, 'resources', 'daemon', 'ws-mcp.exe')), version, 'daemon');
+  const addon = path.join(tree, 'resources', 'native', app.SPEECH_ADDON_FILE);
+  if (fs.existsSync(addon)) {
+    checkArchitecture(addon, 'win32');
+    verify(fs.readFileSync(addon), version, 'speech');
+  }
   const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'resources', 'app', 'package.json'), 'utf8'));
   if (manifest.version !== version) throw new Error(`Windows app version ${manifest.version} is not ${version}`);
   comparePackage(daemon, path.join(tree, 'resources', 'daemon'), 'win32');
@@ -156,9 +165,15 @@ async function buildMac(options, { archive, dmg, run = execFileSync } = {}) {
 async function buildWin(options, installers = {}, { run = execFileSync, env = process.env } = {}) {
   const win = require('./package-win.cjs');
   const tree = win.assembleWinApp(options);
+  return packageWinTree(tree, options, installers, { run, env });
+}
+
+// Both ordinary builds and the external-signing continuation consume this tree.
+async function packageWinTree(tree, options, installers = {}, { run = execFileSync, env = process.env, signedUninstaller } = {}) {
+  const win = require('./package-win.cjs');
   verifyWinTree(tree, options.daemon, options.version);
-  const common = { source: tree, work: options.work, version: options.version, env, run };
-  if (installers.nsis) win.buildNsis({ ...common, outFile: installers.nsis });
+  const common = { source: tree, work: options.work, version: options.version, env, run, root: options.root };
+  if (installers.nsis) win.buildNsis({ ...common, outFile: installers.nsis, signedUninstaller });
   if (installers.msi) win.buildMsi({ ...common, outFile: installers.msi });
   if (installers.portable) await win.buildPortable({ ...common, outFile: installers.portable });
   return { tree, ...installers };
@@ -181,6 +196,7 @@ function devVersion(metadata) {
 function parseCli(argv) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     release: { type: 'boolean', default: false },
+    'signpath-stage': { type: 'string' },
     'electron-dist': { type: 'string' },
     'speech-addon': { type: 'string' },
     bundles: { type: 'string' },
@@ -190,7 +206,12 @@ function parseCli(argv) {
   if (bundles && bundles.some(name => !['nsis', 'msi', 'portable'].includes(name))) throw new Error('--bundles takes nsis, msi and/or portable');
   if (values.release && bundles) throw new Error('--release always builds all platform formats');
   const speechAddon = values['speech-addon'] ? path.resolve(values['speech-addon']) : undefined;
-  return { release: values.release, electronDist: values['electron-dist'], speechAddon, bundles: bundles || [] };
+  const options = { release: values.release, electronDist: values['electron-dist'], speechAddon, bundles: bundles || [] };
+  if (values['signpath-stage'] !== undefined) {
+    options.signpathStage = values['signpath-stage'];
+    require('./package-win-signing.cjs').validateStageOptions(options);
+  }
+  return options;
 }
 
 // A local package, unsigned for updates (empty updatePubkey disables them).
@@ -241,6 +262,7 @@ async function signRelease(output, platform, version, keys) {
 }
 
 async function buildRelease(options = {}) {
+  if (options.signpathStage !== undefined) return require('./package-win-signing.cjs').buildSignpathStage(options);
   const env = process.env;
   const keys = releaseKeys(env);
   const evaluation = env.WERKSCHAFT_EVALUATION === '1';
@@ -288,6 +310,7 @@ module.exports = {
   buildRelease,
   buildMac,
   buildWin,
+  packageWinTree,
   buildLinux,
   parseCli,
   releaseKeys,
