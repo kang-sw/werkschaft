@@ -1,0 +1,88 @@
+---
+title: 작업 관리자 성능 그래프 단조 스플라인·t=0 네온 강조·가시성 개선
+---
+
+# Polish Task Manager Performance Charts with Monotone Splines, N1 Neon t=0 Emphasis, and Top-Load Badges
+
+## Background
+
+Task Manager performance charts currently connect 2-second samples over a 60-second window with straight polylines drawn rear-to-front. On multi-core CPUs this obscures the current (`t=0`) core values behind overlapping lines, creates harsh vertical drops at the left 60-second boundary, and lets core labels collide with the `t=0` edge. The Owner approved an interactive neon comparison mockup specifying Fritsch–Carlson monotone cubic splines, N1 neon leading-tail + hot-core `t=0` emphasis across all Task Manager charts, permanent top-3 high-load core badges, and 50%/100% diagonal `t=0` reference guides without introducing animation loops or `shadowBlur`.
+
+## Visual Reference
+
+- Approved interactive comparison mockup:
+  - `ai-docs/assets/mockups/261229/tasks-chart-polish/index.html` (with sibling `styles.css`, `app.js`, `chart-core.js`, `scenarios.js`).
+- **Settled delta vs mockup default:** The mockup opens with `guides: false` for A/B comparison, whereas Owner decision `(10381)=d` requires `50%/100%` diagonal `t=0` reference guides **ON** by default in production.
+
+## Decisions
+
+- **Interactive mockup first (`(10329)=a`):** Visual balance (spline curvature, neon `t=0` emphasis, left fade, top-3 badges, dark/light themes, 8–64 core densities) was settled via the tracked mockup above before ticketing.
+  - *Rejected:* Skipping mockup and implementing straight from static spec.
+- **Apply consistently across all Task Manager charts (`(10330)=a`):** Apply monotone spline interpolation and N1 `t=0` neon emphasis uniformly to CPU 2.5D isometric chart, CPU 2D grid tiles, RAM/Disk/Network large charts, and the 4 sidebar live mini sparks (GPU remains skipped when absent).
+  - *Rejected:* CPU 2.5D chart only.
+- **Monotone Fritsch–Carlson cubic Hermite spline (`(10329)=a`, `(10330)=a`):**
+  - Compute tangents in `(t, v)` space: secants `d[k]`; endpoint tangents `m[0] = d[0]`, `m[end] = d[last]`; interior `m[k] = 0` when `d[k-1] * d[k] <= 0` else `(d[k-1] + d[k]) / 2`; if `d[k] == 0` zero both `m[k]` and `m[k+1]`; if `a^2 + b^2 > 9` (where `a = m[k]/d[k]`, `b = m[k+1]/d[k]`) scale both by `3 / sqrt(a^2 + b^2)`.
+  - Emit cubic Bezier segments with control points `(t ± h/3, v ± m * h/3)` before projecting to skewed 2.5D axes (affine invariance preserves exact sample interpolation with zero 0–100% overshoot). Split runs on gap/null; render a single-point run as a dot of radius `max(1.3, weight)`. Keep existing sample-based hover/pin hit-testing intact.
+  - *Rejected:* Standard Catmull-Rom spline (overshoots 0–100% bounds by up to 7.4 pt on abrupt load changes); straight polylines.
+- **N1 neon leading tail + hot-core `t=0` endpoint and lower core labels (`(10380)=a`):**
+  - **2.5D N1 neon geometry:** History attenuated to `0.55` via per-core horizontal mask (`old = selected ? 1 : 0.55`, mask stops `0: 0`, `0.03: 0.1*old`, `0.115: old`, `0.78: old`, `1: 1`; unfocused cores `0.28` when pinned); glow/brightness ramps over the latest `12s` (`TAIL_MS = 12000` of `WINDOW_MS = 60000`, `TAIL = 0.8`, smoothstep `u*u*(3 - 2*u)`), ending in a white-hot radial `t=0` dot (drawn only when the run reaches `t=1`; no dark ring or vertical stem). Cores remain strictly independent (no inter-core skyline connector).
+  - **Static layered glow & density protection (zero `shadowBlur`, zero idle rAF):**
+    - Multi-pass translucent falloff strokes `[widthPart, alpha]`: `[1, .035], [.86, .045], [.72, .055], [.59, .07], [.47, .09], [.36, .12], [.26, .17]` over 20 samples (`softTail`); `crispTail` over 20 samples (`width = 1.1 + 0.7*size`; dark theme adds white-blend `0.72` inner core from `t = 0.92`, 8 samples, `width * 0.42`, `alpha = 0.5 + 0.3*k`).
+    - Radial bloom stops `0: a`, `0.3: 0.52*a`, `0.62: 0.16*a`, `1: 0` (`a = min(0.95, alpha * soft)`, `soft = 1` dark / `0.8` light); `hotDot` outer radius in ramp color + inner white blend (`0.85` dark / `0.35` light, radius `0.58*r` dark / `0.4*r` light).
+    - Density scaling on 2.5D: `gap = distance(first t=0, last t=0) / (n - 1)`, `space = clamp(gap / 9, 0.28, 1)`, `size = strong ? 1 : space`; `softTail` width `(3.4 + 6.6*size)*wide`, strength `k*(0.4 + 0.6*size)`; bloom radius `strong ? 11 : (3.5 + 5.5*size)` × `wide`, alpha `0.62*k*(0.4 + 0.6*size)`; `hotDot` radius `strong ? 2.9 : (gap >= 6 ? 2.6 : gap >= 3 ? 1.7 : 1.1)`.
+    - Composite soft glow layer once per frame: `additive = dark ? clamp((space - 0.28) / 0.4, 0, 1) : 0`, drawing `source-over` at `1 - additive` plus `'lighter'` at `additive` so 32/64 saturated cores do not wash out to white; light theme uses normal blending with saturated tints (`1.2x` vs dark `1.45x`, ramp stops `[0,36] cpu`, `[67,70] network`, `[70.5,90] disk`, `[90.5,100] hot`).
+  - **Lower strip parity:** Same N1 leading tail + hot-core dot on 2D CPU grid tiles (skip dot when `row.y - row.top < 22` or `dx < 30`; `softTail 6`, `bloom 6.5` alpha `0.6*k`, `crisp 1.6`, `dot 1.9`), RAM/Disk/Network large charts (keep `33% -> 2%` wash; `softTail 11`, `bloom 11` alpha `0.6*k`, `crisp 2.2`, `dot 3`), and the 4 sidebar mini sparks (`history width 1.25`, `inset 4` px = `MINI_BLOOM`, `top = max(2, inset)` preventing edge bloom clipping; `softTail 4.6`, `bloom 4`, `crisp 1.6`, `dot 1.6`).
+  - **Lower core labels on 2.5D:** Move core labels (`C##`) below the `t=0` diagonal floor edge: leader from `(ex + 2.5, ey + 2)` to `(ex + 6, ey + 5)`, label at `(ex + 8, ey + 9)` (replacing previous `(ex + 9, ey)`), with `'Now'` label right-aligned at `+3`.
+  - *Rejected:* N2 vertical light beams (`(10380)=b`); N3 neon skyline ribbon joining separate cores with non-data slopes (`(10380)=c`); flat vertical stems + dark rings (`(10380)=d`, superseding `(10375)`).
+- **Balanced glow intensity + 50%/100% diagonal guides ON by default (`(10381)=d`):**
+  - Set glow intensity to **Balanced** (`k = 1.0`, `wide = 0.85 + 0.15*k`).
+  - Render `0%`, `50%`, and `100%` diagonal reference guides across the `t=0` plane (front core to rear core) **ON by default**, with base alphas `0.50`, `0.34`, `0.50` scaled by `0.6`, ink color, and `'50'` / `'100'` guide labels at `x1 + 7`.
+  - *Rejected:* Guides OFF by default (`(10381)=a`); Subtle (`0.55`) or Vivid (`1.5`) intensity (`(10381)=b/c`); separate 15s recency dimming toggle (superseded `(10378)`).
+- **Top-3 high-load core numeric badges (`(10376)=a`):** Permanently render top-3 high-load core numeric badges at top-left of the 2.5D CPU chart (baseline `x = 6, y = 5 + 16*i`, pill `61×14`, radius `7`, `17%` load-color fill, `C##` in `--tasks-fg` at `x + 7`, right-aligned rounded `%` in `82%` load+fg mix at `x + 55`; thresholds `>90` hot, `>70` disk, `>40` network, else cpu), with 2s-tick rank-flicker hysteresis in production.
+  - *Rejected:* Top-1 badge only; no permanent badges (hover/pin only).
+- **Line casing OFF + light area fill + left-edge fadeout (`(10377)=a`):** Keep background-colored line casing **OFF** by default; use lighter 2.5D ridge fill (`n > 8 ? 12% : 21%`, selected `58%`, baseline `3%`) and smooth ~6s left-edge fadeout (`0..0.115` mask ramp).
+  - *Rejected:* Line casing ON by default (extra stroke pass per core).
+
+## Constraints
+
+- **Implementation Conventions (binding manuals):**
+  - `ai-docs/manuals/shipped-surface-boundary.md`
+  - `ai-docs/manuals/release-compatibility.md`
+  - `ai-docs/manuals/performance.md`
+  - `ai-docs/manuals/testing.md`
+  - `ai-docs/manuals/dashboard-style.md`
+  - `ai-docs/manuals/frontend-authoring.md`
+  - `ai-docs/manuals/live-ui-workflow.md`
+  - `ai-docs/manuals/task-manager-snapshot.md` (read-only snapshot wire contract; no backend/snapshot/config-toggle changes, 2s/4s polling, up to 512 cores)
+- **Frontend authoring & scheduling invariants:**
+  - Pure client rendering under `agents-plugin-tool/frontend/src/tasks/{charts,iso-cpu,performance}.ts`, `performance.test.ts`, and `agents-plugin-tool/internal/wsdashboard/assets/dashboard-tasks-performance.css` (adding `--tasks-plot` and `--tasks-fg` dark/light tokens; reusing existing `js.tasks.perf.core_short` i18n key; no new i18n keys or settings toggles).
+  - Strict Read -> Compute -> Write via `layoutSchedulerFor`; no layout reads inside write phase; zero standalone `requestAnimationFrame` loops; zero work when hidden/closed/off-screen; static gradients only (no `shadowBlur`).
+  - Preserve `composite-budget.json` ceilings (`idleRaf <= 1`, `idleTimers <= 14`, `hiddenTimers === 0`) and `tasks-panel.browser.cjs` exact draw-count assertions (`+1` chart draw and `+4` spark draws per poll measured via `clearRect` on `.tasks-chart` / `.tasks-spark`).
+- **Compatibility tier:** T0 (transparent, client rendering only; no wire, store, MCP, event, or manifest surface changes).
+
+## Open Decision Queue
+
+Last ID: (10386)
+
+- (10385) [open] [technical] Production deltas: top-3 rank hysteresis, .tasks-caveat badge clearance, n>64 crowded neon cap, offscreen lifecycle, and 64-core paint budget —
+  - **Rank hysteresis:** Advance top-3 badge ranking ONLY when `history.latestTs` changes (never on hover/resize/theme repaints); an incumbent slot stays until a challenger exceeds it by `>= 3` percentage points OR leads for `2` consecutive 2s ticks (tie-break: lower core index; show top-3 even when idle as in mockup; sync the neon `strong` highlight set `selected || (stabilized top-3 && v > 70)` so dots and badges never disagree) over unsmoothed per-paint sorting.
+  - **`.tasks-caveat` clearance:** Measure `.tasks-caveat` height in the scheduler `read` phase when visible and shift canvas top-3 badge `y0` below it over letting badges collide with caveat text or querying layout inside `write`.
+  - **`n > 64` crowded path (up to 512 cores):** Preserve production crowded styling (`iso-cpu.ts`: no fill, opacity `64/n`, no halo) and restrict offscreen per-core fade/neon glow passes to `strong`/selected cores only over running up to 512 per-core offscreen `drawImage` + bloom passes; retain `0.55` mask attenuation on 2.5D and `0.72` calm history alpha on 2D grid / RAM / Disk / Network / 4 sidebar sparks per mockup; ship 50%/100% guides always ON without adding a settings toggle (`task-manager-snapshot.md`).
+  - **Offscreen canvas ownership, unit tests & paint budget:** Allocate offscreen scratch/glow canvases per chart instance via owning `document` (no module-global canvases, no `.tasks-chart`/`.tasks-spark` classes) and zero their dimensions on `release()` (preserving `performance.test.ts` zero-size cleanup checks); emit `beginPath`/`moveTo`/`bezierCurveTo` directly without `Path2D` for Node unit-test compatibility; extend `performance.test.ts` fake ctx and add unit tests covering monotone spline bounds (0–100% no overshoot), rank hysteresis, and `n > 64` cap; measure before/after 64-core `drawCPU` paint time (`524×176`, DPR 2, target `<= 8 ms/frame`) and report empirical numbers in `### Result`.
+- (10386) [open] [announced] Ticket placement, stem, and approved mockup tracking — Standalone `feat` ticket `261229-feat-tasks-chart-spline-neon-t0-polish` created in `todo/` on branch `impl/develop/ticket-tasks-chart-polish`, tracking approved mockup files `ai-docs/assets/mockups/261229/tasks-chart-polish/{index.html,styles.css,app.js,chart-core.js,scenarios.js}` alongside the ticket; T0 compatibility tier (`ai-docs/manuals/release-compatibility.md`).
+
+## Phases
+
+### Phase 1: Implement monotone spline, N1 neon t=0 emphasis, top-3 badges, and 50%/100% guides across Task Manager charts
+
+Implement the settled rendering upgrades across `frontend/src/tasks/{charts,iso-cpu,performance}.ts`, `assets/dashboard-tasks-performance.css`, and `frontend/src/tasks/performance.test.ts` once `(10385)` and `(10386)` are acknowledged:
+
+- Add `--tasks-plot` and `--tasks-fg` tokens (dark + light) and extend `palette()` cleanly without violating `frontendcontract` read/write separation.
+- Replace polyline rendering with Fritsch–Carlson monotone cubic Bezier interpolation across all Task Manager charts while preserving gap/null splitting, single-point dots, and hover/pin hit-testing.
+- Implement N1 neon leading tail + hot-core `t=0` endpoint, Balanced intensity (`k = 1.0`), `50%/100%` diagonal `t=0` guides ON by default, 12%/21% light 2.5D fill + left-edge fadeout (casing OFF), lower `C##` core labels, top-3 badges with 2s-tick rank hysteresis and `.tasks-caveat` clearance, lower-strip parity (2D grid, RAM/Disk/Network, 4 sidebar sparks with 4px inset), density clamping + additive-to-normal blend transition, and the settled `n > 64` crowded cap and per-instance offscreen cleanup.
+- Update and expand unit tests in `frontend/src/tasks/performance.test.ts` for monotone tangents, rank hysteresis, `n > 64` cap, and zero-sized release cleanup.
+
+**Verification:**
+- Fast quantitative gates: `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify` (includes `internal/frontendcontract`), `python scripts/generate-package-assets.py`, `go test ./internal/frontendcontract/...`, `go test ./internal/wsdashboard -run TestTasksPanelAsset`, and targeted browser verification (`-tags browser -run TestTasksPanelBrowser` only if needed to confirm `+1` chart / `+4` spark draw counts and `composite-budget.json` compliance; never run unfiltered browser suites, and record omitted broad suites in `### Result`).
+- Performance measurement: record before/after `drawCPU` paint time at 64 cores (`524×176`, DPR 2) per settled `(10385)` in `### Result`.
+- Visual verification: capture live Task Manager charts (dark and light themes, 16-core and dense/64-core if mocked/captured, plus CPU 2D grid, RAM/Disk/Network, and 4 sidebar sparks) and perform a side-by-side comparison against `ai-docs/assets/mockups/261229/tasks-chart-polish/index.html` configured to N1 + Balanced + `50%/100%` guides ON.
