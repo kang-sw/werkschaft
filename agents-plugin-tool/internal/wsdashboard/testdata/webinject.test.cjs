@@ -172,7 +172,80 @@ test('the port placeholder appears once and the listener replacement bakes it in
   assert.match(source, /var PORT = "4242";/);
 });
 
-test('posts go only to the dashboard origin, built from the page host name', () => {
+const isolated = '0123456789abcdef01234567.localhost';
+const dashboard = 'http://localhost:4242';
+function init(page, origin, late = false) {
+  page.dispatch('message', { source: page.parent, origin, data: { wsWeb: 'init', origin, late } });
+}
+
+test('isolated documents pin the wrapper origin once and report the current route and early errors', () => {
+  for (const origin of [dashboard, 'http://127.0.0.1:4242', 'http://[::1]:4242']) {
+    const page = boot({ hostname: isolated });
+    page.ctx.console.error('early');
+    page.flush();
+    page.ctx.location.hash = '#later';
+    page.dispatch('hashchange');
+    page.dispatch('error', { message: 'before init' });
+    assert.deepEqual(page.posts, []);
+    init(page, origin, true);
+    init(page, origin);
+    page.flush();
+    assert.deepEqual(page.posts, [
+      { origin, m: { wsWeb: 'ready', path: '/app?q=1#later' } },
+      { origin, m: { wsWeb: 'errors', count: 2 } },
+    ]);
+    page.take();
+    const other = origin === dashboard ? 'http://127.0.0.1:4242' : dashboard;
+    init(page, other);
+    page.dispatch('message', { source: page.parent, origin: other, data: { wsWeb: 'attach' } });
+    page.dispatch('message', { source: {}, origin, data: { wsWeb: 'attach' } });
+    assert.deepEqual(page.posts, []);
+    page.dispatch('message', { source: page.parent, origin, data: { wsWeb: 'attach' } });
+    assert.deepEqual(page.posts, [
+      { origin, m: { wsWeb: 'console', path: '/app?q=1#later', lines: ['early', 'before init'] } },
+      { origin, m: { wsWeb: 'errors', count: 0 } },
+    ]);
+  }
+});
+
+test('isolated pages accept only an explicit parent init from a supported dashboard on the injected port', () => {
+  const page = boot({ hostname: isolated });
+  const data = { wsWeb: 'init', origin: dashboard };
+  const message = { source: page.parent, origin: dashboard, data };
+  page.dispatch('message', { ...message, source: {} });
+  page.dispatch('message', { ...message, origin: 'http://127.0.0.1:4242' });
+  page.dispatch('message', { ...message, data: Object.create(data) });
+  page.dispatch('message', { ...message, data: { wsWeb: 'init' } });
+  for (const origin of ['null', '*', 'https://localhost:4242', 'http://[::1]:4243', 'http://localhost:4242/',
+    'http://127.0.0.2:4242', 'http://localhost.example:4242', 'http://' + isolated + ':4242']) {
+    init(page, origin);
+  }
+  page.ctx.console.error('retained');
+  page.dispatch('message', { ...message, data: { wsWeb: 'attach' } });
+  page.dispatch('message', { ...message, data: { wsWeb: 'pick', on: true } });
+  page.flush();
+  assert.deepEqual(page.posts, []);
+  assert.equal(page.listeners.filter(l => l.capture).length, 0);
+  init(page, dashboard);
+  assert.deepEqual(page.take(), [{ wsWeb: 'ready', path: '/app?q=1#top' }, { wsWeb: 'errors', count: 1 }]);
+  page.dispatch('message', { ...message, data: { wsWeb: 'pick', on: true } });
+  assert.deepEqual(page.take(), [{ wsWeb: 'picking', on: true }]);
+});
+
+test('a late wrapper recovers same-host readiness once without redirecting the legacy channel', () => {
+  const page = boot();
+  page.take();
+  init(page, 'http://127.0.0.1:4242', true);
+  assert.deepEqual(page.posts, []);
+  init(page, dashboard, true);
+  init(page, dashboard);
+  assert.deepEqual(page.posts, [{ origin: dashboard, m: { wsWeb: 'ready', path: '/app?q=1#top' } }]);
+  const current = boot();
+  init(current, dashboard);
+  assert.deepEqual(current.take(), [{ wsWeb: 'ready', path: '/app?q=1#top' }]);
+});
+
+test('same-host pages post immediately to the dashboard origin for legacy wrappers', () => {
   const page = boot();
   page.fromHost({ wsWeb: 'pick', on: true });
   page.ctx.console.error('x');
