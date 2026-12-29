@@ -671,6 +671,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	if c.silent == nil {
 		c.decideScratchWrites(rec, def, &spec, level)
 	}
+	var projectedCatalog *string
 	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
 	if c.silent != nil {
 		// The ordinary renderer requires a persistent key. The router's
@@ -678,7 +679,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		spec.workerDirectTools = slices.Clone(def.WSTools)
 	} else if !attach && spec.WSMCP != nil && (c.r.opts.WorkerToolProjection != nil || c.r.opts.WorkerDirectTools != nil) {
 		var err error
-		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved, WorkflowMode: parentWorkflowMode}
+		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved, WorkflowMode: parentWorkflowMode, ApprovalStrategy: strategy}
 		c.r.mu.Lock()
 		// The staged provisional carries this launch's policy while a
 		// parked candidate awaits selection; the candidate's old
@@ -695,6 +696,9 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			projection, err = c.r.opts.WorkerToolProjection(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
 			spec.workerDirectTools = projection.DirectTools
 			spec.prepareMode, spec.prepareListingNarrowed = projection.PrepareMode, projection.Narrowed
+			if projection.Narrowed && projection.PrepareMode == "enforce" {
+				projectedCatalog = projection.ToolCatalog
+			}
 		} else {
 			spec.workerDirectTools, err = c.r.opts.WorkerDirectTools(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
 		}
@@ -714,7 +718,9 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		instrBytes := 0
 		var err error
 		catalog := ""
-		if slices.Contains(def.WSTools, "do") && c.r.opts.WorkerToolCatalog != nil {
+		if slices.Contains(def.WSTools, "do") && projectedCatalog != nil {
+			catalog = *projectedCatalog
+		} else if slices.Contains(def.WSTools, "do") && c.r.opts.WorkerToolCatalog != nil {
 			var catalogErr error
 			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def))
 			if catalogErr != nil {

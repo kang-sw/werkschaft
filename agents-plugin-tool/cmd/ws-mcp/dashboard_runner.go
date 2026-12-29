@@ -183,6 +183,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			projection.Conversation = exposure.Conversation
 			projection.WorkflowMode = exposure.WorkflowMode
 			projection.ExecCutover = exposure.ExecCutover
+			projection.ApprovalStrategy = exposure.ApprovalStrategy
 			projection.NativeReadsRemoved = exposure.NativeReadsRemoved
 			projection.FileWrites = exposure.FileWrites
 			return renderWorkerToolProjection(projection, dir, key, allowed, permission, forwards)

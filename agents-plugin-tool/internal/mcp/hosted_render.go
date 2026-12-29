@@ -59,7 +59,9 @@ type HostedRender struct {
 	NativeReadsRemoved bool
 	FileWrites         *wsfs.FileWriteSession
 	ExecCutover        string
-	DashboardControl   bool
+	// ApprovalStrategy is the trusted strategy derived for this launch.
+	ApprovalStrategy wsagent.ApprovalStrategy
+	DashboardControl bool
 	// WorkerForwards reports whether a worker launch will receive a forwarding
 	// capability token (wsagent's mayHoldToken), so RenderWorkerToolCatalog
 	// projects the worker's forwarding agent.* surface without receiving any
@@ -136,6 +138,11 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	}
 	s.descriptor = connectionDescriptor{manualHarness: render.Harness, playbookCommands: render.PlaybookCommands, preferNativeSubagent: render.PreferNativeSubagent, resolveLeadSubagent: render.ResolveLeadSubagent, aliases: aliases, callFallback: render.CallFallback, directTools: render.DirectTools, leadRender: true}
 	s.descriptorResolved = true
+	// Launch strategy affects the new enforce projection only. Legacy renders
+	// retain their established catalog and direct-tool exposure.
+	if render.ApprovalStrategy != "" && s.effectivePrepareMode(key) == PrepareModeEnforce {
+		s.approvalStrategy = func() string { return string(render.ApprovalStrategy) }
+	}
 	if render.ExecCutover != "" {
 		s.execCutover = render.ExecCutover
 	}
@@ -388,6 +395,13 @@ func RenderWorkerToolProjection(env []string, root string, render HostedRender, 
 	if projection, enforce := s.prepareListingFor(key, entry, found); enforce {
 		listed = projection.direct
 		result.Narrowed = true
+		if !entry.isTopLevelLead() {
+			catalog := ""
+			if !s.suppressRenderedToolCatalog(key, entry) {
+				catalog, _, _ = s.codeModeCatalog(key, entry, found)
+			}
+			result.ToolCatalog = &catalog
+		}
 	} else {
 		listed = s.filterCodeModeTier0(s.connectionDescriptor(), s.filteredTools())
 	}

@@ -2,8 +2,10 @@ package wsagent
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -107,8 +109,17 @@ func TestPrepareRoleTier0LeadLaunchProjection(t *testing.T) {
 func TestPrepareRoleTier0WorkerLaunchProjection(t *testing.T) {
 	backend := &fakeBackend{}
 	h, _, child, _, _ := rootFoldHarness(t, backend)
-	h.runner.opts.WorkerToolProjection = func(string, string, string, []string, PermissionLevel, bool, WorkerToolExposure) (WorkerToolProjection, error) {
-		return WorkerToolProjection{DirectTools: []string{"do", "prepare"}, PrepareMode: "enforce", Narrowed: true}, nil
+	const catalog = "<tool-catalog hash=\"abcdef012345\">\nexec.shell [direct]\n</tool-catalog>"
+	var exposure WorkerToolExposure
+	h.runner.opts.WorkerToolProjection = func(_ string, _ string, _ string, _ []string, _ PermissionLevel, _ bool, launch WorkerToolExposure) (WorkerToolProjection, error) {
+		exposure = launch
+		block := catalog
+		return WorkerToolProjection{DirectTools: []string{"do", "prepare", "exec.shell", "exec.run", "exec.locked"}, PrepareMode: "enforce", Narrowed: true, ToolCatalog: &block}, nil
+	}
+	legacyCalls := 0
+	h.runner.opts.WorkerToolCatalog = func(string, string, string, []string, PermissionLevel, bool) (string, error) {
+		legacyCalls++
+		return "wrong legacy catalog", nil
 	}
 	def := Profile{Backend: BackendClaude, WSTools: []string{"do", "prepare", "doc", "mailbox.send", "exec.shell"}}
 	if err := h.runner.writePermissionSelection(child.id, child.dir, PermissionWorkdirWrite); err != nil {
@@ -120,14 +131,23 @@ func TestPrepareRoleTier0WorkerLaunchProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := backend.start(0)
-	if spec.prepareMode != "enforce" || !spec.prepareListingNarrowed || !reflect.DeepEqual(spec.workerDirectTools, []string{"do", "prepare"}) {
+	if spec.prepareMode != "enforce" || !spec.prepareListingNarrowed || !reflect.DeepEqual(spec.workerDirectTools, []string{"do", "prepare", "exec.shell", "exec.run", "exec.locked"}) {
 		t.Fatalf("projection not passed to backend: mode=%s narrowed=%v direct=%v", spec.prepareMode, spec.prepareListingNarrowed, spec.workerDirectTools)
 	}
-	if spec.ApprovalStrategy != ApprovalStrategyNativeAuto {
-		t.Fatalf("strategy=%s", spec.ApprovalStrategy)
+	if spec.ApprovalStrategy != ApprovalStrategyNativeAuto || exposure.ApprovalStrategy != spec.ApprovalStrategy {
+		t.Fatalf("strategy=%s exposure=%s", spec.ApprovalStrategy, exposure.ApprovalStrategy)
 	}
+	raw, err := os.ReadFile(spec.Instructions)
+	if err != nil || !strings.Contains(string(raw), catalog) || legacyCalls != 0 {
+		t.Fatalf("catalog not installed from projection: err=%v legacyCalls=%d instructions=%s", err, legacyCalls, raw)
+	}
+	child.doT(t, func(failf func(string, ...any)) {
+		if child.installedCatalogHash != "abcdef012345" {
+			failf("installed catalog hash=%q", child.installedCatalogHash)
+		}
+	})
 	rules := claudeAllowedRules(spec)
-	if !slices.Contains(rules, "mcp__ws__prepare") || slices.Contains(rules, "mcp__ws__exec_shell") || slices.Contains(rules, "mcp__ws__doc") {
+	if !slices.Contains(rules, "mcp__ws__prepare") || slices.Contains(rules, "mcp__ws__exec_shell") || slices.Contains(rules, "mcp__ws__exec_run") || slices.Contains(rules, "mcp__ws__exec_locked") || slices.Contains(rules, "mcp__ws__doc") {
 		t.Fatalf("native auto approvals=%v", rules)
 	}
 }
