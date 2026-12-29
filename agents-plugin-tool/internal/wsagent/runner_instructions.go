@@ -54,10 +54,14 @@ func composeInstructionsWithPrepare(dir string, rec Record, p Profile, level Per
 		return path, len(data), nil
 	}
 	activePrepare := prepare.PrepareMode == "enforce" && !rec.Lead && !PrepareExemptProfile(rec.Profile) && !PrepareExemptProfile(rec.Playbook)
-	parentAddress := rec.Parent != nil && wsmailbox.IsValidReplyID(rec.Parent.ReplyID)
-	canSend := slices.Contains(p.WSTools, "mailbox.send") && !slices.Contains(strings.Split(system, "\n"), PlaybookNoMailboxMarker)
+	// Off, shadow, warn, degraded and exempt launches keep the legacy
+	// reporting decisions so their instruction bytes stay unchanged; only an
+	// active prepare launch adds the opt-out, address and projection checks.
+	canSend := slices.Contains(p.WSTools, "mailbox.send")
+	parentAddress := rec.Parent != nil
 	if activePrepare {
-		canSend = canSend && prepare.PrepareReporting
+		canSend = canSend && prepare.PrepareReporting && !slices.Contains(strings.Split(system, "\n"), PlaybookNoMailboxMarker)
+		parentAddress = parentAddress && wsmailbox.IsValidReplyID(rec.Parent.ReplyID)
 	}
 	reporting := canSend && parentAddress
 	noRepoContext := noRepoContextPrompt(system)
@@ -99,7 +103,7 @@ func composeInstructionsWithPrepare(dir string, rec Record, p Profile, level Per
 				steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedRawSpawnSteer, ""))
 			}
 		}
-		if !reporting {
+		if !canSend || activePrepare && !reporting {
 			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedMailboxSteer, ""))
 		} else if parentAddress {
 			steer = strings.TrimSpace(strings.ReplaceAll(steer, " "+hostedMailboxCodeModeHint, ""))

@@ -61,10 +61,20 @@ func TestPrepareWorkerTriggerComposition(t *testing.T) {
 }
 
 func TestPrepareWorkerTriggerReporting(t *testing.T) {
-	for _, mode := range []string{"off", "shadow", "warn", "enforce"} {
+	mailboxSteer := strings.TrimSuffix(hostedMailboxSteer, " "+hostedMailboxCodeModeHint)
+	for _, variant := range []struct {
+		name, mode, profile string
+	}{
+		{name: "unset"},
+		{name: "off", mode: "off"},
+		{name: "shadow", mode: "shadow"},
+		{name: "warn", mode: "warn"},
+		{name: "exempt", mode: "enforce", profile: "prepare-selector"},
+		{name: "enforce", mode: "enforce"},
+	} {
 		for _, tc := range []struct {
-			name, address                   string
-			noParent, noMailbox, ineligible bool
+			name, address                           string
+			noParent, noMailbox, ineligible, denied bool
 		}{
 			{name: "available", address: "parent"},
 			{name: "absent-parent", noParent: true},
@@ -73,9 +83,10 @@ func TestPrepareWorkerTriggerReporting(t *testing.T) {
 			{name: "invalid-address", address: "bad/address"},
 			{name: "mailbox-false", address: "parent", noMailbox: true},
 			{name: "ineligible", address: "parent", ineligible: true},
+			{name: "projection-denied", address: "parent", denied: true},
 		} {
-			t.Run(mode+"/"+tc.name, func(t *testing.T) {
-				rec := Record{Root: t.TempDir(), WSKey: "worker"}
+			t.Run(variant.name+"/"+tc.name, func(t *testing.T) {
+				rec := Record{Root: t.TempDir(), WSKey: "worker", Profile: variant.profile}
 				if !tc.noParent {
 					rec.Parent = &ParentRef{Kind: ParentLead, ReplyID: tc.address}
 				}
@@ -87,22 +98,40 @@ func TestPrepareWorkerTriggerReporting(t *testing.T) {
 				if tc.ineligible {
 					p.WSTools = []string{"do", "prepare", AgentSpawnPlaybookTool}
 				}
-				projection := WorkerToolProjection{PrepareMode: mode, PrepareReporting: !tc.ineligible}
-				path, _, err := composeInstructionsWithPrepare(t.TempDir(), rec, p, PermissionWorkdirWrite, false, system, "", hostedSpawnSteer, "", "", projection)
-				if err != nil {
-					t.Fatal(err)
+				projection := WorkerToolProjection{PrepareMode: variant.mode, PrepareReporting: !tc.ineligible && !tc.denied}
+				dir := t.TempDir()
+				read := func(path string, _ int, err error) string {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return string(raw)
 				}
-				raw, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
+				body := read(composeInstructionsWithPrepare(dir, rec, p, PermissionWorkdirWrite, false, system, "", hostedSpawnSteer, "", "", projection))
+
+				active := variant.name == "enforce"
+				// Legacy launches report to any recorded parent when the tool
+				// is allowed; active launches report only when it is proven.
+				address := !tc.noParent && !tc.ineligible
+				steering := !tc.ineligible
+				if active {
+					address = tc.name == "available"
+					steering = address
+				} else if legacy := read(composeInstructionsWithBytes(dir, rec, p, PermissionWorkdirWrite, false, system, "", hostedSpawnSteer, "", "")); body != legacy {
+					t.Fatalf("nonactive launch changed legacy instruction bytes: %s", body)
 				}
-				body := string(raw)
-				reporting := tc.name == "available"
-				if strings.Contains(body, hostedMailboxCodeModeHint) != reporting || strings.Contains(body, "id:parent") != reporting {
-					t.Fatalf("legacy steering disagrees with reporting=%v: %s", reporting, body)
+				if strings.Contains(body, "`id:"+tc.address+"`") != address || strings.Contains(body, "`id:") != address {
+					t.Fatalf("direct parent address delivered != %v: %s", address, body)
 				}
-				if mode == "enforce" && (strings.Contains(body, "pre-unlocked") != reporting || strings.Contains(body, "ws.mailbox_send") != reporting) {
-					t.Fatalf("skeleton reporting disagrees with reporting=%v: %s", reporting, body)
+				if strings.Contains(body, mailboxSteer) != steering || strings.Contains(body, hostedMailboxCodeModeHint) != steering {
+					t.Fatalf("mailbox steering delivered != %v: %s", steering, body)
+				}
+				if active && (strings.Contains(body, "pre-unlocked") != address || strings.Contains(body, "ws.mailbox_send") != address) {
+					t.Fatalf("skeleton reporting disagrees with reporting=%v: %s", address, body)
 				}
 			})
 		}
