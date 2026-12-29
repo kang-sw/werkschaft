@@ -314,10 +314,13 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, slot *archiveS
 		}
 		rawGroups[r.reader] = append(rawGroups[r.reader], i)
 	}
-	for rd, idx := range rawGroups {
+	// Ensure every selected resident reader before any decode can stall on ReadAt.
+	for rd := range rawGroups {
 		if err := rd.ensure(ctx); err != nil {
 			return nil, err
 		}
+	}
+	for rd, idx := range rawGroups {
 		if err := decodeRawSpans(ctx, refs, idx, rd, out); err != nil {
 			return nil, err
 		}
