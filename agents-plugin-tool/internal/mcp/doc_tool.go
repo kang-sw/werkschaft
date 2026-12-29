@@ -91,7 +91,7 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 	}
 	locked := map[string]bool{}
 	if s.effectivePrepareMode(key) == PrepareModeEnforce {
-		snapshot := s.livePrepareEligibilitySnapshot(key, caller, found)
+		snapshot := s.discoveryPrepareEligibilitySnapshot(key, caller, found, false)
 		visible = s.projectEligibleTools(snapshot, false)
 		locked = s.prepareDocLocks(snapshot)
 		direct = map[string]bool{}

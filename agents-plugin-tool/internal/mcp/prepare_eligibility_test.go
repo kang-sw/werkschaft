@@ -280,3 +280,103 @@ func TestPrepareEffectiveModeUntrustedRouterKey(t *testing.T) {
 		t.Fatal("trusted router connection lost its helper exemption")
 	}
 }
+
+func TestPrepareEligibilityDiscoveryUnresolvedIdentity(t *testing.T) {
+	for _, mode := range []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce} {
+		t.Run(mode, func(t *testing.T) {
+			f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+			s := f.server
+			enableCatalogMode(t, s, f.key)
+			setPrepareMode(t, s, f.key, mode, wsconfig.ScopeGlobal)
+			entry, found := s.lookupSession(f.key)
+			if !found || !discoveryToolNames(s.callDiscoveryTools(f.key, entry, found))["workflow_state"] {
+				t.Fatal("authoritative lead lost discovery authority")
+			}
+			// Unresolved discovery must ignore even a lead-shaped entry. The
+			// dedicated bootstrap evaluator still has its keyless lead view.
+			if snapshot := s.livePrepareEligibilitySnapshot("", sessionEntry{}, false); !snapshot.ck.TopLevelLead {
+				t.Fatal("keyless bootstrap lost its lead view")
+			}
+			for _, key := range []string{"", "unknown-session-key"} {
+				visible := discoveryToolNames(s.callDiscoveryTools(key, entry, false))
+				if !visible["git.status"] || visible["workflow_state"] || visible["git.commit"] {
+					t.Fatalf("key %q: unresolved discovery leaked role authority: %v", key, visible)
+				}
+				snapshot := s.discoveryPrepareEligibilitySnapshot(key, entry, false, true)
+				if snapshot.found || snapshot.ck.Role != roleLeaf || snapshot.ck.TopLevelLead {
+					t.Fatalf("unresolved snapshot=%+v", snapshot)
+				}
+				for _, name := range []string{"workflow_state", "git_commit"} {
+					resp := prepareGateCall(s, key, "call", map[string]any{"tool": name})
+					if resp.Error == nil && !responseIsError(resp) || strings.Contains(doResponseText(resp), "inputSchema") {
+						t.Fatalf("key %q schema %s leaked: %+v", key, name, resp)
+					}
+				}
+				resp := s.handleDoc(json.RawMessage("1"), map[string]any{"tool": "workflow_state"}, key, entry, false)
+				if !responseIsError(resp) {
+					t.Fatalf("key %q docs leaked lead tool: %s", key, doResponseText(resp))
+				}
+			}
+			// The doc handler may use a proven connection identity, but an
+			// explicit unknown key must not inherit that identity.
+			s.env = newProcEnv(append(s.environ(), wsagent.EnvAgentSessionKey+"="+f.key))
+			resp := s.handleDoc(json.RawMessage("1"), map[string]any{"tool": "workflow_state"}, "", sessionEntry{}, false)
+			if responseIsError(resp) {
+				t.Fatalf("connection-bound lead docs unavailable: %s", doResponseText(resp))
+			}
+			resp = s.handleDoc(json.RawMessage("1"), map[string]any{"tool": "workflow_state"}, "unknown-session-key", entry, false)
+			if !responseIsError(resp) {
+				t.Fatal("unknown key inherited connection-bound lead docs")
+			}
+		})
+	}
+}
+
+func TestPrepareEligibilityDiscoveryDirectReads(t *testing.T) {
+	for _, mode := range []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce} {
+		t.Run(mode, func(t *testing.T) {
+			s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+			enableCatalogMode(t, s, f.hosted)
+			setPrepareMode(t, s, f.hosted, mode, wsconfig.ScopeSession)
+			s.execCutover, s.fileWrites, s.nativeReadsRemoved = "", nil, false
+			entry, found := s.lookupSession(f.hosted)
+			if s.fsReadDirectForRole(entry) || !s.fsReadInnerForRole(entry) {
+				t.Fatal("fixture must admit inner reads only")
+			}
+			direct := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, found))
+			inner := discoveryToolNames(s.codeModeDiscoveryTools(f.hosted, entry, found))
+			palette, err := s.buildPreparePalette(f.hosted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range fsReadToolNames {
+				if direct[name] || !inner[name] {
+					t.Errorf("%s direct=%v inner=%v", name, direct[name], inner[name])
+				}
+				if _, ok := palette.Tools[name]; !ok {
+					t.Errorf("palette lost inner read %s", name)
+				}
+				resp := s.handleDoc(json.RawMessage("1"), map[string]any{"tool": name, "format": "json"}, f.hosted, entry, found)
+				var detail map[string]any
+				if responseIsError(resp) || json.Unmarshal([]byte(doResponseText(resp)), &detail) != nil {
+					t.Fatalf("%s docs unavailable: %s", name, doResponseText(resp))
+				}
+				if mode == PrepareModeEnforce {
+					if detail["locked"] != true || detail["input_schema"] != nil {
+						t.Errorf("%s exposed locked schema: %v", name, detail)
+					}
+				} else if detail["input_schema"] == nil {
+					t.Errorf("%s lost inner schema: %v", name, detail)
+				}
+			}
+			// Native-read removal is a genuine direct-surface capability.
+			s.nativeReadsRemoved = true
+			direct = discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, found))
+			for _, name := range fsReadToolNames {
+				if !direct[name] {
+					t.Errorf("direct read capability lost %s", name)
+				}
+			}
+		})
+	}
+}

@@ -524,7 +524,7 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 	// envelopes and D for direct callers (including native-auto approvals).
 	// Legacy/bypass connections retain their existing discovery contract.
 	if s.prepareEnabled(key) && s.codeModeEnabledForKey(key) && !s.codeModeBypassConnection() && !s.codeModeBypassEntry(entry) {
-		return s.projectEligibleTools(s.livePrepareEligibilitySnapshot(key, entry, found), false)
+		return s.projectEligibleTools(s.discoveryPrepareEligibilitySnapshot(key, entry, found, true), false)
 	}
 	if !found {
 		entry = sessionEntry{scope: roleLeaf}

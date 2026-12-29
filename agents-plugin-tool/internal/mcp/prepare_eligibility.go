@@ -40,6 +40,20 @@ func (s *Server) livePrepareEligibilitySnapshot(key string, entry sessionEntry, 
 	return s.prepareEligibilitySnapshotFor(key, entry, found, ck, sk)
 }
 
+// Discovery never promotes an unresolved identity to the bootstrap lead.
+// Direct discovery uses direct file-read capabilities; docs retain inner E.
+func (s *Server) discoveryPrepareEligibilitySnapshot(key string, entry sessionEntry, found, direct bool) prepareEligibilitySnapshot {
+	s.initCodeModeConnection()
+	if !found {
+		entry = sessionEntry{scope: roleLeaf}
+	}
+	ck, sk := s.codeModeCapabilityKeysFor(key, entry, s.inspectCodeModeAuthority(key, entry))
+	if direct {
+		ck.FSRead = s.fsReadDirectForRole(entry)
+	}
+	return s.prepareEligibilitySnapshotFor(key, entry, found, ck, sk)
+}
+
 // prepareEligibilitySnapshotFor reuses the catalog's live keys without taking
 // codeCatalog.mu: catalog misses already hold that lock when projecting tools.
 func (s *Server) prepareEligibilitySnapshotFor(key string, entry sessionEntry, found bool, ck codeCatalogKey, sk codeSurfaceKey) prepareEligibilitySnapshot {
