@@ -65,6 +65,9 @@ GPU layer blur, backdrop filters, and horizontal rail subpixel misalignment were
   - *Rejected:* Tuned SVG dashed circle + vector `+`; keeping the existing `1.5px dashed` border + text `"+"`.
 - **Hover/focus scale removal (`(10328)=a`):** Remove `transform: scale(1.08)` on `.gal-dot:hover, :focus-visible` and `transform: scale(1.06)` on `.gal-dot.sys:hover, :focus-visible`, and drop `transform` from resting `.gal-dot` transitions (`background .12s, border-color .12s, color .12s, height .14s`); retain color/background hover feedback and explicit keyboard `:focus-visible` outline.
 
+- **1x/2x DPI breakpoint, `#bgal` scoping, `.sys.active` ring alignment, `+` glyph sizing, focus outline, and test helper update (`(10382)=ok`):** Use default `16px / stroke-width: 1.75` below `2dppx` with `@media (min-resolution: 2dppx)` restoring `14px / stroke-width: 1.8` so Windows 100%–150% displays stay crisp while Retina 2x+ stays at 14px; scope base `.gal-dot` blur edits to `#bgal` so conversation strip `.conv-strip` is unaffected; unify `.gal-dot.sys.active` to the same thin `1px` tonal ring as `.gal-dot.global.active` (matching the approved mockup); keep `.gal-plus-svg` at `14px` inside the `22px` `.gal-dot.empty` circle and `outline: 2px solid var(--wb-primary); outline-offset: 1px` on `:focus-visible` (as visually approved in the mockup); explicitly preserve `.gal-dot.page.active` and `.gal-dot.empty.active` specificity; update `cards_contracts_2_test.go` `dotTexts()` to derive `"+"` from `.empty` once the button renders an SVG child.
+  - *Rejected:* `@media (max-resolution: 1dppx)` (would miss 125%–150% Windows displays); unscoped `.gal-dot` edits (would affect `.conv-strip`); keeping `.gal-dot.sys.active` on its legacy `2px` shadow.
+- **Ticket placement, approved mockup tracking, and compatibility tier (`(10383)=ok`, `(10384)=a`):** Standalone `bug` ticket `261229-bug-bgal-100dpi-blur-and-icon-polish` on branch `impl/develop/ticket-bgal-100dpi-blur`, tracking approved mockup files `ai-docs/assets/mockups/261229/bgal-100dpi-blur/{index.html,styles.css,app.js}` alongside the ticket; T0 compatibility tier (`ai-docs/manuals/release-compatibility.md`); approved for Sage verification, `ready/` promotion, and immediate execution handoff to Home Mac.
 ## Constraints
 
 - **Implementation Conventions (binding manuals):**
@@ -83,13 +86,6 @@ GPU layer blur, backdrop filters, and horizontal rail subpixel misalignment were
   - Keep `.gal-dot.drop`, `.spring`, and `.pull-target` drag-feedback `scale(1.16)` intact, and preserve `.gal-dot.page.active` and `.gal-dot.empty.active` states (avoiding the mockup's `#after-panel` specificity override bug).
   - Ensure SVG `+` rendering in `cards-gallery.js` is idempotent across repeated paints (replacing per-paint `b.textContent = "+"` without recreating DOM nodes unnecessarily).
 - **Compatibility tier:** T0 (transparent, client UI-only; no MCP tool, `/mcp` hello, durable store, tracker event, or manifest surface changes).
-
-## Open Decision Queue
-
-Last ID: (10383)
-
-- (10382) [open] [technical] 1x/2x DPI breakpoint, #bgal scoping, .sys.active ring alignment, + glyph sizing, focus outline, and test helper update — Use default `16px / stroke-width: 1.75` below `2dppx` with `@media (min-resolution: 2dppx)` restoring `14px / stroke-width: 1.8` over `@media (max-resolution: 1dppx)` so Windows 100%–150% displays stay crisp while Retina 2x+ stays at 14px; scope base `.gal-dot` blur edits to `#bgal` over unscoped `.gal-dot` so conversation strip `.conv-strip` is unaffected; unify `.gal-dot.sys.active` to the same thin `1px` tonal ring as `.gal-dot.global.active` (matching the approved mockup) over keeping its legacy `2px` shadow; keep `.gal-plus-svg` at `14px` inside the `22px` `.gal-dot.empty` circle and `outline: 2px solid var(--wb-primary); outline-offset: 1px` on `:focus-visible` (as visually approved in the mockup); explicitly preserve `.gal-dot.page.active` and `.gal-dot.empty.active` specificity; update `cards_contracts_2_test.go` `dotTexts()` to derive `"+"` from `.empty` once the button renders an SVG child.
-- (10383) [open] [announced] Ticket placement, stem, and approved mockup tracking — Standalone `bug` ticket `261229-bug-bgal-100dpi-blur-and-icon-polish` created in `todo/` on branch `impl/develop/ticket-bgal-100dpi-blur`, tracking approved mockup files `ai-docs/assets/mockups/261229/bgal-100dpi-blur/{index.html,styles.css,app.js}` alongside the ticket; T0 compatibility tier (`ai-docs/manuals/release-compatibility.md`).
 
 ## Phases
 
