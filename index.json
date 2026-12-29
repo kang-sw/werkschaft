@@ -649,16 +649,6 @@
     "261228-feat-electron-browser-card-in-card-tab-bar": {
       "registered_at": "2026-12-28T05:39:29Z"
     },
-    "261229-bug-bgal-100dpi-blur-and-icon-polish": {
-      "registered_at": "2026-12-29T06:37:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-29T09:47:53Z"
-      }
-    },
     "261229-bug-wb-update-badge-nav-resilience": {
       "registered_at": "2026-12-29T06:38:10Z",
       "lease": {
@@ -679,7 +669,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-29T10:19:22Z"
+        "touched_at": "2026-12-29T10:19:53Z",
+        "impl": {
+          "branch": "impl/develop/fable-epic-amber"
+        }
       }
     },
     "261229-feat-session-rail-workspace-header-cleanup": {
