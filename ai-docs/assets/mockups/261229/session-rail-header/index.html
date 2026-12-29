@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-col-hover="a" data-plain-order="a">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>세션 레일 헤더 개편 비교 — Werkschaft UI 모크업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Inline SVG icon sprite matching Werkschaft sprite.svg & dashboard icons -->
+  <svg width="0" height="0" class="svg-sprite" aria-hidden="true">
+    <defs>
+      <symbol id="i-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+      <symbol id="i-wsfolder" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.4 1.5H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.2h4l1.4 1.6H14v6.7H2z"/></symbol>
+      <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+      <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.2 8.4l3.1 3.1 6.5-6.7"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+      <symbol id="i-chev-right" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></symbol>
+      <symbol id="i-gitinit" viewBox="0 0 16 16"><circle cx="4.2" cy="3.4" r="1.5"/><circle cx="4.2" cy="12.4" r="1.5"/><circle cx="10.4" cy="4.6" r="1.5"/><path d="M4.2 4.9v6M10.4 6.1c0 2.3-2.6 2.4-6.2 3.7"/><path d="M12.3 9.3v5M9.8 11.8h5"/></symbol>
+      <symbol id="i-archive" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h7.2a1.3 1.3 0 0 0 1.3-1.3V6"/><path d="M6.4 8.9h3.2"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.8 4.3h10.4M6.3 4.3V2.8h3.4v1.5"/><path d="M4.2 4.3l.6 8.4a1 1 0 0 0 1 .9h4.4a1 1 0 0 0 1-.9l.6-8.4"/><path d="M6.7 7v4M9.3 7v4"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.1"/><circle cx="8" cy="8" r="4.6"/><path d="M8 1.5v1.9M8 12.6v1.9M1.5 8h1.9M12.6 8h1.9M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+      <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-reload" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 16 16"><path d="M8 2a4 4 0 0 0 6 6 6 6 0 1 1-6-6z"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></symbol>
+      <symbol id="i-history" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.4 1.5"/></symbol>
+      <symbol id="i-tag" viewBox="0 0 16 16"><path d="M2.6 2.6h5.2l5.8 5.8-5.2 5.2-5.8-5.8z"/><circle cx="5.6" cy="5.6" r="1.1"/></symbol>
+      <symbol id="i-robot" viewBox="0 0 16 16"><path d="M8 2.2v2"/><circle cx="8" cy="1.8" r=".9" fill="currentColor" stroke="none"/><rect x="2.8" y="4.6" width="10.4" height="8.4" rx="2.4"/><circle cx="6" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><circle cx="10" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M1.2 8v2.2M14.8 8v2.2"/></symbol>
+      <symbol id="i-parallel" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M8 11V8.5c0-1.2-3.5-1.2-3.5-2.5V5M8 8.5c0-1.2 3.5-1.2 3.5-2.5V5"/></symbol>
+      <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.9 2.7a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9z"/><path d="M9.6 4l2 2"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.5 3.5L2.8 6.2l2.7 2.7"/><path d="M2.8 6.2h6.7a3.6 3.6 0 0 1 0 7.2H6.5"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="mockup-shell">
+    <!-- Interactive Comparison Toolbar -->
+    <header class="ctrl-bar" aria-label="비교 컨트롤">
+      <div class="ctrl-head">
+        <div class="ctrl-title-wrap">
+          <h1 class="ctrl-title">세션 레일 헤더 개편 비교</h1>
+          <span class="ctrl-sub">변경 전(7슬롯·배지 상시) vs 변경 후(평상시 0버튼·오버레이 0시프트·접힘 시 배지)</span>
+        </div>
+        <div class="ctrl-quick">
+          <button type="button" class="ctrl-chip-btn" id="theme-toggle" aria-pressed="false" title="다크/라이트 테마 전환">
+            <svg class="i" aria-hidden="true"><use href="#i-moon" id="theme-icon"/></svg>
+            <span id="theme-label">다크</span>
+          </button>
+          <button type="button" class="ctrl-chip-btn" id="force-hover-toggle" aria-pressed="false" title="모든 헤더의 호버 오버레이 상태를 동시에 표시">
+            <span class="dot-ind" aria-hidden="true"></span>
+            <span>강제 호버 미리보기</span>
+          </button>
+          <button type="button" class="ctrl-chip-btn" id="touch-sim-toggle" aria-pressed="false" title="coarse-pointer 터치 기기 환경 시뮬레이션">
+            <span class="dot-ind" aria-hidden="true"></span>
+            <span>터치 기기 시뮬레이션</span>
+          </button>
+          <button type="button" class="ctrl-chip-btn subtle" id="restore-all-btn" hidden>
+            <svg class="i" aria-hidden="true"><use href="#i-undo"/></svg>
+            <span id="restore-all-label">숨긴 항목 복원</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="ctrl-grid">
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">레일 폭</span>
+          <div class="width-ctrl">
+            <input type="range" id="rail-width-range" min="200" max="340" step="2" value="260" aria-label="레일 폭 조절">
+            <output id="rail-width-out" for="rail-width-range" class="width-out">260px</output>
+            <div class="seg" role="group" aria-label="레일 폭 프리셋">
+              <button type="button" class="seg-btn" data-width="220">220px 좁음</button>
+              <button type="button" class="seg-btn on" data-width="260">260px 기본</button>
+              <button type="button" class="seg-btn" data-width="320">320px 넓음</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">접힌 헤더 호버</span>
+          <div class="seg" role="group" aria-label="접힌 헤더 호버 동작 선택">
+            <button type="button" class="seg-btn on" data-col-hover="a">A안 추천 · 배지 숨김</button>
+            <button type="button" class="seg-btn" data-col-hover="b">B안 · 배지 유지 + 왼쪽 오버레이</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">일반 폴더 순서</span>
+          <div class="seg" role="group" aria-label="일반 폴더 버튼 순서 선택">
+            <button type="button" class="seg-btn on" data-plain-order="a">A안 추천 · [+] [···] [×]</button>
+            <button type="button" class="seg-btn" data-plain-order="b">B안 · [···] [+] [×]</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Side-by-Side Comparison Stage -->
+    <main class="stage">
+      <section class="compare-col" aria-label="변경 전 현재 세션 레일">
+        <div class="col-head">
+          <span class="col-pill before">변경 전 (현재)</span>
+          <span class="col-desc">일반 폴더 7슬롯 · 숨은 예약 공백(×·⚙) · 배지 상시 표시</span>
+        </div>
+        <div class="rail-frame">
+          <aside class="rail rail-before" id="rail-before" aria-label="변경 전 세션 레일"></aside>
+        </div>
+      </section>
+
+      <section class="compare-col" aria-label="변경 후 개편안 세션 레일">
+        <div class="col-head">
+          <span class="col-pill after">변경 후 (개편안)</span>
+          <span class="col-desc" id="after-desc">평상시 0버튼 · 오버레이 0시프트 · 접힘 시에만 배지 표시</span>
+        </div>
+        <div class="rail-frame">
+          <aside class="rail rail-after" id="rail-after" aria-label="변경 후 세션 레일"></aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="hint-bar">
+      <span><b>헤더 클릭</b> 접기/펴기 (양쪽 동기화)</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span><b>··· 버튼</b> 오버플로 메뉴 (화살표·Home/End·Esc)</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span><b>× 버튼</b> 짧게 클릭 시 안내 · 1초 길게 눌러 숨기기 (실행 취소 가능)</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span><b>Git 브랜치 행(.wthd)</b> 변경 없음</span>
+    </footer>
+  </div>
+
+  <!-- Toast feedback host -->
+  <div class="toast-host" id="toast-host" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
