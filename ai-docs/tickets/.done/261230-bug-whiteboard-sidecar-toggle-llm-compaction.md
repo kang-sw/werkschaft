@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 0b3f763147752af5
 sage-review-completeness-reviewed: 0b3f763147752af5
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Switch Session Mode Panel Whiteboard Sidecar Toggle to LLM-First Compaction (Mechanical Fallback Only)
@@ -110,3 +111,11 @@ Verified on `1162a14dd8` on 2026-12-30; `e63e6e360d` is an ancestor. These are s
    - Run from `agents-plugin-tool/`: `env -u WS_MCP_NAMESPACE go test -short -race -count=1 ./internal/wsagent -run '^(TestBoardSidecar.*|TestPooledSummary.*)$'`. This covers the settings/reservation cases, TestBoardSidecarLeadRotation, pooled summary tests across files, and TestPooledSummaryHarnessSwitchDestinationAndSourceCeiling. Keep heavy checks on exec.locked; do not run an unfiltered wsagent race suite.
    - Run `go test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'`.
    - Run `go test ./internal/mcp -run '^(TestWhiteboardExecuteRecoveryRotation|TestWhiteboardSidecarCompaction.*)$'` to verify executor route handoff still skips the pool and sidecar compaction contracts remain intact.
+
+### Result (a5132563ae) - 2026-12-30
+
+- `9dc7afef9c` admits both panel toggle directions to pooled summarization when there is new activity. Executor route changes retain their local checkpoint so admission adds no inference. This T0 change leaves the settings API, audit metadata and persisted record format unchanged.
+- `a5132563ae` checks authored prose in the committed audit cut and persisted checkpoint, prior-cut reuse without another call, no-op and initial settings, and mechanical fallback for unavailable or failed inference. A paused pool and an actor barrier exercise the reservation, duplicate rejection, launch and audit rollback, and cancellation by interrupt, runner close or turn supersession. Cancellation leaves the old flag and commits no checkpoint.
+- The targeted short race run for `TestBoardSidecar.*` and `TestPooledSummary.*` passed 127 top-level tests (307 including subtests). Five two-CPU race runs of `TestBoardSidecarPooled.*` passed 75 cases including subtests. Both race checks had zero skips and zero warnings. A temporary Go overlay of the original guard from `86ce7126df` made both authored-checkpoint directions fail as expected.
+- `TestCommonCodeHasNoHarnessNameBranch`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestWhiteboardExecuteRecoveryRotation`, `TestWhiteboardSidecarCompaction.*`, `TestWhiteboardSidecarLeadPrompts` and `TestWhiteboardSidecarDetachedToggle` passed. No baseline changes or new raw waits.
+- Four independent read-only reviewers at large tier recorded clean correctness, fit, test and performance receipts for `86ce7126df..a5132563ae`. No findings remained. The per-session reservation and old holder stay live while the toggle awaits inference. The whiteboard-only prerequisite still applies at admission.
