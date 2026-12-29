@@ -144,7 +144,7 @@ From the repository root, assemble the daemon using the binary and adjacent
 evaluation pair and `WERKSCHAFT_EVALUATION=1` for loopback test builds. Use
 the production pair with `WERKSCHAFT_EVALUATION` unset for production builds.
 Packaging refuses a signing key that does not match the public key. Standard
-`--release` builds check both keys before building; enabled staged Windows
+`--release` builds check both keys before building. Enabled staged Windows
 SignPath builds (`--release --signpath-stage prepare|package|finish`) validate
 `WERKSCHAFT_UPDATER_PUBLIC_KEY` on every stage, refuse private updater key
 variables during `prepare` and `package`, and check `TAURI_SIGNING_PRIVATE_KEY`
@@ -304,9 +304,9 @@ retaining icons, manifests and other PE resources.
   carries a separate `msi` file. When `--speech-addon` is supplied,
   `resources/native/werkschaft-speech.node` is stamped with release
   VERSIONINFO as `VFT_DLL` during Windows app assembly.
-- Windows PE text versions include the full release suffix; fixed versions use
+- Windows PE text versions include the full release suffix. Fixed versions use
   the numeric core with a zero fourth component. Resource editing removes the
-  upstream certificate because rebranding changes the signed bytes; relabeling
+  upstream certificate because rebranding changes the signed bytes. Relabeling
   does not transfer ownership of upstream Electron code. Release updater
   Minisign signatures authenticate payloads separately from Windows
   Authenticode signing.
@@ -314,7 +314,7 @@ retaining icons, manifests and other PE resources.
   (`Werkschaft-setup`) and `OriginalFilename` (`Werkschaft-win32-x64-setup.exe`),
   while keeping `MANUFACTURER = werkschaft` for `HKCU\Software\werkschaft\Werkschaft`
   and the uninstall registry `Publisher` unchanged so upgrade identity stays
-  pinned. Unsigned and local NSIS builds keep `WriteUninstaller`; enabled
+  pinned. Unsigned and local NSIS builds keep `WriteUninstaller`. Enabled
   staged SignPath builds require NSIS 3.08+ and use a two-pass compile
   (`/DWS_EXPORT_UNINSTALLER` with `!uninstfinalize` during `prepare`, then
   `/DWS_SIGNED_UNINSTALLER` embedding the signed `uninstall.exe` via `File`
@@ -423,30 +423,32 @@ tags retain native-only behavior. Check the complete workflow and confirm
 tagging.
 
 Updater Minisign signatures authenticate update payloads separately from
-platform code signing. Apple Developer ID signing and notarization remains
+platform code signing. Apple Developer ID signing and notarization remain
 deferred, so Gatekeeper may prompt on macOS. Windows Authenticode signing
-through SignPath Foundation is wired behind an explicit stable-publish CI opt-in
-(currently pre-approval and disabled; see below); canary, PR, dry-run, and
-local builds stay unsigned, and SmartScreen or Windows 11 Smart App Control
-(SAC) may prompt or block until approved signed releases establish reputation.
+through SignPath Foundation is wired behind an explicit stable-publish CI
+opt-in that stays off until SignPath Foundation approval is granted (see
+below). Canary, PR, dry-run, and local builds stay unsigned, and SmartScreen
+or Windows 11 Smart App Control (SAC) may prompt or block until approved
+signed releases establish reputation.
 
 ### Windows Authenticode signing (SignPath)
 
-Pre-approval: SignPath signing is not yet applied, and current official
-Windows downloads are unsigned.
+SignPath signing has not yet been applied, and current official Windows
+downloads are unsigned.
 Free code signing provided by SignPath.io, certificate by SignPath Foundation.
-See [SECURITY.md](../../SECURITY.md#code-signing-policy) for public policy,
+Werkschaft has not yet applied to the SignPath Foundation OSS program. See
+[SECURITY.md](../../SECURITY.md#code-signing-policy) for the public policy,
 planned roles (`@kang-sw`), and exclusions.
 
 #### Configuration and opt-in gate
 
 Stable-publish production signing is controlled through Actions repository
-variables and one repository secret in `.github/workflows/ws-mcp-release.yml`:
+variables and one repository secret in `.github/workflows/ws-mcp-release.yml`.
 
 | Kind | Name | Contract |
 | --- | --- | --- |
 | Variable | `SIGNPATH_ENABLED` | Unset, `false`, or `true`. Only `true` enables signing, and only on a stable publish route (`vX.Y.Z` tag push or `workflow_dispatch` with stable `tag`, `tauri_dry_run` false, not canary, not PR, matching `v<plugin_version>` in `agents-plugin-wsflow/runtime.json`). |
-| Secret | `SIGNPATH_API_TOKEN` | SignPath API token; passed only to `signpath/github-action-submit-signing-request@v3` when enabled. |
+| Secret | `SIGNPATH_API_TOKEN` | SignPath API token, passed only to `signpath/github-action-submit-signing-request@v3` when enabled. |
 | Variable | `SIGNPATH_ORGANIZATION_ID` | SignPath organization UUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`). |
 | Variable | `SIGNPATH_PROJECT_SLUG` | SignPath project slug (`^[A-Za-z0-9][A-Za-z0-9._-]*$`). |
 | Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | SignPath signing policy slug (`^[A-Za-z0-9][A-Za-z0-9._-]*$`). |
@@ -455,136 +457,127 @@ variables and one repository secret in `.github/workflows/ws-mcp-release.yml`:
 | Variable | `SIGNPATH_ARTIFACT_CONFIGURATION_OUTER` | Artifact configuration slug for the desktop outer ZIP round. |
 | Optional variable | `SIGNPATH_WAIT_SECONDS` | Integer `1`–`600` (default `300`), passed as `wait-for-completion-timeout-in-seconds` per signing request. |
 
-Gate and failure boundaries:
-
-- **Parked valid configuration is allowed when off:** on the stable route, all
-  seven credentials/variables (`SIGNPATH_API_TOKEN` plus the six required
-  variables) must be either all unset (`0/7`) or all set and valid (`7/7`).
-  With `SIGNPATH_ENABLED` unset or `false`, a complete valid configuration stays
-  parked and emits a `::notice::` preserving the unsigned release path.
-- **Partial or invalid configuration fails closed:** supplying 1–6 of the seven
-  items, an invalid UUID or slug, a `SIGNPATH_ENABLED` value other than
-  unset/`false`/`true`, a `SIGNPATH_WAIT_SECONDS` outside `1..600`, or
-  `SIGNPATH_ENABLED=true` without all seven items fails the job before building.
-- **No unsigned fallback once enabled:** rejected approval, timeout, action/API
-  error, missing/extra/empty/unchanged returned file (checked by
+- On the stable route, `SIGNPATH_API_TOKEN` and the six required variables
+  must be either all unset (`0/7`) or all set and valid (`7/7`). Keeping a
+  complete valid configuration parked with `SIGNPATH_ENABLED` unset or `false`
+  is allowed and emits a `::notice::` while preserving the unsigned release
+  path.
+- Partial configuration (1–6 of the seven items), a malformed UUID or slug, an
+  invalid `SIGNPATH_ENABLED` or `SIGNPATH_WAIT_SECONDS`, or
+  `SIGNPATH_ENABLED=true` with incomplete configuration fails the job before
+  building.
+- Once enabled, rejected approval, timeout, action or API error,
+  missing/extra/empty/unchanged returned files (checked by
   `agents-plugin-tool/scripts/signpath-artifacts.cjs` and byte-change guards),
-  or a non-`Valid` `Get-AuthenticodeSignature` check fails the job closed.
-- **Stable-publish-only forwarding:** `werkschaft-tauri-build.yml` defaults
-  `signpath_enabled: false` and never infers enablement from repository
-  variables; `ws-mcp-release.yml` forwards SignPath inputs and
-  `signpath_api_token` only when `build` resolved `signpath_mode == 'enabled'`.
-  `ws-canary.yml`, `-canary.` tags, PRs, and `tauri_dry_run=true` runs always
-  keep signing disabled and pass no SignPath credentials, preserving
-  `ws-canary.yml`'s exact 35-asset publish guard.
+  or a non-`Valid` `Get-AuthenticodeSignature` check fails closed with no
+  unsigned fallback.
+- `werkschaft-tauri-build.yml` defaults `signpath_enabled` to `false` and
+  never infers enablement from repository variables. `ws-mcp-release.yml`
+  forwards SignPath inputs and `signpath_api_token` only when `build` resolved
+  `signpath_mode == 'enabled'`. `ws-canary.yml`, `-canary.` tags, PRs, and
+  `tauri_dry_run=true` runs keep signing disabled, pass no SignPath
+  credentials, and preserve `ws-canary.yml`'s 35-asset publish guard.
 
 #### Provenance, permissions, and three ZIP-root XML artifact configurations
 
-- **Provenance and permissions:** all signing predecessor jobs run on
-  GitHub-hosted runners (`ubuntu-latest`, `windows-latest`), never self-hosted,
-  and upload unsigned inputs via native `actions/upload-artifact@v7`
-  (`github-artifact-id`). Workflows request `actions: read` and
-  `contents: read` on signing/package jobs (`ws-mcp-release.yml` holds
-  `contents: write` and `actions: read`). Install the SignPath GitHub App on
-  the repository with the permissions required by SignPath's
-  [GitHub Trusted Build System documentation](https://docs.signpath.io/trusted-build-systems/github)
-  so SignPath can verify workflow provenance and fetch the uploaded GitHub
-  Actions ZIP artifacts.
-- **Three separate flat ZIP-root XML configurations** (each uploaded ZIP root
-  contains only these exact files, enforced by
-  `agents-plugin-tool/scripts/signpath-artifacts.cjs`):
-  1. **Runtime (`SIGNPATH_ARTIFACT_CONFIGURATION_RUNTIME`,
-     `signpath-runtime-<run_id>-<run_attempt>`):**
-     `ws-mcp-windows-amd64.exe`, `ws-mcp-windows-arm64.exe`.
-     Built by `agents-plugin-tool/scripts/build-release-assets.sh <tag> --prepare-signing`,
-     signed in `ws-mcp-release.yml` `build`, then finalized by
-     `agents-plugin-tool/scripts/build-release-assets.sh <tag> --finish-signing <dir>`
-     which writes `.metadata.json` (`binary_sha256`) and `SHA256SUMS` over the
-     signed bytes.
-     `resources/daemon/ws-mcp.exe` inside desktop packages consumes the already
-     signed `ws-mcp-windows-amd64.exe` unchanged and is never re-signed.
-  2. **Inner (`SIGNPATH_ARTIFACT_CONFIGURATION_INNER`,
-     `signpath-inner-<run_id>-<run_attempt>`):**
-     `werkschaft-desktop.exe`, `werkschaft-speech.node`, `uninstall.exe`.
-     Produced on `windows-latest` by
-     `node scripts/package.cjs --release --signpath-stage prepare --speech-addon ...`
-     (which stamps `werkschaft-desktop.exe` and `werkschaft-speech.node` and
-     exports `uninstall.exe` via NSIS `!uninstfinalize`), signed via SignPath,
-     verified, and consumed by `--signpath-stage package` to build NSIS (with
-     the signed `uninstall.exe` embedded), MSI, and portable ZIP.
-  3. **Outer (`SIGNPATH_ARTIFACT_CONFIGURATION_OUTER`,
-     `signpath-outer-<run_id>-<run_attempt>`):**
-     `Werkschaft-win32-x64-setup.exe`, `Werkschaft-win32-x64.msi`.
-     Signed via SignPath after `--signpath-stage package`, verified, then
-     handed to `--signpath-stage finish` (the only Windows signing stage that
-     accepts `TAURI_SIGNING_PRIVATE_KEY` / password) to produce Minisign `.sig`
-     files and `platform.json`, followed by `werkschaft-tauri-update.json` and
-     `Werkschaft-SHA256SUMS` in `combine`. The portable ZIP is already built
-     from the inner-signed tree and signed daemon during `package` and is not
-     submitted to `outer`.
-- **Exclusions:** upstream Electron/Chromium DLLs and optional upstream
-  `pi.exe` remain outside all three SignPath artifact configurations and are
-  not re-signed.
+All signing predecessor jobs run on GitHub-hosted runners (`ubuntu-latest`,
+`windows-latest`), never self-hosted, and upload unsigned inputs through
+native `actions/upload-artifact@v7` (`github-artifact-id`). Workflows request
+`actions: read` and `contents: read` on signing and package jobs
+(`ws-mcp-release.yml` holds `contents: write` and `actions: read`). Configure
+the SignPath GitHub App and repository/Actions permissions per SignPath's
+[GitHub Trusted Build System documentation](https://docs.signpath.io/trusted-build-systems/github)
+as required by your SignPath setup so SignPath can verify workflow provenance
+and fetch uploaded GitHub Actions ZIP artifacts.
+
+Each of the three SignPath Artifact Configuration XMLs targets a flat ZIP root
+containing only its exact file list (enforced by
+`agents-plugin-tool/scripts/signpath-artifacts.cjs`).
+
+1. The runtime round (`SIGNPATH_ARTIFACT_CONFIGURATION_RUNTIME`, artifact
+   `signpath-runtime-<run_id>-<run_attempt>`) contains
+   `ws-mcp-windows-amd64.exe` and `ws-mcp-windows-arm64.exe`.
+   `ws-mcp-release.yml` `build` runs
+   `agents-plugin-tool/scripts/build-release-assets.sh <tag> --prepare-signing`,
+   submits the ZIP, and runs `--finish-signing <dir>` to write
+   `.metadata.json` (`binary_sha256`) and `SHA256SUMS` over the signed bytes.
+   Desktop packages copy the signed `ws-mcp-windows-amd64.exe` unchanged into
+   `resources/daemon/ws-mcp.exe` and never re-sign it.
+2. The desktop inner round (`SIGNPATH_ARTIFACT_CONFIGURATION_INNER`, artifact
+   `signpath-inner-<run_id>-<run_attempt>`) contains `werkschaft-desktop.exe`,
+   `werkschaft-speech.node`, and `uninstall.exe`. On `windows-latest`,
+   `node scripts/package.cjs --release --signpath-stage prepare --speech-addon ...`
+   stamps the desktop executable and speech addon and exports `uninstall.exe`
+   via NSIS `!uninstfinalize`. After signing and signature verification,
+   `--signpath-stage package` embeds the signed `uninstall.exe` into NSIS and
+   builds MSI and the portable ZIP.
+3. The desktop outer round (`SIGNPATH_ARTIFACT_CONFIGURATION_OUTER`, artifact
+   `signpath-outer-<run_id>-<run_attempt>`) contains
+   `Werkschaft-win32-x64-setup.exe` and `Werkschaft-win32-x64.msi`. After
+   signing and signature verification, `--signpath-stage finish` (the only
+   Windows signing stage that accepts `TAURI_SIGNING_PRIVATE_KEY` and its
+   password) writes Minisign `.sig` files and `platform.json`, followed by
+   `werkschaft-tauri-update.json` and `Werkschaft-SHA256SUMS` in `combine`.
+   The portable ZIP is built from the inner-signed tree and signed daemon
+   during `package` and is not submitted to the outer round.
+
+Upstream Electron and Chromium DLLs and optional upstream `pi.exe` stay
+outside all three SignPath artifact configurations and are not re-signed.
 
 #### Timeouts, step caps, and retry deadline
 
-- **Job timeouts:** `ws-mcp-release.yml` `build` keeps `timeout-minutes: 20`
-  (1 signing request); `werkschaft-tauri-build.yml` `package` keeps
-  `timeout-minutes: 50` (2 signing requests, inner + outer).
-- **Approval wait vs. action wall-clock cap:** `SIGNPATH_WAIT_SECONDS` bounds
-  each SignPath approval/signing wait (`1`–`600`s, default `300`s). Each
-  `signpath/github-action-submit-signing-request@v3` step also sets
-  `timeout-minutes: 11` for total step wall clock including download and action
-  retry, separate from SignPath's approval wait timeout.
-- **Remaining non-signing budget:** at the maximum `SIGNPATH_WAIT_SECONDS=600`
-  (10m × 1 in `build`, 10m × 2 in `package`), the jobs retain **10 minutes**
-  (`build`) and **30 minutes** (`package`) before action transport/download
-  overhead, or at worst **9 minutes** (`20 − 11`) and **28 minutes**
-  (`50 − 2×11`) if every signing step hits its 11-minute cap.
-- **Originating-run retry deadline (`1800`s):**
-  `agents-plugin-tool/scripts/ci_retry.py` computes an 1800-second deadline
+- `ws-mcp-release.yml` `build` keeps a 20-minute job timeout (one signing
+  request), and `werkschaft-tauri-build.yml` `package` keeps a 50-minute job
+  timeout (two signing requests, inner and outer).
+- `SIGNPATH_WAIT_SECONDS` bounds each SignPath approval and signing wait
+  (`1`–`600`s, default `300`s). Each
+  `signpath/github-action-submit-signing-request@v3` step also sets an
+  11-minute wall-clock cap covering download and action retry, separate from
+  SignPath's approval wait timeout.
+- At the maximum `SIGNPATH_WAIT_SECONDS=600` (10 minutes × 1 in `build`,
+  10 minutes × 2 in `package`), the jobs retain 10 minutes (`build`) and
+  30 minutes (`package`) before action transport and download overhead, or at
+  worst 9 minutes (`20 − 11`) and 28 minutes (`50 − 2×11`) if every signing
+  step hits its 11-minute cap.
+- `agents-plugin-tool/scripts/ci_retry.py` computes an 1800-second deadline
   from the originating workflow run's `run_started_at` (further capped by each
-  job's timeout) and applies it to **retries only** (the first attempt of
-  `native-smoke`, `tauri-shell`, `electron-smoke`, and `appimage-smoke` still
-  runs without that cutoff). Long manual approvals in `build` and `package`
-  consume wall-clock time against that 1800-second window and can leave no
-  retry budget for downstream smoke steps.
+  job's timeout) and applies it to retries only (attempt 1 of `native-smoke`,
+  `tauri-shell`, `electron-smoke`, and `appimage-smoke` still runs without
+  that cutoff). Long manual approval waits in `build` and `package` consume
+  wall-clock time against that 1800-second window and can exhaust retry budget
+  for downstream smoke steps.
 
 #### Pre-enablement readiness checklist
 
-Complete all items before setting `SIGNPATH_ENABLED=true` for a production
-stable tag:
+Complete every item below before setting `SIGNPATH_ENABLED=true` for a
+production stable tag.
 
-1. **Foundation approval & scope confirmation:** obtain SignPath Foundation
-   OSS approval under [signpath.org/terms](https://signpath.org/terms),
-   explicitly confirming eligibility of the Electron-derived renamed shell
-   (`werkschaft-desktop.exe`) alongside third-party exclusions (relabeling does
-   not transfer upstream Electron code ownership). Confirm Approver policy
-   (`@kang-sw`) and required MFA setup on participating accounts.
-2. **GitHub App & three XML artifact configurations:** install the SignPath
-   GitHub App with required permissions and configure three separate ZIP-root
-   Artifact Configuration XMLs matching the `runtime`, `inner` (ensuring
-   `.node` PE DLL signing is supported), and `outer` layouts above.
-3. **Repository secret and variables:** configure `SIGNPATH_API_TOKEN`, the
-   six required `SIGNPATH_*` variables, and optional `SIGNPATH_WAIT_SECONDS`
-   (`1`–`600`). You may park the complete valid configuration with
-   `SIGNPATH_ENABLED=false` while preparing the release.
-4. **Verify `shellRevision` differs from the latest unsigned release:**
-   `scripts/shell-revision.cjs` hashes shell source files (and optional
-   `agents-plugin-tool/desktop/shell-revision.salt`), **not** GitHub Actions
-   repository variables. Merely flipping `SIGNPATH_ENABLED` leaves the computed
-   `shellRevision` unchanged, which causes existing installed shells whose
-   revision matches the new feed to skip the shell update and fetch only the
-   runtime (`electron/update-feed.cjs`). Before cutting the first signed stable
-   release, confirm `shellRevision` differs from the latest unsigned release;
-   if no shell source file changed since that release, create or bump
-   `agents-plugin-tool/desktop/shell-revision.salt` per existing practice.
-5. **Post-approval verification (after first signed run):** validate the live
-   Artifact Configuration XML outputs across all three rounds, measure real
-   three-round manual approval latency against the 20m/50m job caps and
-   1800-second retry window, evaluate optional test-signing for dry runs, and
-   run clean Windows 11 Smart App Control (SAC) and AhnLab V3 acceptance on
-   live signed binaries.
+1. Obtain SignPath Foundation OSS approval under
+   [signpath.org/terms](https://signpath.org/terms), confirming eligibility of
+   the Electron-derived renamed shell (`werkschaft-desktop.exe`) and
+   third-party exclusions (relabeling does not transfer upstream Electron code
+   ownership), plus Approver policy (`@kang-sw`) and required MFA on
+   participating accounts.
+2. Configure the SignPath GitHub App and permissions per SignPath requirements
+   and create three ZIP-root Artifact Configuration XMLs matching the
+   `runtime`, `inner` (supporting `.node` PE DLL signing), and `outer` layouts
+   above.
+3. Provision `SIGNPATH_API_TOKEN`, the six required `SIGNPATH_*` variables,
+   and optional `SIGNPATH_WAIT_SECONDS` (`1`–`600`). You may keep the complete
+   valid configuration parked with `SIGNPATH_ENABLED=false` beforehand.
+4. Verify that `shellRevision` (`scripts/shell-revision.cjs`) differs from the
+   latest unsigned release. Changing `SIGNPATH_ENABLED` alone leaves
+   `shellRevision` unchanged, so existing installed shells with a matching
+   revision skip the shell update and fetch only the runtime
+   (`electron/update-feed.cjs`). If no shell source file changed since that
+   unsigned release, create or bump
+   `agents-plugin-tool/desktop/shell-revision.salt` before tagging.
+
+After the first signed stable run, verify the live Artifact Configuration XML
+outputs across all three rounds, measure real manual approval latency against
+the 20-minute and 50-minute job caps and the 1800-second retry window,
+evaluate optional test-signing for dry runs, and run clean Windows 11 Smart
+App Control (SAC) and AhnLab V3 acceptance on live signed binaries.
 
 ## Native acceptance
 

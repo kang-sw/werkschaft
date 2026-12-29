@@ -71,9 +71,9 @@ reviewers** check the result, and the lead carries it to merge and release.
   Hub for interactive setup, plus embedded Release Notes in 11 languages.
 - **Local-First & Private by Design** — the daemon listens on `127.0.0.1` by
   default (LAN binding is optional and off unless enabled), with zero
-  telemetry. Opt-in extras stay under your control: Remote Chat through a
-  relay you configure (deployed to your own Cloudflare account or a custom
-  relay URL), desktop control (computer use) through the optional
+  telemetry. Opt-in extras stay under your control, including Remote Chat
+  through a relay you configure (deployed to your own Cloudflare account or a
+  custom relay URL), desktop control (computer use) through the optional
   `gotto-hando` helper, and an optional 3D VRM ambient companion.
 
 ## Supported Harnesses & Platforms
@@ -205,13 +205,13 @@ Watch the 4-language video tour:
 
 > [!NOTE]
 > Werkschaft runs on your machine. The `ws` daemon binds to `127.0.0.1` by
-> default (LAN binding is optional and off unless enabled); there is no
+> default (LAN binding is optional and off unless enabled). There is no
 > telemetry, no analytics, no account, and no Werkschaft-operated cloud
 > service or relay. Release builds of the desktop app perform scheduled
-> background update checks against GitHub Releases for this repository; beyond
-> that, Werkschaft transfers no information to other networked systems unless
-> you request or enable it — running your own AI harnesses (which talk to
-> their own providers under your accounts), enabling optional Remote Chat
+> background update checks against GitHub Releases for this repository. Beyond
+> those checks, Werkschaft transfers no information to other networked systems
+> unless you request or enable it — running your own AI harnesses (which talk
+> to their own providers under your accounts), enabling optional Remote Chat
 > through a relay you configure (deployed to your own Cloudflare account or a
 > custom relay URL), enabling an optional external service, or downloading
 > updates.
@@ -221,11 +221,12 @@ Watch the 4-language video tour:
 
 ### Code Signing Policy
 
-Pre-approval: SignPath signing is not yet applied, and current official
-Windows downloads are unsigned.
+SignPath signing has not yet been applied, and current official Windows
+downloads are unsigned.
 Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 
-Signing approval has not been confirmed, and macOS builds are unsigned and not
+Werkschaft has not yet applied to the SignPath Foundation OSS program, and
+signing approval has not been granted. macOS builds are unsigned and not
 notarized. SignPath Foundation approval must also confirm eligibility of the
 Electron-derived renamed shell (`werkschaft-desktop.exe`) alongside
 third-party exclusions (relabeling does not transfer ownership of upstream
