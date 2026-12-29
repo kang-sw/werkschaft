@@ -19,7 +19,7 @@ const NSIS = f.PLATFORMS.nsis;
 const PAYLOAD = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64, 1)]);
 
 function tmp(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shell-updater-test-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'shell-updater-test-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
