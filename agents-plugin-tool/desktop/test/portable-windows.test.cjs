@@ -75,13 +75,14 @@ const install = (version, extra) => treeOf({ ...application(version), ...USER, .
 
 // --- processes ---
 
+// CimCmdlets itself calls Set-Alias during import, so STOP needs Utility too.
 const PS_SETUP = String.raw`$ErrorActionPreference = 'Stop'
-$PSModuleAutoLoadingPreference = 'None'`;
+$PSModuleAutoLoadingPreference = 'None'
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop`;
 
 // Opens a file so that Windows refuses to move it, as other programs do. Ends
 // when released, or when the test process is gone.
 const HOLD = String.raw`${PS_SETUP}
-Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
 $test = [Diagnostics.Process]::GetProcessById([int]$env:WS_TEST_PID); $null = $test.Handle
 $stream = [IO.File]::Open($env:WS_TEST_HOLD, 'Open', 'Read', 'Read')
 [Console]::Out.WriteLine('held')
@@ -306,7 +307,6 @@ test('native Windows: only the authenticated direct crashpad holder is expected 
   // Parse the shipped helper, then exercise its predicate with controlled CIM
   // metadata and a real retained process handle. No helper or GUI is launched.
   const script = String.raw`${PS_SETUP}
-Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
 $source = [IO.File]::ReadAllText($env:WS_TEST_SWAP)
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
