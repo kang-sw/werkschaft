@@ -37,6 +37,9 @@ type dispatchOptions struct {
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
 	doCall            *doCallState
+	// callerKey preserves ws/do's original identity across transport-only
+	// fs.write/fs.edit argument stripping. It never changes handler arguments.
+	callerKey string
 	// splitGuardArgs, when non-nil, is the typed guard-only argument view
 	// for ws/do static preflight. It may hold doUnknown sentinels for
 	// statically named or dynamically-omitted guard keys; it travels
@@ -91,7 +94,11 @@ func (s *Server) preDispatchCheck(ctx context.Context, req request) response {
 // doUnknown sentinel survives intact instead of being erased by JSON into
 // an empty object the guard would read as a malformed literal.
 func (s *Server) preDispatchCheckWithGuard(ctx context.Context, req request, guardArgs map[string]any) response {
-	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true, splitGuardArgs: guardArgs})
+	return s.preDispatchCheckForCaller(ctx, req, guardArgs, nil)
+}
+
+func (s *Server) preDispatchCheckForCaller(ctx context.Context, req request, guardArgs map[string]any, state *doCallState) response {
+	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true, splitGuardArgs: guardArgs, doCall: state})
 }
 
 // workerMCPAdmissionKey carries an outermost dispatch's admission to
@@ -282,6 +289,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 					return toolTextResponse(req.ID, "", err)
 				}
 				opts.callInner = true
+				if innerBlank {
+					opts.callerKey = outerKey
+				}
 				// The guard view describes the outer envelope's arguments, not
 				// the inner call it re-enters with; never carry it across.
 				opts.splitGuardArgs = nil
@@ -339,7 +349,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
 			// badge or surface decoration may be appended to it.
-			if resp.splitBaseRefusal != "" {
+			if resp.splitBaseRefusal != "" || resp.prepareRefusal {
 				return
 			}
 			if keyStr != "" {
@@ -349,8 +359,10 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			resp = s.applyCodeModeSurfacePiggyback(resp, params.Name, callerKey, caller, callerFound, jsonFormat)
 		}()
 	}
-	if !opts.preflight {
+	observeAfterGate := !opts.preflight
+	if observeAfterGate && s.prepareObserveBeforeGate(params.Arguments, opts) {
 		s.observeHarness("tools.call.meta", detectHarnessFromMeta(params.Meta))
+		observeAfterGate = false
 	}
 	if s.noAgentMode() && noAgentHiddenTool(params.Name) {
 		return errorResponse(req.ID, -32601, fmt.Sprintf("%s agentless mode disables agent-backed tool: %s", s.runtimeNamespace(), params.Name))
@@ -456,6 +468,24 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 					return splitBaseRefusalResponse(req.ID, text)
 				}
 			}
+			if !schemaOnly {
+				refusal, warning := s.prepareGate(params.Name, params.Arguments, callerKey, caller, callerFound, opts)
+				if refusal != "" {
+					resp = toolErrorTextResponse(req.ID, refusal)
+					resp.prepareRefusal = true
+					return resp
+				}
+				if warning != "" && !opts.preflight {
+					defer func() {
+						if !responseIsError(resp) {
+							resp.prepareWarning = warning
+							if !opts.doInner {
+								resp = appendPrepareWarning(resp, warning)
+							}
+						}
+					}()
+				}
+			}
 			// The same gate runs in ws/do preflight and runtime dispatch. Direct
 			// deletes keep their native per-call approval boundary.
 			if opts.doInner && entry.companionRole == CompanionRoleRigStudio && params.Name == studioFileDeleteTool {
@@ -521,6 +551,27 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		}
 	}
 
+	if !callerFound && !schemaOnly {
+		refusal, warning := s.prepareGate(params.Name, params.Arguments, callerKey, caller, false, opts)
+		if refusal != "" {
+			resp = toolErrorTextResponse(req.ID, refusal)
+			resp.prepareRefusal = true
+			return resp
+		}
+		if warning != "" && !opts.preflight {
+			defer func() {
+				if !responseIsError(resp) {
+					resp.prepareWarning = warning
+					if !opts.doInner {
+						resp = appendPrepareWarning(resp, warning)
+					}
+				}
+			}()
+		}
+	}
+	if observeAfterGate {
+		s.observeHarness("tools.call.meta", detectHarnessFromMeta(params.Meta))
+	}
 	if !opts.preflight && testPanicHook != nil {
 		testPanicHook(params.Name)
 	}

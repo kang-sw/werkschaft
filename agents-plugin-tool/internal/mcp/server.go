@@ -323,6 +323,10 @@ type response struct {
 	// reaches the wire; in-process readers (the ws/do formatting layer)
 	// use it to surface the refusal verbatim. Empty on every other reply.
 	splitBaseRefusal string
+	// Preparation metadata stays in-process: handler values and wire schemas
+	// remain unchanged. ws/do relays warnings only on its outer reply.
+	prepareRefusal bool
+	prepareWarning string
 }
 
 type rpcError struct {

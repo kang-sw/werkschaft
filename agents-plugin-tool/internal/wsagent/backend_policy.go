@@ -70,6 +70,12 @@ func PrepareExemptProfile(name string) bool {
 	}
 }
 
+// PrepareAdapterConfigRead identifies the exact keyed setting read performed
+// by adapter status plumbing. This is not a model capability or a grant.
+func PrepareAdapterConfigRead(key string) bool {
+	return key == prepareAdapterStatusSetting
+}
+
 // PermissionPolicy is how a backend's native permission modes relate to the
 // common permission levels. It is runtime-only registration data: nothing here
 // is written to a profile, record, or config.

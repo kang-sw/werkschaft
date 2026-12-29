@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 // The connection latches only its narrowing decision. Display copies never
@@ -128,17 +131,57 @@ func (s *Server) prepareReportingExempt(snapshot prepareEligibilitySnapshot) boo
 	if !snapshot.found || !s.sessionToolEligibility(snapshot, "mailbox.send").Eligible {
 		return false
 	}
-	if snapshot.entry.parent != "" && s.hostedSessionKey() == "" {
+	nativeReporting := func() bool {
+		if snapshot.entry.parent == "" || s.hostedSessionKey() != "" {
+			return false
+		}
 		_, found := s.lookupSession(snapshot.entry.parent)
-		return found
+		stem := s.callerPlaybookStem(snapshot.key, wsagent.Record{}, false)
+		return found && s.preparePlaybookMailbox(stem, s.playbookHarness(), "")
 	}
-	if rec, ok, err := s.callerRecord(snapshot.key); err != nil {
+	// Ordinary native renders have no runner record. Avoid starting a daemon
+	// lookup to establish lineage already proven by the session store.
+	if s.agentRecordReader() == nil && s.hostedSessionKey() == "" {
+		return nativeReporting()
+	}
+	rec, ok, err := s.callerRecord(snapshot.key)
+	if err != nil {
 		return false
-	} else if ok {
-		return !rec.Lead && rec.Parent != nil && strings.TrimSpace(rec.Parent.ReplyID) != "" &&
-			(rec.ResolvedDefinition == nil || slices.Contains(rec.ResolvedDefinition.WSTools, "mailbox.send"))
 	}
-	return false
+	if !ok {
+		return nativeReporting()
+	}
+	if snapshot.ck.TopLevelLead || rec.Parent == nil || strings.TrimSpace(rec.Parent.ReplyID) == "" {
+		return false
+	}
+	profile := rec.ResolvedDefinition
+	if profile == nil {
+		resolved, err := wsagent.ResolveProfile(s.configOptions(), rec.Root, rec.Profile, s.agentBackends()...)
+		if err != nil {
+			return false
+		}
+		profile = &resolved.Definition
+	}
+	if !slices.Contains(profile.WSTools, "mailbox.send") {
+		return false
+	}
+	return s.preparePlaybookMailbox(s.callerPlaybookStem(snapshot.key, rec, true), rec.Backend, rec.Profile)
+}
+
+// Only reporting requests consult resource metadata. Neither a profile name
+// nor a valid parent can override a playbook's explicit mailbox opt-out.
+// Load no includes: this decision needs verified metadata and the base body.
+func (s *Server) preparePlaybookMailbox(stem, harness, profile string) bool {
+	if stem == "" {
+		return true
+	}
+	root, err := s.resolveRsrcRoot("")
+	if err != nil {
+		return false
+	}
+	playbook, err := wsrsrc.LoadPartsFS(root, stem, harness, profile, nil, []string{}, nil)
+	return err == nil && playbook.Meta.Mailbox &&
+		!slices.Contains(strings.Split(playbook.Body, "\n"), wsagent.PlaybookNoMailboxMarker)
 }
 
 const prepareDocLockMarker = "[locked — call ws/prepare]"

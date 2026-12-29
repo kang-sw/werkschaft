@@ -124,8 +124,8 @@ func TestPrepareIsChildSafe(t *testing.T) {
 	}
 }
 
-// Discovery and the settings page offer all four modes, and each one is
-// writable without a warning.
+// Discovery and settings offer all four modes. Mode writes remain valid;
+// active warn/grace calls report preparation separately from their values.
 func TestPrepareModeOffersAllFourModes(t *testing.T) {
 	t.Parallel()
 	offered := []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce}
@@ -153,13 +153,35 @@ func TestPrepareModeOffersAllFourModes(t *testing.T) {
 		t.Fatalf("config.list does not offer the prepare settings as expected:\n%s", out)
 	}
 
+	contents := func(raw string, wantWarning bool) []contentBlock {
+		t.Helper()
+		var resp response
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || responseIsError(resp) {
+			t.Fatalf("settings call failed: %v %s", err, raw)
+		}
+		blocks := doContentBlocks(resp.Result.(map[string]any)["content"])
+		want := 1
+		if wantWarning {
+			want = 2
+		}
+		if len(blocks) != want || strings.Contains(blocks[0].Text, "warning:") {
+			t.Fatalf("settings value/warning blocks: %+v", blocks)
+		}
+		if wantWarning && !strings.HasPrefix(blocks[1].Text, "prepare_warning:") {
+			t.Fatalf("missing separate preparation warning: %+v", blocks)
+		}
+		return blocks
+	}
 	for i, mode := range offered {
 		resp := keyedCall(t, s, 954010+2*i, lead, "config.tune", map[string]any{"key": wsconfig.ItemPrepareMode, "value": mode})
-		if toolIsError(t, resp) || strings.Contains(toolText(t, resp), "warning:") {
-			t.Errorf("config.tune %s = %s, want a clean write", mode, toolText(t, resp))
-		}
-		if got := configGetJSON(t, s, 954011+2*i, map[string]any{"session_key": lead, "key": wsconfig.ItemPrepareMode}); got.Value != mode {
-			t.Errorf("stored prepare.mode = %+v, want %s", got, mode)
+		// Admission uses the previous mode. The final write enters from warn;
+		// earlier writes enter from off/shadow.
+		contents(resp, i == 3)
+		raw := keyedCall(t, s, 954011+2*i, lead, "config.get", map[string]any{"key": wsconfig.ItemPrepareMode, "format": "json"})
+		blocks := contents(raw, mode == PrepareModeWarn || mode == PrepareModeEnforce)
+		var got configGetResult
+		if err := json.Unmarshal([]byte(blocks[0].Text), &got); err != nil || got.Value != mode {
+			t.Errorf("stored prepare.mode = %+v, error=%v, want %s", got, err, mode)
 		}
 	}
 }

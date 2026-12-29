@@ -75,6 +75,12 @@ func (s *Server) prepareEligibilitySnapshotFor(key string, entry sessionEntry, f
 // DirectOnly denotes native-auto execution policy, never a workaround for a
 // permission or ChildSafe denial. do/call are envelopes, outside P and D.
 func (s *Server) sessionToolEligibility(snapshot prepareEligibilitySnapshot, canonicalName string) ToolEligibility {
+	return s.sessionToolEligibilityForDispatch(snapshot, canonicalName, false)
+}
+
+// Adapter-only tools remain outside model discovery E. Direct adapter calls
+// share every authority/feature check below, bypassing only that hiding rule.
+func (s *Server) sessionToolEligibilityForDispatch(snapshot prepareEligibilitySnapshot, canonicalName string, adapter bool) ToolEligibility {
 	name := s.canonicalInnerToolName(canonicalName)
 	ck, sk, entry := snapshot.ck, snapshot.sk, snapshot.entry
 	deny := func(reason string) ToolEligibility { return ToolEligibility{Reason: reason} }
@@ -84,7 +90,7 @@ func (s *Server) sessionToolEligibility(snapshot prepareEligibilitySnapshot, can
 	if s.workflowMode().HidesTool(name) {
 		return deny("workflow_mode")
 	}
-	if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) || isAdapterOnlyTool(name) {
+	if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) || isAdapterOnlyTool(name) && !adapter {
 		return deny("hidden_tool")
 	}
 	cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead ||
