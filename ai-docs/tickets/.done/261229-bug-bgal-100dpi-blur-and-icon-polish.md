@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a8527ed448e1cbde
 sage-review-completeness-reviewed: a8527ed448e1cbde
 promoted: 2026-12-29
+completed: 2026-12-29
 ---
 
 # Fix Windows 100% DPI Blur and Polish Icons/Buttons in Fixed Gallery (#bgal)
@@ -140,3 +141,14 @@ Apply the confirmed CSS and SVG updates across the `#bgal` gallery assets (`dash
 **Verification:**
 - Fast quantitative gates: `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify` (includes `internal/frontendcontract`), `python scripts/generate-package-assets.py` (from `agents-plugin-tool/`), targeted untagged Go tests (from `agents-plugin-tool/`: `go test ./internal/wsdashboard -run "TestDashboardAssetSource|TestGalleryCloseControls|TestCSS|TestConvoGallery|TestGalleryFreeze|TestTicketMap"`), the `browser`-tagged Node-DOM contract that owns `dotTexts()` (`go test -tags browser ./internal/wsdashboard -run "^TestBoardGallery$"`, without `-short`, per `(10410)`), and the JS contract checks `frontend-idle.test.js` and `frontend-workpanel.test.js` in `agents-plugin-tool/internal/wsdashboard/` (already run by `verify` through `test:node`; rerun alone with `node --test <path>`). Do not run unfiltered `-tags browser` suites; record omitted broad browser suites in `### Result`.
 - Visual verification: capture live `#bgal` at 1x DPI (100%) and 2x DPI (Retina) in dark and light themes across rest, hover, `:focus-visible`, active page, active global, active system, `+` rest/hover/active, and lit drop-target (`.drop`, also while hovered) states, confirm `.conv-strip` renders the same as before the change, and perform a side-by-side comparison against `ai-docs/assets/mockups/261229/bgal-100dpi-blur/index.html` with one expected difference: `(10399)=b` supersedes the mockup's `1px solid` `.gal-dot.empty` border, so production must show `2px dashed` there (specifically checking 16-unit vs 24-unit `<use>` page-dot stroke legibility; keep the settled `(10371)` and `(10382)` values and record any legibility concern in `### Result` as a follow-up).
+
+### Result (292904b500) - 2026-12-29
+
+Landed in `df824d68e7` (implementation) and `292904b500` (test harness repair from review).
+
+- **What landed:** `#bgal`-scoped overrides in `dashboard-gallery-global.css` (no hover/focus scale, `16px / 1.75` icons with `14px / 1.8` at `2dppx`, `1px` base borders, thin tonal global/system active ring, `2px dashed` empty slot); `cards-gallery.js` creates the `.gal-plus-svg` once instead of writing `+` text on each paint; `dotTexts()` and `gallery.browser.cjs` `dots()` read the glyph.
+- **Verification:** `build.mjs --install`; frontend `verify` (0 failures, 3 skipped, no warning lines); `generate-package-assets.py`; targeted untagged Go tests; `go vet` for Darwin, Linux, Windows and `-tags browser`; `frontend-idle` and `frontend-workpanel` 18/18; `-tags browser ^TestBoardGallery$` PASS at the final content. 1x/2x dark and light captures: icons `16px / 1.75` at integer offsets at 1x and `14px / 1.8` at 2x, `2px dashed` slot with a `14px` glyph, no hover scale, `.conv-strip` unchanged from base apart from `#conv-tab-add` mid-transition jitter.
+- **Decisions:** overrides live in the global stylesheet because `dashboard-gallery.css` plus the dock sheet are capped below 40960 bytes (`gallery-unheld-asks.test.cjs`); the SVG is built inside `paintGallery` because a panel-freeze test extracts that function; a hovered system drop target now scales `1.16` (previously `1.06`, through the removed system hover scale).
+- **Follow-ups:** 16-unit `i-st` glyphs render heavier (`1.75px`) than 24-unit icons (about `1.17px`) but stay legible; the rail sits at a fractional position, as on base. No executable check covers the `#bgal` specificity invariant (accepted test-only gap).
+- **Omitted:** unfiltered `-tags browser` suites. A `Gallery|ConvoCrossZone|GlobalDocking|BoardSnapDeck` subset had six failures (`TestBoardSnapDeck0512Browser`, `TestBoardSnapDeckP2Browser`, `TestBoardSnapDeckFeelBrowser`, `TestGalleryBrowser`, `TestGalleryLaunchBrowser`, `TestGalleryViewStateBrowser`) that all fail on base `4d1e9ce5bd` too. `TestGalleryBrowser` stops at `gallery.browser.cjs:1043` on both, so its later assertions are unexercised.
+- **Review:** full pre-review (correctness, fit, test, performance) at `medium` over `4d1e9ce5bd..df824d68e7`; the one Important finding was fixed and a test-lens re-review of `df824d68e7..292904b500` is clean.

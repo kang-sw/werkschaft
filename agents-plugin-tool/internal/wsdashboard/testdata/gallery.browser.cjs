@@ -87,7 +87,7 @@ const helpers = () => {
       return i < 0 ? null : i;
     },
     pos: () => +document.getElementById('bgal').getAttribute('data-pos'),
-    dots: () => [...document.querySelectorAll('#bgal .gal-dot')].map(b => (b.dataset.sys || b.dataset.count || b.textContent) + (b.classList.contains('active') ? '*' : '')),
+    dots: () => [...document.querySelectorAll('#bgal .gal-dot')].map(b => (b.dataset.sys || b.dataset.count || (b.classList.contains('empty') && b.querySelector('.gal-plus-svg') ? '+' : b.textContent)) + (b.classList.contains('active') ? '*' : '')),
     // seen tells, per element, whether a fresh IntersectionObserver
     // (root: the viewport) reports it intersecting.
     seen: els => new Promise(done => {

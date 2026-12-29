@@ -43,6 +43,47 @@
   height: 13px;
 }
 
+/* --- 1x-crisp fixed rail (#bgal) ------------------------------------------- */
+/* #bgal chrome is crisp at 1x: no hover scale, 1px borders, 16px icons (14px at 2x+).
+   Scoped to #bgal because .conv-strip copies these classes and keeps its own look.
+   An id outranks the class-only state rules above, so colour, shadow and outline
+   rules step aside with :where(:not(...)) for the states they must not override. */
+#bgal .gal-dot { border-width: 1px; transition: background .12s, border-color .12s, color .12s, height .14s; }
+#bgal .gal-dot:hover, #bgal .gal-dot:focus-visible { transform: none; }
+#bgal .gal-dot:is(.drop, .spring, .pull-target) { transform: scale(1.16); }
+#bgal .gal-dot:where(:not(.drop, .spring, .pull-target)):focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+#bgal .gal-dot.page:where(:not(.active)) { border-color: color-mix(in srgb, var(--wb-muted-fg) 56%, transparent); }
+#bgal .gal-dot.page:where(:not(.active)):is(:hover, :focus-visible) { border-color: var(--wb-primary); }
+#bgal .gal-dot.empty { border-width: 2px; }
+#bgal .gal-dot.empty:where(:not(.active)) { border-color: color-mix(in srgb, var(--wb-muted-fg) 48%, transparent); background: transparent; }
+#bgal .gal-dot.empty:where(:not(.active)):is(:hover, :focus-visible) { border-color: color-mix(in srgb, var(--wb-primary) 65%, transparent); background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+#bgal .gal-dot.sys.active { border-color: color-mix(in srgb, var(--wb-primary) 62%, transparent); }
+#bgal .gal-dot.sys.active:where(:not(.drop, .spring, .pull-target)) { box-shadow: none; }
+#bgal .gal-dot .gal-dot-icon { width: 16px; height: 16px; stroke-width: 1.75; }
+#bgal .gal-plus-svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+@media (min-resolution: 2dppx) {
+  #bgal .gal-dot .gal-dot-icon { width: 14px; height: 14px; stroke-width: 1.8; }
+  #bgal .gal-plus-svg { stroke-width: 1.8; }
+}
+
+/* Rail only: a light tonal ring in place of the inherited .gal-dot border and halo. */
+#bgal .gal-dot.global {
+  border-color: transparent;
+}
+#bgal .gal-dot.global:where(:not(.drop, .spring, .pull-target)) {
+  box-shadow: none;
+}
+#bgal .gal-dot.global:is(:hover, :focus-visible) {
+  border-color: color-mix(in srgb, var(--wb-primary) 45%, var(--wb-line));
+  background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+#bgal .gal-dot.global:is(.active, .on) {
+  border-color: color-mix(in srgb, var(--wb-primary) 62%, transparent);
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+}
+
 /* Empty global drop slot: subtle placeholder when 0 global panels exist;
    expands and highlights during an eligible card drag. */
 .gal-global-drop-empty {
