@@ -44,25 +44,38 @@ issue publicly.
 ## Privacy & Local-First Policy
 
 Werkschaft runs on your machine. The `ws` daemon listens on the loopback
-interface (`127.0.0.1`) only, and the desktop app talks to that local daemon.
+interface (`127.0.0.1`) by default (optional LAN binding on all interfaces is
+off unless you explicitly enable it), and the desktop app talks to that local
+daemon.
 
 - No telemetry, analytics, crash reporting, or usage tracking.
-- No Werkschaft cloud service, account, or hosted relay. Your code, tickets,
-  and conversations stay in your repositories and local state directories.
+- No Werkschaft-operated cloud service, account, or hosted relay. Your code,
+  tickets, and conversations stay in your repositories and local state
+  directories unless you send them to a provider or relay you configure.
 - Credentials for AI hosts stay with those hosts' own CLIs (for example the
   Claude Code and Codex logins you already have), the OS keychain, or
   owner-only local files.
 
-This program will not transfer any information to other networked systems
-unless specifically requested by the user or the person installing or
-operating it. Network traffic happens only when you:
+Release builds of the desktop app run scheduled background update checks
+against GitHub Releases for `kang-sw/werkschaft` (shortly after launch and
+every 6 hours) to read public release metadata; local builds without an
+embedded updater public key disable update checks. Beyond those release update
+checks, this program does not transfer information to other networked systems
+unless specifically requested or enabled by the user or the person installing
+or operating it:
 
-- run an AI harness you configured (Claude Code, Codex, and so on); that
-  traffic goes from the harness to its own provider under that provider's
-  terms;
+- run an AI harness you configured (Claude Code, Codex, Antigravity, Pi, or
+  the built-in Werk harness with your configured provider); that traffic goes
+  to that provider under its own terms;
+- enable optional **Remote Chat** (disabled by default) using a relay you
+  configure — either a worker you deploy to your own Cloudflare account or a
+  custom WebSocket relay URL you supply; Remote Chat traffic traverses that
+  relay under your own account or relay operator's terms;
+- enable optional LAN listening mode on the daemon instead of the default
+  `127.0.0.1` loopback interface;
 - enable an optional external service, such as speech-to-text or web search;
-- check for or download updates, which contacts GitHub Releases for this
-  repository;
+- manually check for or download updates, which contacts GitHub Releases for
+  `kang-sw/werkschaft`;
 - open the Dashboard Home **Intro** view. The daemon proxies and caches the
   public manifest, poster images, and VTT caption files from
   `https://kang-sw.github.io/werkschaft/` (same-origin, no cookies or auth
@@ -74,15 +87,19 @@ operating it. Network traffic happens only when you:
 
 ### Windows
 
-Windows installers and portable builds are currently **unsigned**. Windows
-SmartScreen may warn on first launch. Verify the SHA-256 digest before running
-a download (see [Verifying downloads](#verifying-downloads)).
+Pre-approval: SignPath signing is not yet applied, and current official
+Windows downloads (installers, portable builds, and standalone `ws-mcp`
+binaries) are **unsigned**.
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 
 Enrollment in the SignPath Foundation OSS program is pending; signing approval
-has not been confirmed. The intended service is free code signing provided by
-[SignPath.io](https://about.signpath.io), with a certificate from the
-[SignPath Foundation](https://signpath.org), subject to its
-[official requirements](https://signpath.org/terms).
+has not been confirmed. Participation is subject to the
+[SignPath Foundation terms](https://signpath.org/terms)
+([SignPath.io](https://about.signpath.io),
+[SignPath Foundation](https://signpath.org)). Because current downloads are
+unsigned, Windows SmartScreen and Windows 11 Smart App Control (SAC) may warn
+or block on first launch. Verify the SHA-256 digest before running a download
+(see [Verifying downloads](#verifying-downloads)).
 
 The planned signing roles are:
 
@@ -91,10 +108,47 @@ The planned signing roles are:
 | Committers and Reviewers | [@kang-sw](https://github.com/kang-sw) |
 | Approvers | [@kang-sw](https://github.com/kang-sw) |
 
-If enrollment is approved, stable release builds from the workflows below will
-be submitted for manual approval by the Approver. Canary builds will remain
-outside that signing process. SignPath manages the signing keys; the program
-requires MFA for participating repository and signing accounts.
+If enrollment is approved and production signing is enabled for stable
+releases, builds from the GitHub Actions workflows below will run on
+GitHub-hosted runners and submit native workflow artifacts through
+`signpath/github-action-submit-signing-request@v3` for manual approval by the
+Approver. Canary prereleases, pull requests, dry runs, and local builds remain
+unsigned outside that signing process. SignPath manages the signing keys; the
+SignPath Foundation program requires MFA for participating repository and
+signing accounts.
+
+#### Planned Windows signing inventory and exclusions
+
+When enabled after approval, first-party Windows Authenticode signing covers
+three submission rounds:
+
+1. **Runtime binaries:** `ws-mcp-windows-amd64.exe` and
+   `ws-mcp-windows-arm64.exe` (signed before `.metadata.json` and
+   `SHA256SUMS`; the already-signed `ws-mcp-windows-amd64.exe` is bundled
+   unchanged as `resources/daemon/ws-mcp.exe` in desktop packages and is never
+   re-signed).
+2. **Desktop inner binaries:** `werkschaft-desktop.exe`, first-party native
+   addon `werkschaft-speech.node`, and the extracted NSIS `uninstall.exe`
+   (embedded into the final NSIS installer).
+3. **Desktop outer installers:** `Werkschaft-win32-x64-setup.exe` (NSIS) and
+   `Werkschaft-win32-x64.msi` (WiX), signed before Minisign updater `.sig`
+   files, update feeds, and `Werkschaft-SHA256SUMS`.
+
+**Electron-derived shell and third-party exclusions:**
+
+- `werkschaft-desktop.exe` is packaged by copying the pinned upstream Electron
+  runtime (`electron.exe`), renaming it, and stamping Werkschaft
+  `VERSIONINFO` and icon resources (which removes upstream's Authenticode
+  signature). Relabeling does not transfer ownership of upstream Electron
+  code; SignPath Foundation approval must explicitly confirm eligibility of
+  this Electron-derived renamed shell alongside the third-party exclusions
+  below.
+- Upstream Electron/Chromium DLLs and supporting libraries are excluded from
+  first-party Authenticode signing and shipped unmodified.
+- Optional upstream `pi.exe` (for the Pi harness) is excluded from first-party
+  Authenticode signing and is not re-signed; clean Windows 11 Smart App
+  Control may still block unsigned upstream `pi.exe` even when first-party
+  Werkschaft binaries are signed.
 
 ### macOS
 
@@ -113,8 +167,9 @@ ARM64 remain separate downloads with their own `SHA256SUMS`.
 
 ### Build integrity
 
-- Official releases are built only in GitHub Actions, never on a developer
-  machine. Stable releases are built from `v*` tags on `main` by
+- Official releases are built only on GitHub-hosted GitHub Actions runners
+  (never on a developer machine or self-hosted runner). Stable releases are
+  built from `v*` tags on `main` by
   [`.github/workflows/ws-mcp-release.yml`](.github/workflows/ws-mcp-release.yml)
   and [`.github/workflows/werkschaft-tauri-build.yml`](.github/workflows/werkschaft-tauri-build.yml).
   Canary prereleases are built from `develop` by
@@ -128,13 +183,17 @@ ARM64 remain separate downloads with their own `SHA256SUMS`.
   (Windows Authenticode / Apple Developer ID) and updater integrity signatures
   are separate: an updater signature does not remove SmartScreen or
   Gatekeeper warnings.
-- The desktop release contract publishes `Werkschaft-SHA256SUMS` for the six
-  payloads (DMG, macOS updater archive, Windows setup/MSI/portable, Linux
-  AppImage), their six signatures, and the feed. Latest `v0.54.2` predates this
-  complete set and has no `Werkschaft-SHA256SUMS`; its published per-asset
-  digests remain available on GitHub.
-- Native `ws-mcp` binaries use `SHA256SUMS`. Independent runtime update
-  archives, manifest, signature and checksum list form a separate inventory.
+- Electron desktop releases (`v0.55.0` and later) publish
+  `Werkschaft-SHA256SUMS` covering all six payloads (DMG, macOS updater
+  archive, Windows setup/MSI/portable, Linux AppImage), their six `.sig`
+  signatures, and `werkschaft-tauri-update.json` (13 checksummed entries in
+  the 14-file desktop inventory). Earlier legacy `0.54.x` Tauri releases
+  predate this complete set and have no `Werkschaft-SHA256SUMS`; their
+  per-asset digests remain available on GitHub Releases.
+- Native `ws-mcp` binaries use `SHA256SUMS` (covering the six platform
+  binaries and their `.metadata.json` sidecars). Independent runtime update
+  archives, `ws-mcp-runtime.json`, `ws-mcp-runtime.json.sig`, and
+  `ws-mcp-runtime-SHA256SUMS` form a separate inventory.
 
 ### Verifying downloads
 

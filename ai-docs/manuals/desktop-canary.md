@@ -6,7 +6,7 @@ summary: Desktop dry runs, canary publication, signing, native acceptance, retur
 
 Stable releases: [Ship ws](../ship/ws.md). Payload inventories, feeds, native acceptance: [Desktop release packaging](../../agents-plugin-tool/desktop/RELEASE.md).
 
-- Updater signing uses the configured updater keys. Apple Developer ID signing/notarization and Windows Authenticode signing remain deferred; Gatekeeper/SmartScreen may prompt during native acceptance.
+- Updater signing uses the configured updater keys. Apple Developer ID signing/notarization remains deferred, and Windows Authenticode signing (SignPath, pre-approval) stays off for canary and dry-run builds (explicitly opt-in on stable releases only); Gatekeeper or SmartScreen may prompt during native acceptance.
 - Wait for all `Electron desktop` package, combine and publish jobs. Existing Tauri and Electron installs update via the retained feed and installer identities. Send/save drafts before updating (unsent drafts and browser-local UI state do not transfer). Runtime, daemon, session and ticket data remain; Tauri browser profiles stay untouched for rollback. Follow native acceptance checks in the desktop release guide.
 - Canary publication also updates the runtime manifest and signature on the moving `runtime-canary` prerelease unless it already serves a newer version. Keep the historical workflow filename, `werkschaft-tauri-assets` artifact and `werkschaft-tauri-update.json` feed names for upgrade continuity.
 
