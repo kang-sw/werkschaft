@@ -372,10 +372,14 @@
       if (!boardAfterApply.length) {
         var waiting = { retry: retry };
         boardAfterApply.push(waiting);
-        overview.after(function () {
-          if (boardAfterApply[0] !== waiting) return;
-          boardApplied();
-        });
+        try {
+          overview.after(function () {
+            if (boardAfterApply[0] === waiting) boardApplied(waiting);
+          });
+        } catch (error) {
+          if (boardAfterApply[0] === waiting) boardAfterApply.shift();
+          boardApplyError("Board navigation failed", "shell registration", error);
+        }
       }
       return false;
     }
@@ -390,39 +394,52 @@
   function boardBeforeNavigate(retry, options) {
     var overview = window.WsOverview, holding = overview && overview.holding();
     boardQ(".wb-csr-choice-notice").forEach(function (notice) { notice.remove(); });
-    if (boardAfterApply.overviewNav && boardAfterApply.overviewNav.retry !== retry) {
-      var prior = boardAfterApply.overviewNav;
-      if (prior.cancel) prior.cancel();
-      if (!holding) boardAfterApply.overviewNav = null;
+    function cancel(fn) {
+      try { fn?.(); }
+      catch (error) { boardApplyError("Board navigation failed", "cancel", error); }
     }
-    if (holding) {
-      if (retry) {
-        var waiting = boardAfterApply.overviewNav;
-        if (waiting) {
-          waiting.retry = retry;
-          waiting.cancel = options?.cancel;
-        } else {
-          waiting = boardAfterApply.overviewNav = { retry: retry, cancel: options?.cancel };
-          overview.after(function () {
-            if (boardAfterApply.overviewNav !== waiting) return;
-            boardAfterApply.overviewNav = null;
-            waiting.retry();
-          });
+    var waiting = boardAfterApply.overviewNav;
+    if (waiting) {
+      // Replace the destination before cancellation can synchronously reenter.
+      var superseded = waiting.retry !== retry && waiting.cancel;
+      if (holding && retry) {
+        waiting.retry = retry;
+        waiting.cancel = options?.cancel;
+      } else boardAfterApply.overviewNav = null;
+      if (superseded) cancel(superseded);
+    } else if (holding && retry) {
+      waiting = boardAfterApply.overviewNav = { retry: retry, cancel: options?.cancel };
+      try {
+        overview.after(function () {
+          if (boardAfterApply.overviewNav !== waiting) return;
+          boardAfterApply.overviewNav = null;
+          try { waiting.retry(); }
+          catch (error) { boardApplyError("Board navigation failed", "overview retry", error); }
+        });
+      } catch (error) {
+        if (boardAfterApply.overviewNav === waiting) {
+          boardAfterApply.overviewNav = null;
+          cancel(waiting.cancel);
         }
+        boardApplyError("Board navigation failed", "overview registration", error);
       }
-      return false;
     }
+    if (holding) return false;
     if (Object.keys(boardPending).length) boardFlushViewed(true);
     else if (boardDragHeld) console.warn("Board apply skipped", "drag");
     return true;
   }
-  function boardApplied() {
-    boardApplied.syncStamps?.();
-    if (!boardAfterApply.length || window.WsOverview?.holding()) return;
+  function boardApplied(released) {
+    try { boardApplied.syncStamps?.(); }
+    catch (error) { boardApplyError("Board navigation failed", "sync stamps", error); }
+    // A release belongs to this job alone, even if another callback has
+    // reopened Overview. The shell retry can then register a new job.
+    if (!boardAfterApply.length || (released ? boardAfterApply[0] !== released : window.WsOverview?.holding())) return;
     boardAfterApply.splice(0).forEach(function (job) {
       // The session reset clears the array before an old lifecycle callback
       // can run, and the callback itself may synchronously apply another swap.
-      if (job.retry) job.retry();
+      try { job.retry?.(); }
+      catch (error) { boardApplyError("Board navigation failed", "shell retry", error); }
     });
   }
   // Only a cached shell frame's return gets this exemption, not a browser

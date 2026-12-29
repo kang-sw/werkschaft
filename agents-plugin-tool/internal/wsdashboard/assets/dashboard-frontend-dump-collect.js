@@ -217,6 +217,10 @@ var WsDumpCollect = (function () {
     o.animations = guard(ctx, "animations", function () { return animations(win); });
     o.fonts = guard(ctx, "fonts", function () { return fonts(win); });
     o.stream = guard(ctx, "stream", function () { return streamInfo(win); });
+    o.board = guard(ctx, "board", function () {
+      try { return typeof win.WsBoardState === "function" ? win.WsBoardState() : null; }
+      catch (_) { throw new Error("Board state unavailable"); }
+    });
     if (withEnv) o.env = guard(ctx, "env", function () { return envInfo(win); });
     o.errors = ctx.errors;
     return o;
@@ -391,7 +395,7 @@ var WsDumpCollect = (function () {
         failedSections: ctx.errors.concat(shellDoc ? shellDoc.errors : []),
         notes: ["DOM files contain page content as rendered; token/auth values are scrubbed.", "Cookie values are never dumped; names only (storage.json)."]
       };
-      var shellPart = shellDoc && { doc: shellDoc.doc, keyElements: shellDoc.keyElements, counts: shellDoc.counts, topic_hydration: shellDoc.topic_hydration, docFrames: shellDoc.docFrames, canvases: shellDoc.canvases, animations: shellDoc.animations, fonts: shellDoc.fonts, stream: shellDoc.stream };
+      var shellPart = shellDoc && { doc: shellDoc.doc, keyElements: shellDoc.keyElements, counts: shellDoc.counts, topic_hydration: shellDoc.topic_hydration, docFrames: shellDoc.docFrames, canvases: shellDoc.canvases, animations: shellDoc.animations, fonts: shellDoc.fonts, stream: shellDoc.stream, board: shellDoc.board };
       var out = [
         { name: "summary.json", data: toJson(summary) },
         { name: "console.json", data: toJson(logs) },

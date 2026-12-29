@@ -38,7 +38,7 @@ function inlineEditor(){return null;}
 var window={getSelection:function(){return {isCollapsed:true};}};
 function entriesBox(){return null;}function region(){return null;}
 function effectJump(topic,id){jumps.push([topic,id]);}
-`+dashboardFuncs(t, "canInlineVoicePin", "syncVoicePin", "wbTopicTarget", "mentionNav", "applyChipNav", "renderChips", "renderSelectionChips", "conversationBoardActivate", "pendingComposerNav", "isSelectionPendingNav")+click+`
+`+dashboardFuncs(t, "canInlineVoicePin", "syncVoicePin", "wbTopicTarget", "mentionNav", "applyChipNav", "renderChips", "renderSelectionChips", "conversationBoardActivate", "conversationSelectionIntersects", "pendingComposerNav", "isSelectionPendingNav")+click+`
 var original=JSON.stringify(bmentions);renderChips();
 var chip=cchips.children[0],open=chip.children[0],remove=chip.children[1];
 check('separate native buttons preserve keyboard activation',[open.tagName,open.type,remove.tagName,remove.type],['BUTTON','button','BUTTON','button']);

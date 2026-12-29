@@ -242,8 +242,10 @@
     if (!card || !box.contains(card)) return;
     var link = t.closest("a[data-wb-jump]");
     if (!link && t.closest("a, summary, button, input, textarea, select")) return;
-    var selection = window.getSelection && window.getSelection();
-    if (!link && selection && !selection.isCollapsed) return;
+    if (!link && conversationSelectionIntersects(card)) {
+      console.warn("Board navigation skipped", "selection");
+      return;
+    }
     e.preventDefault();
     var row = t.closest("[data-wb-element]");
     if (row && card.contains && !card.contains(row)) row = null;
@@ -278,8 +280,10 @@
     var owned = inBoard(link) || (box && box.contains(link)) || (held && held.contains(link)) || (pop && pop.contains(link));
     var pendingKind = !owned ? pendingComposerNav(link, e) : "";
     if (!pendingKind && !owned) return;
-    var selection = window.getSelection && window.getSelection();
-    if (e.type !== "keydown" && selection && !selection.isCollapsed) return;
+    if (e.type !== "keydown" && conversationSelectionIntersects(link)) {
+      console.warn("Board navigation skipped", "selection");
+      return;
+    }
     if (pendingKind === "capsule" && down && typeof e.clientX === "number" && typeof e.clientY === "number" &&
         (Math.abs(e.clientX - down.x) > 5 || Math.abs(e.clientY - down.y) > 5)) return;
     e.preventDefault();
@@ -302,6 +306,16 @@
       if (!found || !exact) { toast(wsT("js.whiteboard.jump.itemmissing")); return; }
       if (tchipName && typeof focusTopicNote === "function") focusTopicNote(tchipName);
     }, keepSelectionFocus ? { preventFocus: true } : undefined);
+  }
+  // A navigation probe must not acquire the board's host-selection hold.
+  function conversationSelectionIntersects(node) {
+    var selection = window.getSelection && window.getSelection();
+    if (!selection || selection.isCollapsed) return false;
+    for (var i = 0; i < selection.rangeCount; i++) {
+      var range = selection.getRangeAt(i);
+      if (!range.collapsed && range.intersectsNode(node)) return true;
+    }
+    return false;
   }
   function pendingComposerNav(link, e) {
     var target = e && e.target;

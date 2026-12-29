@@ -289,6 +289,37 @@
   window.WsStreamState = function () {
     return { live: sseOn, connected: !!mainStream, paused: !!mainPaused, epoch: mainEpoch, retryPending: !!mainRetry, probePending: !!mainProbe, pageHidden: pageHidden() };
   };
+  // The board inputs contain live nodes and authored text. Only project scalar
+  // metadata into a fresh snapshot, including known slow-path counters.
+  window.WsBoardState = function () {
+    function counters(source, names) {
+      var result = {};
+      names.forEach(function (name) {
+        var value = source?.[name];
+        if (Number.isFinite(value) || typeof value === "boolean") result[name] = value;
+      });
+      return result;
+    }
+    var stats = window.__wsBoardJsonStats;
+    var jsonStats = counters(stats, ["snapshots", "deltas", "patched", "deferred", "fallback", "slow",
+      "rejections", "downgrades", "inserted", "mutations", "retries", "adopted"]);
+    if (stats?.slowReasons) jsonStats.slowReasons = counters(stats.slowReasons, ["overview", "coalesced",
+      "missing", "virtual", "framePending", "shell", "order", "removed", "panelVersion", "history", "projection"]);
+    var latest = boardLatest?.hash, pill = window.wbPill?.pending;
+    return {
+      renderedHash: region("board")?.getAttribute("data-h") ?? null,
+      latestHash: typeof latest === "string" || Number.isFinite(latest) ? latest : null,
+      pending: Object.keys(boardPending).map(function (key) {
+        var reason = boardPending[key];
+        return { key: key, reason: ["selection", "edit", "read"].includes(reason) ? reason : "pending" };
+      }),
+      pillCount: Number.isFinite(pill) ? pill : 0,
+      overviewOn: !!window.WsOverview?.active(),
+      afterApplyKeys: Object.keys(boardAfterApply).filter(function (key) { return !!boardAfterApply[key]; }),
+      hostSelectionHeld: !!hostSelectionHeld,
+      jsonStats: jsonStats
+    };
+  };
   syncSpinnerPhases(doc);
   // the compact Messenger embed shows the session composer as the v3 card
   // (the handle is kept so a re-adopt or page teardown undoes the previous one)

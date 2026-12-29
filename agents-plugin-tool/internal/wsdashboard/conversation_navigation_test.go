@@ -9,7 +9,7 @@ func TestConversationPresentationValidatedBoardNavigation(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "effectTopic", "effectJump", "effectJumpTo", "effectJumpClick", "effectJumpKey")
+	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "effectTopic", "effectJump", "effectJumpTo", "conversationSelectionIntersects", "effectJumpClick", "effectJumpKey")
 	runNode(t, "conversation effect navigation", `
 var bad=[],effectJumpEpoch=0,topics=[],more=null,loads=[],lopts=[],scrolls=[],focused=[],reveals=[],results=[],tabs=[],pendingReveal=null,closedLoads=0,flashes=[],timers=[];
 function setTimeout(fn){timers.push(fn);}
@@ -31,9 +31,10 @@ var a=topic('topic-6161'),b=topic('topic-6262');
 var e=node('e7',a,true),p=node('p4',a,true),item=node('item-42',a);a.targets={'e7':e,'p4':p,'item-42':item};
 var crossPanel={tagName:'DIV',owned:true,open:false,parentNode:b,classList:{contains:function(c){return c==='entry-panel';}},matches:function(s){return s==='.entry-panel';}};
 var cross=node('e9',b,true);cross.parentNode=crossPanel;b.targets={'e9':cross};
-var selectionCollapsed=true;
+var selectionCollapsed=true,navigationWarnings=[];
+console.warn=function(prefix,reason){navigationWarnings.push([prefix,reason]);};
 var window={WsCards:{unfoldTopic:function(n){reveals.push(n.id);},revealTopic:function(n,done){if(pendingReveal===true)pendingReveal=done;else done();}},
- wbHistory:{loadTarget:function(scope,id,before,fetched,opts){loads.push([scope.id,id]);lopts.push(opts||null);var n=scope.isBoard?topics.reduce(function(hit,t){return hit||(t.targets&&t.targets[id])||null;},null):(scope.targets&&scope.targets[id]);if(n&&before)before(n);return n||null;},keep:function(){}},getSelection:function(){return {isCollapsed:selectionCollapsed};}};
+ wbHistory:{loadTarget:function(scope,id,before,fetched,opts){loads.push([scope.id,id]);lopts.push(opts||null);var n=scope.isBoard?topics.reduce(function(hit,t){return hit||(t.targets&&t.targets[id])||null;},null):(scope.targets&&scope.targets[id]);if(n&&before)before(n);return n||null;},keep:function(){}},getSelection:function(){return {isCollapsed:selectionCollapsed,rangeCount:1,getRangeAt:function(){return {intersectsNode:function(n){return n===card;}};}};}};
 function loadClosed(btn){closedLoads++;if(btn.load)btn.load();return Promise.resolve(true);}
 function done(topic,exact){results.push([topic,exact]);}
 var status={textContent:''},card={getAttribute:function(){return 'topic-6161';},querySelector:function(){return status;},contains:function(n){return !n||n.inCard!==false;}},link=null,row=null,interactive=false;
@@ -118,6 +119,7 @@ function keydown(k){return {target:target(),key:k,preventDefault:function(){this
  check('interactive link inside panel preview does not jump',focused.length,before);
  // Drag-selection inside the preview body is not hijacked.
  selectionCollapsed=false;effectJumpClick(click());selectionCollapsed=true;
+ check('selection skip diagnostic',navigationWarnings,[['Board navigation skipped','selection']]);
  check('non-collapsed text selection inside panel preview does not jump',focused.length,before);
  // An ancestor [data-wb-element] outside the card cannot redirect the jump.
  row={getAttribute:function(){return 'p4';},inCard:false};effectJumpClick(click());

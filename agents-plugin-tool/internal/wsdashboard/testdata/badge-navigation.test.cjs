@@ -35,7 +35,7 @@ const ctx = vm.createContext({
   inBoard() { return false; },
   entriesBox() { return { contains() { return owned; } }; },
   region() { return { contains() { return held; } }; },
-  window: { getSelection() { return { isCollapsed: !selected }; } },
+  window: { getSelection() { return { isCollapsed: !selected, rangeCount: 1, getRangeAt: () => ({ intersectsNode: () => selected }) }; } },
   effectJump(topic, id, done) { calls.push([topic, id]); done(found, exact); },
   wsT(k) { return k; }, toast(s) { notices.push(s); }
 });

@@ -235,7 +235,7 @@ function installScheduler(ctx, win, microtasks) {
   };
 }
 
-test('translucent overlay renders summary cards and Quick Look locks inert placeholder height from BoardViewport cache', () => {
+function openPreview(options = {}, agents) {
   const { El, body, doc, stats } = makeMiniDom();
   const grid = new El('main', { class: 'dgrid live' });
   const bcol = new El('div', { id: 'bcol', _rect: { top: 0, bottom: 900, left: 20, right: 540, width: 520, height: 900 } });
@@ -347,18 +347,99 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   vm.runInContext(overviewSrc, ctx);
   const flush = installScheduler(ctx, win, microtasks);
 
+  if (agents) win.WsOverviewAgents = { createController: () => agents };
   win.WsOverview.mount({
     board,
     toolbar,
     rid: 'test-rid',
     place: () => {},
     keep: () => {},
+    ...options,
   });
 
   // Enter Overview: standalone overlay mounts on body and alpha enters Quick Look.
   win.WsOverview.toggle();
   flush();
   assert.equal(win.WsOverview.active(), true);
+  return { ctx, win, body, board, bgal, toolbar, topic, doc, flush, stats, sourceAgo, released };
+}
+
+test('Overview exit restores the live preview and releases callbacks through independent failures', () => {
+  const errors = [], events = [];
+  function fail() { throw Error('SECRET entry body'); }
+  const { ctx, win, body, board, bgal, toolbar, topic, doc } = openPreview({
+    place(on) { events.push(on); if (!on) fail(); },
+    changed() { if (events.at(-1) === false) fail(); },
+  }, { enter() {}, onLayoutMode() {}, refreshRows() {}, exit: fail });
+  ctx.console = { error: (...args) => errors.push(args) };
+  const overview = win.WsOverview;
+  assert.equal(overview.previewNode(), topic);
+  const docked = bgal.querySelectorAll('.gal-viewport, .gal-rail');
+  assert.equal(docked.length, 2);
+  assert.ok(docked.every(el => el.inert));
+  win.removeEventListener = fail;
+  win.WsCards.syncHoldAll = fail;
+  win.WsCards.relayout = fail;
+  doc.activeElement = topic;
+  topic.blur = fail;
+  body.querySelector('.d-ov-scroll').removeEventListener = fail;
+  body.querySelector('.d-ov-layer').remove = fail;
+  body.querySelector('.overview-preview').remove = fail;
+  ctx.sessionStorage.removeItem = fail;
+  overview.onRelease(fail);
+  overview.onRelease(() => events.push('release'));
+  overview.exit(null, () => events.push('done'));
+  assert.deepEqual(events, [true, false, 'release', 'done']);
+  assert.equal(overview.active(), false);
+  assert.equal(overview.holding(), false);
+  assert.equal(overview.previewNode(), null);
+  assert.equal(doc.documentElement.hasAttribute('data-overview'), false);
+  assert.equal(doc.documentElement.hasAttribute('data-overview-preview'), false);
+  assert.equal(toolbar.querySelector('.board-overview').getAttribute('aria-pressed'), 'false');
+  assert.equal(body.querySelector('.d-ov-layer, .overview-preview, .overview-placeholder'), null);
+  assert.equal(topic.parentNode, board);
+  assert.equal(topic.hasAttribute('data-overview-live'), false);
+  assert.ok(docked.every(el => !el.inert && !el.hasAttribute('aria-hidden')));
+  doc.dispatch('click', { target: body, preventDefault: fail, stopImmediatePropagation: fail });
+  assert.deepEqual(errors.map(args => args[1]), ['agents exit', 'unbind preview', 'preview holds',
+    'preview blur', 'preview host', 'preview layout', 'overlay scroll', 'overlay layer',
+    'place', 'save', 'changed', 'changed holds', 'release callback']);
+  assert.ok(errors.every(args => args[0] === 'Board navigation failed'));
+  assert.doesNotMatch(JSON.stringify(errors), /SECRET/);
+});
+
+test('a cancelled landing releases its preview lease and runs done despite a failed hold sync', () => {
+  const { ctx, win, body, board, topic } = openPreview();
+  const errors = [], events = [];
+  ctx.console = { error: (...args) => errors.push(args) };
+  let cancel;
+  win.wbPill = { beforeNavigate(retry, intent) { cancel = intent.cancel; return false; } };
+  win.WsCards.syncHoldAll = () => { throw Error('SECRET'); };
+  win.WsOverview.exit(body.querySelector('.d-ov-card'), () => events.push('done'));
+  assert.equal(topic.parentNode, board);
+  assert.equal(topic.hasAttribute('data-overview-live'), true);
+  assert.deepEqual(events, []);
+  cancel();
+  assert.equal(topic.hasAttribute('data-overview-live'), false);
+  assert.deepEqual(events, ['done']);
+  assert.deepEqual(errors.map(args => args[1]), ['changed holds', 'landing holds']);
+  assert.doesNotMatch(JSON.stringify(errors), /SECRET/);
+});
+
+test('outside click only dismisses Overview and leaves subsequent clicks alone', () => {
+  const { win, body, doc, topic, board } = openPreview();
+  let prevented = 0, stopped = 0, navigated = 0;
+  win.wbPill = { beforeNavigate() { navigated++; return true; } };
+  const click = { target: body, preventDefault() { prevented++; }, stopImmediatePropagation() { stopped++; } };
+  doc.dispatch('click', click);
+  doc.dispatch('click', click);
+  assert.deepEqual([prevented, stopped, navigated], [1, 1, 0]);
+  assert.equal(win.WsOverview.active(), false);
+  assert.equal(topic.parentNode, board);
+});
+
+test('translucent overlay renders summary cards and Quick Look locks inert placeholder height from BoardViewport cache', () => {
+  const { win, body, board, bgal, topic, doc, flush, stats, sourceAgo, released } = openPreview();
   assert.equal(stats.rafs, 0, 'Overview entry queues 0 rAF');
 
   const layer = body.querySelector('.d-ov-layer');
