@@ -54,6 +54,8 @@ During Home Mac Canary #115 -> #116 (`2026-12-29`, daemon PID `37202 @ 26ebac8fe
 - (10515) **Reviewer-autonomous closed-mirror overflow safety (2026-12-29):** Keep closed-mirror residency strictly bounded while preventing unchanged boards from reopening when the eligible roster exceeds mirror capacity. Maintain a store-wide mutation changeSeq, per-board mutatedAtSeq and evictedMutationHighWater; nudge checks retain storeChangeSeq. On a closed-mirror miss, a high-water value no newer than the check proves no intervening mutation and keeps the board closed. Newer unknown mutations use bounded per-pass refresh batches. Idle close and read-only reopen do not advance changeSeq.
   - Rejected: Treating every bounded-mirror miss as an unconditional refresh, or relying on capacity alone to prevent deterministic sequential-scan LRU thrash.
 
+- **Implementation bounds (2026-12-30, before coding).** Keep up to 128 closed board mirrors separately from the eight idle open slots. This leaves room above the observed 25-board working set. Allow at most 16 uncertain mirror-miss refreshes per recovery pass, so a fixed sorted roster of 144 checked boards with a completed burst of mutations and no new writes must converge within nine passes (ceiling of 144 / 16). Known changes, explicit pokes and due deadlines remain prompt. Limit resident companion file bytes to 40 MiB per store, enough for one maximum-size VRM pack, and trim files idle for five minutes on the next existing daemon tick. Keep the installed admission limit at 128 MiB and the sidecar exclusion unchanged.
+
 ## Constraints
 
 - Convention: `ai-docs/manuals/shipped-surface-boundary.md`
