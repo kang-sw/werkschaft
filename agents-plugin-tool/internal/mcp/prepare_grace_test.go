@@ -2,12 +2,14 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestPrepareLegacyGraceCutoverDispatch(t *testing.T) {
@@ -54,6 +56,50 @@ func TestPrepareLegacyGraceCutoverDispatch(t *testing.T) {
 }
 
 func TestPrepareLegacyGraceCloneDispatch(t *testing.T) {
+	testPrepareGraceCloneDispatch(t, false)
+}
+
+func TestPrepareClone(t *testing.T) {
+	t.Run("admitted", func(t *testing.T) {
+		testPrepareGraceCloneDispatch(t, true)
+	})
+	t.Run("claim preserves confirmation", func(t *testing.T) {
+		s, parent := doTestServer(t)
+		enableCatalogMode(t, s, parent)
+		setPrepareMode(t, s, parent, PrepareModeEnforce, wsconfig.ScopeGlobal)
+		keys := &AgentKeyStore{store: s.sessions}
+		key, err := keys.MintLead(s.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPrepareConfirmed(t, s.sessions, key, true, true)
+		before := mustPrepareLedger(t, s.sessions, key)
+		payload, err := json.Marshal(sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Root: s.root, Scope: string(roleLead)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.sessions.dirs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claimed, err := s.sessions.claimSessionWithPrepare(d, key, payload, "", "", nil, "", true); err != nil || claimed {
+			t.Fatalf("clone collision claimed=%v err=%v", claimed, err)
+		}
+		assertPrepareLedgerKept(t, mustPrepareLedger(t, s.sessions, key), before)
+		clone, err := keys.MintCloneLeadWithCwd(s.root, s.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPrepareConfirmed(t, s.sessions, clone, false, false)
+		entry, ok := s.sessions.lookup(clone)
+		if !ok || entry.root != s.root || entry.cwd != s.root || entry.scope != roleLead || entry.parent != "" {
+			t.Fatalf("clone identity = %+v, found=%v", entry, ok)
+		}
+	})
+}
+
+func testPrepareGraceCloneDispatch(t *testing.T, admitted bool) {
+	t.Helper()
 	f := newCloneBoundaryFixture(t, "")
 	s := NewServer(f.root, "test")
 	t.Cleanup(s.Close)
@@ -68,9 +114,14 @@ func TestPrepareLegacyGraceCloneDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := mustPrepareLedger(t, s.sessions, f.srcKey)
-	result, err := f.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+	req := wsdashboard.SessionMigrationRequest{
 		SourceReplyID: f.srcID, Mode: wsdashboard.MigrationClone, TargetRoot: f.target,
-	})
+	}
+	migrate := f.runner.ExecuteSessionMigration
+	if admitted {
+		migrate = f.runner.AdmitSessionMigration
+	}
+	result, err := migrate(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +131,24 @@ func TestPrepareLegacyGraceCloneDispatch(t *testing.T) {
 		t.Fatal("missing independent clone identity")
 	}
 	assertPrepareConfirmed(t, s.sessions, clone.Key, false, false)
+	if admitted {
+		// The admission return proves allocation completed; assert grace both
+		// before and after the job publishes its preallocated destination.
+		wstestutil.Wait(t, "clone job publication", func() (bool, string) {
+			for _, view := range f.runner.SessionMigrationViews() {
+				if view.JobID != result.JobID {
+					continue
+				}
+				switch view.Status {
+				case wsdashboard.MigrationFailed, wsdashboard.MigrationCanceled:
+					t.Fatalf("clone job terminated: %+v", view)
+				}
+				return view.Status == wsdashboard.MigrationCompleted, view.Status
+			}
+			return false, "job not visible"
+		})
+		assertPrepareConfirmed(t, s.sessions, clone.Key, false, false)
+	}
 	assertPrepareLedgerKept(t, mustPrepareLedger(t, s.sessions, f.srcKey), source)
 	args := func() map[string]any { return map[string]any{"key": "workflow.lang", "format": "json"} }
 	blocks := prepareIntegrationBlocks(t, prepareGateCall(s, clone.Key, "config.get", args()))

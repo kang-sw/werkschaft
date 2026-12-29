@@ -19,7 +19,7 @@ type prepareMintIdentity struct {
 }
 
 func (s *Server) mintConfirmedSessionCwd(root string, scope toolRole, parent, cwd, profile string) (string, error) {
-	return s.sessions.mintSessionCwdWithPrepare(root, scope, parent, "", "", "", cwd, s, profile)
+	return s.sessions.mintSessionCwdWithPrepare(root, scope, parent, "", "", "", cwd, s, profile, false)
 }
 
 // confirmPrepareClaim resolves confirmation before the claim's key/DB locks.
