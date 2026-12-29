@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { waitUntil } from "../../../internal/wstestutil/js/testwait.mjs";
 import { AttachmentViewer } from "./attachments-viewer.ts";
 import { blob, host } from "./attachments-fixture.test.ts";
 import type { RemoteChatBroker } from "./broker.ts";
@@ -17,8 +18,7 @@ const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const thumb = btoa(String.fromCharCode(255, 216, 255, 192, 0, 8, 8, 0, 16, 0, 16, 3));
 
 async function until(check: () => boolean, label: string) {
-  for (let i = 0; i < 2000 && !check(); i++) await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.ok(check(), label);
+  await waitUntil(label, check);
 }
 function urls(t: TestContext) {
   const created: string[] = [], revoked: string[] = [];
@@ -37,11 +37,38 @@ function server() {
 const src = (node: FixtureNode) => (node as unknown as HTMLImageElement).src;
 const message = (attachments: AttachmentDescriptor[]) => ({ event_id: "m", host_id: "host_one", attachments }) as unknown as ChatMessage;
 
-async function setup(t: TestContext) {
+function intersections() {
+  const observed = new Set<FixtureNode>();
+  const instances: Observer[] = [];
+  class Observer {
+    callback: IntersectionObserverCallback;
+    options: IntersectionObserverInit;
+    disconnected = false;
+    constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+      this.callback = callback; this.options = options; instances.push(this);
+    }
+    observe(node: FixtureNode) { observed.add(node); }
+    unobserve(node: FixtureNode) { observed.delete(node); }
+    disconnect() { observed.clear(); this.disconnected = true; }
+    // Deliver even after unobserve to exercise callbacks queued before removal.
+    emit(target: FixtureNode, isIntersecting: boolean, height = 160) {
+      this.callback([{ target, isIntersecting, boundingClientRect: { height } } as unknown as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver);
+    }
+  }
+  return { Observer, instances, observed };
+}
+
+async function setup(t: TestContext, options: {
+  io?: ReturnType<typeof intersections>; mode?: "desktop" | "mobile"; fetch?: typeof globalThis.fetch;
+} = {}) {
   const f = documentFixture(); const tr = translator({ locale: "ko" }); const net = server(); const { created, revoked } = urls(t);
-  const viewer = new AttachmentViewer({ host: (id) => host({ host_id: id }), fetch: net.fetch });
+  if (options.io) Object.assign(f.raw.defaultView, { IntersectionObserver: options.io.Observer });
+  const viewer = new AttachmentViewer({ host: (id) => host({ host_id: id }), fetch: options.fetch ?? net.fetch });
   const root = f.raw.createElement("div"); f.raw.body.append(root);
-  const modals = createModals(root as unknown as HTMLElement, {} as MountOptions, "desktop", tr, () => {});
+  const mode = options.mode ?? "desktop";
+  root.className = "rc-root"; root.dataset.mode = mode;
+  const modals = createModals(root as unknown as HTMLElement, {} as MountOptions, mode, tr, () => {});
   const lightbox = createLightbox(f.doc, tr, viewer, modals);
   const cards = createAttachmentCards(f.doc, tr, viewer, (d, source) => lightbox.open(d, source));
   const timeline = f.raw.createElement("div"); root.append(timeline);
@@ -57,7 +84,7 @@ async function setup(t: TestContext) {
   return { f, root, timeline, net, viewer, lightbox, cards, created, revoked, add, row, card };
 }
 
-test("image cards show a blurred thumbnail while loading, then an <img> from the lease object URL", async (t) => {
+test("without IntersectionObserver an image loads eagerly from a blurred thumbnail into the lease URL", async (t) => {
   const s = await setup(t);
   const image = await s.add(png, { kind: "image", mime: "image/png", name: "shot.png", thumb_b64: thumb });
   const node = s.row([image.descriptor]); const card = s.card(node);
@@ -68,6 +95,119 @@ test("image cards show a blurred thumbnail while loading, then an <img> from the
   assert.equal(src(img), s.created[0]);
   assert.equal((img as unknown as HTMLImageElement).alt, "shot.png");
   assert.match(find(card, ".rc-att-meta").textContent, /8 B · image\/png/);
+});
+
+test("the timeline margin gates images, restores thumbnail height and releases the URL on exit", async (t) => {
+  const io = intersections(), s = await setup(t, { io });
+  const { descriptor } = await s.add(png, { kind: "image", mime: "image/png", thumb_b64: thumb });
+  const file = await s.add(new TextEncoder().encode("report"));
+  const resolve = t.mock.method(s.viewer, "resolve");
+  // Keyed reconciliation renders before insertion, then sweeps the attached rows.
+  const row = s.f.raw.createElement("article");
+  s.cards.render(row as unknown as HTMLElement, message([descriptor, file.descriptor]));
+  s.timeline.append(row); s.cards.sweep(s.timeline as unknown as Node);
+  const card = s.card(row), observer = io.instances[0]!;
+  assert.equal(observer.options.root, s.timeline);
+  assert.match(observer.options.rootMargin!, /^[1-9]\d*px/);
+  assert.deepEqual([...io.observed], [card], "files are never observed");
+  observer.emit(card, false);
+  assert.equal(resolve.mock.callCount(), 0);
+  assert.equal(card.dataset.state, "idle");
+  assert.equal(src(find(card, "img")), "data:image/jpeg;base64," + thumb);
+  observer.emit(card, true); observer.emit(card, true);
+  assert.equal(resolve.mock.callCount(), 1);
+  await waitUntil("near image loads", () => card.dataset.state === "image");
+  assert.equal(s.net.fetches, 1);
+  observer.emit(card, false, 212.5);
+  assert.equal(card.dataset.state, "idle"); assert.equal(card.style.height, "212.5px");
+  assert.equal(src(find(find(card, ".rc-att-placeholder"), "img")), "data:image/jpeg;base64," + thumb);
+  observer.emit(card, true);
+  assert.equal(resolve.mock.callCount(), 2);
+  const cached = find(card, "img");
+  assert.equal(src(cached), s.created[0], "re-entry reuses the cached URL");
+  assert.equal(s.net.fetches, 1);
+  assert.equal(card.style.height, "212.5px");
+  observer.emit(card, false, 212.5);
+  cached.dispatchEvent(new Event("load"));
+  assert.equal(card.style.height, "212.5px", "a late decode cannot collapse the thumbnail");
+  s.viewer.purgeHostMemory("host_one");
+  assert.deepEqual(s.revoked, [s.created[0]], "no card lease survived either exit");
+  observer.emit(card, true);
+  assert.equal(card.style.height, "212.5px", "loading after eviction keeps the reading anchor");
+  await waitUntil("image resolves again after eviction", () => card.dataset.state === "image");
+  assert.equal(src(find(card, "img")), s.created[1]); assert.equal(s.net.fetches, 2);
+  find(card, "img").dispatchEvent(new Event("load"));
+  assert.equal(card.style.height, "", "decoded image returns to natural sizing");
+});
+
+test("exiting during fetch aborts the request and late completion cannot replace a new lease", async (t) => {
+  const io = intersections();
+  const { descriptor, sealed } = await blob(png, { kind: "image", mime: "image/png" });
+  let first: AbortSignal | undefined, finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const s = await setup(t, { io, fetch: async (_, init) => {
+    if (first) return new Response(new Uint8Array(sealed));
+    first = init!.signal!; return pending;
+  } });
+  const card = s.card(s.row([descriptor])), observer = io.instances[0]!;
+  observer.emit(card, true);
+  await waitUntil("first fetch starts", () => !!first);
+  observer.emit(card, false);
+  assert.equal(first?.aborted, true); assert.equal(card.dataset.state, "idle");
+  observer.emit(card, true);
+  assert.equal(card.dataset.state, "loading");
+  finish(new Response(null, { status: 404 }));
+  await waitUntil("second fetch displays the image", () => card.dataset.state === "image");
+  assert.equal(s.created.length, 1); assert.equal(src(find(card, "img")), s.created[0]);
+});
+
+test("replacement, sweep and destroy retire observations and ignore queued entries", async (t) => {
+  const io = intersections(), s = await setup(t, { io });
+  const a = await s.add(png, { kind: "image", mime: "image/png" });
+  const b = await s.add(png, { kind: "image", mime: "image/png" });
+  const resolve = t.mock.method(s.viewer, "resolve");
+  const row = s.row([a.descriptor]), old = s.card(row), observer = io.instances[0]!;
+  const other = s.row([b.descriptor]);
+  assert.equal(io.instances.length, 1);
+  s.row([b.descriptor], row);
+  assert.equal(io.observed.has(old), false);
+  const replacement = s.card(row);
+  observer.emit(old, true); assert.equal(resolve.mock.callCount(), 0);
+  observer.emit(replacement, true);
+  await waitUntil("replacement loads", () => replacement.dataset.state === "image");
+  row.remove(); s.cards.sweep(s.timeline as unknown as Node);
+  assert.deepEqual([...io.observed], [s.card(other)]);
+  observer.emit(replacement, true); assert.equal(resolve.mock.callCount(), 1);
+  s.viewer.purgeHostMemory("host_one"); assert.deepEqual(s.revoked, [s.created[0]]);
+  other.remove(); s.cards.sweep(s.timeline as unknown as Node);
+  assert.ok(observer.disconnected);
+  const last = s.card(s.row([a.descriptor])), fresh = io.instances[1]!;
+  fresh.emit(last, true);
+  await waitUntil("new observer loads a later row", () => last.dataset.state === "image");
+  s.cards.destroy(); assert.ok(fresh.disconnected); assert.equal(io.observed.size, 0);
+  fresh.emit(last, false); fresh.emit(last, true);
+  assert.equal(resolve.mock.callCount(), 2);
+  s.viewer.purgeHostMemory("host_one"); assert.deepEqual(s.revoked, s.created);
+});
+
+test("mobile lightbox owns its lease while the source card is off screen and cleans up on stage close", async (t) => {
+  const io = intersections(), s = await setup(t, { io, mode: "mobile" });
+  s.root.dataset.layout = "tablet";
+  const name = "long-".repeat(28) + ".png";
+  const { descriptor } = await s.add(png, { kind: "image", mime: "image/png", name });
+  const card = s.card(s.row([descriptor])), observer = io.instances[0]!;
+  observer.emit(card, true);
+  await waitUntil("preview loads", () => card.dataset.state === "image");
+  find(card, ".rc-att-image").click();
+  const backdrop = find(s.root, ".rc-lightbox-backdrop");
+  assert.ok(backdrop.matches(".rc-modal-backdrop")); assert.ok(s.root.matches(".rc-lightbox-open"));
+  assert.equal(find(backdrop, ".rc-modal-title").textContent, name);
+  observer.emit(card, false); s.viewer.purgeHostMemory("host_one");
+  assert.deepEqual(s.revoked, []);
+  assert.equal(src(find(backdrop, ".rc-lightbox-img")), s.created[0]);
+  find(backdrop, ".rc-lightbox-stage").click();
+  assert.equal(s.lightbox.isOpen, false); assert.equal(s.root.matches(".rc-lightbox-open"), false);
+  assert.deepEqual(s.revoked, [s.created[0]]);
 });
 
 test("non-image descriptors are file cards that fetch only when the owner downloads", async (t) => {
@@ -137,6 +277,7 @@ test("the lightbox toggles zoom and closes by button, Escape and backdrop", asyn
   await until(() => card.dataset.state === "image", "image resolves");
   const open = () => { find(card, ".rc-att-image").click(); return find(s.root, ".rc-modal-card"); };
   let modal = open();
+  assert.equal(s.root.matches(".rc-lightbox-open"), false, "desktop keeps the normal modal geometry");
   assert.ok(modal.className.includes("rc-lightbox-card")); assert.equal(modal.getAttribute("aria-label"), "shot.png");
   assert.equal(s.f.raw.activeElement, modal);
   await until(() => !find(modal, ".rc-lightbox-img").hidden, "lightbox image shows");

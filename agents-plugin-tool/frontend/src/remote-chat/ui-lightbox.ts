@@ -34,7 +34,8 @@ export function createLightbox(doc: Document, t: Translate, viewer: AttachmentRe
         zoom.setAttribute("aria-pressed", String(actual)); setText(zoom, t(actual ? "화면에 맞춤" : "원본 크기"));
       });
       function toggle() { if (!zoom.disabled) gestures.toggle(); }
-      stage.addEventListener("click", (event) => { if (event.target === stage) host.close(); });
+      function closeOnBackground(event: MouseEvent) { if (event.target === stage) host.close(); }
+      stage.addEventListener("click", closeOnBackground);
       const lease = viewer.resolve(d, source);
       const paint = (state: AttachmentViewState) => {
         // SVG and other non-raster bytes never reach an <img>; the viewer reports them as files.
@@ -46,8 +47,18 @@ export function createLightbox(doc: Document, t: Translate, viewer: AttachmentRe
       };
       const stop = lease.subscribe(paint); paint(lease.state);
       const token = {}; active = token;
-      host.panel(d.name, content, () => { gestures.destroy(); stop(); lease.release(); if (active === token) active = undefined; });
-      (content.parentNode as HTMLElement | null)?.classList.add("rc-lightbox-card");
+      let root: HTMLElement | null = null;
+      host.panel(d.name, content, () => {
+        root?.classList.remove("rc-lightbox-open");
+        stage.removeEventListener("click", closeOnBackground);
+        gestures.destroy(); stop(); lease.release();
+        if (active === token) active = undefined;
+      });
+      const card = content.closest(".rc-modal-card");
+      card?.classList.add("rc-lightbox-card");
+      card?.closest(".rc-modal-backdrop")?.classList.add("rc-lightbox-backdrop");
+      root = content.closest(".rc-root");
+      if (root?.dataset.mode === "mobile") root.classList.add("rc-lightbox-open");
     },
     get isOpen(): boolean { return !!active; },
     close() { if (active) host.close(); },
