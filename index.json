@@ -672,7 +672,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-29T14:10:11Z"
+        "touched_at": "2026-12-29T14:10:43Z",
+        "impl": {
+          "branch": "impl/develop/gore-list-frill"
+        }
       }
     },
     "261229-refactor-daemon-darwin-watcher-mux-and-audit-read-fds": {
