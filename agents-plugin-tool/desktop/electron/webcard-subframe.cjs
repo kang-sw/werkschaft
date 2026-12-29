@@ -64,7 +64,7 @@ function lookupRegistration(daemon, pair) {
 }
 
 function installWebcardSubframes({ ipcMain, runtime, dialog, getMainWindow, getPin, isDashboardSender, isBlocked, now = Date.now }) {
-  const entries = new Map(); // origin -> { id, origin, expiresAt }; includes pending operations
+  const entries = new Map(); // origin -> verified TTL and, temporarily, pending operation
   let context = null;
   let inFlight = 0;
   const clear = () => { entries.clear(); context = null; };
@@ -99,33 +99,47 @@ function installWebcardSubframes({ ipcMain, runtime, dialog, getMainWindow, getP
     const pair = pairOf(value);
     if (!pair) return false;
     const previous = entries.get(pair.origin);
+    const frame = event.senderFrame;
+    const url = frame.url;
+    // Cards sharing a target may admit/refresh together under the same proof.
+    // Revocation always supersedes pending admissions, even for the same pair.
+    if (!revoke && previous?.id === pair.id && !previous.revoke && previous.pending &&
+        previous.frame === frame && previous.url === url) return previous.pending;
     const verifiedUntil = previous?.id === pair.id ? previous.verifiedUntil : 0;
     const retained = verifiedUntil > now();
-    // Replacing the slot synchronously invalidates every older in-flight answer,
-    // including a racing admit that started before unregister/revoke or refresh.
-    const record = { ...pair, expiresAt: 0, verifiedUntil };
+    const record = { ...pair, expiresAt: 0, verifiedUntil, frame, url, revoke };
     entries.delete(pair.origin);
     if (inFlight >= MAX_IN_FLIGHT) return false;
     if (entries.size >= MAX_ENTRIES) entries.delete(entries.keys().next().value);
     entries.set(pair.origin, record);
     const proof = context;
-    const frame = event.senderFrame;
-    const url = frame.url;
     inFlight++;
-    try {
-      const active = await runtime.lookupWebcard(pair, proof);
-      if (!sameRequest(event, proof, frame, url) || entries.get(pair.origin) !== record) return false;
-      if (active !== true || (revoke && !retained)) {
-        entries.delete(pair.origin);
-        return revoke && active === false;
+    record.pending = (async () => {
+      try {
+        const active = await runtime.lookupWebcard(pair, proof);
+        if (!sameRequest(event, proof, frame, url) || entries.get(pair.origin) !== record) {
+          if (entries.get(pair.origin) === record) entries.delete(pair.origin);
+          return false;
+        }
+        if (active !== true || (revoke && !retained)) {
+          entries.delete(pair.origin);
+          return revoke && active === false;
+        }
+        record.expiresAt = now() + TTL_MS;
+        record.verifiedUntil = record.expiresAt;
+        return !revoke;
+      } catch {
+        if (entries.get(pair.origin) === record) entries.delete(pair.origin);
+        return false;
+      } finally {
+        delete record.pending;
+        delete record.frame;
+        delete record.url;
+        delete record.revoke;
+        inFlight--;
       }
-      record.expiresAt = now() + TTL_MS;
-      record.verifiedUntil = record.expiresAt;
-      return !revoke;
-    } catch {
-      if (entries.get(pair.origin) === record) entries.delete(pair.origin);
-      return false;
-    } finally { inFlight--; }
+    })();
+    return record.pending;
   };
 
   ipcMain.handle(DASHBOARD.WEBCARD_ADMIT, (event, value) => update(event, value, false));
@@ -150,7 +164,11 @@ function installWebcardSubframes({ ipcMain, runtime, dialog, getMainWindow, getP
       const origin = navigation.webcardOrigin(url);
       const record = entries.get(origin);
       if (!record) return false;
-      if (record.expiresAt <= now()) { entries.delete(origin); return false; }
+      if (record.expiresAt <= now()) {
+        // Pending is unverified, not expired: fail closed without canceling it.
+        if (!record.pending) entries.delete(origin);
+        return false;
+      }
       return true;
     },
   };
