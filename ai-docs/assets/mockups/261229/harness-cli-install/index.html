@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>하네스 CLI 원클릭 설치 — 목업</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="ctl" aria-label="목업 컨트롤">
+  <span class="ctl-tag">목업 컨트롤</span>
+  <div class="seg" data-ctl="pattern" role="group" aria-label="레이아웃 안">
+    <button type="button" data-v="a" aria-pressed="true">안 A: 카드 인라인 확장</button>
+    <button type="button" data-v="b" aria-pressed="false">안 B: 컴팩트 확인·진행 모달</button>
+  </div>
+  <div class="seg" data-ctl="surface" role="group" aria-label="화면">
+    <button type="button" data-v="home" aria-pressed="true">홈 온보딩</button>
+    <button type="button" data-v="settings" aria-pressed="false">설정 › 계정 바이너리</button>
+  </div>
+  <div class="seg" data-ctl="os" role="group" aria-label="호스트 OS (바꾸면 초기화)">
+    <button type="button" data-v="windows" aria-pressed="true">Windows</button>
+    <button type="button" data-v="macos" aria-pressed="false">macOS</button>
+  </div>
+  <div class="seg" data-ctl="viewer" role="group" aria-label="뷰어">
+    <button type="button" data-v="local" aria-pressed="true">로컬 뷰어</button>
+    <button type="button" data-v="remote" aria-pressed="false">원격 뷰어</button>
+  </div>
+  <label class="ctl-sel">설치 결과
+    <select id="scenario">
+      <option value="success">성공</option>
+      <option value="network">네트워크 오류</option>
+      <option value="prompt">입력 프롬프트 오류</option>
+    </select>
+  </label>
+  <button type="button" id="reset" class="ctl-reset">↺ 초기화</button>
+  <span class="ctl-hint">‘커맨드 복사’ 후 ‘다시 탐색’을 누르면 직접 설치한 경우를 흉내 냅니다.</span>
+</header>
+<main class="stage">
+  <div class="wob">
+    <div class="wob-shell" id="shell">
+      <nav class="wob-toc" aria-label="시작 가이드 목차">
+        <span class="wob-kicker">Werkschaft</span>
+        <h2 class="wob-title">시작 가이드</h2>
+        <div class="toc-item" aria-current="step"><span class="toc-n">1</span>하네스 설정</div>
+        <div class="toc-item"><span class="toc-n">2</span>티어 라우팅</div>
+        <div class="toc-item"><span class="toc-n">3</span>워크플로 &amp; 화이트보드</div>
+        <div class="toc-item"><span class="toc-n">4</span>워크트리 관리</div>
+      </nav>
+      <div class="wob-main">
+        <div class="wob-body" id="view"></div>
+        <div class="wob-foot">
+          <button type="button" class="wob-btn wob-ghost" disabled>이전</button>
+          <span class="grow"></span>
+          <button type="button" class="wob-btn wob-primary" disabled>다음 단계</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+<dialog id="modal" aria-labelledby="modal-title"><div id="modal-body"></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
