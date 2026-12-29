@@ -652,19 +652,6 @@
     "261229-feat-mail-extension-panel-and-protocol": {
       "registered_at": "2026-12-29T11:51:40Z"
     },
-    "261229-feat-remote-pwa-mobile-lightbox-back-idb-cache": {
-      "registered_at": "2026-12-29T09:38:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-29T10:19:53Z",
-        "impl": {
-          "branch": "impl/develop/fable-epic-amber"
-        }
-      }
-    },
     "261229-feat-windows-signpath-signing-prerequisites": {
       "registered_at": "2026-12-29T11:52:20Z"
     }
