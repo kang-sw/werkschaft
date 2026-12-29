@@ -117,10 +117,11 @@ type Options struct {
 	LeadManualWithExposure func(backend, dir, key string, mode wsflowmode.ModeID, exposure WorkerToolExposure) (string, error)
 	// WorkerNotes renders the "# Worker Notes" block appended to every
 	// non-lead agent.spawn child's instructions (composeInstructions),
-	// resolved against the child record's Root. Nil, or an empty return,
+	// resolved against the child record's Root using its canonical effective
+	// prepareMode from WorkerToolProjection. Nil, or an empty return,
 	// appends nothing; an error is logged and degrades without failing the
 	// spawn.
-	WorkerNotes func(root string) (string, error)
+	WorkerNotes func(root, prepareMode string) (string, error)
 	// HarnessInstructions resolves the effective harness-level and
 	// harness-plus-model-level instruction text for an exact backend
 	// registration name and exact resolved model ID ("" when unknown, which

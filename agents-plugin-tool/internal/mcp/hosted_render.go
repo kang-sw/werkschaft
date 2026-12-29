@@ -300,7 +300,11 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
 		standing = wscompact.EscapeFramingCloseTags(s.renderManualContext(key, rec, false).standingText())
 	}
-	return renderHostedRestore(key, cause, rec, children, opts, recentRecv, totalRecv, catalog, standing), nil
+	recovery := ""
+	if cause == string(wsagent.RestoreRestart) && s.effectivePrepareMode(key) == PrepareModeEnforce {
+		recovery = s.namespaced("If preparation rules were lost during compaction before this restart, call {{ns}}/prepare with force_redeliver: true before continuing.")
+	}
+	return renderHostedRestore(key, cause, rec, children, opts, recentRecv, totalRecv, catalog, standing, recovery), nil
 }
 
 var restoreMailboxHistory = readMailboxHistory

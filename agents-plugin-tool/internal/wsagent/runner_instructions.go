@@ -328,11 +328,11 @@ func permanentWhiteboardGuidance(manual string) bool {
 // (Options.WorkerNotes). Any error is logged and never fails the spawn;
 // partial text returned alongside an error is kept so surviving layers still
 // reach the child.
-func (c *conv) workerNotes(rec Record) string {
+func (c *conv) workerNotes(rec Record, prepareMode string) string {
 	if c.r.opts.WorkerNotes == nil {
 		return ""
 	}
-	text, err := c.r.opts.WorkerNotes(rec.Root)
+	text, err := c.r.opts.WorkerNotes(rec.Root, prepareMode)
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: worker notes degraded: %v\n", rec.ReplyID, err)
 	}

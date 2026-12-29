@@ -307,7 +307,7 @@ func (c manualContext) standingText() string {
 }
 
 func (s *Server) renderManualContext(key string, rec sessionRecord, oneShots bool) manualContext {
-	notes := computeNotesBlock(rec.Root, s.configOptions(), s.stateOptions())
+	notes := s.sessionNotesBlock(key, rec.Root)
 	context := manualContext{notes: notes.Text}
 	if rec.Root == "" {
 		return context

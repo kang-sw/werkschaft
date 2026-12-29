@@ -237,7 +237,7 @@ func TestDaemonWorkerNotesWiringWarmCacheAndLiveUpdates(t *testing.T) {
 	}
 
 	// Empty root resolves machine notes only with no error.
-	emptyRootBlock, err := workerNotesHook(notes)("")
+	emptyRootBlock, err := workerNotesHook(notes)("", "")
 	if err != nil {
 		t.Fatalf("workerNotesHook empty root err = %v, want nil", err)
 	}

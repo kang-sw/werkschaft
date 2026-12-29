@@ -542,7 +542,7 @@ func TestAgentPlaybookFreshReaderAuditDefaultsAndExplicitContext(t *testing.T) {
 	var f *dynamicRouterSpawnFixture
 	f = newDynamicRouterSpawnFixture(t, func(opts *wsagent.Options) {
 		opts.Keys = NewAgentKeyStore()
-		opts.WorkerNotes = func(string) (string, error) {
+		opts.WorkerNotes = func(string, string) (string, error) {
 			return "# Worker Notes\n- [repo] ambient-note: internal repo rule", nil
 		}
 		opts.RenderAgentPlaybook = func(c wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {

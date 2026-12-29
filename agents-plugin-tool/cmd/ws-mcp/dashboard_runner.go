@@ -58,12 +58,12 @@ func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActi
 	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, nil, nil, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
 }
 
-func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
+func workerNotesHook(notes *wsnote.Cache) func(root, prepareMode string) (string, error) {
 	if notes == nil {
 		return nil
 	}
-	return func(root string) (string, error) {
-		return wsnote.WorkerNotesBlock(notes, root, wsconfig.Options{}, wsstate.Options{})
+	return func(root, prepareMode string) (string, error) {
+		return wsnote.WorkerNotesBlock(notes, root, wsconfig.Options{}, wsstate.Options{}, prepareMode == mcp.PrepareModeEnforce)
 	}
 }
 

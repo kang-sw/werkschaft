@@ -628,12 +628,11 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	if s.hostedSessionKey() != "" {
 		return toolTextResponse(id, state+"\n(Notes delivered at session start and restore; use note.query if fresh notes are needed.)\n", nil)
 	}
-	//    Non-hosted callers match workflow_manual's exact trailing-newline and
-	//    notes-append shape (its CONTINUE branch appends "\n\n"+computeNotes(rec.Root)
-	//    after renderSessionState, then a final "\n") so workflow_state's output
-	//    stays byte-identical to workflow_manual's "## Session State" suffix
-	//    for every resolved non-hosted session.
-	return toolTextResponse(id, state+"\n\n"+computeNotes(rec.Root, s.configOptions(), s.stateOptions())+"\n", nil)
+	// Non-hosted callers append the same session-scoped Notes block and final
+	// newline as workflow_manual. Without Code Mode, the whole Session State
+	// suffix agrees; Code Mode places its catalog inside this state response
+	// and before Session State in workflow_manual.
+	return toolTextResponse(id, state+"\n\n"+s.sessionNotesBlock(key, rec.Root).Text+"\n", nil)
 }
 
 // handleWorkflowManual implements the ws.workflow_manual tool. A valid

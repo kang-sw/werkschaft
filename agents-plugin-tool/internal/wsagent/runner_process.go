@@ -735,7 +735,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		if rec.WebResearchOnly || c.silent != nil {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, false, c.systemPrompt, "", "", "", "")
 		} else {
-			instructions, instrBytes, err = composeInstructionsWithPrepare(c.dir, rec, def, level, hostedExecLockedAvailable(rec, def, level, spec.ExecCutover, c.r.lifecycle(rec.Backend), spec.prepareMode), c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), workerPrepare, catalog)
+			instructions, instrBytes, err = composeInstructionsWithPrepare(c.dir, rec, def, level, hostedExecLockedAvailable(rec, def, level, spec.ExecCutover, c.r.lifecycle(rec.Backend), spec.prepareMode), c.systemPrompt, c.workerNotes(rec, spec.prepareMode), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), workerPrepare, catalog)
 		}
 		if err != nil {
 			c.r.revokeToken(rec.ReplyID)
