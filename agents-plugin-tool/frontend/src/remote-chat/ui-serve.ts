@@ -1,3 +1,5 @@
+import { createServeDelete } from "./ui-serve-delete.ts";
+import type { OverlayHistory } from "./ui-overlay-history.ts";
 import { DEFAULT_PWA_ORIGIN, validatePWAOrigin } from "./crypto.ts";
 import { RemoteRequestError } from "./adapters.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
@@ -45,7 +47,7 @@ function safeHTTPSURL(raw?: string): { href: string; label: string } | null {
 }
 
 export function createServe(root: HTMLElement, options: MountOptions, t: Translate, run: (task: () => Promise<unknown>) => void,
-  onStatus: (status: ServeStatusView) => void, invalidateHost?: (hostId: string) => void) {
+  onStatus: (status: ServeStatusView) => void, invalidateHost?: (hostId: string) => void, history?: OverlayHistory) {
   const doc = root.ownerDocument; const broker = options.broker; const adapter = options.localAdapter; const api = adapter?.api;
   const element = el(doc, "section", "rc-serve-main");
   const sidebarElement = el(doc, "div", "rc-serve-sidebar");
@@ -60,7 +62,6 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   let canVerifyOnly = false;
   let startBusy = false; let verifyBusy = false; let redeployBusy = false;
   let disconnectBusy = false; let teardownBusy = false; let pairingBusy = false;
-  let closeTeardownModal: (() => void) | undefined;
   const cleanups = new Map<string, () => void>();
   function action(text: string, task: () => Promise<unknown>, className = "rc-chip-btn") {
     const btn = button(doc, text, () => {
@@ -263,90 +264,15 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     if (typeof status.can_verify_only === "boolean") canVerifyOnly = status.can_verify_only;
     syncControls();
   }
-  function openTeardownModal() {
-    if (!api || destroyed) return;
-    closeTeardownModal?.();
-    const previous = (doc as { activeElement?: unknown }).activeElement;
-    const modalController = new AbortController();
-    const modalSignal = modalController.signal;
-    const backdrop = el(doc, "div", "rc-modal-backdrop");
-    const modalCard = el(doc, "section", "rc-modal-card");
-    modalCard.setAttribute("role", "dialog"); modalCard.setAttribute("aria-modal", "true");
-    modalCard.setAttribute("aria-label", t("Cloudflare Worker 삭제")); modalCard.tabIndex = -1;
-    const heading = el(doc, "div", "rc-modal-head");
-    const closeModal = () => {
-      if (modalSignal.aborted) return;
-      modalController.abort();
-      backdrop.remove();
-      if (closeTeardownModal === closeModal) closeTeardownModal = undefined;
-      if (previous && typeof (previous as { focus?: unknown }).focus === "function" && (previous as { isConnected?: boolean }).isConnected) {
-        (previous as HTMLElement).focus();
-      }
-    };
-    closeTeardownModal = closeModal;
-    const closeBtn = button(doc, t("닫기"), closeModal);
-    heading.append(el(doc, "h3", "rc-modal-title", t("Cloudflare Worker 삭제")), closeBtn);
-    const modalError = el(doc, "p", "rc-modal-error"); modalError.setAttribute("role", "alert");
-    const workerName = serveState?.worker_name || deployState?.worker_name || "";
-    const notice = el(doc, "p", "rc-modal-notice",
-      t("이 Cloudflare Worker가 삭제되고 페어링된 모바일 기기 연결이 모두 해제됩니다. 이 PC의 에이전트 세션 기록은 그대로 유지됩니다."));
-    const modalAccounts = el(doc, "div", "rc-stack");
-    const actionsRow = el(doc, "div", "rc-modal-actions");
-    const cancelBtn = button(doc, t("취소"), closeModal, "rc-chip-btn");
-    const confirmBtn = button(doc, t("Worker 삭제 확인"), () => { run(() => runTeardown("")); }, "rc-danger-btn");
-    actionsRow.append(cancelBtn, confirmBtn);
-    modalCard.append(heading, modalError);
-    if (workerName) modalCard.append(el(doc, "code", "rc-serve-worker-pill", workerName));
-    modalCard.append(notice, modalAccounts, actionsRow);
-    backdrop.append(modalCard);
-    root.append(backdrop);
-    backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeModal(); }, { signal: modalSignal });
-    const onKeyDown = (event: Event) => {
-      const keyEvent = event as KeyboardEvent;
-      if (keyEvent.key === "Escape") { event.stopPropagation(); closeModal(); return; }
-      if (keyEvent.key === "Tab" && typeof modalCard.querySelectorAll === "function") {
-        const nodes = [...modalCard.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href]")].filter((n) => !n.hidden);
-        const first = nodes[0]; const last = nodes.at(-1);
-        if (!first) { event.preventDefault(); modalCard.focus?.(); }
-        else if (keyEvent.shiftKey && (doc.activeElement === first || doc.activeElement === modalCard)) { event.preventDefault(); last?.focus?.(); }
-        else if (!keyEvent.shiftKey && doc.activeElement === last) { event.preventDefault(); first.focus?.(); }
-      }
-    };
-    modalCard.addEventListener("keydown", onKeyDown, { signal: modalSignal });
-    doc.addEventListener("keydown", (event) => { if ((event as KeyboardEvent).key === "Escape") closeModal(); }, { signal: modalSignal });
-    modalCard.focus?.();
-    async function runTeardown(accountId: string) {
-      if (!api || teardownBusy || destroyed || modalSignal.aborted) return;
-      teardownBusy = true; syncControls();
-      confirmBtn.disabled = true; cancelBtn.disabled = true;
-      setText(modalError, "");
-      reconcileKeyedChildren(modalAccounts, [] as { id: string; name: string }[], (a) => a.id, () => el(doc, "button"), () => {});
-      let succeeded = false;
-      try {
-        const status = await api.teardownCFWorker(accountId || undefined, modalSignal);
-        invalidateHost?.(adapter!.hostId);
-        if (destroyed || modalSignal.aborted) return;
-        succeeded = true;
-        closeModal();
-        clearPairing();
-        applyServeStatus(status);
-        onStatus(status);
-      } catch (cause) {
-        if (destroyed || modalSignal.aborted) return;
-        setText(modalError, formatRemoteError(cause, t));
-        if (cause instanceof RemoteRequestError && cause.code === "multiple_accounts_select" && cause.accounts?.length) {
-          reconcileKeyedChildren(modalAccounts, cause.accounts, (a) => a.id, (account) =>
-            button(doc, account.name || account.id, () => { run(() => runTeardown(account.id)); }, "rc-chip-btn"),
-          (btn, account) => setText(btn, account.name || account.id));
-        }
-      } finally {
-        teardownBusy = false;
-        confirmBtn.disabled = false; cancelBtn.disabled = false;
-        if (!destroyed) syncControls();
-      }
-      if (succeeded && !destroyed) await refresh();
-    }
-  }
+  const teardown = createServeDelete(root, t, { api, run,
+    workerName: () => serveState?.worker_name || deployState?.worker_name || "",
+    isDestroyed: () => destroyed, busy: () => teardownBusy,
+    setBusy(value) { teardownBusy = value; if (!destroyed) syncControls(); },
+    invalidateHost: () => { if (adapter) invalidateHost?.(adapter.hostId); },
+    onSuccess(status) { clearPairing(); applyServeStatus(status); onStatus(status); },
+    refresh,
+  }, history);
+  function openTeardownModal() { teardown.open(); }
   syncControls();
   function countdownTick() {
     stopTick();
@@ -506,8 +432,8 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     updateSessions();
   }
   return { element, sidebarElement, refresh, updateSessions,
-    setVisible(value: boolean) { visible = value; countdownTick(); account?.setVisible(value); mesh?.setVisible(value); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
-    destroy() { destroyed = true; account?.destroy(); mesh?.destroy(); closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
+    setVisible(value: boolean) { visible = value; countdownTick(); account?.setVisible(value); mesh?.setVisible(value); if (!value) { teardown.close(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
+    destroy() { destroyed = true; account?.destroy(); mesh?.destroy(); teardown.destroy(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
   };
 }
 

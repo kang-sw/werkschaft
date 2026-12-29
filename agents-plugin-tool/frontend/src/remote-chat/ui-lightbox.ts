@@ -1,3 +1,4 @@
+import type { OverlayOptions } from "./ui-overlay-history.ts";
 import { lightboxGestures } from "./ui-lightbox-gestures.ts";
 import type { AttachmentViewState } from "./attachments-viewer.ts";
 import type { AttachmentDescriptor } from "./types.ts";
@@ -8,7 +9,7 @@ import type { Translate } from "./ui-strings.ts";
 
 /** The shared modal host supplies focus trap, Escape, backdrop and focus return. */
 export interface LightboxHost {
-  panel(title: string, content: HTMLElement, onClose: () => void): void;
+  panel(title: string, content: HTMLElement, onClose: () => void, settings?: OverlayOptions): void;
   close(): void;
 }
 export type Lightbox = ReturnType<typeof createLightbox>;

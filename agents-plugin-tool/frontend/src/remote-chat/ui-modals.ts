@@ -1,3 +1,4 @@
+import type { OverlayHistory, OverlayOptions } from "./ui-overlay-history.ts";
 import { parsePairURI } from "./crypto.ts";
 import { setConversationPushMuted } from "./push-prefs.ts";
 import { attachHoldConfirm } from "./ui-hold.ts";
@@ -9,11 +10,11 @@ import { memberKey, metadata, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 import type { MemberRef, MountOptions, ZeroSecretBackupV1 } from "./types.ts";
 
-export function createModals(root: HTMLElement, options: MountOptions, mode: "desktop" | "mobile", t: Translate, select: (id: string) => void) {
+export function createModals(root: HTMLElement, options: MountOptions, mode: "desktop" | "mobile", t: Translate, select: (id: string) => void, history?: OverlayHistory) {
   const doc = root.ownerDocument; const broker = options.broker;
-  let dispose: (() => void) | undefined;
-  function close() { dispose?.(); dispose = undefined; }
-  function modal(title: string) {
+  let dispose: ((navigate?: boolean) => void) | undefined;
+  function close(navigate = true) { const finish = dispose; dispose = undefined; finish?.(navigate); }
+  function modal(title: string, settings?: OverlayOptions) {
     close();
     const previous = doc.activeElement as HTMLElement | null;
     const controller = new AbortController();
@@ -21,17 +22,23 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
     const card = el(doc, "section", "rc-modal-card");
     card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true"); card.setAttribute("aria-label", title); card.tabIndex = -1;
     const heading = el(doc, "div", "rc-modal-head");
-    heading.append(el(doc, "h3", "rc-modal-title", title), button(doc, t("닫기"), close));
+    heading.append(el(doc, "h3", "rc-modal-title", title), button(doc, t("닫기"), () => finish()));
     const error = el(doc, "p", "rc-modal-error"); error.setAttribute("role", "alert");
     card.append(heading, error); backdrop.append(card); root.append(backdrop);
     const cleanups: (() => void)[] = [];
-    dispose = () => {
+    let release: ((navigate?: boolean) => void) | undefined;
+    const finish = (navigate = true) => {
+      if (controller.signal.aborted) return;
+      if (dispose === finish) dispose = undefined;
+      release?.(navigate);
       controller.abort(); cleanups.forEach((fn) => fn()); backdrop.remove();
       if (previous?.isConnected && typeof previous.focus === "function") previous.focus();
     };
-    backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(); });
+    dispose = finish;
+    release = history?.register(() => finish(), settings);
+    backdrop.addEventListener("click", (event) => { if (event.target === backdrop) finish(); }, { signal: controller.signal });
     card.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") { event.stopPropagation(); close(); }
+      if (event.key === "Escape") { event.stopPropagation(); finish(); }
       if (event.key === "Tab") {
         const nodes = [...card.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href],video[controls]")].filter((n) => !n.hidden);
         const first = nodes[0]; const last = nodes.at(-1);
@@ -39,9 +46,10 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         else if (event.shiftKey && (doc.activeElement === first || doc.activeElement === card)) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first.focus(); }
       }
-    });
+    }, { signal: controller.signal });
     card.focus();
     async function run(action: () => Promise<unknown>) {
+      if (controller.signal.aborted) return;
       setText(error, "");
       try { await action(); } catch (cause) { if (!controller.signal.aborted) setText(error, cause instanceof Error ? cause.message : String(cause)); }
     }
@@ -52,14 +60,16 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       }, className);
       return btn;
     }
-    return { card, signal: controller.signal, cleanups, run, action, error };
+    return { card, close: () => finish(), signal: controller.signal, cleanups, run, action, error };
   }
   /** A pairing link for this daemon itself keeps the local connection; say so instead of closing silently. */
-  function selfPaired(title: string) {
-    close(); result.notice(title, t("이 링크는 지금 사용 중인 이 PC 자신을 가리킵니다. 로컬 연결을 그대로 유지했습니다."));
+  function selfPaired(title: string, view: ReturnType<typeof modal>) {
+    if (view.signal.aborted) return;
+    view.close(); result.notice(title, t("이 링크는 지금 사용 중인 이 PC 자신을 가리킵니다. 로컬 연결을 그대로 유지했습니다."));
   }
   const result = {
     close,
+    destroy() { close(false); },
     pair() {
       const view = modal(t("PC 추가"));
       const uri = field(doc, t("페어링 링크 또는 URI"), true);
@@ -85,8 +95,8 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         const host = await redeemPairingURI(uri.value.trim(), { accountService: broker.accounts, deviceLabel: label.value.trim(), deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
         view.signal.throwIfAborted();
         const adapter = new RemoteRelayHostAdapter(host, { persistHost: (record, expected, current) => broker.store.putHostProgress(record, expected, current) });
-        if ((await broker.registerPairedHost(host, adapter)).keptLocal) { selfPaired(t("PC 추가")); return; }
-        options.onPairSuccess?.(host); close();
+        if ((await broker.registerPairedHost(host, adapter)).keptLocal) { selfPaired(t("PC 추가"), view); return; }
+        options.onPairSuccess?.(host); view.close();
       }, "rc-primary");
       view.card.append(el(doc, "p", "rc-modal-notice", t("Serve에서 발급한 HTTPS 페어링 링크 또는 ws-pair://v1 URI를 붙여넣으세요. 루프백 HTTP 링크도 지원합니다.")), uri, label, video, scan, file, connect);
       uri.focus();
@@ -112,23 +122,23 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         const record = await redeemPairingURI(payload, { accountService: broker.accounts, deviceLabel: "", deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
         view.signal.throwIfAborted();
         const adapter = new RemoteRelayHostAdapter(record, { persistHost: (value, expected, current) => broker.store.putHostProgress(value, expected, current) });
-        if ((await broker.registerPairedHost(record, adapter)).keptLocal) { selfPaired(t("PC 페어링 확인")); return; }
-        options.onPairSuccess?.(record); close();
-      }, "rc-primary"), button(doc, t("취소"), close));
+        if ((await broker.registerPairedHost(record, adapter)).keptLocal) { selfPaired(t("PC 페어링 확인"), view); return; }
+        options.onPairSuccess?.(record); view.close();
+      }, "rc-primary"), button(doc, t("취소"), view.close));
       view.card.append(actions);
     },
     notice(title: string, text: string) {
       const view = modal(title); view.card.append(el(doc, "p", "rc-sw-notice", text));
     },
     /** Host a self-contained panel; `onClose` runs when the modal closes for any reason. */
-    panel(title: string, content: HTMLElement, onClose: () => void) {
-      const view = modal(title); view.card.append(content); view.cleanups.push(onClose);
+    panel(title: string, content: HTMLElement, onClose: () => void, settings?: OverlayOptions) {
+      const view = modal(title, settings); view.card.append(content); view.cleanups.push(onClose);
     },
     chatOptions(convId: string, roomInfo?: () => void) {
       const room = broker.getConversation(convId); if (!room) return;
       const view = modal(t("대화 옵션"));
-      if (roomInfo) view.card.append(button(doc, t("대화 정보"), () => { close(); roomInfo(); }));
-      const add = button(doc, t("+ 멤버 추가"), () => { close(); result.picker(convId); }, "rc-primary");
+      if (roomInfo) view.card.append(button(doc, t("대화 정보"), () => { view.close(); roomInfo(); }));
+      const add = button(doc, t("+ 멤버 추가"), () => { view.close(); result.picker(convId); }, "rc-primary");
       add.disabled = broker.listConversations().find((c) => c.conv_id === convId)?.read_only ?? true;
       const hold = view.action(t("응답 보류"), async () => {
         const current = broker.getConversation(convId); if (!current) return;
@@ -158,7 +168,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       const remoteHosts = () => [...new Set((broker.getConversation(convId)?.members ?? []).map((m) => m.host_id))]
         .filter((id) => broker.listHosts().some((h) => h.host_id === id && !h.is_local && h.status !== "revoked"));
       if (remoteHosts().length) view.card.append(button(doc, t("재연결"), () => {
-        close();
+        view.close();
         for (const id of remoteHosts()) broker.getAdapter(id)?.reconnectNow?.();
       }));
       async function clear(removeRoom: boolean) {
@@ -172,7 +182,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         if (removeRoom) await broker.store.deleteConversation(convId);
         else await broker.setMuted(convId, current.muted);
         await broker.reloadFromStore();
-        close();
+        view.close();
       }
       for (const [label, remove] of [[t("길게 눌러 대화 비우기 (1.5s)"), false], [t("길게 눌러 채팅방 삭제 (1.5s)"), true]] as const) {
         const btn = button(doc, label, () => {}, "rc-hold-btn");
@@ -205,7 +215,8 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         const members = picks.filter((p) => p.input.checked).map((p) => p.member);
         if (!members.length) throw new Error(t("참여 멤버를 선택하세요"));
         const room = convId ? await broker.addMembersToConversation(convId, members) : await broker.createConversation(members, title.value.trim(), true);
-        close(); select(room.conv_id);
+        view.signal.throwIfAborted();
+        view.close(); select(room.conv_id);
       }, "rc-primary"));
     },
     backup() {
