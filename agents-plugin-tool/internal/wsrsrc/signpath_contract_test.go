@@ -286,7 +286,12 @@ try {
     assert.ifError(result.error);
     equal(result.status === 0,outcome === 'approved');
     equal(fs.existsSync(calls),['approved','finish-error'].includes(outcome));
-    if (fs.existsSync(calls)) equal(fs.readFileSync(calls,'utf8'),'v1.2.3\n--finish-signing\n'+directory+'\n');
+    if (fs.existsSync(calls)) {
+      const args = fs.readFileSync(calls,'utf8').split('\n');
+      // Bash appends a forward slash to RUNNER_TEMP even on a Windows host.
+      args[2] = path.normalize(args[2]);
+      equal(args,['v1.2.3','--finish-signing',directory,'']);
+    }
   }
 } finally { fs.rmSync(root,{recursive:true,force:true}); }
 console.log('PASS: '+checks+' runtime finish command and failure assertions');
