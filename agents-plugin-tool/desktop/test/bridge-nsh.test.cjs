@@ -830,8 +830,21 @@ test('staging guards: SetOutPath checked before File, bundle read-back, WriteUni
   assert.ok(bundle.filter(line => line === '${If} ${Errors}').length >= 4, 'every bundle handle op checked');
   assert.ok(bundle.slice(bundle.indexOf('FileWrite $R0 "nsis"')).some(line => line.includes('Call WSExactEqual')));
   const uninstAt = install.indexOf('WriteUninstaller "$WSStageDir\\uninstall.exe"');
-  assert.ok(uninstAt > 0 && install.slice(uninstAt - 6, uninstAt).some(line => line.startsWith('${While}')),
-    'WriteUninstaller inside a bounded retry loop');
+  const loopAt = install.indexOf('${While} $WSAttempt < 6');
+  const loopEnd = install.indexOf('${EndWhile}', loopAt);
+  const signedAt = install.indexOf('File "/oname=$WSStageDir\\uninstall.exe" "${WS_SIGNED_UNINSTALLER}"');
+  assert.ok(loopAt > 0 && signedAt > loopAt && uninstAt > signedAt && uninstAt < loopEnd,
+    'signed import and WriteUninstaller share the bounded retry loop');
+  assert.deepEqual(install.slice(signedAt - 1, uninstAt + 2), [
+    '!ifdef WS_SIGNED_UNINSTALLER',
+    'File "/oname=$WSStageDir\\uninstall.exe" "${WS_SIGNED_UNINSTALLER}"',
+    '!else', 'WriteUninstaller "$WSStageDir\\uninstall.exe"', '!endif',
+  ]);
+  assert.equal(install[signedAt - 2], 'ClearErrors');
+  assert.deepEqual(install.slice(uninstAt + 2, loopEnd), [
+    '${If} ${Errors}', 'Sleep 250', 'IntOp $WSAttempt $WSAttempt + 1',
+    '${Else}', 'StrCpy $WSUninstOk 1', '${EndIf}',
+  ]);
   assert.ok(install.includes('${If} $WSUninstOk != 1'));
 });
 
