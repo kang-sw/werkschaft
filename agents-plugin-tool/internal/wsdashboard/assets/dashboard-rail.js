@@ -36,6 +36,8 @@
     if (a && railEl.contains(a)) a.blur();
   }, true);
   var railDropAfterSwap = null, railDropAfterSwapRaf = 0;
+  // Private argument: only the reveal's first frame re-enters railMarks with it.
+  var RAIL_DROP_REVEAL_FRAME = {};
   function cancelRailDropAfterSwap() {
     if (railDropAfterSwapRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(railDropAfterSwapRaf);
     railDropAfterSwapRaf = 0;
@@ -221,7 +223,16 @@
   }
   // railMarks applies the page's marks to the rail as rendered: after
   // load and after every rail swap.
-  function railMarks() {
+  function railMarks(arg) {
+    if (arg === RAIL_DROP_REVEAL_FRAME) {
+      // Second reveal frame. Requested here, not nested in the first frame's
+      // callback, so both acquisitions belong to railMarks.
+      railDropAfterSwapRaf = requestAnimationFrame(function () {
+        railDropAfterSwapRaf = 0;
+        if (railDropAfterSwap) railDropAfterSwap(region("rail"));
+      });
+      return;
+    }
     var r = region("rail");
     if (!r || !WsRail) return;
     WsRail.marks(r, railSets, rid);
@@ -278,10 +289,8 @@
       // A newer swap supersedes the previous one's pending reveal.
       cancelRailDropAfterSwap();
       railDropAfterSwapRaf = requestAnimationFrame(function () {
-        railDropAfterSwapRaf = requestAnimationFrame(function () {
-          railDropAfterSwapRaf = 0;
-          if (railDropAfterSwap) railDropAfterSwap(region("rail"));
-        });
+        railDropAfterSwapRaf = 0;
+        if (railDropAfterSwap) railMarks(RAIL_DROP_REVEAL_FRAME);
       });
     }
   }
