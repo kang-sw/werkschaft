@@ -7,6 +7,7 @@ related:
 sage-review-design-reviewed: 1d03cd47b5348c25
 sage-review-completeness-reviewed: 1d03cd47b5348c25
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Windows Portable Updater PS5.1 Explicit Module Import Hardening and 8.3 Realpath Fix
@@ -92,3 +93,59 @@ Home Main reported four Windows desktop portable-updater test failures in the `v
    - Completion requires all listed applicable runs to pass; only the declared native-Windows cases may skip on Mac/Linux. Record whether the peer scenarios reproduce before the change and after it under the same native setup. If they do not reproduce, record that limitation and the achieved regression coverage without claiming the reported CI timing is reproduced or proven fixed.
    - Explicitly exercise `CimCmdlets` import failure and CIM query failure: an unknown holder stays blocked and is surfaced by the existing refusal. Check entry-import failure separately: Bootstrap must fail before file moves with stderr/nonzero status, and Recover must surface the error before its existing pause. Record that an early import failure precedes helper-log initialization; do not add a new logging or protocol contract.
    - Keep new guards bounded and local. The guarded CIM failure may refuse an update while a Crashpad holder remains; it must never exempt an unknown holder or log its command line. Existing Bootstrap failure cancellation may retain work when no helper identity can be established (`portable-handoff.cjs#L66-L91`, `#L118-L123`).
+
+### Result (350569bc04) - 2026-12-30
+
+Bootstrap, Apply and Recover now disable module autoloading before loading Utility and Management from absolute inbox manifests. Utility supplies JSON conversion, Add-Type, Select-Object, Sort-Object, Write-Output and Start-Sleep. Management supplies Start-Process and Get-Item. Core provides module commands and pipeline filtering. Only pre-commit Crashpad inspection imports CimCmdlets. The predicate caches a negative result on either import or query failure and never logs the command line. The 30-second Bootstrap limit and production environment handling are unchanged. The shell test now uses native realpath to match the updater. T0 against v0.57.1 with no new compatibility ledger row.
+
+**Windows verification.** From `agents-plugin-tool/desktop`, ran `node --test test/shell-updater.test.cjs test/portable-windows.test.cjs test/update-portable.test.cjs` on Windows PowerShell 5.1.26100.10248 and Node v24.15.0. Transferred `COPYFILE_DISABLE=1 git archive` tar files with scp, checked `git get-tar-commit-id` before extraction and read native `$LASTEXITCODE` directly. Each run used an isolated profile, a cold module cache, an additional caller module directory and the `LONGNA~1` alias for TMP and TEMP. The one skip on each Windows run requires macOS bundle symlinks.
+
+The baseline (`exec_umpire-plating-pacifier`) reproduced the 8.3 shell log assertion. All 12 baseline native Windows tests passed, so this host did not reproduce the reported CI Bootstrap delay. The durations below cover entire tests. Bootstrap latency was not measured separately. The initial partial archive omitted desktop scripts and was replaced with a full desktop archive before collecting these results. At `32d7480596b4250f2fbfec2c3ee974554e8c1f89`, 12 teardown hooks failed because the CimCmdlets initializer calls Set-Alias. The shared test setup now imports Utility before STOP, HOLD and the AST harness run.
+
+```text
+base oid=86ce7126dfaf983826d11382a3a2cd8957463c5c
+✔ native Windows: two updates in a row replace only owned files, and only the confirmed one gives up its backup (24441.959ms)
+✖ a portable helper that never answers keeps the app open with a fixed reason (89.8516ms)
+✔ native Windows: the app exits, only owned files are swapped, and recovery restores them (10434.7628ms)
+✔ native Windows: a new version that fails at once is rolled back and the old one starts (7077.0974ms)
+ℹ pass 66
+ℹ fail 1
+ℹ skipped 1
+✖ failing tests:
+✖ a portable helper that never answers keeps the app open with a fixed reason (89.8516ms)
+  AssertionError [ERR_ASSERTION]: the log has the raw problem and the kept folder
+END base exit=1
+```
+
+The final run (`exec_playable-satchel-clubbing`) passed all applicable tests, including ready, commit, cancellation, rollback, holder refusal and interrupted recovery. The temporary Node preload observed all five caller roots on both success and rollback, including the test's disposable root. The observed root count stayed at five in this setup. Import failure precedes helper logging and leaves the cancelled work directory when no helper identity is available. Recover surfaced the same error before its pause.
+
+```text
+import OK C:\Windows\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1
+import OK C:\Windows\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1
+import OK C:\Windows\System32\WindowsPowerShell\v1.0\Modules\CimCmdlets\CimCmdlets.psd1
+candidate oid=350569bc0449b49130fa42c35c409ffc7a17a1ed
+8.3 TEMP leaf=LONGNA~1
+✔ native Windows: only the authenticated direct crashpad holder is expected before commit (889.8943ms)
+✔ native Windows: entry import failure surfaces in Bootstrap and recover.cmd before any moves (16821.9479ms)
+ℹ Bootstrap exit 1, import error on Bootstrap and Recover stderr, no moves or helper.log
+✔ native Windows: CIM import failure keeps an unknown holder blocked (12730.6564ms)
+✔ native Windows: CIM query failure keeps an unknown holder blocked (12756.3773ms)
+✔ native Windows: two updates in a row replace only owned files, and only the confirmed one gives up its backup (17188.5299ms)
+ℹ 1.1.0 relaunch preserved 5 caller roots, received 5
+ℹ 1.2.0 relaunch preserved 5 caller roots, received 5
+✔ native Windows: a failure at the last of many moves undoes them all and the old version reports it (5163.0917ms)
+ℹ 1.0.0 relaunch preserved 5 caller roots, received 5
+✔ a portable helper that never answers keeps the app open with a fixed reason (95.0709ms)
+✔ native Windows: the app exits, only owned files are swapped, and recovery restores them (7932.5632ms)
+✔ native Windows: a new version that fails at once is rolled back and the old one starts (5470.1915ms)
+ℹ pass 70
+ℹ fail 0
+ℹ skipped 1
+END candidate exit=0
+```
+
+Both Windows slots ended with `remaining node/powershell/desktop=0`. Cleanup verified `exists=False alias=False base.tar=False candidate.tar=False` for both temporary trees (`exec_situated-basket-barstool`, `exec_playable-satchel-clubbing`). The SSH client emitted seven key-exchange warnings across the two slots. Tests emitted zero warnings.
+
+**Local verification.** Headless macOS desktop `npm test` passed 1,613 tests with 18 native Windows skips. `go test -count=1 -v -run '^TestJSTestwaitRatchet$' ./internal/frontendcontract` passed with 1,387 frozen rows and no additions. Both edited test files passed `node --check`, and `git diff --check` passed.
+
+**Review.** Four independent read-only large-tier reviewers checked `86ce7126dfaf983826d11382a3a2cd8957463c5c..350569bc0449b49130fa42c35c409ffc7a17a1ed`. Correctness, test and performance reported no findings. Fit noted one minor preference for passing the fault marker as a per-call environment override. Each test owns its fixture environment, so the marker remains local to that test. No reviewer requested escalation.
