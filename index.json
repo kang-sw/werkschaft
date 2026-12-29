@@ -683,6 +683,9 @@
     },
     "261230-bug-whiteboard-sidecar-toggle-llm-compaction": {
       "registered_at": "2026-12-29T23:24:29Z"
+    },
+    "261230-bug-windows-portable-updater-ps5-module-autoload-and-realpath": {
+      "registered_at": "2026-12-29T23:24:30Z"
     }
   }
 }
