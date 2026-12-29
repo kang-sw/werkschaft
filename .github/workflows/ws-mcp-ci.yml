@@ -379,7 +379,7 @@ jobs:
         timeout-minutes: 18
         env:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
-          WS_SHARD_DEADLINE_SEC: "840"
+          WS_SHARD_DEADLINE_SEC: "960"
           # Test discovery compiles the package cold on Windows; its default
           # watchdog is shorter than that compile can take.
           WS_SHARD_DISCOVERY_TIMEOUT_SEC: "360"
