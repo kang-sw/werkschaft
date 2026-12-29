@@ -45,7 +45,7 @@ function safeHTTPSURL(raw?: string): { href: string; label: string } | null {
 }
 
 export function createServe(root: HTMLElement, options: MountOptions, t: Translate, run: (task: () => Promise<unknown>) => void,
-  onStatus: (status: ServeStatusView) => void) {
+  onStatus: (status: ServeStatusView) => void, invalidateHost?: (hostId: string) => void) {
   const doc = root.ownerDocument; const broker = options.broker; const adapter = options.localAdapter; const api = adapter?.api;
   const element = el(doc, "section", "rc-serve-main");
   const sidebarElement = el(doc, "div", "rc-serve-sidebar");
@@ -123,6 +123,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     run(async () => {
       try {
         const status = await api.disconnectRemote(signal);
+        invalidateHost?.(adapter!.hostId);
         if (destroyed) return;
         clearPairing();
         applyServeStatus(status);
@@ -323,6 +324,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
       let succeeded = false;
       try {
         const status = await api.teardownCFWorker(accountId || undefined, modalSignal);
+        invalidateHost?.(adapter!.hostId);
         if (destroyed || modalSignal.aborted) return;
         succeeded = true;
         closeModal();

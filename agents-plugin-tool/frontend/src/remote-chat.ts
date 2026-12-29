@@ -19,6 +19,9 @@ import { IndexedDBStore } from "./remote-chat/storage.ts";
 import { watchConnectionRecovery } from "./remote-chat/recovery.ts";
 import { dismissConversationNotifications, watchNotifications } from "./remote-chat/notifications.ts";
 import { mountRemoteChat } from "./remote-chat/ui-shell.ts";
+import { createAttachmentDiskCache } from "./remote-chat/attachments-idb-cache.ts";
+import { createAttachmentMount } from "./remote-chat/ui-attachments-mount.ts";
+import type { AttachmentMount } from "./remote-chat/ui-attachments-mount.ts";
 
 export function mountDesktopDrawer(element: HTMLElement, options: MountOptions): MountedRemoteChat {
   return mountRemoteChat(element, options, "desktop");
@@ -74,8 +77,20 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
   const store = config.store ?? new IndexedDBStore(config.databaseName);
   const broker = new RemoteChatBroker({ store });
   let mounted: MountedRemoteChat | undefined;
+  let attachments: AttachmentMount | undefined;
+  let destroyed = false;
   const cleanups: (() => void)[] = [];
+  function destroy() {
+    if (destroyed) return; destroyed = true;
+    cleanups.forEach((fn) => fn()); mounted?.destroy(); attachments?.destroy(); broker.close();
+    // A purge queued before cache open still needs listHosts() during initialization.
+    if (!config.store) {
+      if (attachments) void attachments.settled().then(() => store.close());
+      else store.close();
+    }
+  }
   try {
+    attachments = createAttachmentMount(broker, mode === "mobile" ? createAttachmentDiskCache(store, { get indexedDB() { return win?.indexedDB; } }) : undefined);
     await broker.ready;
     let local = config.localAdapter;
     if (config.capabilities?.localDaemon ?? (mode === "desktop")) {
@@ -94,7 +109,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
       await broker.addAdapter(adapter);
     }
     element.textContent = "";
-    mounted = mountRemoteChat(element, { ...config, initialPairPayload, broker, localAdapter: local, pushController }, mode);
+    mounted = mountRemoteChat(element, { ...config, initialPairPayload, broker, localAdapter: local, pushController }, mode, attachments);
     const view = mounted;
     const query = new URL(element.ownerDocument.location.href).searchParams;
     const approvalsRequested = mode === "mobile" && query.get("approvals") === "1";
@@ -132,9 +147,9 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     cleanups.push(() => serviceWorker?.removeEventListener("message", onMessage));
     if (focusRequested) focus();
     await broker.connect();
-    return { ...view, get layout() { return view.layout; }, destroy() { cleanups.forEach((fn) => fn()); view.destroy(); broker.close(); if (!config.store) store.close(); } };
+    return { ...view, get layout() { return view.layout; }, destroy };
   } catch (error) {
-    cleanups.forEach((fn) => fn()); mounted?.destroy(); broker.close(); if (!config.store) store.close(); throw error;
+    destroy(); throw error;
   }
 }
 

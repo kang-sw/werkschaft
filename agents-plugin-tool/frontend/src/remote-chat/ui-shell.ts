@@ -4,7 +4,8 @@ import { createAccountEnrollment } from "./ui-account-enroll.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createAccountApprover } from "./ui-account-approver.ts";
 import { createMeshNotices } from "./ui-mesh-controls.ts";
-import { createAttachmentUI } from "./ui-attachments-mount.ts";
+import { createAttachmentMount, createAttachmentUI } from "./ui-attachments-mount.ts";
+import type { AttachmentMount } from "./ui-attachments-mount.ts";
 import { createChat, createConversationList } from "./ui-chat.ts";
 import { createDirectory } from "./ui-directory.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
@@ -34,8 +35,10 @@ export function shouldAutoFocusComposer(mode: MountedRemoteChat["mode"], win: Pi
   try { return !win?.matchMedia?.("(pointer: coarse)")?.matches; } catch { return true; }
 }
 
-export function mountRemoteChat(element: HTMLElement, options: MountOptions, mode: MountedRemoteChat["mode"]): MountedRemoteChat {
+export function mountRemoteChat(element: HTMLElement, options: MountOptions, mode: MountedRemoteChat["mode"], attachments?: AttachmentMount): MountedRemoteChat {
   const doc = element.ownerDocument; const broker = options.broker; const t = translator(options);
+  attachments ??= createAttachmentMount(broker);
+  try {
   const capabilities: RemoteHostCapabilities = {
     serve: mode === "desktop", railDragDrop: mode === "desktop", closeDrawer: mode === "desktop",
     pwaOriginOverride: mode === "desktop", pushNotifications: mode === "mobile", themeToggle: mode === "mobile",
@@ -95,7 +98,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     if (shouldAutoFocusComposer(mode, doc.defaultView) && !chat.input.disabled) chat.input.focus();
   }
   const modals = createModals(root, resolvedOptions, mode, t, select);
-  const attachmentUI = createAttachmentUI(doc, t, broker, modals);
+  const attachmentUI = createAttachmentUI(doc, t, broker, modals, undefined, attachments);
   const chat = createChat(doc, broker, t, {
     attachments: attachmentUI.chat, locale: options.locale ?? "ko",
     back() {
@@ -144,7 +147,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   listPane.append(attachmentUI.listBanner, drop, list.element, listEmpty);
   const directory = createDirectory(doc, layout, t, (contact) => run(async () => { const room = await broker.openOrCreateDM(contact); select(room.conv_id, true); }), { get: () => broker.getHostColors(), save: (id, color) => run(() => broker.setHostColor(id, color)) });
   const serveDot = el(doc, "span", "rc-serve-dot"); serveDot.hidden = true;
-  const serve = capabilities.serve ? createServe(root, resolvedOptions, t, run, (status) => { serveDot.hidden = status.connection_state !== "connected"; }) : undefined;
+  const serve = capabilities.serve ? createServe(root, resolvedOptions, t, run, (status) => { serveDot.hidden = status.connection_state !== "connected"; }, id => attachmentUI.viewer.purgeHostMemory(id)) : undefined;
   const settings = el(doc, "div", "rc-settings");
   const enroll = createAccountEnrollment({ doc, t, broker, report, visible, local: capabilities.deviceKind === "desktop" ? options.localAdapter : undefined });
   scroller.append(listPane, enroll.element, directory.element, settings); if (serve) scroller.append(serve.sidebarElement);
@@ -435,4 +438,5 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       delete element.dataset.remoteChatMode; delete element.dataset.remoteChatLayout; delete element.dataset.hasClose;
     },
   };
+  } catch (error) { attachments.destroy(); throw error; }
 }

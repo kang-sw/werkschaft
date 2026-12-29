@@ -1,4 +1,5 @@
 import { sameHostCredentials, mergeHostProgress } from "./host-persistence.ts";
+import { HostInvalidations, putIndexedHostProgress } from "./host-invalidation.ts";
 import type { ForwardDelivery } from "./forwarding.ts";
 import type { HostColors } from "./host-colors.ts";
 import { validHostColor } from "./host-colors.ts";
@@ -139,6 +140,7 @@ export interface RemoteChatStore {
   putHost(host: HostRecord): Promise<void>;
   putHostProgress(host: HostRecord, expected: HostRecord, current?: () => boolean): Promise<boolean>;
   deleteHost(id: string): Promise<void>;
+  subscribeHostInvalidation?(listener: (hostId: string) => void): () => void;
   listContacts(hostId?: string): Promise<ContactSession[]>;
   putContact(contact: ContactSession): Promise<void>;
   deleteContact(hostId: string, sessionId: string): Promise<void>;
@@ -168,7 +170,7 @@ function chronological(a: ChatMessage, b: ChatMessage): number {
   return Date.parse(a.ts) - Date.parse(b.ts) || a.event_id.localeCompare(b.event_id);
 }
 
-export class MemoryStore implements RemoteChatStore {
+export class MemoryStore extends HostInvalidations implements RemoteChatStore {
   private transfers = new Map<string, TransferApprovalRecord>();
   async listTransferApprovals(): Promise<TransferApprovalRecord[]> { return structuredClone([...this.transfers.values()]); }
   async putTransferApproval(record: TransferApprovalRecord): Promise<void> { this.transfers.set(record.id, structuredClone(record)); }
@@ -207,14 +209,15 @@ export class MemoryStore implements RemoteChatStore {
 
   async listHosts(): Promise<HostRecord[]> { return structuredClone([...this.hosts.values()]); }
   async getHost(id: string): Promise<HostRecord | undefined> { return structuredClone(this.hosts.get(id)); }
-  async putHost(host: HostRecord): Promise<void> { this.hosts.set(host.host_id, structuredClone(host)); }
+  async putHost(host: HostRecord): Promise<void> { this.hosts.set(host.host_id, structuredClone(host)); this.hostWritten(host); }
   async putHostProgress(host: HostRecord, expected: HostRecord, active: () => boolean = () => true): Promise<boolean> {
     const current = this.hosts.get(host.host_id);
     if (!active() || !sameHostCredentials(current, expected)) return false;
     this.hosts.set(host.host_id, structuredClone(mergeHostProgress(current!, host)));
+    this.hostWritten(host);
     return true;
   }
-  async deleteHost(id: string): Promise<void> { this.hosts.delete(id); }
+  async deleteHost(id: string): Promise<void> { this.hosts.delete(id); this.hostDeleted(id); }
   async listContacts(hostId?: string): Promise<ContactSession[]> {
     return structuredClone([...this.contacts.values()].filter((c) => hostId === undefined || c.host_id === hostId));
   }
@@ -256,10 +259,11 @@ type Table = "hosts" | "contacts" | "conversations" | "messages" | "seen_events"
 
 // Small mutable metadata and queried message history use keyed IndexedDB rows.
 // The database handle stays open; each change writes only its affected records.
-export class IndexedDBStore implements RemoteChatStore {
+export class IndexedDBStore extends HostInvalidations implements RemoteChatStore {
   private database: Promise<IDBDatabase>;
 
   constructor(name = "ws-remote-chat", factory: IDBFactory = indexedDB) {
+    super();
     this.database = new Promise((resolve, reject) => {
       const request = factory.open(name, 1);
       request.onupgradeneeded = () => {
@@ -382,24 +386,11 @@ export class IndexedDBStore implements RemoteChatStore {
   putHostColors(colors: HostColors): Promise<void> { return this.write("vapid", s => { s.put({ id: "prefs:host-colors", colors }); }); }
   listHosts(): Promise<HostRecord[]> { return this.read("hosts", (s) => s.getAll()); }
   getHost(id: string): Promise<HostRecord | undefined> { return this.read("hosts", (s) => s.get(id)); }
-  putHost(host: HostRecord): Promise<void> { return this.write("hosts", (s) => { s.put(host); }); }
-  async putHostProgress(host: HostRecord, expected: HostRecord, active: () => boolean = () => true): Promise<boolean> {
-    const db = await this.database;
-    return new Promise((resolve, reject) => {
-      // Read and conditional write share the transaction with credential replacement.
-      const tx = db.transaction("hosts", "readwrite"), hosts = tx.objectStore("hosts");
-      const request = hosts.get(host.host_id);
-      let applied = false;
-      request.onsuccess = () => {
-        if (!active() || !sameHostCredentials(request.result, expected)) return;
-        hosts.put(mergeHostProgress(request.result, host)); applied = true;
-      };
-      tx.oncomplete = () => resolve(applied);
-      tx.onabort = () => reject(tx.error ?? new Error("Host progress update aborted"));
-      tx.onerror = () => reject(tx.error);
-    });
+  async putHost(host: HostRecord): Promise<void> { host = structuredClone(host); await this.write("hosts", (s) => { s.put(host); }); this.hostWritten(host); }
+  putHostProgress(host: HostRecord, expected: HostRecord, active: () => boolean = () => true): Promise<boolean> {
+    return putIndexedHostProgress(this.database, host, expected, active, value => this.hostWritten(value));
   }
-  deleteHost(id: string): Promise<void> { return this.write("hosts", (s) => { s.delete(id); }); }
+  async deleteHost(id: string): Promise<void> { await this.write("hosts", (s) => { s.delete(id); }); this.hostDeleted(id); }
   listContacts(hostId?: string): Promise<ContactSession[]> {
     return this.read("contacts", (s) => hostId === undefined ? s.getAll() : s.index("host").getAll(hostId));
   }

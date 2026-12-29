@@ -75,11 +75,17 @@ export class RemoteChatBroker {
   private forwardingStops = new Set<string>();
   private unread = new Map<string, number>();
   private activeConversation: string | undefined;
+  private hostInvalidations = new Set<(hostId: string) => void>();
+  private stopHostInvalidations?: () => void;
 
   constructor(options: BrokerOptions) {
     this.store = options.store;
+    this.stopHostInvalidations = this.store.subscribeHostInvalidation?.(id => this.invalidateHost(id));
     this.accounts = new AccountService({ hosts: options.store, accounts: options.accountStore, fetch: options.accountFetch,
-      onHostChanged: (host) => connectAccountHost(this, host) });
+      onHostChanged: (host) => {
+        if (!this.store.subscribeHostInvalidation && !host.is_local && host.status !== "paired") this.invalidateHost(host.host_id);
+        return connectAccountHost(this, host);
+      } });
     this.clock = options.clock ?? defaultClock;
     const debounceMs = Math.max(0, options.debounceMs ?? 1500);
     const maxWaitMs = Math.min(15000, Math.max(0, options.maxWaitMs ?? 15000));
@@ -110,6 +116,7 @@ export class RemoteChatBroker {
       roomSync: this.roomSync, roomWrites: this.roomWrites, approvals: this.approvals, messages: this.messages,
       hosts: this.hosts, contacts: this.contacts, conversations: this.conversations, adapters: this.adapters,
       forwardingStops: this.forwardingStops,
+      hostInvalidated: id => { if (!this.store.subscribeHostInvalidation) this.invalidateHost(id); },
       closed: () => this.closed, stamp: () => this.stamp(), newId: () => this.newId(),
       emit: change => this.emit(change), enqueue: op => this.enqueue(op),
       room: id => this.room(id), getConversation: id => this.getConversation(id),
@@ -175,6 +182,18 @@ export class RemoteChatBroker {
     return () => { this.observers.delete(observer); };
   }
 
+  subscribeHostInvalidation(observer: (hostId: string) => void): () => void {
+    this.hostInvalidations.add(observer);
+    return () => { this.hostInvalidations.delete(observer); };
+  }
+
+  private invalidateHost(hostId: string): void {
+    if (this.closed) return;
+    for (const observer of this.hostInvalidations) {
+      try { observer(hostId); } catch { /* Cache maintenance cannot interrupt host persistence. */ }
+    }
+  }
+
   private emit(change: BrokerChange): void {
     for (const observer of this.observers) {
       try { observer(structuredClone(change)); } catch { /* A view cannot roll back a durable event. */ }
@@ -211,6 +230,7 @@ export class RemoteChatBroker {
 
   close(): void {
     this.closed = true;
+    this.stopHostInvalidations?.(); this.hostInvalidations.clear();
     this.approvals.destroy();
     this.roomSync.close();
     this.receiver.close();

@@ -3,6 +3,7 @@ import type { TestContext } from "node:test";
 import { mountDesktopDrawer, mountMobilePwa } from "../remote-chat.ts";
 import { RemoteChatBroker } from "./broker.ts";
 import { MemoryStore } from "./storage.ts";
+import { indexedDBFixture } from "./account-idb-fixture.test.ts";
 import type { ContactSession, ConversationRecord, MountOptions } from "./types.ts";
 
 export class FixtureNode extends EventTarget {
@@ -73,6 +74,7 @@ export function documentFixture(wide = false, standalone = false) {
     getElementById: (id: string) => all(root).find((node) => node.id === id) ?? null,
     location: { origin: "https://pwa.example", pathname: "/remote/", search: "", hash: "", href: "https://pwa.example/remote/" },
     defaultView: Object.assign(new EventTarget(), {
+      indexedDB: indexedDBFixture().factory,
       matchMedia: (query: string) => query === "(min-width: 768px)" ? media : installed,
       localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } },
       navigator: { standalone: false, clipboard: { writeText: async (value: string) => { copied.push(value); } } },
