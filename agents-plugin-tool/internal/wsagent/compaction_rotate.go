@@ -130,10 +130,10 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 		reusedNote:           reusedNote,
 	}
-	// Board settings and executor route changes use the local checkpoint.
+	// Executor route changes retain the local checkpoint.
 	// Executor admission runs before async return or the inline wait timer,
 	// so it must not wait for pooled inference.
-	if req.target == nil || (req.target.boardMode == nil && req.target.sidecar == nil) {
+	if req.target == nil || req.target.sidecar == nil {
 		if err := c.startPooledRotation(req, trigger, in); err != nil {
 			return false, err
 		}
