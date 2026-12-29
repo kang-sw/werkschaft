@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e076c18f33d52814
 sage-review-completeness-reviewed: e076c18f33d52814
 promoted: 2026-12-29
+completed: 2026-12-29
 ---
 
 # Polish Task Manager Performance Charts with Monotone Splines, N1 Neon t=0 Emphasis, and Top-Load Badges
@@ -122,3 +123,41 @@ Settled details from review:
 - Fast quantitative gates: `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify` (includes `internal/frontendcontract`), then from `agents-plugin-tool/`: `python scripts/generate-package-assets.py`, `go test ./internal/frontendcontract/...`, `go test ./internal/wsdashboard -run '^TestTasksPanel(LazyModule|ModuleDevRootAndRoute)$'`, and one targeted browser run (`-tags browser -run '^TestTasksPanelBrowser$'`, required because it asserts the `+1` chart / `+4` spark draw counts and the zero-sized release; run `TestCompositeAccumulationBudgetBrowser` only if scheduling changes beyond the existing paint job; never run unfiltered browser suites, and record omitted broad suites in `### Result`).
 - Performance measurement: record before/after `drawCPU` paint time at 64 cores (`524×176`, DPR 2) per settled `(10385)` in `### Result`, with the host and browser used. `<= 8 ms/frame` is a target: if the after number misses it, report the miss as an unresolved finding in `### Result`.
 - Visual verification: capture live Task Manager charts (dark and light themes, 16-core and dense/64-core if mocked/captured, plus CPU 2D grid, RAM/Disk/Network, and 4 sidebar sparks) and perform a side-by-side comparison against `ai-docs/assets/mockups/261229/tasks-chart-polish/index.html` configured to N1 + Balanced + `50%/100%` guides ON. Top-3 emphasis while another core is hovered or pinned is an expected difference: the mockup highlights only the active core.
+
+### Result (771c049833) - 2026-12-29
+
+Implemented the T0 chart changes on `impl/develop/brush-amid-filth`. Time/value Fritsch–Carlson tangents drive both history and the last valid run's 12-second N1 tail. Gaps and nulls break the path. Hover and pins still address real samples. Ranking advances in `update()` and follows each pair over distinct sample times. The existing leased paint job measures caveat clearance, and caveat-only resize batches outside visible CPU iso schedule no work.
+
+- One lease owns the RGB probe, scratch and glow canvases and zeroes all three on release. Projected ridges share translated masked stroke/fill patterns. This avoids repeated scratch copies per core. With zero additive weight the soft pass paints directly in source-over order. Above 64 cores only the selection and stabilized top three over 70% receive the mask and neon.
+- The snapshot endpoint, polling, schema, settings, translations and manifests are unchanged. Package asset generation produced no tracked delta. Frontend bundles remain ignored as required.
+
+#### Verification
+
+- `node agents-plugin-tool/frontend/build.mjs --install` passed, 109 bundles, two size warnings for unchanged gallery-scenery and remote-chat. `npm run --prefix agents-plugin-tool/frontend verify` passed on rerun, including both TypeScript configs, 5,713 unit passes with three skips, 5,563 and 322 Node passes with three further skips, and frontend contracts. Zero warnings beyond the two build size warnings. The first run failed a navigation assertion in `internal/wsdashboard/frontend-history.test.js:21`. Lines 8–15 load only whiteboard fixtures and scripts, outside this diff. All three tests in that file passed in isolation and the full rerun passed without edits.
+- From `agents-plugin-tool/`, `python3 scripts/generate-package-assets.py`, `go test ./internal/frontendcontract/...` (8.881s) and `go test ./internal/wsdashboard -run '^TestTasksPanel(LazyModule|ModuleDevRootAndRoute)$' -v` (both passed, 3.898s) succeeded.
+- `go test -tags browser ./internal/wsdashboard -run '^TestTasksPanelBrowser$' -count=1 -v` passed with the stock fixture. Five polls drew five charts and 20 sparks, zero pending jobs and zero lease rAF. Both themes had zero overflow in all tested widths. Six transfer cycles reported zero detached nodes. Hidden and closed quiescence, release and retry checks passed.
+
+```text
+--- PASS: TestTasksPanelBrowser (58.14s)
+    --- PASS: TestTasksPanelBrowser/render (36.99s)
+    --- PASS: TestTasksPanelBrowser/visibility (21.14s)
+PASS
+ok   github.com/kang-sw/devenv/internal/wsdashboard  60.525s
+```
+
+- 64-core `drawCPU` at 524×176 CSS px, DPR 2 (1048×352 backing), on `kang-swui-MacBookPro.local`, Apple M3 Max, macOS 26.6.2 (25G83), Playwright 1.65.2 headless Chromium 159.0.8154.6. Timed synchronous calls with `performance.now()` once per frame, excluding surface setup, GPU completion and presentation, for the same 30 mixed readings with 20 warmups and 90 measured calls per revision. Base `a9d0a9129aa5e3a4ef10fcb9cbee7f8a10d3d7dc` before edits averaged 0.77 ms (median 0.80, p95 0.90). Final code `771c0498338a520a53ef8695ed2978f01a2175f4` averaged 3.92 ms (median 3.90, p95 4.20), within 8 ms.
+- Compared `dark16.png`, `light16.png`, `dark64.png` and `light64.png` vs `ai-docs/assets/mockups/261229/tasks-chart-polish/index.html` (N1, Balanced, 50/100 guides on) — match. Headless Playwright used an isolated dashboard fixture and the mockup's mixed data with fresh history per density. Both themes matched the fade, guide positions, lowered labels and bright endpoints. The three badges showed C10/C05/C01 at 16 and C53/C26/C21 at 64. Dense traces retained distinct colors. CPU grid, RAM, Disk, Network and the four unclipped sparks matched at 16. Production uses localized labels and a 484px docked plot versus the 524px mockup hero. During focus the hot ranked cores intentionally stay emphasized. Capture sheets and benchmark scripts are outside the worktree in `/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/presetexitcobwebautomaker/261229-feat-tasks-chart-spline-neon-t0-polish/`.
+- Omitted unfiltered browser suites per the ticket. No scheduling change beyond the existing paint job, so the opt-in composite budget suite did not apply. No live daemon access or swap.
+
+#### Review and handoff
+
+Full review of `a9d0a9129aa5e3a4ef10fcb9cbee7f8a10d3d7dc..771c0498338a520a53ef8695ed2978f01a2175f4` completed in one round. The reviewed code head is `771c0498338a520a53ef8695ed2978f01a2175f4`. Four independent same-daemon read-only large reviewers recorded clean receipts with no findings. The receipt API identifies them by `reviewer_reply_id`, timestamp and range. Findings are under `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/`.
+
+| Lens | Reviewer receipt identity | UTC on 2026-12-29 | Findings |
+| --- | --- | --- | --- |
+| Correctness | pamphletexcavatorcoercejanitor | 10:04:29 | ddd98b37-01-findings.md |
+| Fit | unimpededdeletionshorteremote | 10:01:24 | e717d25a-01-findings.md |
+| Test | massesplastercommodityonward | 10:00:40 | 9ec6e70f-01-findings.md |
+| Performance | aflutterearflapaneurismcarol | 10:04:29 | 2ac731f2-01-findings.md |
+
+The worktree was clean at review completion with no `.verification.local/` residue. The closing commit only records this result and moves the ticket to `.done/`. The lead retains merge authority.
