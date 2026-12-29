@@ -40,8 +40,6 @@ const (
 	PrepareModeWarn    = "warn"
 	PrepareModeEnforce = "enforce"
 
-	PrepareEnforceNotEnforcedWarning = "prepare.mode=enforce is not enforced yet; running in shadow mode"
-
 	PrepareIntentAllow    = "ALLOW"
 	PrepareIntentBlock    = "BLOCK"
 	PrepareIntentRedirect = "REDIRECT"

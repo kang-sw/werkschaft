@@ -115,8 +115,13 @@ func (s *Server) handlePrepare(ctx context.Context, id json.RawMessage, args map
 		call.key = s.connectionSessionKey()
 	}
 	call.force, _ = args["force_redeliver"].(bool)
-	if mode == PrepareModeEnforce {
-		call.diagnostics = append(call.diagnostics, PrepareEnforceNotEnforcedWarning)
+	if mode == PrepareModeEnforce || mode == PrepareModeWarn {
+		entry, found := s.lookupSession(call.key)
+		snapshot := s.livePrepareEligibilitySnapshot(call.key, entry, found)
+		_, diagnostic := s.effectivePrepareModeFor(snapshot, mode)
+		if diagnostic != "" {
+			call.diagnostics = append(call.diagnostics, diagnostic)
+		}
 	}
 	resp, err := s.runPrepare(ctx, call)
 	if err != nil {

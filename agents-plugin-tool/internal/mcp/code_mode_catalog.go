@@ -236,87 +236,8 @@ func (s *Server) codeModeCapabilityKeysFor(key string, entry sessionEntry, auth 
 // identity, forwarding-endpoint, and support-profile recovery reads in the
 // response hot path. Live conv grants intentionally extend start-time listing.
 func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool, ck codeCatalogKey, sk codeSurfaceKey) []map[string]any {
-	if !found {
-		entry = sessionEntry{scope: roleLeaf}
-	}
-	descriptor := s.connectionDescriptor()
-	var support map[string]bool
-	_ = json.Unmarshal([]byte(sk.TrackerSupportKey), &support)
-	var visible []map[string]any
-	mode := s.workflowMode()
-	for _, tool := range readOnlyTools() {
-		name := tool["name"].(string)
-		if mode.HidesTool(name) {
-			continue
-		}
-		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) || isAdapterOnlyTool(name) || s.nativeAutoIndirectRefusal(name) != "" {
-			continue
-		}
-		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.locked" && name != "exec.shell" && name != "exec.write")
-		if permanentlyHiddenTool(name) && !cutover || isStudioTool(name) && entry.companionRole != CompanionRoleRigStudio {
-			continue
-		}
-		if userCommandTool(name) && !ck.UserCommandsListed || isAgentTool(name) && !ck.AgentListed {
-			continue
-		}
-		if isDaemonControlTool(name) && s.daemonControlCallRefusal(name) != "" {
-			continue
-		}
-		if isExtChatTool(name) && (sk.ExtChatLiveKey == "null" || sk.ExtChatLiveKey == "[]") {
-			continue
-		}
-		if isCurlTool(name) && (!sk.CurlAccessLive || s.curlKeyRefused(entry)) {
-			continue
-		}
-		if name == computerUseTool && !sk.ComputerUseLive {
-			continue
-		}
-		if isConvTool(name) && s.convAccessRefusal(name) != "" {
-			continue
-		}
-		if isTranscriptTool(name) && !s.transcriptListed() {
-			continue
-		}
-		if !s.toolAllowed(name) || s.permissionRefusal(name, nil) != "" || s.readOnlyChildSafeRefusal(name) != "" || s.companionMarkerAllowsTool(entry, name) != "" {
-			continue
-		}
-		workerByToken := (isPiTool(name) || isAgentTool(name)) && ck.WorkerForwards
-		if entry.scope != roleLead && !workerByToken && (isLeadOnlyTool(name) || !roleAllowsTool(entry.scope, name)) {
-			continue
-		}
-		if isNoteMutationTool(name) && !ck.TopLevelLead {
-			continue
-		}
-		if name == sessionCallUserTool && !ck.TopLevelLead {
-			continue
-		}
-		if name == sessionOpenCardTool && !ck.OpenCardListed {
-			continue
-		}
-		if name == prepareTool && !ck.PrepareEnabled {
-			continue
-		}
-		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
-			continue
-		}
-		if !ck.Board.visible(name) {
-			continue
-		}
-		if name == whiteboardExploreTool && !ck.Board.NestedExplore && (!ck.TopLevelLead || !ck.AgentListed || ck.WorkerForwards) {
-			continue
-		}
-		if isWhiteboardTool(name) && (!ck.WhiteboardAllowed || ck.BoardExplorer && !isBoardExplorerTool(name)) {
-			continue
-		}
-		if (isTrackerTool(name) || isWikiTool(name) || name == trackerShowTool || name == trackerUITool) && !ck.TopLevelLead && !support[name] {
-			continue
-		}
-		if s.companionPostureRefusal(name, key, entry, found) != "" {
-			continue
-		}
-		visible = append(visible, projectToolDefinition(tool, descriptor.aliases.advertised(name), ck.Namespace, isAgentTool(name) && ck.WorkerForwards))
-	}
-	return visible
+	snapshot := s.prepareEligibilitySnapshotFor(key, entry, found, ck, sk)
+	return s.projectEligibleTools(snapshot, true)
 }
 
 func (s *Server) ensureCodeModeAuthority(key string, entry sessionEntry, found bool) {
