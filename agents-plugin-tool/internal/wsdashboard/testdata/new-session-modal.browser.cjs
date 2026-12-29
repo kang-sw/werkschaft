@@ -79,6 +79,15 @@ const CHOICES = {
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
 
+// Plain-folder actions live in a tray revealed by their own workspace header.
+async function clickNewSession(page) {
+  const btn = page.locator('#rail .rnew').first();
+  await btn.waitFor();
+  const bar = btn.locator('xpath=ancestor::div[@class="wsbar"]');
+  if (await bar.count()) await bar.hover();
+  await btn.click();
+}
+
 // Narrow viewports (<= 820px) fold the workflow and Session Controls cards
 // into accordion sections that start collapsed on every open. Flows that
 // drive controls inside them expand every rendered section first; wide
@@ -329,7 +338,7 @@ async function runUnifiedControlsFlow(browser, base) {
       await page.locator('#railbtn').click();
       await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
     }
-    await page.locator('#rail .rnew').first().click();
+    await clickNewSession(page);
     const modal = page.locator('.rpop.ns-modal:not([hidden])');
     await modal.waitFor();
     await expandSections(modal);
@@ -584,7 +593,7 @@ async function runUnifiedControlsFlow(browser, base) {
     await page2.locator('#railbtn').click();
     await page2.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
   }
-  await page2.locator('#rail .rnew').first().click();
+  await clickNewSession(page2);
   const modal2 = page2.locator('.rpop.ns-modal:not([hidden])');
   await modal2.waitFor();
   await modal2.locator('[data-harness="claude"]:not([disabled])').waitFor();
@@ -673,7 +682,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
       await page.locator('#railbtn').click();
       await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
     }
-    await page.locator('#rail .rnew').first().click();
+    await clickNewSession(page);
     const modal = page.locator('.rpop.ns-modal:not([hidden])');
     await modal.waitFor();
     await expandSections(modal);
@@ -922,7 +931,7 @@ async function runResponsiveFlow(browser, base) {
       await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
     }
     const snapReq = page.waitForRequest(r => isProjectSnapshot(new URL(r.url())));
-    await page.locator('#rail .rnew').first().click();
+    await clickNewSession(page);
     const modal = page.locator('.rpop.ns-modal:not([hidden])');
     await modal.waitFor();
     await snapReq;
@@ -1088,7 +1097,7 @@ async function runResponsiveFlow(browser, base) {
             await page.locator('#railbtn').click();
             await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
           }
-          await page.locator('#rail .rnew').first().click();
+          await clickNewSession(page);
           const modal = page.locator('.rpop.ns-modal:not([hidden])');
           await modal.waitFor();
           await expandSections(modal);

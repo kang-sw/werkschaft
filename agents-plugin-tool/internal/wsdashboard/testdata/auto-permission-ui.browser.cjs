@@ -74,6 +74,8 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         await railOpen();
         const btn = page.locator('#rail .rnew').first();
         await btn.waitFor();
+        const bar = btn.locator('xpath=ancestor::div[@class="wsbar"]');
+        if (await bar.count()) await bar.hover();
         await btn.click();
         const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmsec') });
         await pop.waitFor();
