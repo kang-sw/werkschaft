@@ -274,6 +274,9 @@ func (s *Store) sweep() {
 // protect, when non-nil, is skipped (for the ring s.info just loaded).
 // Writer goroutine only.
 func (s *Store) evictIdleRings(includeTTL bool, protect *sessionInfo) {
+	if includeTTL {
+		s.readers.expire()
+	}
 	type candidate struct {
 		info       *sessionInfo
 		lastActive time.Time

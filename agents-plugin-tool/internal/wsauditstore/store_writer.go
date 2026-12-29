@@ -238,6 +238,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.retentionHeaders = nil
 	r := newRing(session, filepath.Join(s.opts.Root, dir))
 	r.cacheSlots = &s.viewCacheSlots
+	r.readerPool = &s.readers
 	s.attachSegmentInventory(info, r)
 	if err := r.recover(); err != nil {
 		end()

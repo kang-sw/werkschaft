@@ -202,14 +202,7 @@ func (r *ring) recover() error {
 			// opens a new segment with a valid header.
 			r.forceRotate = true
 		}
-		if segs[i].events > 0 {
-			f, err := openSegmentReader(filepath.Join(r.dir, segmentName(segs[i].seq)))
-			if err != nil {
-				r.retire()
-				return err
-			}
-			r.readers[segs[i].seq] = &segmentReader{file: f, refs: 1}
-		}
+		r.readers[segs[i].seq] = r.newReader(segs[i].seq)
 		r.segs = append(r.segs, segs[i])
 		r.bytes += segs[i].size
 		if newer {

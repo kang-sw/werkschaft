@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -32,26 +31,6 @@ type eventIndex struct {
 }
 
 var errRingUnloaded = errors.New("audit ring unloaded during lookup")
-
-// segmentReader owns one held read handle. A snapshot borrows it while under
-// view, then does its I/O without any writer lock. Retirement releases only
-// the ring's reference; readers already in flight may finish after deletion.
-type segmentReader struct {
-	mu   sync.Mutex
-	file *os.File
-	refs int
-}
-
-func (r *segmentReader) retain() { r.mu.Lock(); r.refs++; r.mu.Unlock() }
-func (r *segmentReader) release() {
-	r.mu.Lock()
-	r.refs--
-	last := r.refs == 0
-	r.mu.Unlock()
-	if last {
-		_ = closeFile(r.file)
-	}
-}
 
 var readRecord = func(f *os.File, p []byte, offset int64) (int, error) {
 	wsstate.CountFileIO("read")
@@ -79,24 +58,15 @@ func (r *ring) readEvents(ctx context.Context, match func(eventIndex, *wsaudit.S
 	if match == nil {
 		entries = make([]eventIndex, 0, len(r.events))
 	}
-	readers := map[uint64]*segmentReader{}
 	for i, e := range r.events {
-		if match != nil && !match(e, r.ids[i]) {
-			continue
+		if match == nil || match(e, r.ids[i]) {
+			entries = append(entries, e)
 		}
-		entries = append(entries, e)
-		if readers[e.segment] == nil {
-			rd := r.readers[e.segment]
-			if rd == nil {
-				r.view.RUnlock()
-				for _, rd := range readers {
-					rd.release()
-				}
-				return View{}, fmt.Errorf("audit segment %d has no reader", e.segment)
-			}
-			rd.retain()
-			readers[e.segment] = rd
-		}
+	}
+	readers, err := r.borrowReaders(entries)
+	if err != nil {
+		r.view.RUnlock()
+		return View{}, err
 	}
 	cut := r.cut
 	r.view.RUnlock()
@@ -105,6 +75,11 @@ func (r *ring) readEvents(ctx context.Context, match func(eventIndex, *wsaudit.S
 			rd.release()
 		}
 	}()
+	for _, rd := range readers {
+		if err := rd.ensure(ctx); err != nil {
+			return View{}, err
+		}
+	}
 	out := View{Cut: cut, Events: make([]wsaudit.Envelope, 0, len(entries))}
 
 	var raw []byte
