@@ -393,6 +393,18 @@ Verified read-only source seams on `develop` (`cc98bb88f0`, 2026-12-28; latest `
    - `node --test agents-plugin-tool/internal/wsdashboard/testdata/settings-workflow-mode.test.cjs`
    - `go -C agents-plugin-tool test ./internal/wsagent -run '^(TestCommonCodeHasNoHarnessNameBranch|TestAgyLead|TestAgyDirectTools|TestPrepareRoleTier0)'`
 
+### Result (0275272ff2) - 2026-12-30
+
+The server now checks live tool eligibility and unlocks for direct calls, Code Mode preflight and runtime dispatch, and nested calls. Only static listings latch narrowing. Warn and unconfirmed legacy sessions receive a separate text notice. Fresh enforce sessions confirm on claim, while clones keep grace until compaction or revive under enforce. The deterministic fallback recognizes exact eligible tool names. Role and authority drive listings, catalogs and backend approvals.
+
+Compatibility is T0 against v0.57.1, recorded in row 150. The optional JSON confirmation leaves sessionDBSchemaVersion at 1. Default off-mode tool listings and catalogs matched all six pre-change develop hashes (fd2e1bb5ce) in separate builds. The settings catalog already referenced the registry's choices, so the registry, controls and translations carry the change.
+
+Four independent reviewers covered fd2e1bb5ce..12d15a446e. The first round found two listing defects and repeated reads during preflight. Regression tests reproduced both listing defects. Commit cb246816cb stabilizes external lead catalogs across mode changes and restricts direct file listings to direct-read authority while retaining inner reads. Commit 6f49e12210 releases the database lock before decoding and reuses admission state by key during one static preflight. Runtime calls still read fresh state to respect revocation and storage failures. Worker launch catalogs use the same trusted launch facts as the direct list, preserving native-auto approval policy.
+
+At 0275272ff2, asset generation and verification, vet on five packages, 358 targeted Go tests on WSL, three Node settings tests and 60 targeted race tests passed. Both TypeScript syntax checks skipped on WSL passed on macOS with TypeScript 7.0.2. The final three WSL jobs emitted one SSH transport warning each and no compiler or test warnings.
+
+Four fresh reviewers cleared 12d15a446e..0275272ff2 in round two. All three Important findings are closed. Phase 2 will align the Lead and restore catalogs using trusted launch facts.
+
 ---
 
 ### Phase 2: 500–800w Proactive Core Prompt, Core-Mode Knob Branch, Shared Worker Skeleton, Daemon Event-Time Injection & Effective-`enforce` `# Notes` Narrowing
