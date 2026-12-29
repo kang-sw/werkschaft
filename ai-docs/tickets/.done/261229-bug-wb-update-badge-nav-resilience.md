@@ -8,6 +8,7 @@ related:
 sage-review-design-reviewed: 2eb2c6d3508d20a2
 sage-review-completeness-reviewed: 2eb2c6d3508d20a2
 promoted: 2026-12-29
+completed: 2026-12-29
 ---
 
 # Harden Whiteboard Update Badge Clicks, Summary-Card Navigation, Overview Exit Cleanup, and Failure Diagnostics
@@ -105,3 +106,44 @@ Implement the three structural hardenings and diagnostic recording across the cl
   6. `boardApplyPending` holds: a `"read"` hold is applied by an explicit pull, clears the badge and returns success; a remaining `true` hold, `"edit"` hold or `"selection"` hold returns failure and stays pending.
   7. Injected board throw on the stream path, once in `prepareSwap` after `boardStageSnap` and once in `morphBoard` after it commits `boardSeen`: verify `boardRendered`/`boardPending`/`boardSeen` recovery, one resync, neighboring regions still applied, `"read"`, edit and selection holds kept, and a following badge click that updates the `"read"`-held topic's DOM and drops it from the badge while edit- and selection-held topics stay protected. Verify that a resync after an own reply, an own topic close or a forced refresh does not create a `"read"` hold, and that a `prepareSwap` failure before `boardLatest` is updated resyncs from the new input. Verify that a throw after `data-h` is written still resyncs and leaves no false badge. Repeat with a resync that also throws, with and without a prior pending key (one attempt, later regions still applied, badge and pending keys present, a later click retries with the failed input).
 - Run fast quantitative gates: `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify`, and from `agents-plugin-tool`: `go test ./internal/frontendcontract/...`, targeted untagged Go tests across `./internal/wsdashboard` and `./internal/wswhiteboard` (`TestOverview`, `TestBoardKeep`, `TestFrontendDump`, `TestPill`, `TestDashboardAssetSource`, `TestPageSource`, `TestScriptBundles`, `TestAssembleDashboardScripts`, `TestFrameScriptSourceMap`, `TestScriptLineStartMetadata`), and existing JS unit suites (`frontend-card-ctrl-r.test.js`, `frontend-stream-message.test.js`, `frontend-loaf-phase1.test.js`, and `testdata/{board-navigation,board-home-ack,badge-navigation,composer-pending-nav,frontend-dump}.test.cjs`; `npm run verify` already runs all of them through `test:node`). Run targeted `-tags browser -run "TestBoardHoldPill|TestOverview|TestConversationPresentationValidatedBoardNavigation|TestSelectionComposer"` (the last two exist only under the `browser` tag) only if browser verification of a specific interaction is needed; never run unfiltered browser suites, and record omitted broad suites in `### Result`.
+
+### Result (0bddffba9e) - 2026-12-29
+
+Implemented T0 client resilience: click and stream board transactions restore staging/admission/hash state, invalidate uncertain graft hashes, attempt one nonrecursive resync, retain failed input for later retry, and preserve edit/selection holds. Overview teardown and continuations isolate failures. Manual JSON flush uses the current revision. Scoped range guards preserve unrelated selections. Read-only `window.WsBoardState()` supplies `docSnapshot.board`. Already-admitted navigation propagates per-intent `keep` through all verified landing callers and async retries, preserving cancellation, live focus, independent-click retry and ungated releases.
+
+Verification (all commands exit 0):
+- `node agents-plugin-tool/frontend/build.mjs --install`: 109 bundles. Two existing large-bundle size indicators (gallery-scenery/remote-chat); zero compiler warnings. Build inputs unchanged by subsequent classic-fragment/test edits.
+- `npm run --prefix agents-plugin-tool/frontend verify` on reviewed code head: typecheck pass; TypeScript 5708 pass/3 optional browser skips; dashboard Node 5655 pass/3 optional browser skips; whiteboard Node 322 pass/0 skips; source/wait contract pass. Includes frontend-card-ctrl-r, frontend-stream-message, frontend-loaf-phase1 and all discovered testdata suites. Zero diagnostic warnings.
+- From `agents-plugin-tool/`: `python3 scripts/generate-package-assets.py` and `--check` pass; generated package inputs unchanged thereafter. `go test -count=1 ./internal/frontendcontract/...` pass.
+- `go test -count=1 -v -run '^(TestOverview|TestBoardKeep|TestFrontendDump|TestPill|TestDashboardAssetSource|TestPageSource|TestScriptBundles|TestAssembleDashboardScripts|TestFrameScriptSourceMap|TestScriptLineStartMetadata)' ./internal/wsdashboard ./internal/wswhiteboard`: 45 pass, zero skips/warnings, final reviewed inputs.
+- Targeted `-tags browser` Node-only fixtures `^(TestConversationPresentationValidatedBoardNavigation|TestComposerMentionBodyNavigatesAndOnlyRemoveDeletes)$`: 2 pass, zero skips/warnings; no browser launched.
+- Assembled classic dashboard/Overview/stream/pill scripts compile via vm.Script; focused repair suites 422 pass, zero skips/warnings; final npm verify executes the added cases. Formatting and whitespace checks pass.
+
+Seven deterministic regression scenarios (paths below under `agents-plugin-tool/internal/wsdashboard/testdata/`):
+1. `board-click-recovery.test.cjs` drives real boardHome, wbPill.apply and effectJumpClick through prepare, morph-after-seen and post-hash throws, hard holds, failed resync and subsequent retry. Cross-topic summary and 14 sibling landing chains assert exactly two attempts, connected focus and independent next-click retry.
+2. `overview-preview-shape.test.cjs` isolates agents/unbind/preview syncHoldAll/blur/host/overlay/place/save/changed/notifyDone/shell-job failures: live topic restored, inert/root attributes cleared, capture unblocked, remaining callbacks/done run. `board-navigation.test.cjs` verifies both waiting gates clear and re-register.
+3. `board-apply-resilience.test.cjs` stale explicit JSON/current-input-during-failure cases assert content and data-h equal current boardJsonInput.rev.
+4. `board-click-recovery.test.cjs` and `board-navigation.test.cjs` assert unrelated noncollapsed card/chip selections navigate, intersecting ranges protect selection, hostSelectionHeld stays unchanged; explicit-only coalesced/generation/drag/read/edit/selection diagnostics leave stream/lifecycle no-ops quiet.
+5. `frontend-dump.test.cjs` executes the real accessor and collector, checks exact nested keys/types before serialization and frames.json afterward. Separate topic/entry secret bait never appears; unknown/text/nonfinite stats are excluded. Mutating returned nested arrays/objects changes neither source nor later snapshots. Accessor emits only keys, allowed reasons, hashes, counts and flags.
+6. Explicit sole read hold clears badge and succeeds; true owner/external, edit and selection holds stay pending and fail the apply result (`board-click-recovery`, `board-apply-resilience`).
+7. `board-apply-resilience.test.cjs` stream prepare/morph/hash-write/dispose failures assert one resync, neighboring regions finish, all holds survive, and later pull releases read only. Own reply/close/forced admissions survive; early prepare uses offered new input; post-hash rollback prevents false equal-hash success. Failed resync with/without prior keys retains badge/input for later retry.
+
+Four Office follow-ups verified explicitly:
+- Recovery outside boardFlushViewed observes boardRelease=true on both explicit attempts and restores false afterward.
+- Partial graft stamps the old topic while its body stays stale; retry observes missing boardSeen and installs the new body.
+- Close-marker tests assert timer IDs/cancellation/count/expiry after double failure: no stacked expiry timers.
+- New stream input clears saved failed input before another pull; newer JSON revision also wins.
+
+Review completed: **full**, four independent same-daemon read-only **large** lenses. Round 1 covered `6a4ad97a19046b737eff1c110dfca6b9b71c1b5b..52374a1c82fd8cad955f982c488e2bca5e93eb88`; C1 duplicate gated flush/stale focus and one minor dead return were fixed in 0bddffba9e. Round 2 inspected that repair and recorded clean receipts for the full final code range `6a4ad97a19046b737eff1c110dfca6b9b71c1b5b..0bddffba9e8f7935c456b2d8b2bf4ca062c7e408`.
+- reviewed_code_head: `0bddffba9e8f7935c456b2d8b2bf4ca062c7e408`.
+- Final clean receipt identities (reviewer_reply_id): correctness `goodplannerlevitatorlip`, fit `throwbackpalacehazyvelvet`, test `presetvanquishbogglevoid`, performance `hushlaurellazinesshenna`.
+- Findings directory: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f5a06e21/review-paths/`. Round 1: correctness `971b0ca5-01-findings.md`, fit `653124fd-01-findings.md`, test `19b8c418-01-findings.md`, performance `b8ffbcb5-01-findings.md`. Final Round 2: correctness `33fdd327-01-findings.md`, fit `a287ad2a-01-findings.md`, test `8fb7dbd9-01-findings.md`, performance `ae836353-01-findings.md`.
+- Inspected every findings artifact including clean reports: no escalation signals, unresolved findings or accepted deferrals.
+- Final code base..head above is immutable; the closure-only commit follows it and its exact OID is returned in the worker terminal report.
+
+Decisions: classic bundle order preserved; T0 needs no compatibility-manual row. Per-intent admission avoids global suppression. No root checkout, live credentials, merge, push or ratchet baseline changes.
+
+Omitted: unfiltered browser, backend/race and broad integration suites; actual headless browser/native selection/layout acceptance and live-source visual peek/swap were not needed for deterministic fault injection and were not run. Six optional Playwright cases in full npm verification intentionally skip without WS_PLAYWRIGHT_MODULE. The changed reply-pair browser options spy was syntax/static checked, not browser-executed.
+Known limits: VM DOM adapters verify logic and focused-node identity, not native Range geometry, real scrolling or live-server rendering.
+Dogfood surprises: reviewer path.generate reserves managed review-paths and exposes no task-directory parameter; read-only reviewers could not write the requested shared scratch subdirectory, so generated findings paths are listed above. No review artifact was placed in the worktree.
+Hygiene: dirty:false before this Result-only edit; no untracked files or .verification.local/ leftovers. Closure-only final clean status is verified and reported after commit.
