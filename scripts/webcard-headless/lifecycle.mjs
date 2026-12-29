@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fixtureCLI, fixtureReplyID, scratchCookie } from "../headless-scratch.mjs";
+import { applyDefaultTimeouts, waitUntil } from "../../agents-plugin-tool/internal/wstestutil/js/testwait.mjs";
 
 // ---------------------------------------------------------------- utilities --
 export function die(msg) {
@@ -116,12 +117,20 @@ export async function beat(fx, base) {
 }
 
 // ------------------------------------------------------------ playwright --
-export async function launchBrowser(headed) {
+export async function launchBrowser(headed = false) {
+  const req = createRequire(import.meta.url);
+  // Resolve the explicit module before looking under HOME, which acceptance
+  // callers may isolate. An invalid override must fail rather than silently
+  // selecting another Playwright installation.
+  if (process.env.WS_PLAYWRIGHT_MODULE) {
+    const pw = req(process.env.WS_PLAYWRIGHT_MODULE);
+    return pw.chromium.launch({ headless: !headed });
+  }
   const npx = path.join(os.homedir(), ".npm", "_npx");
   let dirs = [];
   try { dirs = fs.readdirSync(npx).map((d) => path.join(npx, d, "node_modules", "playwright")).filter((d) => fs.existsSync(path.join(d, "package.json"))); } catch { /* no npx cache */ }
   dirs.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-  const req = createRequire(import.meta.url), errs = [];
+  const errs = [];
   for (const d of dirs) {
     try {
       const pw = req(d);
@@ -141,6 +150,7 @@ export async function makeContext(browser, fx, o = {}) {
     reducedMotion: "reduce",
     acceptDownloads: true,
   });
+  applyDefaultTimeouts(context);
   const page = await context.newPage();
   if (process.env.WEBCARD_TRACE) {
     // The session page's own view: each card frame load and each card
@@ -169,6 +179,23 @@ export async function makeContext(browser, fx, o = {}) {
   // and screenshots. Session DOM and its card/topic frames live one level
   // below it; reacquire that frame whenever the shell reloads.
   let session;
+  // A modern load replaces the wrapper element. Resolve it from the card on
+  // every poll instead of keeping a detached Frame across register/retry.
+  async function wrapperFrame(card) {
+    const frames = card.locator("iframe.wc-frame");
+    if (!(await frames.count())) return null;
+    const h = await frames.elementHandle();
+    if (!h) return null;
+    try {
+      const f = await h.contentFrame();
+      return f && !f.isDetached() && f.parentFrame() === session && /\/web\//.test(f.url()) ? f : null;
+    } catch (e) {
+      if (/Element is not attached|Frame was detached|Execution context was destroyed/.test(e.message)) return null;
+      throw e;
+    } finally {
+      await h.dispose();
+    }
+  }
   const t = {
     page, context, fx, dialogs, posts,
     get session() { return session; },
@@ -219,20 +246,34 @@ export async function makeContext(browser, fx, o = {}) {
     },
     // wrapper and inner are the card's wrapper frame and the proxied page.
     async wrapper(card) {
-      return until("the card's wrapper frame", async () => {
-        const h = await card.locator("iframe.wc-frame").elementHandle();
-        const f = h && (await h.contentFrame());
-        return f && f.parentFrame() === session && /\/web\//.test(f.url()) ? f : null;
+      let frame;
+      await waitUntil("the card's wrapper frame", async () => {
+        frame = await wrapperFrame(card);
+        return !!frame;
       });
+      return frame;
     },
     async inner(card, want) {
-      const w = await t.wrapper(card);
-      return until(`the card's proxied page${want ? " at " + want : ""}`, async () => {
-        const f = w.childFrames()[0];
-        if (!f || f.isDetached() || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(f.url())) return null;
-        if (want && !new URL(f.url()).pathname.endsWith(want)) return null;
-        return (await f.evaluate(() => document.readyState === "complete")) ? f : null;
-      }, 12000);
+      let frame;
+      await waitUntil("the card's proxied page", async () => {
+        const w = await wrapperFrame(card), f = w && w.childFrames()[0];
+        if (!f || f.isDetached()) return false;
+        const u = new URL(f.url());
+        if (u.protocol !== "http:" || !u.port ||
+            !/^(127\.0\.0\.1|localhost|\[::1\]|[a-f0-9]{24}\.localhost)$/.test(u.hostname)) return false;
+        if (want && !u.pathname.endsWith(want)) return false;
+        try {
+          if (!(await f.evaluate(() => document.readyState === "complete"))) return false;
+        } catch (e) {
+          // A load/retry can detach the frame or replace its document here.
+          if (f.isDetached() || /Execution context was destroyed/.test(e.message)) return false;
+          throw e;
+        }
+        if (f.isDetached() || w.isDetached()) return false;
+        frame = f;
+        return true;
+      });
+      return frame;
     },
     // swap runs fn, which loads the card's wrapper again (a reload, the
     // address bar), and waits for the new proxied page (another frame than
@@ -241,16 +282,19 @@ export async function makeContext(browser, fx, o = {}) {
     async swap(card, fn, want) {
       const w = await t.wrapper(card), old = w.childFrames()[0];
       await fn();
-      await until("the card's wrapper to load again", () => { const f = w.childFrames()[0]; return f && f !== old; }, 12000);
+      await waitUntil("the card's wrapper to load again", async () => {
+        const current = await wrapperFrame(card), f = current && current.childFrames()[0];
+        return f && f !== old && !f.isDetached() && f.url() !== "about:blank";
+      });
       await t.ready(card);
       return t.inner(card, want);
     },
     // ready waits for the card's injected script: pick usable.
     async ready(card) {
-      await until("the card's pick to become usable", async () => {
+      await waitUntil("the card's pick to become usable", async () => {
         const b = card.locator(".bc-acts .wc-pick");
         return (await b.count()) && !(await b.isDisabled());
-      }, 12000);
+      });
     },
     async stored() {
       const raw = await session.evaluate((k) => localStorage.getItem(k), "ws.dashboard.cards." + fx.rid);
@@ -261,7 +305,14 @@ export async function makeContext(browser, fx, o = {}) {
     async closeWebCards() {
       for (let n = await t.count(); n > 0; n = await t.count()) {
         await t.card(0).locator(".bc-close").click();
-        await until("the card to close", async () => (await t.count()) < n);
+        const confirm = session.locator("dialog.ws-confirm[open]");
+        // Static path cards ask even when registration was refused. Dev cards
+        // close directly; wait for either causal result before proceeding.
+        await waitUntil("card removal or static close confirmation", async () =>
+          (await t.count()) < n || (await confirm.count()) > 0);
+        if (await confirm.count()) await confirm.locator(".rdrow > button.danger").click();
+        await waitUntil("the card to close", async () => (await t.count()) < n);
+        await confirm.waitFor({ state: "detached" });
       }
     },
     // boardFrame is the topic body frame holding the fixture links.

@@ -1,9 +1,256 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { waitBudgetMs, waitUntil } from "../../agents-plugin-tool/internal/wstestutil/js/testwait.mjs";
 
 export function createAdvancedScenarios({ opt, inst, assert, sleep, until, makeContext, openDev }) {
   return [
+  {
+    name: "outside-static",
+    about: "outside folder and ignored dist mounts: isolated origins, wire cookies, cancel/confirm close, shared listener lifetime",
+    async run(t, browser) {
+      const dist = path.join(t.fx.proj, "dist"), ignore = path.join(t.fx.proj, ".gitignore");
+      assert(!fs.existsSync(dist), "the isolated project's dist fixture already exists");
+      const savedIgnore = fs.existsSync(ignore) ? fs.readFileSync(ignore) : null;
+      const fixture = fs.mkdtempSync(path.join(inst.root, "outside-static-"));
+      const outside = path.join(fixture, "site");
+      const mounts = [], requests = [];
+      let peer;
+      const observe = (r) => {
+        if (["/", "/probe.js", "/probe.css"].includes(new URL(r.url()).pathname)) requests.push(r);
+      };
+      t.page.on("request", observe);
+      const cookieNames = (headers) => (headers.cookie || "").split(";").map((s) => s.trim().split("=")[0]);
+      // Probe the actual TCP listener, connecting to its bound IPv4 loopback
+      // address independently of *.localhost DNS. Only ECONNREFUSED proves
+      // shutdown; HTTP 404, DNS errors and timeouts do not.
+      const listenerOpen = (origin) => new Promise((resolve, reject) => {
+        const socket = net.createConnection({ host: "127.0.0.1", port: Number(new URL(origin).port) });
+        socket.setTimeout(waitBudgetMs(), () => {
+          socket.destroy();
+          reject(new Error("the fixture listener connection timed out"));
+        });
+        socket.once("connect", () => { socket.destroy(); resolve(true); });
+        socket.once("error", (e) => {
+          socket.destroy();
+          if (e.code === "ECONNREFUSED") resolve(false);
+          else reject(new Error("the fixture listener probe failed without ECONNREFUSED"));
+        });
+      });
+      const seed = (dir, label) => {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "index.html"), '<!doctype html><html><head><meta charset="utf-8">' +
+          '<link rel="stylesheet" href="./probe.css"></head><body><p id="site-ready">loading</p>' +
+          '<script src="./probe.js"></script></body></html>');
+        fs.writeFileSync(path.join(dir, "probe.css"), 'body { --webcard-fixture: ' + label + '; }');
+        fs.writeFileSync(path.join(dir, "probe.js"), 'window.__staticFixture = "' + label + '";' +
+          'document.getElementById("site-ready").textContent = "' + label + ' ready";');
+        fs.writeFileSync(path.join(dir, "probe.json"), JSON.stringify({ site: label }));
+      };
+      const dialog = (view) => view.session.locator("dialog.ws-confirm[open]");
+      const mount = async (view, target, label) => {
+        const d0 = view.dialogs.length;
+        const [response, card] = await Promise.all([
+          view.page.waitForResponse((r) => r.request().method() === "POST" &&
+            new URL(r.url()).pathname === '/s/' + view.fx.rid + '/web' &&
+            r.request().postDataJSON()?.path === target),
+          view.plusWeb(target),
+        ]);
+        assert(response.status() === 200, label + ": UI registration failed");
+        const reg = await response.json(), mounted = { view, card, reg, released: false };
+        mounts.push(mounted);
+        assert(/^[a-f0-9]{24}$/.test(reg.id) && reg.kind === "static", label + ": invalid static registration");
+        assert(typeof reg.card_instance_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(reg.card_instance_id),
+          label + ": missing instance lease");
+        const u = new URL(reg.origin);
+        const host = label === "outside" ? reg.id + ".localhost" : new URL(view.session.url()).hostname;
+        assert(u.protocol === "http:" && Number(u.port) > 0 && Number(u.port) <= 65535 &&
+          u.port !== String(view.fx.dport()) && u.port !== String(view.fx.up.port) &&
+          u.origin === reg.origin && reg.origin_host === host && u.hostname === host &&
+          reg.origin === 'http://' + host + ':' + u.port, label + ": incorrect full listener origin");
+        assert(label === "outside" ? path.isAbsolute(reg.base) && path.resolve(reg.base) === outside :
+          reg.base === "dist", label + ": incorrect mount base");
+        assert(!(await dialog(view).count()), label + ": mounting opened a confirmation modal");
+        await view.ready(card); // The injected web script, not merely wrapper load.
+        const wrapper = await view.wrapper(card), wu = new URL(wrapper.url());
+        assert(wu.origin === new URL(view.session.url()).origin &&
+          wu.pathname === '/s/' + view.fx.rid + '/web/' + reg.id &&
+          wu.searchParams.get("card_instance_id") === reg.card_instance_id &&
+          wu.searchParams.get("origin") === reg.origin && wu.searchParams.get("p") === reg.path,
+        label + ": wrapper lost the instance or pinned origin");
+        const attrs = await wrapper.evaluate(() => ({
+          proxy: document.documentElement.dataset.proxy,
+          instance: document.documentElement.dataset.instance,
+          beat: document.documentElement.dataset.beat,
+        }));
+        assert(attrs.proxy === reg.origin && attrs.instance === reg.card_instance_id &&
+          attrs.beat === '/s/' + view.fx.rid + '/web/' + reg.id + '/beat',
+        label + ": wrapper metadata differs from registration");
+        const inner = await view.inner(card, "/");
+        assert(inner.parentFrame() === wrapper && new URL(inner.url()).origin === reg.origin,
+          label + ": inner page escaped its exact registered origin");
+        await waitUntil(label + " fixture script readiness", () => inner.evaluate((name) =>
+          window.__staticFixture === name && document.getElementById("site-ready")?.textContent === name + " ready", label));
+        assert(await inner.evaluate(() => getComputedStyle(document.body).getPropertyValue("--webcard-fixture").trim()) === label,
+          label + ": the actual static stylesheet did not load");
+        assert(!(await dialog(view).count()) && view.dialogs.length === d0,
+          label + ": mounting prompted instead of opening immediately");
+        return mounted;
+      };
+      const cancelClose = async ({ view, card, reg }) => {
+        const n = view.posts.filter((p) => p.endsWith("/unregister")).length;
+        await card.locator(".bc-close").click();
+        await dialog(view).waitFor({ state: "visible" });
+        assert(await listenerOpen(reg.origin), "a close prompt stopped the listener before confirmation");
+        await dialog(view).locator(".rdrow > button").first().click();
+        await dialog(view).waitFor({ state: "detached" });
+        // finish() restores the opener before resolving wsConfirm. The next
+        // browser task observes the completed cancellation, not a delay guess.
+        await waitUntil("the canceled card's close button regains focus", () =>
+          card.locator(".bc-close").evaluate((el) => document.activeElement === el));
+        assert(await card.count() === 1 && view.posts.filter((p) => p.endsWith("/unregister")).length === n,
+          "canceling static close removed or unregistered the card");
+        assert(await listenerOpen(reg.origin), "canceling static close stopped the listener");
+      };
+      const confirmClose = async (mounted) => {
+        const { view, card, reg } = mounted;
+        await card.locator(".bc-close").click();
+        await dialog(view).waitFor({ state: "visible" });
+        assert(await listenerOpen(reg.origin), "the listener stopped before confirmed close");
+        const [response] = await Promise.all([
+          view.page.waitForResponse((r) => r.request().method() === "POST" &&
+            new URL(r.url()).pathname === '/s/' + view.fx.rid + '/web/' + reg.id + '/unregister' &&
+            r.request().postDataJSON()?.card_instance_id === reg.card_instance_id),
+          dialog(view).locator(".rdrow > button.danger").click(),
+        ]);
+        assert(response.status() === 204, "confirmed close did not unregister the exact instance");
+        mounted.released = true;
+        await card.waitFor({ state: "detached" });
+        await dialog(view).waitFor({ state: "detached" });
+      };
+      try {
+        seed(outside, "outside");
+        seed(dist, "dist");
+        fs.writeFileSync(ignore, Buffer.concat([savedIgnore || Buffer.alloc(0), Buffer.from("\n/dist/\n")]));
+        try {
+          execFileSync("git", ["check-ignore", "-q", "--", "dist/index.html"], {
+            cwd: t.fx.proj, env: inst.env, stdio: "pipe", timeout: waitBudgetMs(),
+          });
+        } catch {
+          throw new Error("the isolated dist fixture is not git-ignored");
+        }
+        assert(path.relative(t.fx.proj, outside).startsWith(".." + path.sep), "the outside fixture is inside the session root");
+
+        // Host-only sentinel AND dashboard cookies exist on both loopback
+        // hosts. Prove they are sent on real browser control requests before
+        // asserting absence on the isolated document and its subresources.
+        for (const [host, name] of [["localhost", "wc_probe_localhost"], ["127.0.0.1", "wc_probe_loopback"]]) {
+          const url = 'http://' + host + ':' + t.fx.dport();
+          await t.context.addCookies([
+            { ...inst.cookie, url },
+            { name, value: "fixture", url, sameSite: "Lax" },
+          ]);
+          const jar = await t.context.cookies(url);
+          assert(jar.some((c) => c.name === name && c.domain === host) &&
+            jar.some((c) => c.name === inst.cookie.name && c.domain === host && c.value === inst.cookie.value),
+          "a loopback control lacks its host-only sentinel or dashboard cookie");
+          const control = await t.context.newPage();
+          try {
+            const response = await control.goto(url + "/health");
+            assert(response?.ok(), "a loopback cookie control request failed");
+            const names = cookieNames(await response.request().allHeaders());
+            assert(names.includes(name) && names.includes(inst.cookie.name), "a loopback control did not send its cookies");
+          } finally {
+            await control.close();
+          }
+        }
+
+        await t.open();
+        const outsideMount = await mount(t, outside, "outside");
+        const distMount = await mount(t, "dist", "dist");
+        // Request.headers() omits security headers such as Cookie. allHeaders()
+        // reads the actual browser request, including cookies/HttpOnly cookies;
+        // keep the values in memory and log only assertions/counts.
+        for (const mounted of [outsideMount, distMount]) {
+          const { reg } = mounted;
+          for (const pathname of ["/", "/probe.js", "/probe.css"]) {
+            await waitUntil("a static document or subresource network request", () => requests.some((r) => {
+              const u = new URL(r.url());
+              return u.origin === reg.origin && u.pathname === pathname;
+            }));
+            for (const r of requests.filter((r) => {
+              const u = new URL(r.url());
+              return u.origin === reg.origin && u.pathname === pathname;
+            })) {
+              const headers = await r.allHeaders();
+              if (mounted === outsideMount) {
+                assert(!headers.cookie && !headers.authorization, "an isolated static network request carried credentials");
+              } else {
+                const names = cookieNames(headers);
+                assert(names.includes("wc_probe_loopback") && names.includes(inst.cookie.name),
+                  "the in-root loopback control did not carry its dashboard-host cookies");
+              }
+            }
+          }
+        }
+        t.note("wire cookies: both loopback controls sent cookies; isolated document, JS and CSS sent none");
+        await cancelClose(outsideMount);
+        await cancelClose(distMount);
+        await confirmClose(distMount);
+        await waitUntil("the in-root listener refuses connections after unregister", async () => !(await listenerOpen(distMount.reg.origin)));
+
+        // Two independent tabs have distinct instance IDs but share the same
+        // target listener. The surviving frame must still fetch without any
+        // new registration after the other tab explicitly closes.
+        peer = await makeContext(browser, t.fx);
+        await peer.open();
+        const shared = await mount(peer, outside, "outside");
+        assert(shared.reg.id === outsideMount.reg.id && shared.reg.origin === outsideMount.reg.origin &&
+          shared.reg.card_instance_id !== outsideMount.reg.card_instance_id, "the same target did not share distinct instance leases");
+        await confirmClose(outsideMount);
+        assert(await listenerOpen(shared.reg.origin), "the first unregister closed the shared listener");
+        const survivor = await peer.inner(shared.card, "/");
+        const registerPath = `/s/${t.fx.rid}/web`;
+        const registrations = peer.posts.filter((p) => p === registerPath).length;
+        const probe = await survivor.evaluate(async () => {
+          const r = await fetch("./probe.json?surviving-instance", { cache: "no-store" });
+          return { status: r.status, site: (await r.json()).site };
+        });
+        assert(probe.status === 200 && probe.site === "outside" &&
+          peer.posts.filter((p) => p === registerPath).length === registrations,
+          "the surviving frame could not fetch from the existing shared listener");
+        await confirmClose(shared);
+        await waitUntil("the outside listener refuses connections after the final unregister", async () => !(await listenerOpen(shared.reg.origin)));
+        t.note("static close: cancel retained both mounts; first shared unregister retained service; final unregister refused TCP");
+      } finally {
+        t.page.off("request", observe);
+        try {
+          // On assertion failure release only this scenario's known modern
+          // leases, so a subsequent named scenario starts without these mounts.
+          for (const { view, reg, released } of mounts) {
+            if (released) continue;
+            const status = await view.session.evaluate(async ({ rid, id, instance }) =>
+              (await fetch('/s/' + rid + '/web/' + id + '/unregister', {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ card_instance_id: instance }),
+              })).status, { rid: view.fx.rid, id: reg.id, instance: reg.card_instance_id });
+            assert(status === 204 || status === 404, "fixture lease cleanup failed");
+          }
+        } finally {
+          try {
+            if (peer) await peer.context.close();
+          } finally {
+            fs.rmSync(fixture, { recursive: true, force: true });
+            fs.rmSync(dist, { recursive: true, force: true });
+            if (savedIgnore === null) fs.rmSync(ignore, { force: true });
+            else fs.writeFileSync(ignore, savedIgnore);
+          }
+        }
+      }
+    },
+  },
   {
     name: "sandbox",
     about: "the inner frame keeps storage, cookies, form posts, window.open, alert, and downloads, and cannot navigate the top level",
