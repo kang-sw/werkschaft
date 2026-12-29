@@ -664,6 +664,9 @@
           "branch": "impl/develop/fable-epic-amber"
         }
       }
+    },
+    "261229-feat-windows-signpath-signing-prerequisites": {
+      "registered_at": "2026-12-29T11:52:20Z"
     }
   }
 }
