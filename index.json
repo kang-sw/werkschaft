@@ -677,6 +677,9 @@
     },
     "261229-refactor-daemon-darwin-watcher-mux-and-audit-read-fds": {
       "registered_at": "2026-12-29T14:10:17Z"
+    },
+    "261229-refactor-daemon-whiteboard-slots-and-cache-residency": {
+      "registered_at": "2026-12-29T14:10:28Z"
     }
   }
 }
