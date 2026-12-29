@@ -155,7 +155,7 @@ async function verifyPlainRailHeaderCompact(section, label) {
       nmText: nm ? (nm.textContent || '').trim() : '',
       nmRect: nmR ? { width: nmR.width, height: nmR.height } : null,
       hasCount: !!bar.querySelector('.ct'),
-      hasGear: !!bar.querySelector('.r-config-gear')
+      hasProject: !!bar.querySelector('.rmore[data-scope-entry=project]')
     };
   });
 
@@ -168,7 +168,7 @@ async function verifyPlainRailHeaderCompact(section, label) {
   assert.ok(metrics.nmText.length > 0 && metrics.nmRect && metrics.nmRect.width > 20,
     `${label}: workspace name remains readable: ${JSON.stringify({ nmText: metrics.nmText, nmRect: metrics.nmRect })}`);
   assert.equal(metrics.hasCount, true, `${label}: session count badge retained`);
-  assert.equal(metrics.hasGear, true, `${label}: project settings gear retained`);
+  assert.equal(metrics.hasProject, true, `${label}: project settings target retained`);
 }
 
 async function waitHomeFrame(page) {
@@ -616,8 +616,10 @@ async function runPrimarySuite(browser, captured) {
     const plainRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.plainWsID}"])`);
     const gitRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.gitWsID}"])`);
 
-    // Open Settings on plain-folder project scope directly via rail project gear.
+    // Open Settings on plain-folder project scope via the workspace menu.
+    await plainRailSection.locator('.wsbar').hover();
     await plainRailSection.locator('.wsbar [data-scope-entry="project"]').click();
+    await page.locator('.rmi[data-scope-entry=project]').click();
     sFrame = await getSettingsFrame(page);
     await sFrame.locator('[data-settings-section="workflow"]').click();
     modeRow = sFrame.locator('[data-config-key="workflow.mode"]');

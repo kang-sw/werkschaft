@@ -9,10 +9,12 @@ function harness(sys = true, dragFirst = false) {
   const copied = [], posted = [], toasts = [], timers = [];
   let ctx;
   class El {
-    constructor(cls = '', parent = null) { this.cls = cls; this.parentNode = parent; this.children = []; this.attrs = {}; this.events = {}; this.style = {}; this.isConnected = true; this.classList = {contains: x => cls.split(' ').includes(x)}; }
+    constructor(cls = '', parent = null) { this.cls = cls; this.parentNode = parent; this.children = []; this.attrs = {}; this.events = {}; this.style = {}; this.isConnected = true; this.classList = {add:x=>{this.cls += " "+x;}, contains: x => cls.split(' ').includes(x)}; }
     appendChild(el) { el.parentNode = this; this.children.push(el); return el; }
     get firstChild() { return this.children[0]; }
     setAttribute(k,v) { this.attrs[k] = v; }
+    querySelector(sel) { return this.children.find(el => '.' + el.cls === sel) || null; }
+    hasAttribute(k) { return k in this.attrs; }
     getAttribute(k) { return this.attrs[k] ?? null; }
     addEventListener(k,f) { (this.events[k] ||= []).push(f); }
     closest(sel) { for(let el = this; el; el = el.parentNode) if(sel.split(',').some(s => { s = s.trim(); return s.startsWith('.') ? el.cls.split(' ').includes(s.slice(1).split('[')[0]) && (!s.includes('[') || el.getAttribute(s.split('[')[1].slice(0,-1)) !== null) : el.cls === s; })) return el; return null; }
@@ -24,14 +26,14 @@ function harness(sys = true, dragFirst = false) {
   }
   const railEl = new El('rail'), doc = new El(), win = new El();
   doc.body = new El();
-  ctx = vm.createContext({ railEl, doc, window:win, WsRail:{itemKey:()=> "group"}, shell:false, rcRailPayload:()=>null, rdPeers:()=>[{},{}], root:{hasAttribute:()=>sys}, rp:{P:null},
+  ctx = vm.createContext({ railEl, doc, window:win, WsRail:{itemKey:()=> "group"}, shell:false, rcRailPayload:()=>null, rdPeers:()=>[{},{}], root:{hasAttribute:k=>k==="data-sysopen" && sys}, rp:{P:null},
     rdrag:false, rdragged:false, RM_HOLD:500, RD_SLOP:5, rmHold:null, rmHeld:false,
     mk:(tag,cls,text) => Object.assign(new El(cls),{textContent:text}),
     rpBtn:(cls,text)=>Object.assign(new El(cls),{textContent:text}), gIcon:()=>new El('i'),
     wsT:(k,v)=> k+(v ? ':'+v : ''), copyText:p=>copied.push(p),
     browsePost:(route,body,done)=>posted.push({route,body,done}), toast:t=>toasts.push(t),
     railPopClose:()=>{if(ctx.rp.P)ctx.rp.P.close();ctx.rp={P:null};},
-    railPopPlace:()=>{}, railPopRootState:()=>{}, railEditing:()=>false, region:()=>railEl,
+    railPopBtn:()=>ctx.rp.btn, railPopPlace:()=>{}, railPopRootState:()=>{}, railEditing:()=>false, region:()=>railEl,
     setTimeout:fn=>{timers.push(fn);return timers.length;}, clearTimeout:()=>{}
   });
   const interactions = require('./asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-rail-interactions.js');
@@ -41,7 +43,9 @@ function harness(sys = true, dragFirst = false) {
   if (!dragFirst) railEl.addEventListener('pointerdown',ctx.rdStart);
   function header(cls, raw, groupCls = cls === 'wsbar' ? 'rws' : 'rwt') {
     const group = railEl.appendChild(new El(groupCls)); group.setAttribute(cls === 'wsbar'?'data-ws':'data-g',raw);
-    return group.appendChild(new El(cls));
+    const bar=group.appendChild(new El(cls));
+    if(cls==='wsbar') { bar.appendChild(new El('nm')); bar.appendChild(new El('rmore')); }
+    return bar;
   }
   function fire(h,type='contextmenu',props={}) { return railEl.fire(type,{target:h,...props}); }
   function buttons() { return ctx.rp.P.el.children[0].children[1].children; }
@@ -136,7 +140,7 @@ test('host helper and shared dismissal/placement retain transport and interactio
   const post=fs.readFileSync(path.join(assets,'dashboard-composer-input.js'),'utf8');
   assert.match(post,/credentials: "same-origin"/); assert.match(post,/"Content-Type": "application\/json"/);
   assert.match(source,/rp.P.el.contains\(t\)/);
-  assert.match(source,/header \? b.getBoundingClientRect\(\)/);
+  assert.match(source,/header \? \(rp.more \? b.closest\("\.wsbar"\) : b\).getBoundingClientRect\(\)/);
   const tables=path.join(__dirname,'../../wsi18n/tables');
   for(const file of fs.readdirSync(tables).filter(f=>f.endsWith('.json'))) {
     assert.ok(JSON.parse(fs.readFileSync(path.join(tables,file),'utf8'))['js.rail.menu.openfolder'],file);

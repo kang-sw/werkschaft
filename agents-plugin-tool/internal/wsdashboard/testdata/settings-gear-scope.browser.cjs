@@ -66,7 +66,9 @@ const flat = o => KEYS.map(k => k + '=' + (o[k] || '')).join('&');
       await ensureRailOpen();
       // A session row lays its gear out only while the row is hovered.
       if (scope === 'session') await page.locator('.rail .rs[data-rid=' + JSON.stringify(target) + ']:visible').first().hover();
+      if (scope === 'project') await gear(scope, target).locator('xpath=ancestor::div[@class="wsbar"]').hover();
       await gear(scope, target).click();
+      if (scope === 'project') await page.locator('.rmi[data-scope-entry=project]').click();
       await frame().locator('[data-settings-section=account][aria-current=true]').waitFor();
       await frame().locator('[data-settings-section=workflow]').click();
     };
@@ -92,6 +94,9 @@ const flat = o => KEYS.map(k => k + '=' + (o[k] || '')).join('&');
     await session(s1);
     await click('project', p1);
     await modal({ scope: 'project', target: p1, worktree: w1, session: s1 }, 'own project gear');
+
+    await closeDialog();
+    await gear('project', p1).and(page.locator(':focus')).waitFor();
 
     // 3. Another project's gear keeps nothing of the session.
     await session(s1);

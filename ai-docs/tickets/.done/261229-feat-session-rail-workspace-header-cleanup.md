@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a27360cfa779b86d
 sage-review-completeness-reviewed: a27360cfa779b86d
 promoted: 2026-12-29
+completed: 2026-12-29
 ---
 
 # Clean Up Session Rail Workspace Headers with Consolidated Overflow Menu, Hover Fade Overlay, and Collapsed-Only Count Badges
@@ -147,6 +148,25 @@ Git branch/worktree sub-rows (`.wthd`) already show their session-count rollup (
    - Add `rail.ws.more` to all 11 tables in `agents-plugin-tool/internal/wsi18n/tables/*.json`.
    - Client scripts receive only `js.`-prefixed keys (`ClientTable`, `internal/wsi18n/i18n.go#L300-L325`); server-only labels such as `rail.fold.archived`, `rail.fold.ended`, `rail.wt.add`, and `rail.gitinit` must reach the menu through rendered data attributes or `js.` keys. `js.settings.rail.project`, `js.rail.menu.openfolder`, and `js.menu.copyabs` already exist.
    - Rebuild/verify frontend assets (`node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python scripts/generate-package-assets.py` if applicable).
+
+### Result (0519b84be1) - 2026-12-29
+
+- Consolidated workspace actions in a keyboard-accessible menu. The toggle retains its width, approvals stay visible, and collapsed counts yield to actions or drag targets. Project settings, Git init, worktree creation and folder history return focus to the same trigger across rail updates.
+- Plain folders keep new session, archive and deleted lists, and drag-only lifecycle targets. Repository history stays under worktrees per (10427)=a. Worktree controls and the 1500ms forget hold are unchanged. Added `rail.ws.more` in 11 locales. T0 with no wire or store change.
+- `node frontend/build.mjs --install` built 109 bundles. Two size warnings came from unchanged gallery-scenery and remote-chat. `python3 scripts/generate-package-assets.py` and `--check` passed. The largest rail stylesheet measured 29,328 bytes.
+- `go test ./internal/wsi18n/...`, `go test ./internal/frontendcontract/...` and `go test ./internal/wsdashboard -run '^(TestRail|TestWorkspaceRoutes|TestGitInit|TestSessionPageOffers)'` passed. `npm run --prefix frontend verify` passed typechecking, 11,601 tests and contracts with three browser-only skips.
+- Local headless Chromium passed the requested Wsbar, Navigation, LifecycleDrag, Actions, HorizontalScroll, PointerFocusHover, WorkspaceAdmission, GitInit, SettingsGearScope, WorkflowModeUI and CompanionSettings checks plus RailArchiveTrash, RailFourState and SettingsSectionTab. Navigation and companion passed on isolated rerun. WorkflowModeUI needed a canonical temp path without `@` because the existing worktree handler compares escaped paths literally (`worktree_page.go:56` vs `dashboard-rail-interactions.js:564`). Reported separately.
+- `TestRailRowMetaBrowser` passed header modality and failed the 200px approval row assertion `approw: .hb unclipped (w=24)`. Identical failure on archived base `c249e2043e` and candidate (ticket scratch logs `base-rowmeta.log` and `candidate-rowmeta.log`). Session row geometry is outside this phase. Omitted broad browser suites per the fast verification policy, including Gallery (#634).
+- Compared ticket scratch `comparison.png` with `ai-docs/assets/mockups/261229/session-rail-header/index.html` side by side. Dark and light 260px rails match for expanded and collapsed rest and hover, and open menu layout. Fixture language, paths and counts differ. Git menu exclusion verified in the browser.
+
+Full review completed in one round with four independent same-daemon read-only large reviewers. All receipts were clean over `c249e2043e5e84b0153e4971ac7bb53b5f56ac32..0519b84be164c4126f987d24ea1a1bcea0ac4524`. The reviewed code head was `0519b84be164c4126f987d24ea1a1bcea0ac4524`. Only the ticket closure follows on `impl/develop/blob-gusto-anvil`. The terminal handoff records the resulting closure OID.
+
+- correctness `id:tastingbullpenoutsellcountable` — `~/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/d3bc37c9-01-findings.md`
+- fit `id:conchunopenedenrichpessimist` — `~/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/8f956a6f-01-findings.md`
+- test `id:threadfreestylescorelessshortage` — `~/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/b3e06510-01-findings.md`
+- performance `id:zeppelinstabilizerisksports` — `~/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/95a2a39f-01-findings.md`
+
+Minor notes cover tabular figures, reduced motion for drag targets, companion dock gradient and stylesheet placement, locale key ordering, and missing coarse-pointer overlap coverage. No Critical or Important findings. The candidate worktree was clean with no `.verification.local/`. Capture and verification files stayed in ticket scratch.
 
 ## Verification
 

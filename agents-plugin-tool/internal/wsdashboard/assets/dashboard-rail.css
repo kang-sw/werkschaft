@@ -116,13 +116,13 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rlist > .empty { padding: 10px 12px; font-size: 12.5px; color: var(--wb-muted-fg); }
 .rail .rws { min-width: 0; max-width: 100%; }
 .rail :is(.rws, details.rws-unreg) { flex: none; margin-top: 0; border-radius: 10px; overflow: hidden; background: var(--wb-card); contain: layout style paint; }
-.rail .wsbar { display: flex; align-items: center; gap: 8px; padding: 3px 12px; min-height: 28px; min-width: 0; max-width: 100%; box-sizing: border-box; background: var(--wb-topic); color: var(--wb-on-topic); cursor: pointer; user-select: none; }
-.rail .wstog { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 0; border: 0; border-radius: 4px; font: inherit; text-align: left; background: transparent; color: inherit; cursor: pointer; }
+.rail .wsbar { --ws-bg: var(--wb-topic); position: relative; display: flex; align-items: center; padding: 0 10px 0 12px; min-height: 28px; min-width: 0; max-width: 100%; box-sizing: border-box; background: var(--ws-bg); color: var(--wb-on-topic); cursor: pointer; user-select: none; }
+.rail .wstog { display: flex; align-items: center; gap: 7px; flex: 1 1 0; align-self: stretch; min-width: 0; overflow: hidden; padding: 0; border: 0; border-radius: 4px; font: inherit; text-align: left; background: transparent; color: inherit; cursor: pointer; }
 .rail .wstog:focus-visible { outline: 1.5px solid currentColor; outline-offset: 2px; }
 .rail .wsbar .wsi { display: inline-flex; flex: none; opacity: .8; margin-right: -2px; }
 .rail .wsbar .nm { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rail .wsbar .pp { font-family: var(--wb-mono); font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1e6 auto; }
-.rail .wsbar .ct { font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: rgb(127 127 127 / .28); flex: none; }
+.rail .wsbar .ct { display: none; margin-left: 6px; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: rgb(127 127 127 / .28); flex: none; }
 .rail .rws.col .wsbody { display: none; }
 /* the + buttons (a worktree row's new session among them) and forget:
    quiet until their line is hovered or they are
@@ -130,9 +130,9 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
    popover is open */
 .rail .radd, .rail .rforget, .rail .rnew, .rail .rdel, .rail .rpwt { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: 0; cursor: pointer; transition: opacity .12s; }
 .rail .radd .i, .rail .rforget .i, .rail .rnew .i, .rail .rdel .i, .rail .rpwt .i { width: 13px; height: 13px; stroke-width: 1.8; }
-.rail .rhd:hover .radd, .rail .wsbar:hover .radd, .rail .wsbar:hover .rforget, .rail .wsbar:hover .rnew, .rail .wthd:hover .rnew, .rail .wthd:hover .rdel, .rail .wthd:hover .rpwt, .rail .radd:focus-visible, .rail .rforget:focus-visible, .rail .rnew:focus-visible, .rail .rdel:focus-visible, .rail .rpwt:focus-visible { opacity: .7; }
+.rail .rhd:hover .radd, .rail .wthd:hover .rnew, .rail .wthd:hover .rdel, .rail .wthd:hover .rpwt, .rail .radd:focus-visible, .rail .rforget:focus-visible, .rail .rnew:focus-visible, .rail .rdel:focus-visible, .rail .rpwt:focus-visible { opacity: .7; }
 @media (hover: none) { .rail .radd, .rail .rforget, .rail .rnew, .rail .rdel, .rail .rpwt { opacity: .5; } }
-.rail .rhd .radd:hover, .rail .wsbar .radd:hover, .rail .wsbar .rforget:hover, .rail .rhd .radd[aria-expanded="true"], .rail .wsbar .radd[aria-expanded="true"], .rail .rnew:hover, .rail .rnew[aria-expanded="true"], .rail .rdel:hover, .rail .rpwt:hover { opacity: 1; background: rgb(127 127 127 / .22); }
+.rail .rhd .radd:hover, .rail .rhd .radd[aria-expanded="true"], .rail .rnew:hover, .rail .rnew[aria-expanded="true"], .rail .rdel:hover, .rail .rpwt:hover { opacity: 1; background: rgb(127 127 127 / .22); }
 .rail .radd:focus-visible, .rail .rforget:focus-visible, .rail .rnew:focus-visible, .rail .rdel:focus-visible, .rail .rpwt:focus-visible { outline: 1.5px solid currentColor; outline-offset: 1px; }
 .rail .rpwt.on, .rail .rpwt[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }
 .rail .rpwt.on:hover, .rail .rpwt[aria-pressed="true"]:hover { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 24%, transparent); }
@@ -140,11 +140,48 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wthd .rdel { opacity: .6; color: var(--wb-muted-fg); }
 .rail .wthd .rdel:hover, .rail .wthd .rdel:focus-visible { opacity: 1; color: var(--wb-fail); background: var(--wb-muted); }
 .rail .rforget:disabled { cursor: progress; }
-/* A plain folder's way forward stays visible even before hover. */
-.rail .rgit { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: .6; cursor: pointer; transition: opacity .12s; }
-.rail .rgit .i { width: 13px; height: 13px; stroke-width: 1.8; }
-.rail .rgit:hover, .rail .rgit:focus-visible, .rail .rgit[aria-expanded="true"] { opacity: 1; background: rgb(127 127 127 / .22); }
-.rail .rgit:focus-visible { outline: 1.5px solid currentColor; outline-offset: 1px; }
+/* Only the collapsed count sizes the tray anchor. Keep that width during
+   the swap so the name and path never reflow. Approvals sit beyond it. */
+.rail .ws-end { position: relative; flex: none; display: flex; align-items: center; align-self: stretch; }
+.rail .rws.col > .wsbar .ct { display: inline-flex; visibility: var(--ws-count, visible); }
+.rail .wsbar:is(:hover, [data-menu-open="1"]),
+:root:not([data-rail-ptr]) .rail .wsbar:focus-within,
+:root.rdragging-life .rail .wsbar:has(.ws-drops) {
+  --ws-bg: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-topic));
+  --ws-count: hidden;
+  --ws-show: 1;
+  --ws-hit: auto;
+  --ws-right: 0;
+  --ws-action: .76;
+}
+.rail .ws-tray, .rail .ws-drops {
+  position: absolute; inset-block: 0; right: var(--ws-right, 0); z-index: 2;
+  display: inline-flex; align-items: center; gap: 2px; padding-left: 26px;
+  background: linear-gradient(to right, transparent, var(--ws-bg) 22px);
+  opacity: var(--ws-show, 0); pointer-events: var(--ws-hit, none);
+  transition: opacity .12s;
+}
+.rail .ws-drops { display: none; }
+:root.rdragging-life .rail .ws-drops { display: inline-flex; }
+:root.rdragging-life .rail .ws-tray:has(.rmore[data-plain-folder]) { display: none; }
+.rail .ws-tray .rmore {
+  position: relative; display: inline-grid; place-items: center; border: 0; padding: 0;
+  background: transparent; border-radius: 5px; color: inherit; cursor: pointer; font: 700 16px/1 var(--wb-sans);
+}
+.rail .ws-tray button { width: 20px; height: 20px; opacity: var(--ws-action, .55); }
+.rail .ws-tray button:is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; background: rgb(127 127 127 / .24); }
+.rail .wsbar:has(.rmore[aria-current="page"])::before {
+  content: ""; position: absolute; left: 0; inset-block: 5px; width: 2.5px;
+  background: var(--wb-primary); border-radius: 0 3px 3px 0; pointer-events: none;
+}
+.rail .rmore[aria-current="page"]::after {
+  content: ""; position: absolute; right: 1px; top: 1px; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--wb-primary); box-shadow: 0 0 0 1px var(--ws-bg);
+}
+@media (hover: none), (pointer: coarse) {
+  .rail .wsbar { --ws-show: 1; --ws-hit: auto; --ws-right: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .rail .ws-tray { transition: none; } }
 .rail .wsbody { padding-top: 2px; min-width: 0; max-width: 100%; }
 .rail .rwt { padding: 4px 0 2px; min-width: 0; max-width: 100%; }
 /* a branch with no sessions carries .empty, which the global .empty placeholder

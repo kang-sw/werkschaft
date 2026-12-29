@@ -41,45 +41,46 @@ const { settle, stubRoutes, applyDefaultTimeouts } = require('./onboarding-brows
       const shortBar = page.locator(`.rws[data-ws=${JSON.stringify(shortWS)}] > .wsbar`);
       await shortBar.waitFor({ state: 'visible' });
 
-      // Move pointer well away from the rail so idle captures have no hover state.
-      await page.mouse.move(1200, 500);
-      await page.waitForFunction(ws => {
-        const gear = document.querySelector(`.rws[data-ws=${JSON.stringify(ws)}] > .wsbar .r-config-gear`);
-        return !!gear && parseFloat(getComputedStyle(gear).opacity) === 0;
-      }, shortWS);
-      await settle(page);
-
-      const measure = () => shortBar.evaluate(bar => {
+      const away = () => page.mouse.move(1200, 500);
+      const toggle = shortBar.locator('.wstog');
+      const more = shortBar.locator('.rmore');
+      const tray = shortBar.locator('.ws-tray');
+      const menu = page.locator('body > .rpop.rmenu [role=menu]');
+      const items = menu.locator('[role=menuitem]');
+      const focused = el => el.evaluate(b => document.activeElement === b);
+      const geometry = () => shortBar.evaluate(bar => ['.wstog', '.nm', '.pp'].map(sel => {
+        const { left, right } = bar.querySelector(sel).getBoundingClientRect();
+        return [left, right];
+      }));
+      const state = async (name, shown, count) => {
+        await settle(page);
+        assert.deepEqual(await tray.evaluate(t => [getComputedStyle(t).opacity, getComputedStyle(t).pointerEvents]),
+          shown ? ['1', 'auto'] : ['0', 'none'], name);
+        assert.equal(await shortBar.locator('.ct').isVisible(), count, name);
+        assert.equal(await shortBar.locator('.ws-drops').isVisible(), false);
+        if (shots && name) {
+          const clip = await shortBar.boundingBox();
+          if (name === 'menu') {
+            const box = await page.locator('body > .rpop.rmenu').boundingBox();
+            clip.width = Math.max(clip.width, box.x + box.width - clip.x);
+            clip.height = box.y + box.height - clip.y;
+          }
+          await page.screenshot({ path: path.join(shots, 'live-' + theme + '-' + name + '.png'), clip, scale: 'css' });
+        }
+      };
+      await away();
+      await page.evaluate(() => document.documentElement.style.setProperty('--rail-w', '260px'));
+      await state('expanded', false, false);
+      const idle = await geometry();
+      assert.ok(Math.abs((await page.locator('#rail').boundingBox()).width - 260) <= 1);
+      assert.equal(await shortBar.locator('.memo-count').count(), 0);
+      assert.deepEqual(await tray.locator('button').evaluateAll(bs => bs.map(b => b.className)), ['rnew', 'rmore', 'rforget']);
+      assert.ok(await shortBar.evaluate(bar => {
         const rail = document.getElementById('rail');
-        const gear = bar.querySelector('.r-config-gear');
-        const memo = bar.querySelector('.memo-count');
-        const ct = bar.querySelector('.ct');
-        const tog = bar.querySelector('.wstog');
-        const r = el => el.getBoundingClientRect();
-        const b = r(bar), g = r(gear), c = r(ct), t = r(tog);
-        const padRight = parseFloat(getComputedStyle(bar).paddingRight);
-        return {
-          hasMemoCount: !!memo,
-          gearDisplay: getComputedStyle(gear).display,
-          gearOpacity: parseFloat(getComputedStyle(gear).opacity),
-          barRect: { left: b.left, right: b.right, width: b.width },
-          padRight,
-          togRect: { left: t.left, right: t.right },
-          gearRect: { left: g.left, right: g.right, width: g.width },
-          ctRect: { left: c.left, right: c.right, width: c.width },
-          overflowDoc: document.documentElement.scrollWidth > window.innerWidth,
-          overflowRail: rail.scrollWidth > rail.clientWidth,
-        };
-      });
-
-      const idle = await measure();
-      assert.equal(idle.overflowDoc, false, `${theme} idle: no document horizontal overflow`);
-      assert.equal(idle.overflowRail, false, `${theme} idle: no rail horizontal overflow`);
-      assert.equal(idle.hasMemoCount, false, `${theme} idle: wsbar has no per-workspace memo-count`);
-      assert.equal(idle.gearOpacity, 0, `${theme} idle: gear starts hidden`);
-      assert.ok(idle.gearRect.right < idle.ctRect.left, `${theme} idle: gear precedes ct`);
-      assert.ok(Math.abs((idle.barRect.right - idle.padRight) - idle.ctRect.right) <= 1,
-        `${theme} idle: expected ct flush at right edge of wsbar`);
+        return document.documentElement.scrollWidth <= window.innerWidth && rail.scrollWidth <= rail.clientWidth &&
+          Math.abs(bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight) -
+            bar.querySelector('.wstog').getBoundingClientRect().right) < 1;
+      }), 'expanded toggle fills the bar without overflow');
 
       // Default (Scenery-off) card rail: rounded borderless --wb-card cards on a
       // deeper --wb-bg backdrop, with equal gutters and no horizontal overflow.
@@ -118,44 +119,99 @@ const { settle, stubRoutes, applyDefaultTimeouts } = require('./onboarding-brows
         assert.equal(card.listOverflowX, false, `${theme} default: no #rlist horizontal overflow`);
       }
 
-      if (shots) {
-        await page.locator('#rail').screenshot({ path: path.join(shots, `rail-wsbar-idle-${theme}.png`) });
+      await shortBar.hover();
+      await state('hover', true, false);
+      assert.deepEqual(await geometry(), idle);
+      await toggle.click();
+      await away();
+      await state('collapsed', false, true);
+      const collapsed = await geometry();
+      await shortBar.hover();
+      await state('collapsed-hover', true, false);
+      assert.deepEqual(await geometry(), collapsed);
+      await more.click();
+      await away();
+      await menu.waitFor();
+      await state('menu', true, false);
+      assert.deepEqual(await geometry(), collapsed);
+      assert.equal(await shortBar.getAttribute('data-menu-open'), '1');
+      assert.equal(await more.getAttribute('aria-expanded'), 'true');
+      assert.equal(await items.count(), 6);
+      assert.deepEqual(await items.evaluateAll(bs => bs.map(b => b.dataset.k || b.dataset.scopeEntry ||
+        (b.hasAttribute('data-git-init') ? 'init' : b.querySelector('use').getAttribute('href')))),
+        ['arch', 'del', 'init', 'project', '#i-folder', '#i-copy']);
+      const labels = await items.allTextContents();
+      assert.match(labels[3], /settings/i);
+      assert.ok(labels.every(text => !text.includes('js.')));
+      assert.ok(await focused(items.first()));
+      for (const [key, index] of [['ArrowUp',5], ['Home',0], ['End',5], ['ArrowDown',0]]) {
+        await page.keyboard.press(key);
+        assert.ok(await focused(items.nth(index)), key);
       }
-
-      // Hover the project gear inside the short workspace bar.
-      await shortBar.locator('.r-config-gear').hover();
-      await page.waitForFunction(ws => {
-        const gear = document.querySelector(`.rws[data-ws=${JSON.stringify(ws)}] > .wsbar .r-config-gear`);
-        return !!gear && parseFloat(getComputedStyle(gear).opacity) >= 0.8;
-      }, shortWS);
-      await settle(page);
-      const hovered = await measure();
-      assert.ok(hovered.gearOpacity >= 0.8, `${theme} hover: gear reveals (opacity=${hovered.gearOpacity})`);
-      assert.ok(Math.abs(hovered.togRect.right - idle.togRect.right) < 0.1, `${theme} hover: wstog must not shift`);
-      assert.ok(Math.abs(hovered.gearRect.left - idle.gearRect.left) < 0.1, `${theme} hover: gear must not shift`);
-      assert.ok(Math.abs(hovered.ctRect.left - idle.ctRect.left) < 0.1, `${theme} hover: ct must not shift`);
-
-      if (shots) {
-        await page.locator('#rail').screenshot({ path: path.join(shots, `rail-wsbar-hover-${theme}.png`) });
-      }
-
-      // Without data-can-control, gear is display:none and ct remains flush at right edge.
-      await page.mouse.move(1200, 500);
-      await page.evaluate(() => document.documentElement.removeAttribute('data-can-control'));
-      await page.waitForFunction(ws => {
-        const gear = document.querySelector(`.rws[data-ws=${JSON.stringify(ws)}] > .wsbar .r-config-gear`);
-        return !!gear && getComputedStyle(gear).display === 'none';
-      }, shortWS);
-      const readonly = await measure();
-      assert.equal(readonly.gearDisplay, 'none', `${theme} readonly: gear is hidden from layout`);
-      assert.ok(Math.abs((readonly.barRect.right - readonly.padRight) - readonly.ctRect.right) <= 1,
-        `${theme} readonly: ct stays flush at right edge`);
-      await page.evaluate(() => document.documentElement.setAttribute('data-can-control', '1'));
-
+      await page.keyboard.press('Escape');
+      assert.ok(await focused(more));
+      await state('', true, false);
+      assert.equal(await more.getAttribute('aria-expanded'), 'false');
+      assert.equal(await shortBar.getAttribute('data-menu-open'), null);
+      await more.press('Space');
+      await menu.waitFor();
+      await more.click();
+      await menu.waitFor({ state: 'detached' });
+      await toggle.click({ button: 'right' });
+      assert.deepEqual(await items.allTextContents(), labels);
+      await page.mouse.click(1200, 500);
+      assert.ok(!(await focused(more)), 'outside click keeps its own focus');
+      await menu.waitFor({ state: 'detached' });
+      await toggle.press('Shift+F10');
+      assert.deepEqual(await items.allTextContents(), labels);
+      await items.first().click();
+      const popup = page.locator('.rfpop:not([hidden])');
+      await popup.locator('.rfq:focus').waitFor();
+      await popup.locator('.rftab[data-k=del]').click();
+      await page.keyboard.press('Escape');
+      assert.ok(await focused(more));
+      await shortBar.hover();
+      const forget = tray.locator('.rforget');
+      await forget.hover();
+      await page.mouse.down();
+      const hold = await forget.evaluate(b => {
+        const s = getComputedStyle(b);
+        return [s.position, s.overflow, s.isolation, s.getPropertyValue('--d-hold-dur'), getComputedStyle(b, '::before').animationName];
+      });
+      await page.mouse.up();
+      assert.deepEqual(hold, ['relative', 'hidden', 'isolate', '1500ms', 'd-hold-radial']);
+      await shortBar.evaluate(bar => {
+        const chip = document.createElement('span');
+        chip.className = 'chip perm';
+        chip.textContent = '3';
+        bar.appendChild(chip);
+        bar.querySelector('.rmore').setAttribute('aria-current', 'page');
+      });
+      await more.press('Enter');
+      assert.equal(await menu.locator('[data-scope-entry=project]').getAttribute('aria-current'), 'page');
+      assert.ok(await shortBar.evaluate(bar => {
+        const chip = bar.querySelector('.chip.perm').getBoundingClientRect();
+        return chip.width > 0 && chip.right <= bar.getBoundingClientRect().right &&
+          chip.left >= bar.querySelector('.ws-tray').getBoundingClientRect().right;
+      }));
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => {
+        document.documentElement.removeAttribute('data-can-control');
+        document.documentElement.removeAttribute('data-sysopen');
+      });
+      await shortBar.hover();
+      await more.click();
+      await menu.waitFor();
+      assert.deepEqual(await items.allTextContents(), [labels[0], labels[1], labels[5]]);
+      assert.equal(await menu.locator('[role=separator]').count(), 1);
+      await items.nth(1).click();
+      await popup.locator('.rftab[data-k=del][aria-selected=true]').waitFor();
+      await page.keyboard.press('Escape');
+      assert.ok(await focused(more));
       await ctx.close();
     }
     assert.deepEqual(errors, [], `unexpected browser errors: ${errors.join('; ')}`);
-    console.log('PASS: rail wsbar gear-left-of-memo layout verified across dark/light, idle/hover, and readonly');
+    console.log('PASS: rail wsbar overlay, counts, keyboard menu, hold, and viewer gates verified across dark/light');
   } finally {
     await browser.close();
   }

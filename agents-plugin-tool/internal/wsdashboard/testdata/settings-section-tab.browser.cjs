@@ -112,7 +112,9 @@ const [base, p1, w1, s1] = process.argv.slice(2);
     await tab('compaction').click();
     await shows('global', 'compaction', 'compaction tab');
     await closeDialog();
-    await page.locator('[data-scope-entry=project][data-settings-target=' + JSON.stringify(p1) + ']:visible').first().click();
+    const project = page.locator('.wsbar .rmore[data-settings-target=' + JSON.stringify(p1) + ']:visible').first();
+    await project.press('Enter');
+    await page.locator('.rmi[data-scope-entry=project]').click();
     await shows('project', 'account', 'project gear is a fresh entry');
 
     // 4. Deep links: an explicit section opens that tab; a different explicit

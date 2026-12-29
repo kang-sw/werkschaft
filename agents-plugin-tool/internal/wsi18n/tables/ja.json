@@ -8450,6 +8450,7 @@
   "rail.ws.empty.sub": "Git リポジトリまたはフォルダーを追加すると、ここでセッションを管理できます。",
   "rail.ws.empty.title": "ワークスペースはありません",
   "rail.ws.forget": "{0} を忘れる: 一覧から外します (フォルダーは残ります) · 長押しして確定",
+  "rail.ws.more": "ワークスペースのその他の操作",
   "rail.ws.known": "{0} はすでにワークスペースです。変更はありません",
   "rail.ws.known.worktree": "{0} はすでに {1} の Worktree です。変更はありません",
   "rail.ws.merged": "{0} は {1} の Worktree なので、{1} の下に表示されます",

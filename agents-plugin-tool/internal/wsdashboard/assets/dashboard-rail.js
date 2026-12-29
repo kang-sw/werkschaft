@@ -150,6 +150,13 @@
         var active = settings && gear.dataset.scopeEntry === (settings.get("scope") || "global") &&
           (gear.dataset.settingsTarget || "") === (settings.get("target") || "");
         gear.setAttribute("aria-current", active ? "page" : "false");
+        // The settings dialog survives a rail swap. Keep its return target
+        // on the same project even if the user switches settings tabs.
+        var opener = shSettingsEntry && shSettingsEntry.focus;
+        if (opener && !opener.isConnected && opener.classList.contains("rmore") &&
+            gear.classList.contains("rmore") && opener.dataset.settingsTarget === gear.dataset.settingsTarget) {
+          shSettingsEntry.focus = gear;
+        }
       });
     });
   }
@@ -399,6 +406,9 @@
     // Carry focus through consecutive swaps that land before the read phase.
     if (railRefocusPending && (!doc.activeElement || doc.activeElement === doc.body)) return railRefocusPending.focus;
     var a = doc.activeElement, row = a && railEl && WsRail && railEl.contains(a) && a.closest ? a.closest(".rs") : null;
+    if (!row && a && railEl && railEl.contains(a) && a.matches(".rmore")) {
+      return { ws: a.closest(".rws").getAttribute("data-ws") };
+    }
     if (!row && a && railEl && railEl.contains(a) && a.matches(".rlabel-folder")) {
       return { path: a.dataset.folderPath, group: WsRail.groupKey(a) };
     }
@@ -415,7 +425,8 @@
     var a = doc.activeElement, r = region("rail");
     if (!f || !r || (a && a !== doc.body)) return;
     var row = f.rid && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid });
-    var n = f.path ? q(".rlabel-folder", r).find(function (button) {
+    var n = f.ws ? WsRail.refind(r, { cls: "rws", attr: "data-ws", val: f.ws })?.querySelector(".rmore") :
+      f.path ? q(".rlabel-folder", r).find(function (button) {
       return button.dataset.folderPath === f.path && WsRail.groupKey(button) === f.group;
     }) : row && row.querySelector(f.sel);
     if (!n) return;

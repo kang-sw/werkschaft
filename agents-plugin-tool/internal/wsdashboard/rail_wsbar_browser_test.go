@@ -17,15 +17,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestRailWsbarGearLayoutBrowser verifies in headless Chromium that the
-// workspace bar (.wsbar) orders its right-edge cluster as [gear] [memo-count]
-// [ct], keeps [memo-count] and [ct] adjacent at the right edge both with and
-// without data-can-control, reveals the gear on hover with zero horizontal
-// shift, and produces zero console/page errors or overflow. It also pins the
-// default (Scenery-off) card rail: rounded borderless --wb-card .rws cards on
-// the --wb-bg rail backdrop with equal 8px gutters and gaps.
-// WS_RAIL_WSBAR_SHOTS, when set to an absolute directory, writes idle/hover
-// dark/light PNG captures there.
+// TestRailWsbarGearLayoutBrowser checks narrow workspace headers, menu
+// navigation, permission gates, and the default card layout in both themes.
+// WS_RAIL_WSBAR_SHOTS optionally captures each state in an absolute directory.
 func TestRailWsbarGearLayoutBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -56,6 +50,7 @@ func TestRailWsbarGearLayoutBrowser(t *testing.T) {
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 		o.Tracker = &fakeTracker{}
+		o.Agents = &startOrderAgents{}
 		o.Config = backend
 		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/support/choices" {

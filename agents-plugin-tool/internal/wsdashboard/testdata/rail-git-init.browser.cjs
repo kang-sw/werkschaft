@@ -19,7 +19,7 @@ const [base, light, dark, shots] = process.argv.slice(2);
       await page.goto(base + '/s/livesession');
       const workspaceSelector = `.rws[data-ws=${JSON.stringify(folder)}]`;
       const workspace = page.locator(workspaceSelector);
-      const button = workspace.locator('.rgit');
+      const button = workspace.locator('.rmore');
       const dialog = page.locator('dialog.rgitdlg');
       const closed = async () => {
         await dialog.waitFor({ state: 'hidden' });
@@ -28,7 +28,7 @@ const [base, light, dark, shots] = process.argv.slice(2);
         await page.waitForFunction(selector => {
           const b = document.querySelector(selector);
           return b && b.getAttribute('aria-expanded') === 'false' && document.activeElement === b;
-        }, workspaceSelector + ' .rgit');
+        }, workspaceSelector + ' .rmore');
       };
       const shot = async name => {
         if (shots) await page.screenshot({ path: path.join(shots, theme + '-' + name + '.png') });
@@ -38,26 +38,24 @@ const [base, light, dark, shots] = process.argv.slice(2);
       await button.waitFor({ state: 'attached' });
       if (!(await button.isVisible())) await page.locator('#railbtn').click();
       await button.waitFor({ state: 'visible' });
-      assert.equal(await button.getAttribute('title'), 'git init하기');
-      assert.equal(await button.getAttribute('aria-label'), 'git init하기');
+      const menu = page.locator('.rpop.rmenu [role=menu]');
+      const init = menu.locator('[data-git-init]');
+      const openMenu = async () => {
+        await workspace.locator('.wsbar').hover();
+        await button.click();
+        await menu.waitFor();
+      };
+      const openInit = async () => {
+        await openMenu();
+        assert.equal(await init.innerText(), 'git init하기');
+        await init.click();
+      };
       assert.equal(await workspace.locator('.radd').count(), 0);
       assert.equal(await workspace.locator('.rnew').count(), 1);
       assert.equal(await workspace.locator('.rnew').getAttribute('data-branch'), '');
       await page.mouse.move(1250, 750);
-      await page.waitForTimeout(150);
-      assert.deepEqual(await button.evaluate(b => {
-        const s = getComputedStyle(b), i = getComputedStyle(b.querySelector('.i'));
-        return [s.width, s.height, s.opacity, i.width, i.height];
-      }), ['18px', '18px', '0.6', '13px', '13px']);
       await shot('rest');
-
-      await button.hover();
-      await page.waitForTimeout(150);
-      assert.equal(await button.evaluate(b => getComputedStyle(b).opacity), '1');
-      await button.focus();
-      await page.waitForTimeout(150);
-      assert.equal(await button.evaluate(b => getComputedStyle(b).opacity), '1');
-      await button.click();
+      await openInit();
       await dialog.waitFor({ state: 'visible' });
       assert.equal(await dialog.locator('.rdhd').innerText(), '이 폴더를 git 폴더로 만들까요?');
       assert.equal(await dialog.locator('.rdpath').innerText(), folder);
@@ -75,20 +73,21 @@ const [base, light, dark, shots] = process.argv.slice(2);
       await closed();
       assert.equal(await button.getAttribute('aria-expanded'), 'false');
       assert.equal(await button.evaluate(b => document.activeElement === b), true);
-      await button.click();
+      await openInit();
       await page.keyboard.press('Escape');
       await closed();
       // Same sysopen visibility and dispatch gate as the other local controls.
       await page.evaluate(() => document.documentElement.removeAttribute('data-sysopen'));
-      assert.equal(await button.isVisible(), false);
-      await button.evaluate(b => b.click());
+      await openMenu();
+      assert.equal(await init.count(), 0);
+      await page.keyboard.press('Escape');
       assert.equal(await dialog.isVisible(), false);
       await page.evaluate(() => document.documentElement.setAttribute('data-sysopen', '1'));
 
       // Git-not-found uses the real modal's refusal box, not a toast.
       const missing = 'git을 찾을 수 없습니다. git을 설치한 뒤 다시 시도하세요.';
       await page.route('**/rail/workspaces/git-init', route => route.fulfill({ status: 502, contentType: 'text/plain', body: missing }));
-      await button.click();
+      await openInit();
       await dialog.locator('.pbtn.go').click();
       await dialog.locator('.rdnote.bad:not([hidden])').waitFor();
       assert.equal(await dialog.locator('.rdnote.bad').innerText(), missing);
@@ -103,18 +102,26 @@ const [base, light, dark, shots] = process.argv.slice(2);
       await dialog.locator('.pbtn.go').click();
       assert.equal((await response).status(), 200);
       await dialog.waitFor({ state: 'hidden' });
-      await button.waitFor({ state: 'detached' });
+      await workspace.locator('.rmore[data-wt-add]').waitFor();
       await workspace.locator('.rnew').waitFor({ state: 'visible' });
       assert.equal(await workspace.locator('.wsbar .wsi use').getAttribute('href'), '#i-repo');
       assert.equal(await workspace.locator('.rwt .wtroot').count(), 1);
       assert.ok(await workspace.locator('.rwt .br').innerText());
-      assert.equal(await workspace.locator('.wsbar .radd').count(), 1);
+      assert.equal(await workspace.locator('.wsbar .rnew').count(), 0);
       assert.equal(await workspace.locator('.rnew').count(), 1);
       assert.equal(await page.locator('.wstoast').last().innerText(), 'notes을(를) git 폴더로 만들었습니다');
       // Hover the normal new-session button, matching the after mockup.
       await workspace.locator('.rnew').hover();
-      await page.waitForTimeout(150);
       await shot('after');
+      await openMenu();
+      assert.equal(await menu.locator('[data-k]').count(), 0);
+      const add = menu.locator('[data-add=wt]');
+      assert.equal(await add.getAttribute('title'), await button.getAttribute('data-wt-add'));
+      assert.ok(!(await add.innerText()).includes('js.'));
+      await add.click();
+      await page.locator('.rpop .spq.mono:focus').waitFor();
+      await page.keyboard.press('Escape');
+      assert.ok(await button.evaluate(b => document.activeElement === b));
       assert.deepEqual(errors, []);
       console.log(theme + ': rest, confirm/cancel/Escape, local gate, error/retry, unborn rail and toast: ok');
       await context.close();

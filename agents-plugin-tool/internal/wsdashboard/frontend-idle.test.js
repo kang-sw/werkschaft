@@ -434,7 +434,11 @@ test('explicit state attributes sync across consent banner, settings popover, au
   const popJs = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
   const popBlock = popJs.match(/\n  function railPopClose\([\s\S]*?\n  function railPopOpen\([\s\S]*?\n  \}/)[0];
   const gmenu = { style: {}, hidden: true, parentNode: {}, focus() {} };
-  const btn = Object.assign(makeAttrs(), { closest() { return null; }, getBoundingClientRect() { return { top: 0, left: 0, bottom: 20, right: 20 }; }, focus() {} });
+  const btn = Object.assign(makeAttrs(), {
+    classList: { contains: name => name === 'settings-toggle' }, closest() { return null; },
+    getBoundingClientRect() { return { top: 0, left: 0, bottom: 20, right: 20 }; },
+    focus() {}
+  });
   const popCtx = {
     wsReadPhase(fn) { fn(); }, q() { return []; }, window: {}, root, doc: { body: { appendChild() {} } }, gmenu,
     rp: { P: null, kind: '', ws: '', btn: null },

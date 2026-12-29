@@ -24,7 +24,7 @@
     function button() {
       if (D.btn && D.btn.isConnected) return D.btn;
       var found = null;
-      q(".rgit", region("rail") || railEl).forEach(function (b) {
+      q(".rmore", region("rail") || railEl).forEach(function (b) {
         var ws = b.closest(".rws");
         if (ws && ws.getAttribute("data-ws") === D.path) found = b;
       });
@@ -474,7 +474,7 @@
     function railPopInsideTarget(t) {
       if (!t || !t.closest) return false;
       if (rp.P.el.contains(t) || window.WsModelPicker?.owns(rp.P.el, t)) return true;
-      return !!t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win, dialog.ws-confirm:has(.rail-close)");
+      return !!t.closest(".radd, .rnew, .rmore, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win, dialog.ws-confirm:has(.rail-close)");
     }
     // Settings suppresses frame hit testing while it is open. Capture its
     // pointerdown before the suppressed frame can swallow the press, reusing

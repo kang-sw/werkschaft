@@ -543,10 +543,10 @@ func TestRailArchivedHiddenStoppedHostedLeadMovesToEndedNotArchived(t *testing.T
 		if strings.Contains(updatedHTML, `<div class="rended" data-k="arch">`) {
 			t.Fatalf("closed archived lead remained in archived fold over SSE:\n%s", updatedHTML)
 		}
-		if !strings.Contains(updatedHTML, `data-k="arch" data-label="Archived" aria-haspopup="dialog" aria-expanded="false" title="0 archived" aria-label="0 archived" data-count="0" data-empty="1"`) {
+		if !strings.Contains(updatedHTML, `data-k="arch" data-label="Archived" data-count="0" data-empty="1"`) {
 			t.Fatalf("archived count did not drop to 0:\n%s", updatedHTML)
 		}
-		if !strings.Contains(updatedHTML, `data-k="del" data-label="Deleted" aria-haspopup="dialog" aria-expanded="false" title="1 deleted" aria-label="1 deleted" data-count="1" data-empty="0"`) {
+		if !strings.Contains(updatedHTML, `data-k="del" data-label="Deleted" data-count="1" data-empty="0"`) {
 			t.Fatalf("ended count did not rise to 1:\n%s", updatedHTML)
 		}
 		if hidden, err := ReadSessionHidden(f.dir, id); err != nil || !hidden {

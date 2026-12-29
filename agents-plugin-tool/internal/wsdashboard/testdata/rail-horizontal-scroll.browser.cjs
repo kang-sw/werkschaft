@@ -16,11 +16,11 @@ async function assertRailBounds(page, label) {
     const rl = document.getElementById('rlist');
     rl.scrollLeft = 120;
     const r = rl.getBoundingClientRect();
-    const foldBtns = [...rl.querySelectorAll('.rfh')].map(el => ({
+    const foldBtns = [...rl.querySelectorAll('button.rfh')].map(el => ({
       kind: el.getAttribute('data-k'),
       rect: el.getBoundingClientRect().toJSON(),
     }));
-    const controls = [...rl.querySelectorAll('.rfh, .rpwt, .rnew, .rdel, .r-config-gear, .wsbar .ct, .rrev, .drtail')]
+    const controls = [...rl.querySelectorAll('.rfh, .rpwt, .rnew, .rdel, .r-config-gear, .wsbar .rmore, .wsbar .ct, .rrev, .drtail')]
       .filter(el => {
         const er = el.getBoundingClientRect();
         return er.width > 0 && er.height > 0;
@@ -67,6 +67,7 @@ async function assertRailBounds(page, label) {
       scrollLeft: rl.scrollLeft,
       rlistRight: r.right,
       foldBtns,
+      folderMenus: rl.querySelectorAll(".wsbar .rmore[data-plain-folder]").length,
       controls,
       rows,
       wthdOutlineOffset,
@@ -130,7 +131,7 @@ async function assertRailBounds(page, label) {
       `${label}: row ${row.id} .drtail must yield before .rl collapses (rlWidth=${row.rlWidth}, tailWidth=${row.tailWidth})`
     );
   }
-  assert.ok(metrics.foldBtns.length >= 4, `${label}: expected worktree and plain-folder archive/trash buttons in #rlist`);
+  assert.ok(metrics.foldBtns.length >= 2 && metrics.folderMenus > 0, `${label}: expected worktree fold buttons and plain-folder menus in #rlist`);
   for (const btn of metrics.foldBtns) {
     assert.ok(
       btn.rect.right <= metrics.rlistRight + 0.5,

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -191,10 +190,7 @@ func TestRailWorkspaceAdmissionBrowser(t *testing.T) {
 			c.Close()
 		}
 	}()
-	shots := "/tmp/rawshots-p2"
-	if err := os.MkdirAll(shots, 0755); err != nil {
-		t.Fatal(err)
-	}
+	shots := t.TempDir()
 	reference, err := filepath.Abs("../../../ai-docs/assets/mockups/261120/rail-workspace-admission/workspace-admission-v1.html")
 	if err != nil {
 		t.Fatal(err)

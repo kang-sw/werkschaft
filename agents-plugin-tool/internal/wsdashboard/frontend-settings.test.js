@@ -313,9 +313,8 @@ test("rail gears preserve native activation and separate it from row actions", (
   const css = readAssetSource("wsdashboard", "dashboard.css");
   assert.match(css, /\.r-config-gear \{[^}]*opacity: 0;/);
   assert.match(css, /\.r-config-gear:hover,\n:root\[data-can-control\] \.rail \.r-config-gear:focus-visible,\n:root\[data-can-control\] \.rail \.r-config-gear\[aria-current="page"\] \{ opacity: 1; \}/);
-  assert.match(markup, /<div class="wsbar">[\s\S]*?\{\{template "r-config-gear" \(settingsgear "project" \.SettingsID ""\)\}\}<span class="ct"/);
-  assert.doesNotMatch(css, /\.rail \.wsbar \.ct \{[^}]*margin-left:\s*auto/);
-  assert.match(css, /:root\[data-can-control\] \.rail \.wsbar > \.r-config-gear,\n:root:not\(\[data-can-control\]\) \.rail \.wsbar > \.r-config-gear \+ \* \{ margin-left: auto; \}/);
+  assert.match(markup, /class="ws-tray">.*class="rmore" data-scope-entry="project" data-settings-target="\{\{\.SettingsID\}\}"/);
+  assert.match(css, /\.rail \.ws-tray .+position: absolute;/s);
 });
 
 test("project rail target survives standalone scope traversal without becoming inspection context", () => {

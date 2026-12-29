@@ -113,6 +113,14 @@
     }
     railEl.addEventListener("click", function (e) {
       var t = e.target;
+      var more = t.closest && t.closest(".rmore");
+      if (more) {
+        e.preventDefault();
+        e.stopPropagation();
+        var info = railHeaderInfo(more);
+        if (info) railHeaderMenu(info, null, true);
+        return;
+      }
       var gear = t.closest && t.closest("[data-scope-entry]");
       if (gear && root.hasAttribute("data-can-control")) {
         e.preventDefault();
@@ -169,12 +177,6 @@
         railParallelToggle(pwt);
         return;
       }
-      var init = t.closest && t.closest(".rgit");
-      if (init) {
-        e.preventDefault();
-        railGitInit(init);
-        return;
-      }
       var del = t.closest && t.closest(".rdel");
       if (del) {
         e.preventDefault();
@@ -187,7 +189,7 @@
         railSleep(sleep);
         return;
       }
-      var fold = t.closest && t.closest(".rfh");
+      var fold = t.closest && t.closest("button.rfh");
       if (fold) {
         e.preventDefault();
         if (!fold.disabled) railPopOpen("fold", fold);
