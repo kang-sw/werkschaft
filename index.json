@@ -691,19 +691,6 @@
         }
       }
     },
-    "261230-bug-whiteboard-sidecar-toggle-llm-compaction": {
-      "registered_at": "2026-12-29T23:24:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-29T23:29:27Z",
-        "impl": {
-          "branch": "impl/develop/shawl-chevy-upper"
-        }
-      }
-    },
     "261230-bug-windows-portable-updater-ps5-module-autoload-and-realpath": {
       "registered_at": "2026-12-29T23:24:30Z",
       "lease": {
