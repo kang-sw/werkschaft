@@ -78,7 +78,7 @@
       if (gate) {
         var owner = !boardWide && window.wbPill.pending && $(topicID);
         var name = owner && inBoard(owner) && owner.getAttribute("data-topic");
-        if (!gate(step, { topic: name })) return;
+        if (!gate(step, { topic: name, keep: lopts?.keep })) return;
         // The gate already tried the pending update. A second flush during
         // anchor selection could replace the target just before focus.
         lopts = { quiet: quiet, keep: true };

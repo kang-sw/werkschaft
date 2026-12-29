@@ -425,6 +425,9 @@
       }
     }
     if (holding) return false;
+    // A resumed lookup still competes for the Overview continuation, but
+    // only the first admission of this navigation may release pending bytes.
+    if (options?.keep) return true;
     if (Object.keys(boardPending).length) boardFlushViewed(true);
     else if (boardDragHeld) console.warn("Board apply skipped", "drag");
     return true;
@@ -483,6 +486,7 @@
   function boardHome() {
     var names = boardPendingNames(), generation = anchorUserScroll;
     function go() {
+      if (gate && !gate(go)) return;
       var first = anchorCards().filter(function (n) { return topicKey(n) !== null; })[0];
       if (generation !== anchorUserScroll) console.warn("Board navigation skipped", "generation");
       else if (first) {
@@ -501,7 +505,7 @@
       boardFlash(names, false);
     }
     var gate = window.wbPill && window.wbPill.beforeNavigate;
-    if (!gate || gate(go)) go();
+    go();
   }
   function boardHoldIndicators() {
     var names = boardPendingNames(), input = boardLatest && boardLatest.html;

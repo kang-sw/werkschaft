@@ -57,7 +57,7 @@ func TestOverviewPageIntegration(t *testing.T) {
 		rest = after
 	}
 	for _, landing := range []string{
-		`paletteLand(owner, row, focus)`,
+		`paletteLand(owner, row, focus, nav.gated)`,
 		`wbHistory.seekPalette(owner, seek,`,
 	} {
 		if !strings.Contains(rest, landing) {

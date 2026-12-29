@@ -359,7 +359,6 @@
         boardLatest = latest;
         try { return swap("board", hash, input, true); }
         finally { boardJsonLegacyApply = false; }
-        return;
       }
       boardJsonDirty.clear(); boardJsonOrderDirty = false;
       boardJsonAppliedShell = input.shellHTML;

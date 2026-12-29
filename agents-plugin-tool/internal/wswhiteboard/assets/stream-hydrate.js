@@ -462,14 +462,14 @@
     var panel = seekPanel(node);
     return panel && Array.from(panel.children).find(function (n) { return n.matches('.entry-body[data-lazy]'); }) || null;
   }
-  function seekLand(node) {
+  function seekLand(node, keep) {
     var panel = seekPanel(node);
     if (panel && !isPanelOpen(panel) && seekLazyBody(node)) panel._wbSeekOpen = true;
     if (panel && panel !== node && !node.matches('.wb-entry.panel')) {
       setPanelOpen(panel, true);
       if (panelState) panelState.opened(panel);
     }
-    return landTarget(node);
+    return landTarget(node, { keep: keep });
   }
   function seekPalette(owner, row, options) {
     options = options || {};
@@ -502,7 +502,7 @@
       seeks.delete(seek);
     }
     if (!live()) return Promise.resolve(null);
-    if (row && (row.kind === 'board-topic' || row.kind === 'board-body')) return Promise.resolve(landTarget(owner));
+    if (row && (row.kind === 'board-topic' || row.kind === 'board-body')) return Promise.resolve(landTarget(owner, { keep: options.keep }));
     if (!ids.length) return Promise.resolve(null);
     seeks.add(seek);
     if (signal) signal.addEventListener('abort', release);
@@ -539,7 +539,7 @@
       return read ? read.then(function () { return node.isConnected ? node : settle(locate); }) : node;
     }).then(function (node) {
       return node ? settle(function () {
-        return node.isConnected && !isStub(node) && !node.closest('[data-wb-held]') && node.closest('.topic') === owner ? seekLand(node) : null;
+        return node.isConnected && !isStub(node) && !node.closest('[data-wb-held]') && node.closest('.topic') === owner ? seekLand(node, options.keep) : null;
       }) : null;
     }).then(function (node) { release(); return node || null; }, function (e) {
       release();

@@ -452,7 +452,8 @@ test('boardJump quiet option preserves panel folds and forwards quiet to loadTar
   assert.deepEqual(seenOpts.map(o => o && o.quiet), [true]);
   assert.equal(panel.open, false, 'quiet boardJump keeps panel disclosure closed');
   assert.equal(context.boardJump('e42'), entry);
-  assert.deepEqual(seenOpts.map(o => o && o.quiet), [true, null]);
+  assert.deepEqual(seenOpts.map(o => o && o.quiet), [true, false]);
+  assert.deepEqual(seenOpts.map(o => o.keep), [true, true]);
   assert.equal(panel.open, true, 'non-quiet boardJump opens panel disclosure');
 });
 

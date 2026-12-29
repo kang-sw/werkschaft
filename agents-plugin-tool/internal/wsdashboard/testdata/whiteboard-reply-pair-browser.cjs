@@ -122,7 +122,7 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
         window.__lt = [];
         const h = window.wbHistory, orig = h.loadTarget;
         window.__mountTarget = id => orig.call(h, document, id, null, false, { quiet: true });
-        h.loadTarget = function (root, id, unfold, fetched, opts) { window.__lt.push([id, opts || null]); return orig.apply(this, arguments); };
+        h.loadTarget = function (root, id, unfold, fetched, opts) { window.__lt.push([id, !!opts?.quiet]); return orig.apply(this, arguments); };
       });
       const calls = () => page.evaluate(() => window.__lt.splice(0));
       const panelOpen = id => page.evaluate(i => { const d = document.querySelector('[id="' + i + '"] div.entry-panel'); return d ? window.wbPanel.isOpen(d) : null; }, id);
@@ -158,7 +158,7 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       await page.locator(bar).click();
       await until(() => page.evaluate(() => window.__lt.length > 0), theme + ': paired header click reaches the board owner');
       const headerCalls = await calls();
-      assert.deepEqual(headerCalls, [['p2', null]], theme + ': paired header click navigates non-quietly to panel p2, not entry ' + ids.v1);
+      assert.deepEqual(headerCalls, [['p2', false]], theme + ': paired header click navigates non-quietly to panel p2, not entry ' + ids.v1);
       const pairStatus = await page.locator('.wbupdate-pair').locator('xpath=ancestor::section[contains(@class,"wbupdate-topic")]').locator('.wbupdate-status').textContent();
       assert.equal((pairStatus || '').trim(), '', theme + ': paired header jump shows no elementmissing status');
       p = await rects(page, pbody);
@@ -167,26 +167,26 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       assert.equal((await closeBoardPanel(ids.notes, theme + ': board panel available to close')).open, false, theme + ': board panel closed before the chip click');
       await laterChip.click();
       await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.notes), theme + ': the chip focuses the pinned board entry');
-      assert.deepEqual(await calls(), [[ids.notes, { quiet: true }]], theme + ': chip navigates quietly to the pinned version');
+      assert.deepEqual(await calls(), [[ids.notes, true]], theme + ': chip navigates quietly to the pinned version');
       assert.equal(await panelOpen(ids.notes), false, theme + ': a quiet chip jump leaves the board panel closed');
       // Cross-topic .wbupdate-rechip: lands quietly on the other topic's panel,
       // keeps the panel closed, flashes it, and shows no elementmissing status.
       assert.equal((await closeBoardPanel(ids.design, theme + ': cross-topic board panel available to close')).open, false, theme + ': cross-topic board panel closed before chip click');
       await crossChip.click();
       await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.design), theme + ': cross-topic chip focuses the other topic panel entry');
-      assert.deepEqual(await calls(), [[ids.design, { quiet: true }]], theme + ': cross-topic chip navigates quietly to the pinned version');
+      assert.deepEqual(await calls(), [[ids.design, true]], theme + ': cross-topic chip navigates quietly to the pinned version');
       assert.equal(await panelOpen(ids.design), false, theme + ': cross-topic chip leaves the other topic panel closed');
       assert.equal(await page.evaluate(i => !!document.querySelector('[id="' + i + '"] div.entry-panel.flash'), ids.design), true, theme + ': cross-topic chip flashes the other topic panel');
       const crossStatus = await cross.locator('xpath=ancestor::section[contains(@class,"wbupdate-topic")]').locator('.wbupdate-status').textContent();
       assert.equal((crossStatus || '').trim(), '', theme + ': cross-topic chip shows no elementmissing status');
       await second.locator('.wbupdate-reply-jump').click();
       await until(() => page.evaluate(() => window.__lt.length > 0), theme + ': the #eN jump reaches the board owner');
-      assert.deepEqual((await calls()).map(c => c[1]), [null], theme + ': a plain #eN jump is not quiet');
+      assert.deepEqual((await calls()).map(c => c[1]), [false], theme + ': a plain #eN jump is not quiet');
       await pendChip.click({ force: true });
       await new Promise(r => setTimeout(r, 400));
       // Inert: no pin to jump to, so the click only falls through to the reply
       // row's own-entry jump (as clicking its prose does), never a quiet jump.
-      assert.deepEqual(await calls(), [['e90', null]], theme + ': the pending chip adds no navigation of its own');
+      assert.deepEqual(await calls(), [['e90', false]], theme + ': the pending chip adds no navigation of its own');
       assert.deepEqual(errors, []);
       assert.deepEqual(consoleErrors, []);
       console.log(`PASS ${theme}: merged card order, static header jump, preview always visible, chips (resolved/pending), quiet navigation, no overflow`);

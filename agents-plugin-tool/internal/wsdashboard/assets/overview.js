@@ -152,7 +152,9 @@
       if (!on) console.error("Board navigation failed", "save");
     }
   }
-  function select(n) { if (window.WsBoardAnchor && n) window.WsBoardAnchor.select(n.closest ? n.closest(ITEM) || n : n); }
+  function select(n, gated) {
+    if (window.WsBoardAnchor && n) window.WsBoardAnchor.select(n.closest ? n.closest(ITEM) || n : n, { keep: gated });
+  }
   function keep(n, offset) { return o.keep(n, { offset: offset, observe: [o.board] }); }
   function flash(n) {
     n.classList.remove("overview-flash"); void n.offsetWidth; n.classList.add("overview-flash");
@@ -222,7 +224,7 @@
     save(); changed(); notifyDone();
     if (!state) hint();
   }
-  function commitLand(key, done, options, liveKeep) {
+  function commitLand(key, done, options, liveKeep, gated) {
     var live = overviewStep("landing target", function () {
       var node = findBoardNode(key);
       return node && node.isConnected && !node.hasAttribute("data-state-filtered") ? node : null;
@@ -230,10 +232,10 @@
     if (live) overviewStep("landing", function () {
       var anc = window.WsBoardAnchor;
       if (anc && ((anc.free && anc.free()) || (anc.bounded && anc.bounded())) && anc.select) {
-        anc.select(live, { still: false, smooth: false, force: true });
+        anc.select(live, { still: false, smooth: false, force: true, keep: gated });
       } else {
         keep(live, clearance(live));
-        select(live);
+        select(live, gated);
       }
     });
     // Keep the preview lease through selection, even when a newer jump
@@ -295,7 +297,7 @@
         var ready;
         try { ready = gate(land, intent); }
         catch (_) { console.error("Board navigation failed", "landing gate"); intent.cancel(); return; }
-        if (ready) commitLand(selKey, done, options, liveKeep);
+        if (ready) commitLand(selKey, done, options, liveKeep, true);
       };
       land();
       return;

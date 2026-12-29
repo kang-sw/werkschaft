@@ -220,7 +220,7 @@
     if (window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
     if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
     var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
-    if (card) anchor.select(card, { smooth: false });
+    if (card) anchor.select(card, { smooth: false, keep: !!gate });
     else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
     if (revealOnly) {
       topic.setAttribute("tabindex", "-1");

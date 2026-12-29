@@ -33,7 +33,7 @@
     if (!topic) return null;
     // A dashboard card fold hides the whole topic; reveal it before geometry.
     var unfold = window.WsCards && window.WsCards.unfoldTopic;
-    var row = history.loadTarget(topic, entry, unfold);
+    var row = history.loadTarget(topic, entry, unfold, false, gate ? { keep: true } : undefined);
     if (row) {
       // The arrival blink's more specific animation would mask the flash and
       // replay it when the blink ends, so neither may outlive this one.

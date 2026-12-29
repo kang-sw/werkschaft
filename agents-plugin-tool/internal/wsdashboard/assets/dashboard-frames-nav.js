@@ -30,7 +30,10 @@
     if (attempt.cancelled || boardJump.attempt !== attempt) return;
     if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
     var gate = window.wbPill && window.wbPill.beforeNavigate;
-    if (gate && !gate(function () { boardJump(id, opts, attempt); }, { cancel: function () { attempt.cancelled = true; } })) return true;
+    if (gate) {
+      if (!gate(function () { boardJump(id, opts, attempt); }, { keep: attempt.gated, cancel: function () { attempt.cancelled = true; } })) return true;
+      attempt.gated = true;
+    }
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
     // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
     var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
@@ -41,6 +44,7 @@
     try {
       var isTopic = id.indexOf("topic-") === 0;
       var quiet = !!(opts && opts.quiet), lopts = quiet ? { quiet: true } : undefined;
+      if (attempt.gated) lopts = { quiet: quiet, keep: true };
       var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
       if (typeof virtualHydrateForTarget === "function") {
         virtualHydrateForTarget(id);
@@ -95,13 +99,13 @@
         if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
         var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
         // loadTarget has already navigated to an exact history target.
-        if (!loaded && card === target) { anchor.select(card, { smooth: false }); return; }
-        if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant" });
+        if (!loaded && card === target) { anchor.select(card, { smooth: false, keep: attempt.gated }); return; }
+        if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant", keep: attempt.gated });
         else if (!loaded && window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
         // History targets were anchored by the loader; never scroll their clip.
         if (!target.closest(".wb-history")) {
           if (!loaded && (!w || !w.navigate)) {
-            if (card) anchor.select(card, { smooth: false });
+            if (card) anchor.select(card, { smooth: false, keep: attempt.gated });
             if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
               var navCol = $("bcol");
               window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
