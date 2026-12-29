@@ -28,11 +28,12 @@ import (
 // which no further events are delivered and the handles are closed.
 //
 // No steady-state polling: the watcher stats only in response to an event.
-// On darwin the leaf holds exactly two vnode descriptors (the file's
-// O_EVTONLY descriptor while it exists, and its parent's
-// O_EVTONLY|O_DIRECTORY descriptor) plus the ancestor namespace guards that
-// Start uses, whatever the number of siblings, so a directory with more than
-// maxDarwinFileHandles entries is watched without hitting that cap.
+// On darwin all watches share one kqueue and one O_EVTONLY|O_DIRECTORY
+// descriptor per unique parent/ancestor path. Each leaf holds one private
+// O_EVTONLY file descriptor while its target exists, whatever the number of
+// siblings, so a directory with more than maxDarwinFileHandles entries is
+// watched without hitting that cap. Symlink targets are reported through
+// parent events and are never followed.
 //
 // Callbacks run synchronously on a watcher goroutine. Keep them prompt and
 // non-blocking, and never call stop from inside them (stop joins that
