@@ -123,6 +123,7 @@ async function previews(card, label) {
       el.querySelector('.cimgs').innerHTML = image
         ? '<div class="ichip"><img alt="preview" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2256%22 height=%2256%22%3E%3Ccircle cx=%2228%22 cy=%2228%22 r=%2222%22 fill=%22teal%22/%3E%3C/svg%3E"></div>' : '';
       el.querySelector('.cchips').innerHTML = chip ? '<span class="achip">notes.txt</span>' : '';
+      for (const box of el.querySelectorAll('.cimgs,.cchips')) box.hidden = !box.firstChild;
     }, state);
     const g = await checkFooter(card, false, true, label + ' ' + state);
     let top = g.card.top + 13;
@@ -158,6 +159,7 @@ async function deliveryRows(card, label, initial) {
       if (state.includes('recovery')) make('d-outbox d-outbox-recovery', 'paused message');
       if (state.includes('images')) el.querySelector('.cimgs').innerHTML = '<div class="ichip" style="width:56px;height:56px"></div>';
       if (state.includes('chips')) el.querySelector('.cchips').innerHTML = '<span class="achip">notes.txt</span>';
+      for (const box of el.querySelectorAll('.cimgs,.cchips')) box.hidden = !box.firstChild;
     }, state);
     const g = await checkFooter(card, false, true, label + ' delivery ' + state);
     const r = await card.evaluate(el => {
@@ -183,6 +185,7 @@ async function deliveryRows(card, label, initial) {
       el.querySelectorAll('.d-outbox').forEach(box => { box.hidden = true; });
       el.querySelector('.cimgs').innerHTML = '';
       el.querySelector('.cchips').innerHTML = '';
+      for (const box of el.querySelectorAll('.cimgs,.cchips')) box.hidden = !box.firstChild;
     });
     const after = await checkFooter(card, false, true, tag + ' hidden');
     near(after.row.top - after.card.top, 13, tag + ' hidden gap');
