@@ -66,15 +66,19 @@ func (n *WhiteboardNudges) processBoard(t nudgeTarget, now time.Time) (time.Time
 		// No board, an ineligible lead, or a failure that retries soon anyway.
 		return next, presence
 	}
-	hygiene, waitsOnTicket, err := n.processHygiene(t, now, inner, tickets)
+	hygiene, _, err := n.processHygiene(t, now, inner, tickets)
 	if err != nil {
 		fmt.Fprintf(n.log, "whiteboard hygiene: %s: %v\n", wsmailbox.ReplyID(t.key), err)
 	}
 	if err != nil || !hygiene.IsZero() && !hygiene.After(now) {
 		hygiene = now.Add(n.interval)
 	}
-	if check, ok := n.checks[t]; ok && waitsOnTicket {
-		check.tickets = true
+	if err == nil && tickets.checked {
+		if n.checks == nil {
+			n.checks = map[nudgeTarget]nudgeBoardCheck{}
+		}
+		check := tickets.check
+		check.tickets = tickets.seen
 		n.checks[t] = check
 	}
 	if next.IsZero() || !hygiene.IsZero() && hygiene.Before(next) {
@@ -147,6 +151,9 @@ func (n *WhiteboardNudges) peekHygiene(t nudgeTarget, now time.Time, inner wswhi
 		if slot.board == nil {
 			return nil
 		}
+		if tickets.checked && !tickets.check.matches(slot) {
+			return errNudgeBoardChanged
+		}
 		present = true
 		instance = slot.board.Instance()
 		revision, hygiene = slot.revisions()
@@ -156,6 +163,11 @@ func (n *WhiteboardNudges) peekHygiene(t nudgeTarget, now time.Time, inner wswhi
 	})
 	if err != nil || !present {
 		return plan, nil, err
+	}
+	if inner == nil {
+		for _, stem := range stems {
+			tickets.seen[stem] = memoTicketStatus{}
+		}
 	}
 	if inner != nil {
 		// Outside every board lock: a lookup may read the ticket tree.
@@ -174,7 +186,11 @@ func (n *WhiteboardNudges) peekHygiene(t nudgeTarget, now time.Time, inner wswhi
 			if r, h := slot.revisions(); r != revision || h != hygiene {
 				return errNudgeBoardChanged
 			}
-			return fn(slot.board)
+			err := fn(slot.board)
+			if err == nil {
+				tickets.check, tickets.checked = n.stores.stampNudgeCheck(t, slot), true
+			}
+			return err
 		})
 	}
 	err = unchanged(func(board *wswhiteboard.BoardDB) error {

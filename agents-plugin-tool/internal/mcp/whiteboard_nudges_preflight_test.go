@@ -150,9 +150,18 @@ func TestWhiteboardNudgeRecoveryPreservesDeadlinesAndRefreshesDependencies(t *te
 	if !f.n.recoverSchedule(found, boards, presence, nil)[f.target] || !found[f.target].Equal(next) {
 		t.Fatal("missed poke was not detected by revision")
 	}
+	r := &waitingNudgeTickets{status: "ready"}
+	f.n.tickets = func(string) wswhiteboard.TicketResolver { return r }
 	f.n.process(f.target, nudgeNow)
 	found = map[nudgeTarget]time.Time{f.target: {}}
+	if f.n.recoverSchedule(found, boards, presence, nil)[f.target] || !found[f.target].Equal(next) {
+		t.Fatal("unchanged ticket dependencies caused admission or lost their deadline")
+	}
+	if got := f.n.checks[f.target].tickets["261208-feat-example"]; got != (memoTicketStatus{"ready", true}) {
+		t.Fatalf("ticket observation = %+v", got)
+	}
+	r.status = "done"
 	if !f.n.recoverSchedule(found, boards, presence, nil)[f.target] || !found[f.target].Equal(next) {
-		t.Fatal("unchanged ticket dependencies lost their recovery check")
+		t.Fatal("ticket status change lost its prompt refresh or existing deadline")
 	}
 }

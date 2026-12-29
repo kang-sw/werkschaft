@@ -67,9 +67,10 @@ type WhiteboardNudges struct {
 }
 
 type nudgeBoardCheck struct {
-	revision uint64
-	hygiene  uint64 // BoardDB.HygieneRevision
-	tickets  bool
+	revision, hygiene                 uint64 // recovery revision and store-owned hygiene epoch
+	storeChangeSeq                    uint64
+	tickets                           map[string]memoTicketStatus
+	instance, rawRevision, rawHygiene uint64 // admission revalidation only
 }
 
 type nudgeKeyIdentity struct{ Root, Scope, Parent string }
@@ -335,7 +336,9 @@ type memoTicketStatus struct {
 // throughout PeekNotify and Notify, or PeekHygiene and NotifyHygiene. A new,
 // unprefetched dependency fails closed.
 type memoTicketResolver struct {
-	seen map[string]memoTicketStatus
+	seen    map[string]memoTicketStatus
+	check   nudgeBoardCheck
+	checked bool
 }
 
 func (m *memoTicketResolver) TicketStatus(stem string) (string, bool) {
@@ -387,8 +390,16 @@ func (n *WhiteboardNudges) processNotices(t nudgeTarget, now time.Time, inner ws
 		instance, revision, hygiene = slot.board.Instance(), slot.board.Revision(), slot.board.HygieneRevision()
 		var err error
 		stems, err = slot.board.NotifyTicketStems()
+		if inner == nil {
+			for _, stem := range stems {
+				tickets.seen[stem] = memoTicketStatus{}
+			}
+		}
 		if err == nil && (inner == nil || len(stems) == 0) {
 			next, due, err = slot.board.PeekNotify(replyID, now, tickets)
+			if err == nil {
+				tickets.check, tickets.checked = n.stores.stampNudgeCheck(t, slot), true
+			}
 		}
 		return err
 	})
@@ -398,19 +409,16 @@ func (n *WhiteboardNudges) processNotices(t nudgeTarget, now time.Time, inner ws
 			tickets.seen[stem] = memoTicketStatus{status, ok}
 		}
 		err = n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
-			if slot.board == nil || slot.board.Instance() != instance || slot.board.Revision() != revision {
+			if slot.board == nil || slot.board.Instance() != instance || slot.board.Revision() != revision || slot.board.HygieneRevision() != hygiene {
 				return errNudgeBoardChanged
 			}
 			var err error
 			next, due, err = slot.board.PeekNotify(replyID, now, tickets)
+			if err == nil {
+				tickets.check, tickets.checked = n.stores.stampNudgeCheck(t, slot), true
+			}
 			return err
 		})
-	}
-	if err == nil && presence == nudgePresent {
-		if n.checks == nil {
-			n.checks = map[nudgeTarget]nudgeBoardCheck{}
-		}
-		n.checks[t] = nudgeBoardCheck{revision, hygiene, len(stems) > 0}
 	}
 	if err == nil && (presence == nudgeAbsent || !due) {
 		if !next.IsZero() && !next.After(now) {
@@ -433,7 +441,7 @@ func (n *WhiteboardNudges) processNotices(t nudgeTarget, now time.Time, inner ws
 				return nil
 			}
 			presence = nudgePresent
-			if slot.board.Instance() != instance || slot.board.Revision() != revision {
+			if slot.board.Instance() != instance || slot.board.Revision() != revision || slot.board.HygieneRevision() != hygiene {
 				return errNudgeBoardChanged
 			}
 			var notifyErr error
@@ -441,7 +449,7 @@ func (n *WhiteboardNudges) processNotices(t nudgeTarget, now time.Time, inner ws
 				return mail(replyID, message, now)
 			}, wswake.Mailbox.Wake, tickets)
 			if notifyErr == nil {
-				n.checks[t] = nudgeBoardCheck{slot.board.Revision(), hygiene, len(stems) > 0}
+				tickets.check, tickets.checked = n.stores.stampNudgeCheck(t, slot), true
 			}
 			return notifyErr
 		})
@@ -461,33 +469,6 @@ func (n *WhiteboardNudges) processNotices(t nudgeTarget, now time.Time, inner ws
 }
 
 var errNudgeBoardChanged = errors.New("whiteboard changed during nudge preflight; retry")
-
-// recoverSchedule merges discovery's identities with existing deadlines. An
-// unchanged no-ticket board needs no admission at all; ticket dependencies get
-// a separate recovery check even when their next clock deadline is later.
-func (n *WhiteboardNudges) recoverSchedule(found, boards map[nudgeTarget]time.Time, presence map[nudgeTarget]nudgePresence, pending map[nudgeTarget]bool) map[nudgeTarget]bool {
-	refresh := map[nudgeTarget]bool{}
-	for t := range presence {
-		if _, ok := found[t]; !ok {
-			delete(presence, t)
-			delete(n.checks, t)
-		}
-	}
-	for t := range found {
-		if presence[t] == nudgeAbsent && !pending[t] {
-			delete(found, t)
-			continue
-		}
-		if deadline, ok := boards[t]; ok {
-			found[t] = deadline
-			checked, known := n.checks[t]
-			if !known || checked.revision != n.stores.Revision(t.root, t.key) || checked.hygiene != n.stores.HygieneRevision(t.root, t.key) || checked.tickets {
-				refresh[t] = true
-			}
-		}
-	}
-	return refresh
-}
 
 func (n *WhiteboardNudges) run() {
 	defer close(n.exited)

@@ -1003,6 +1003,9 @@ func (src *DashboardSessionSource) Counters() map[string]int64 {
 	if src.store != nil {
 		records = src.store.records
 	}
+	if src.store != nil && src.store.boards != nil {
+		src.store.boards.residencyCounters(out)
+	}
 	records.identityCounters(out)
 	out["source_snapshot_cache_hits"], out["source_snapshot_cache_misses"] = src.snapshots.Counts()
 	out["source_snapshot_cache_live_hits"] = src.snapshots.LiveHits()
@@ -1038,6 +1041,7 @@ func (src *DashboardSessionSource) ForgetSession(replyID string) {
 	src.history.forget(replyID)
 	if src.store != nil && src.store.boards != nil {
 		src.store.boards.staged.forget(replyID)
+		src.store.boards.forgetClosedMirror(replyID)
 	}
 	if dir, err := src.resolveStateDir(); err == nil {
 		src.snapshots.Forget(dir, replyID)
