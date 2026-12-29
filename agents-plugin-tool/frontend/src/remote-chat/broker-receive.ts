@@ -9,6 +9,7 @@ import type { MeshNotice } from "./mesh-notice.ts";
 import type { RoomSync } from "./room-sync.ts";
 import { contactKey } from "./storage.ts";
 import type { RemoteChatStore } from "./storage.ts";
+import { revokeStoredHost } from "./host-invalidation.ts";
 import type { TransferApprovals } from "./transfer-approvals.ts";
 import type {
   ChatMessage, ContactSession, ConversationRecord, DragPayload, HostRecord, MemberRef, ReceiptEnvelope,
@@ -61,6 +62,7 @@ export interface BrokerReceiveContext {
   stamp(): string;
   newId(): string;
   emit(change: BrokerChange): void;
+  hostInvalidated?(hostId: string): void;
   enqueue<T>(operation: () => Promise<T>): Promise<T>;
   room(convId: string): ConversationRecord;
   getConversation(convId: string): ConversationRecord | undefined;
@@ -160,11 +162,10 @@ export class BrokerReceive {
       return;
     }
     if (event.type === "revoked") {
-      const host = expected && { ...expected };
-      if (host && expected) {
-        host.status = "revoked";
-        host.updated_at = this.ctx.stamp();
-        if (!await this.ctx.store.putHostProgress(host, expected)) return;
+      if (expected) {
+        const host = await revokeStoredHost(this.ctx.store, expected, this.ctx.stamp());
+        if (!host) return;
+        this.ctx.hostInvalidated?.(hostId);
         this.ctx.hosts.set(hostId, host);
         this.ctx.emit({ type: "host", host });
       }

@@ -1,3 +1,5 @@
+import { createChatInfo } from "./ui-chat-info.ts";
+import type { OverlayHistory } from "./ui-overlay-history.ts";
 import { applyHostColor } from "./host-colors.ts";
 import type { HostColors } from "./host-colors.ts";
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
@@ -250,6 +252,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   dismissGap?(): void; syncGap?(): void;
   capabilities?: Pick<RemoteHostCapabilities, "serve" | "railDragDrop">;
   attachments?: ChatAttachmentHooks;
+  history?: OverlayHistory;
   /** UI locale for <ws:view> frame documents (fallback strings); defaults to the host document's lang. */
   locale?: string;
 }) {
@@ -284,45 +287,9 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const stopForwarding = button(doc, t("전달 중지"), () => { if (current) actions.run(() => broker.setForwardingStopped(current!.conv_id, !current!.forwarding_stopped)); }, "rc-forward-stop");
   forwarding.append(unlimited, stopForwarding);
   const roomMode = createRoomModeControl(doc, broker, t, actions.run);
-  const panel = el(doc, "div", "rc-room-panel-backdrop"); panel.hidden = true;
-  const sheet = el(doc, "section", "rc-room-panel");
-  sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-label", t("대화 정보")); sheet.tabIndex = -1;
-  const trigger = button(doc, "", () => setPanel(!!panel.hidden), "rc-room-trigger");
-  trigger.append(title); titleBox.insertBefore(trigger, subtitle);
-  const chevron = el(doc, "span", "rc-room-chevron", "▾"); trigger.append(chevron);
-  const status = button(doc, "", () => setPanel(!!panel.hidden), "rc-room-status");
-  const busy = el(doc, "span", "rc-member-spinner rc-room-busy"); busy.hidden = true; busy.setAttribute("aria-label", t("작업 중"));
-  trigger.append(busy); headerRow.insertBefore(status, connection);
-  const panelAdd = button(doc, t("+ 멤버 추가"), () => { if (current) { setPanel(false); actions.add(current.conv_id); } }, "rc-chip-btn");
-  function section(label: string, ...nodes: HTMLElement[]) {
-    const part = el(doc, "section", "rc-room-section");
-    part.append(el(doc, "h4", "", label), ...nodes); sheet.append(part);
-  }
-  sheet.append(button(doc, t("닫기"), () => setPanel(false), "rc-room-close"));
-  section(t("멤버"), pills, panelAdd);
-  section(t("응답 전달"), roomMode.element);
-  section("HOP", forwarding);
-  panel.append(sheet); header.append(headerRow, panel);
-  let previousFocus: HTMLElement | null = null;
-  function setPanel(open: boolean) {
-    if (open && current?.conv_kind !== "group") return;
-    const closing = !open && !panel.hidden;
-    if (open && panel.hidden) previousFocus = doc.activeElement as HTMLElement | null;
-    if (open && panel.hidden) doc.addEventListener("keydown", dismissPanel);
-    else if (!open && !panel.hidden) doc.removeEventListener("keydown", dismissPanel);
-    panel.hidden = !open;
-    trigger.setAttribute("aria-expanded", String(open)); status.setAttribute("aria-expanded", String(open));
-    if (open) sheet.focus();
-    else if (closing) {
-      const restoreFocus = previousFocus;
-      previousFocus = null;
-      if (restoreFocus?.isConnected) restoreFocus.focus();
-    }
-  }
-  panel.addEventListener("click", (event) => { if (event.target === panel) setPanel(false); });
-  function dismissPanel(event: KeyboardEvent) {
-    if (event.key === "Escape" && !panel.hidden) { event.preventDefault(); setPanel(false); }
-  }
+  const info = createChatInfo(doc, t, titleBox, title, subtitle, pills, roomMode, forwarding, () => current, actions.add, actions.history);
+  const { panel, trigger, chevron, status, busy, panelAdd, setPanel } = info;
+  headerRow.insertBefore(status, connection); header.append(headerRow, panel);
   const gap = el(doc, "div", "rc-gap-banner"); gap.hidden = true; gap.setAttribute("role", "status");
   const gapText = el(doc, "div", "rc-gap-text");
   gapText.append(el(doc, "strong", "", t("이력 누락")), el(doc, "span", "", t("릴레이 보관 기간이 지나 일부 메시지가 만료되었습니다. 다시 동기화하거나 백업을 확인하세요.")));
@@ -385,7 +352,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   if (actions.attachments?.banner) element.insertBefore(actions.attachments.banner, gap);
   const pillViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; spinner: HTMLElement; remove: HTMLButtonElement }>();
   return { element, input,
-    destroy() { setPanel(false); timeline.destroy(); },
+    destroy() { info.destroy(); timeline.destroy(); },
     nearBottom: timeline.nearBottom, scrollToBottom: timeline.scrollToBottom,
     setLayout(layout: RemoteLayoutMode) { element.dataset.layout = layout; grow(); },
     setGap(value: boolean) { gap.hidden = !value || !current; },

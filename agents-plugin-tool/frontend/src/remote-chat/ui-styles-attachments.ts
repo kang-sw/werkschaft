@@ -1,12 +1,13 @@
 export const attachmentsCSS = `
 .rc-att-list {display:flex;flex-direction:column;gap:6px;margin-top:6px;white-space:normal}
 .rc-att-card {display:flex;align-items:center;gap:8px;min-width:0;max-width:min(320px,100%);padding:7px 9px;border-radius:10px;background:var(--wb-surface-2);color:var(--wb-fg);font-size:11.5px}
-.rc-att-card[data-kind="image"][data-state="image"],.rc-att-card[data-kind="image"][data-state="loading"] {flex-direction:column;align-items:stretch;padding:4px;gap:4px}
+.rc-att-card[data-kind="image"]:is([data-state="idle"],[data-state="loading"],[data-state="image"]) {flex-direction:column;align-items:stretch;padding:4px;gap:4px}
 .rc-att-card[data-state="expired"],.rc-att-card[data-state="rejected"],.rc-att-card[data-state="unavailable"] {background:color-mix(in srgb,var(--wb-warn) 12%,var(--wb-surface-2))}
 .rc-att-card > .rc-icon {flex:none;color:var(--wb-muted-fg)}
 .rc-root .rc-att-image {position:relative;display:block;padding:0;border-radius:8px;overflow:hidden;background:var(--wb-surface-3);cursor:zoom-in;line-height:0}
 .rc-att-image img {display:block;max-width:100%;max-height:240px;width:auto;height:auto;object-fit:contain;margin:0 auto}
-.rc-att-placeholder {min-height:72px;cursor:default;display:flex;align-items:center;justify-content:center}
+.rc-root .rc-att-placeholder {min-height:72px;flex:auto;cursor:default;display:flex;align-items:center;justify-content:center}
+.rc-att-card[data-kind="image"]:is([data-state="idle"],[data-state="loading"]) > .rc-att-info {flex:none}
 .rc-att-placeholder img {position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover;filter:blur(8px);transform:scale(1.08);opacity:.75}
 .rc-att-placeholder .rc-att-status {position:relative;padding:3px 8px;border-radius:999px;background:var(--wb-surface-1);line-height:1.4}
 .rc-att-info {display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
@@ -40,6 +41,22 @@ export const attachmentsCSS = `
 .rc-lightbox-img {max-width:100%;max-height:70vh;object-fit:contain}
 .rc-lightbox[data-zoom="actual"] .rc-lightbox-img {cursor:grab}
 .rc-lightbox-stage .rc-att-status {margin:0;padding:20px}
+.rc-root[data-mode="mobile"].rc-lightbox-open {border-radius:0}
+.rc-root[data-mode="mobile"] .rc-modal-backdrop.rc-lightbox-backdrop {align-items:stretch;padding:0}
+/* The standalone mount pads the entire chat for the safe area. Extend only the stage behind it. */
+#rc-pwa-root > .rc-root[data-mode="mobile"].rc-lightbox-open {overflow:visible}
+#rc-pwa-root > .rc-root[data-mode="mobile"] .rc-lightbox-backdrop {inset:calc(0px - env(safe-area-inset-top)) calc(0px - env(safe-area-inset-right)) calc(0px - env(safe-area-inset-bottom)) calc(0px - env(safe-area-inset-left))}
+.rc-root[data-mode="mobile"] .rc-modal-card.rc-lightbox-card {position:relative;width:100%;height:100%;max-height:none;padding:0;gap:0;border-radius:0;box-shadow:none;overflow:hidden}
+.rc-root[data-mode="mobile"] .rc-lightbox-card > .rc-modal-error:empty {display:none}
+.rc-root[data-mode="mobile"] .rc-lightbox {position:absolute;inset:0;display:block}
+.rc-root[data-mode="mobile"] .rc-lightbox-stage {width:100%;height:100%;min-height:0;max-height:none;border-radius:0}
+.rc-root[data-mode="mobile"] .rc-lightbox-img {flex:none;max-width:100%;max-height:100%}
+.rc-root[data-mode="mobile"] .rc-lightbox-card .rc-modal-head,
+.rc-root[data-mode="mobile"] .rc-lightbox-bar {position:absolute;z-index:1;left:0;right:0;padding:8px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));background:color-mix(in srgb,var(--wb-surface-1) 90%,transparent)}
+.rc-root[data-mode="mobile"] .rc-lightbox-card .rc-modal-head {top:0;padding-top:calc(8px + env(safe-area-inset-top))}
+.rc-root[data-mode="mobile"] .rc-lightbox-card .rc-modal-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-root[data-mode="mobile"] .rc-lightbox-bar {bottom:0;padding-bottom:calc(8px + env(safe-area-inset-bottom));justify-content:center}
+.rc-root[data-mode="mobile"] .rc-lightbox-card .rc-chip-btn {min-height:44px;max-width:100%;background:var(--wb-surface-3)}
 .rc-apv-banner {flex:none;margin:10px 14px 0;padding:8px 10px 8px 12px;border-radius:10px;background:color-mix(in srgb,var(--wb-primary) 13%,var(--wb-surface-1));display:flex;align-items:center;gap:9px;font-size:11.5px;line-height:1.45;color:var(--wb-fg)}
 .rc-apv-banner > .rc-icon {flex:none;color:var(--wb-primary)}
 .rc-apv-banner-text {flex:1;min-width:0;font-weight:600}
@@ -73,9 +90,6 @@ export const attachmentsCSS = `
 .rc-root[data-layout="mobile"] .rc-att-card {max-width:100%}
 .rc-root[data-layout="mobile"] .rc-att-image img {max-height:200px}
 .rc-root[data-layout="mobile"] .rc-att-chip {max-width:100%}
-.rc-root[data-layout="mobile"] .rc-modal-card.rc-lightbox-card {max-height:92%}
-.rc-root[data-layout="mobile"] .rc-lightbox-stage {max-height:62vh}
-.rc-root[data-layout="mobile"] .rc-lightbox-img {max-height:60vh}
 .rc-root[data-layout="mobile"] .rc-apv-actions button {flex:1;padding:9px 12px}
 .rc-root[data-layout="mobile"] .rc-apv-sha {max-width:100%}
 .rc-root[data-layout="mobile"] .rc-apv-file {flex-wrap:wrap}

@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: d3e052d858dbb855
 sage-review-completeness-reviewed: d3e052d858dbb855
 promoted: 2026-12-29
+completed: 2026-12-29
 ---
 
 # Upgrade Mobile Remote PWA with Fullscreen Image Lightbox, Back-to-Close Across All Modals/Sheets, Ciphertext IndexedDB LRU Cache, and Active-Lease Eviction Fix
@@ -134,3 +135,18 @@ Note: Desktop dashboard remote-chat drawer (`wsdashboard/remote_chat_asset.go`) 
 2. **Targeted phone-viewport & desktop-drawer browser verification:**
    - Run a targeted browser check (e.g., Playwright / `-tags browser -run`) at phone viewport (`390×844` portrait + landscape) verifying `.rc-root[data-mode="mobile"] .rc-modal-backdrop.rc-lightbox-backdrop` fills the viewport (`align-items: stretch`, `padding: 0`, stage/image unconstrained by `60vh`), Back (`history.back()`) closes lightbox and non-lightbox modals/sheets without popping chat -> list, and desktop dashboard drawer (`data-mode` non-mobile) retains its existing modal presentation.
    - Note any real-device Safari/Android gesture Back verification remaining for live post-merge Owner `[check]` in `### Result`, and record any omitted broad browser suites per `frontend-fast-verify-policy-20261213`.
+
+### Result (a11d931f8d) - 2026-12-29
+
+The mobile PWA now fills the visual viewport with the lightbox. A single history controller closes shared modals, room info and Serve worker deletion in LIFO order before pane navigation. Selecting a chat preserves approvals. The desktop drawer retains its modal layout and history behavior.
+
+Mobile attachments use a separate, regenerable `ws-remote-blob-cache` database. Only sealed payloads and cache metadata persist. The viewer decrypts and verifies SHA-256 on each disk hit, removes corrupt entries and falls back to the relay. Indexed recency orders ties. Limits are 1,000 entries and the smaller of 256 MiB or 20% of quota, with a 64 MiB fallback. The opening sweep and committed host invalidations remove stale data. A shared generation fences in-flight writes across connections, conservatively skipping older writes even for unaffected hosts while deleting only the target host. Transient transport disconnects leave paired data intact. Compatibility stays T0 with `ws-remote-chat` v1 and relay contracts unchanged.
+
+Near-viewport image cards and open lightboxes pin their URLs. Released URLs share the 24-entry, 64 MiB memory budget. Full review identified completed file downloads that could pin URLs until row disposal. Commit `a11d931f8d` releases each lease after browser handoff and resolves repeat saves on demand. Headless Chromium delivered five downloads under each of two limits, retaining at most one URL at a one-entry limit and zero oversized URLs at a one-byte limit.
+
+- Focused Node tests passed 155/155. Isolated suites passed for overlay history (12), IndexedDB (44), invalidation (21), viewer (28), attachment UI (17) and notification routing (10). Chromium probes covered cross-mount reuse, corruption recovery, same-tick LRU, zero quota and purge across close and reopen.
+- `TestRemoteChatLightboxBrowser` passed without skips under `-tags browser`. Matched stage sizes changed from 338×506 to 390×844 in portrait, 788×216 to 844×390 in landscape and 928×538 to 1024×768 on tablet. The desktop drawer stayed 764×625 at 1440×900. The test checked 2× zoom clipping, Back closing overlays above chat, and desktop history.
+- `npm run --prefix frontend verify` passed both typechecks, 5,827/5,827 frontend tests, Node groups (5,563 passed with 3 optional skips and 322/322), and contracts. The three Chromium cases passed in a separate 21/21 run. Site and install builds passed (1 and 109 bundles). All three esbuild size flags also appeared on base `45627b8829`. No new warnings.
+- Full `frontendcontract`, both wait ratchets with zero new baselines, Windows static guards, CSS class collision and browser tag guards passed. `go vet ./...` passed for Darwin, Linux and Windows with and without the browser tag. `git diff --check` passed.
+- Four large read-only reviewers covered `45627b8829..0d31705640`. Four fresh large reviewers checked the repair through `a11d931f8d` with no Critical or Important findings left.
+- Broad browser suites were omitted under `frontend-fast-verify-policy-20261213`. The Owner's live post-merge check remains for real-device Mobile Safari and Android Back gestures.

@@ -1,3 +1,4 @@
+import type { OverlayOptions } from "./ui-overlay-history.ts";
 import { applyHostColor } from "./host-colors.ts";
 import type { HostColors } from "./host-colors.ts";
 import type { TransferApprovals } from "./transfer-approvals.ts";
@@ -11,7 +12,7 @@ export interface ApprovalOptions {
   approvals: Pick<TransferApprovals, "ready" | "list" | "subscribe" | "decide">;
   hosts(): HostRecord[];
   colors(): HostColors;
-  panel(title: string, content: HTMLElement, onClose: () => void): void;
+  panel(title: string, content: HTMLElement, onClose: () => void, settings?: OverlayOptions): void;
   now?(): number;
 }
 export type ApprovalSurface = ReturnType<typeof createApprovals>;
@@ -115,7 +116,7 @@ export function createApprovals(doc: Document, t: Translate, options: ApprovalOp
     const content = el(doc, "div", "rc-apv-panel"); const items = el(doc, "div", "rc-apv-list");
     const none = el(doc, "p", "rc-modal-notice", t("승인 요청이 없습니다"));
     content.append(items, none); list = items; empty = none; render();
-    options.panel(t("파일 전송 승인 요청"), content, () => { if (list === items) list = empty = undefined; });
+    options.panel(t("파일 전송 승인 요청"), content, () => { if (list === items) list = empty = undefined; }, { preserveOnSelect: true });
   }
   const refresh = () => { records = options.approvals.list(); render(); };
   const stop = options.approvals.subscribe(refresh);

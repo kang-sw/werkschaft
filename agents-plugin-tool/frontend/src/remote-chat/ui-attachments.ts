@@ -26,46 +26,88 @@ export function fileInfo(doc: Document, d: Pick<ApprovalAttachment, "name" | "si
   return info;
 }
 
-interface CardView { element: HTMLElement; lease?: AttachmentLease; stop?: () => void; }
+interface CardView { element: HTMLElement; dispose(): void; }
 interface RowView { key: string; container: HTMLElement; cards: CardView[]; }
 export type AttachmentCards = ReturnType<typeof createAttachmentCards>;
 
-/** Message cards own one viewer lease each; a removed or re-rendered row releases them. */
+/** Only near-viewport images and explicitly requested downloads hold viewer leases. */
 export function createAttachmentCards(doc: Document, t: Translate, viewer: AttachmentResolver,
   open: (descriptor: AttachmentDescriptor, source: AttachmentSource) => void) {
   const rows = new Map<HTMLElement, RowView>();
-  function detach(view: CardView) { view.stop?.(); view.lease?.release(); view.stop = undefined; view.lease = undefined; }
-  function drop(view: RowView) { view.cards.forEach(detach); view.container.remove(); }
+  const IO = doc.defaultView?.IntersectionObserver;
+  const images = new Map<Element, (entry: IntersectionObserverEntry) => void>();
+  let observer: IntersectionObserver | undefined;
+  // The timeline clips its children, so a document-root margin would stop at the scroller.
+  // New keyed rows get their parent only after render, before the reconciliation sweep.
+  function observeTimeline(parent: Node | null) {
+    if (!IO || !parent || observer || !images.size) return;
+    observer = new IO(entries => {
+      for (const entry of entries) images.get(entry.target)?.(entry);
+    }, { root: parent as HTMLElement, rootMargin: "800px 0px" });
+    for (const element of images.keys()) observer.observe(element);
+  }
+  function drop(view: RowView) {
+    view.cards.forEach(card => card.dispose());
+    if (!images.size) { observer?.disconnect(); observer = undefined; }
+    view.container.remove();
+  }
 
   function card(d: AttachmentDescriptor, source: AttachmentSource): CardView {
-    const view: CardView = { element: el(doc, "div", "rc-att-card") };
-    view.element.dataset.kind = d.kind;
+    const node = el(doc, "div", "rc-att-card"); node.dataset.kind = d.kind;
+    let active: AttachmentLease | undefined;
+    let stop: (() => void) | undefined;
     let download: HTMLAnchorElement | undefined;
+    let near = d.kind !== "image" || !IO;
+    function release() {
+      const lease = active; active = undefined;
+      stop?.(); stop = undefined; lease?.release();
+    }
     function resolve(save: boolean) {
-      detach(view);
-      const lease = viewer.resolve(d, source); view.lease = lease;
+      if (!near) return;
+      release();
+      const lease = viewer.resolve(d, source); active = lease;
       let pending = save;
       const show = (state: AttachmentViewState) => {
+        if (active !== lease) return;
         paint(state);
-        // A requested download starts once; later repaints keep the link for another save.
-        if (pending && state.type === "file" && download) { pending = false; download.click(); }
+        // Keep the lease through browser handoff, then make files evictable even
+        // while their rows remain mounted. Another save resolves the idle cache again.
+        if (pending && state.type === "file" && download) {
+          pending = false;
+          try { download.click(); }
+          finally {
+            if (d.kind === "file" && active === lease) { paint(undefined); release(); }
+          }
+        }
       };
-      view.stop = lease.subscribe(show); show(lease.state);
+      stop = lease.subscribe(show); show(lease.state);
     }
     function paint(state: AttachmentViewState | undefined) {
-      const node = view.element; node.textContent = ""; node.dataset.state = state?.type ?? "idle"; download = undefined;
+      node.textContent = ""; node.dataset.state = state?.type ?? "idle"; download = undefined;
       if (state?.type === "image" && d.kind === "image") {
-        const preview = button(doc, "", () => open(d, source), "rc-att-image");
+        const preview = button(doc, "", () => { if (near) open(d, source); }, "rc-att-image");
         preview.title = d.name; preview.setAttribute("aria-label", t("이미지 크게 보기: {0}").replace("{0}", d.name));
-        const img = el(doc, "img"); img.src = state.objectURL; img.alt = d.name; img.decoding = "async";
+        const img = el(doc, "img"); img.alt = d.name; img.decoding = "async";
+        // A cached URL can still need decoding. Keep the parked height until intrinsic sizing is available.
+        if (node.style.height) {
+          const resize = () => { if (near && preview.parentNode === node) node.style.height = ""; };
+          img.addEventListener("load", resize, { once: true });
+          img.addEventListener("error", resize, { once: true });
+        }
+        img.src = state.objectURL;
         preview.append(img); node.append(preview, fileInfo(doc, d)); return;
       }
-      if (state?.type === "loading" && d.kind === "image") {
+      if (d.kind === "image" && (!state || state.type === "loading")) {
         const placeholder = el(doc, "div", "rc-att-image rc-att-placeholder"); const src = thumbnailSource(d);
+        if (node.style.height) placeholder.style.minHeight = "0";
         if (src) { const img = el(doc, "img"); img.src = src; img.alt = ""; placeholder.append(img); }
-        const status = el(doc, "span", "rc-att-status", t("불러오는 중…")); status.setAttribute("role", "status");
-        placeholder.append(status); node.append(placeholder, fileInfo(doc, d)); return;
+        if (state) {
+          const status = el(doc, "span", "rc-att-status", t("불러오는 중…")); status.setAttribute("role", "status");
+          placeholder.append(status);
+        }
+        node.append(placeholder, fileInfo(doc, d)); return;
       }
+      node.style.height = "";
       const actions = el(doc, "span", "rc-att-actions");
       node.append(icon(doc, "file"), fileInfo(doc, d), actions);
       if (!state) actions.append(iconButton(doc, "download", `${t("다운로드")}: ${d.name}`, () => resolve(true), "rc-ibtn rc-att-download"));
@@ -82,9 +124,25 @@ export function createAttachmentCards(doc: Document, t: Translate, viewer: Attac
         if (state.type === "unavailable") actions.append(button(doc, t("다시 시도"), () => resolve(d.kind === "file"), "rc-chip-btn rc-att-retry"));
       }
     }
-    // Images preview on render; files fetch and decrypt only when the owner asks to save them.
-    if (d.kind === "image") resolve(false); else paint(undefined);
-    return view;
+    if (d.kind === "image" && IO) {
+      paint(undefined);
+      images.set(node, entry => {
+        if (near === entry.isIntersecting) return;
+        near = entry.isIntersecting;
+        if (near) { resolve(false); return; }
+        // Use the observer's border box, without forcing a layout read while scrolling.
+        const height = entry.boundingClientRect.height;
+        if (height > 0) node.style.height = height + "px";
+        release(); paint(undefined);
+      });
+      observer?.observe(node);
+    } else if (d.kind === "image") resolve(false);
+    else paint(undefined);
+    return { element: node, dispose() {
+      near = false;
+      if (images.delete(node)) observer?.unobserve(node);
+      release();
+    } };
   }
 
   return {
@@ -102,10 +160,14 @@ export function createAttachmentCards(doc: Document, t: Translate, viewer: Attac
         container.append(...view.cards.map((c) => c.element)); rows.set(row, view);
       }
       into.append(view.container);
+      observeTimeline(row.parentNode);
     },
     /** Release leases for rows the keyed timeline removed. */
     sweep(parent: Node) {
-      for (const [row, view] of rows) if (row.parentNode !== parent) { drop(view); rows.delete(row); }
+      for (const [row, view] of rows) {
+        if (row.parentNode !== parent || !row.contains(view.container)) { drop(view); rows.delete(row); }
+      }
+      observeTimeline(parent);
     },
     destroy() { for (const view of rows.values()) drop(view); rows.clear(); },
   };
