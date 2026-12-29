@@ -156,6 +156,15 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 				return EventPage{}, unavailable(err)
 			}
 		}
+		// Unlink can precede detach while these fences are still exact. Flights
+		// propagate the signal unchanged and never cache failed attempts.
+		if retrySegmentRead(err) {
+			if err := s.waitReadRetry(ctx, session, attempt, wait, err); err != nil {
+				return EventPage{}, unavailable(err)
+			}
+			wait = min(2*wait, 64*time.Millisecond)
+			continue
+		}
 		exact, consistent := s.pageConsistency(fence)
 		if exact || (consistent && err == nil) {
 			page.InventoryRevision = globalRev

@@ -204,6 +204,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 			return 0, err
 		}
 		r.file = f
+		r.noteAppendUse()
 	}
 	if r.file == nil || r.forceRotate || cur < 0 || r.segs[cur].size+n > segBytes {
 		header, err := r.headerLine()
@@ -230,8 +231,12 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 			r.seal(&r.segs[cur])
 		}
 		r.file = f
+		r.view.Lock()
 		r.segs = append(r.segs, segment{seq: seq})
+		r.readers[seq] = r.newReader(seq)
+		r.view.Unlock()
 		written, werr := writeFile(f, header)
+		r.noteAppendUse()
 		r.segs[len(r.segs)-1].size += int64(written)
 		r.bytes += int64(written)
 		if werr != nil {
@@ -243,20 +248,12 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 		}
 		r.forceRotate = false
 		r.historyAnchored = true
-	}
-	// Open once per segment, never once per query. Read handles are independent
-	// of the append handle, so a slow query cannot serialize an append.
-	seq := r.segs[len(r.segs)-1].seq
-	if r.readers[seq] == nil {
-		f, err := openSegmentReader(filepath.Join(r.dir, segmentName(seq)))
-		if err != nil {
-			return 0, err
-		}
+		// Publish the landed header even when no event follows this rotation.
 		r.view.Lock()
 		r.invalidateView()
-		r.readers[seq] = &segmentReader{file: f, refs: 1}
 		r.view.Unlock()
 	}
+	seq := r.segs[len(r.segs)-1].seq
 	for r.bytes+n > capBytes && len(r.segs) > 1 {
 		dropped, err := r.dropOldest()
 		if err != nil {
@@ -272,6 +269,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 	}
 	r.writeSeq, r.writeOffset = seq, r.segs[len(r.segs)-1].size
 	written, werr := writeFile(r.file, payload)
+	r.noteAppendUse()
 	r.writeN = written
 	r.segs[len(r.segs)-1].size += int64(written)
 	r.bytes += int64(written)
@@ -329,7 +327,7 @@ func (r *ring) retire() {
 	r.readers = nil
 	r.view.Unlock()
 	for _, rd := range readers {
-		rd.release()
+		rd.retire()
 	}
 	r.close()
 }
@@ -340,8 +338,5 @@ func (r *ring) close() {
 	r.view.Lock()
 	r.invalidateView()
 	r.view.Unlock()
-	if r.file != nil {
-		_ = closeFile(r.file)
-		r.file = nil
-	}
+	r.releaseAppend()
 }

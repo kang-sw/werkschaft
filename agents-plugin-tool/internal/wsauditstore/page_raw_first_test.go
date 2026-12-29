@@ -26,7 +26,13 @@ func TestReadPageRawCursorNeverOpensColdArchives(t *testing.T) {
 		t.Fatalf("page=%+v err=%v", page, err)
 	}
 	for key, value := range after {
-		if (strings.Contains(key, "file_io_site:wsauditstore/counted_readers.go:") || key == "file_io_open" || key == "file_io_open_file") && value != before[key] {
+		// Only the selected resident RAW segment needs a lazy open. Archive
+		// inspection and decoding remain forbidden.
+		want := int64(0)
+		if key == "file_io_open_file" {
+			want = 1
+		}
+		if (strings.Contains(key, "file_io_site:wsauditstore/counted_readers.go:") || key == "file_io_open" || key == "file_io_open_file") && value-before[key] != want {
 			t.Fatalf("live RAW tail touched archive I/O: %s delta=%d", key, value-before[key])
 		}
 	}

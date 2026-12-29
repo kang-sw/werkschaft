@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -103,31 +102,7 @@ func TestRetentionHeaderWarmDiskMutationDetectedAcrossPasses(t *testing.T) {
 				if err := os.WriteFile(tmp, []byte(`{"t":"h","v":2,"session":"sess","state":{}}`+"\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if runtime.GOOS == "windows" {
-					// Release only the cached segment reader. Keep the live store,
-					// ring index and warmed retention validation state intact.
-					windowWriter(t, s, func() error {
-						info := s.sessions["sess"]
-						info.mu.Lock()
-						defer info.mu.Unlock()
-						r := info.ring
-						r.view.Lock()
-						defer r.view.Unlock()
-						rd := r.readers[2]
-						if rd == nil {
-							return fmt.Errorf("missing cached segment 2 reader")
-						}
-						rd.mu.Lock()
-						refs := rd.refs
-						rd.mu.Unlock()
-						if refs != 1 {
-							return fmt.Errorf("segment 2 reader still borrowed: refs=%d", refs)
-						}
-						delete(r.readers, 2)
-						rd.release()
-						return nil
-					})
-				}
+				// Header validation leaves resident RAW readers unopened.
 				if err := os.Rename(tmp, seg2Path); err != nil {
 					t.Fatal(err)
 				}

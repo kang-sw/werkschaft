@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 441b3efddc24f92e
 sage-review-completeness-reviewed: 441b3efddc24f92e
 promoted: 2026-12-29
+completed: 2026-12-30
 ---
 
 # Daemon macOS Watcher Multiplexing, StartFile Switch, and Audit Read-FD Diet
@@ -102,3 +103,30 @@ During Home Mac Canary #116 (`2026-12-29`, daemon PID `37202 @ 26ebac8fe03d`, `+
    - Record a controlled before/after FD report in the Phase 1 Result for identical shared-ancestor watcher counts, a >128-sibling config fallback, and cold/loaded-idle/pinned audit rings after their configured idle checks. Include the selected capacities/idle thresholds and leaf-file FD formula. Acceptance is the stated count/lifetime invariants (shared-directory scaling, zero sibling file opens, zero read FDs before any borrow on freshly loaded idle rings, idle pinned append release, safe live borrows), with explicit bounded idle-reader-cache residency after reads. The historical Canary `821.1` number is context, not a whole-daemon phase gate; post-landing Canary measurements are follow-up evidence.
    - Darwin local: `go test -count=1 ./internal/wsdirwatch ./internal/wsconfig ./internal/wsauditstore`, targeted `go test -race -count=1 -run '^(...)$'` on new and touched tests, `go test ./internal/wsdashboard -run '^(TestDaemonCloseUnregistersNotifySuppressionAndClosesWatchers|TestFSWatch.*)$'`, `go test ./internal/mcp -run '^(TestWorktree.*Forget.*|TestRemoveOrphanPoolDirectoryForgetsConfigWatchersBeforeRename)$'`.
    - Cross-OS parity: `go test ./internal/wstestutil -run '^TestWindowsTestStaticGuards$'`, `GOOS=windows go vet ./...`, `GOOS=linux go vet ./...`, plus Linux `./internal/wsdirwatch ./internal/wsauditstore` on `wsl-build`.
+
+### Result (ac3d179efe) - 2026-12-30
+
+All active Darwin watches share one kqueue. Each distinct absolute directory path uses a single directory descriptor. The event loop resolves each fetched batch before descriptor reuse, retires renamed subtrees before notification, and serializes relative opens and stats with close. Leaf descriptors stay private so each subscription re-arms independently. With active watches the steady descriptor increase is `1 + D + F`, where D counts distinct watched directory paths including ancestors and F counts open leaf vnodes across subscriptions. The last stop releases the queue.
+
+Config snapshots now use `StartFile` on the next missing component or `config.json`. The start and stop probes still report the watched directory. The existing limits, symlink checks, and `ForgetRoot` remain in force. On Darwin, changing only directory permissions no longer guarantees a config notification.
+
+Resident audit reads now acquire the selected RAW handles before the first span read, outside the view lock. Active borrowers retain their handles through unlink. The store caches up to eight idle readers across rings, eligible for expiry one minute after final release. If a RAW file disappears between unlink and detach, the reader retries up to four times. `ReadPage` retries even when the revision fence still matches. The underlying file error survives exhaustion. Pinned append handles become eligible after two minutes without opening or writing. Existing writer idle checks (one minute by default) inspect up to 32 append entries per turn and resume on later turns. Releasing a handle preserves the view and page caches and a fitting append reopens the tail. Capture pin ownership and the audit index are unchanged. T0, no compatibility ledger row.
+
+**Controlled Darwin descriptor counts.** The same test overlay on base `e63e6e360d` and on the changed packages (`212951bd28` for watchers and config, `11834238ae` for audit) sampled `/dev/fd` after warming the runtime. All totals include the listing descriptor. Every fixture started at six and returned to six on cleanup.
+
+| Fixture | Before | After |
+| --- | --- | --- |
+| 12 existing targets, 3 leaf directories, 13 distinct directory paths | 282 (132 queues, 132 directories, 12 files above baseline) | 32 (1 queue, 13 directories, 12 files above baseline) |
+| Missing config, 140 siblings | 6, watch unsupported | 17, armed, zero sibling files |
+| Missing config, 100 siblings | 126, armed, 100 sibling files | 17, armed, zero sibling files |
+| 10 pinned rings × 3 segments, cold | 6 | 6 |
+| Loaded before first borrow | 46 (30 readers, 10 append handles) | 16 (0 readers, 10 append handles) |
+| After 3 minutes idle | 46 | 6 |
+| After reading all views | 46 | 14 (8 readers) |
+| After another 3 minutes idle | 46 | 6 |
+
+Both missing-config parents had depth nine and the new path performed zero directory enumerations. Fresh and reopened audit stores produced identical results using a fake clock and explicit `UnloadIdle` checks. Whole-daemon Canary measurements remain a post-landing follow-up.
+
+**Verification.** Full Darwin and Linux `go test -count=1` passed for `wsdirwatch`, `wsconfig` and `wsauditstore`. Darwin passed 24, 387 and 368 top-level tests respectively and skipped the basename and Linux watch-budget cases. Linux passed 773 tests and skipped the case-insensitive filesystem case. Focused Darwin race checks passed in all three packages, including five repeats of contention and lifetime cases with `GOMAXPROCS=2`. Dashboard watch and config tests (20), MCP cleanup tests (3) and agent capture pin tests (2) passed normally and under the race detector. `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `git diff --check` and `go vet ./...` for Darwin, Linux and Windows passed. Zero Go warnings. Remote transport emitted three SSH key-exchange warnings.
+
+Four independent read-only reviewers cleared `e63e6e360d..ac3d179efe` for correctness, fit, tests and performance. Two minor observations remain. Local `close` variables shadow the built-in name in `ring_readers.go`. The concurrent resubscription stress test checks cleanup and late callbacks but does not require a live delivery during churn. Separate tests verify delivery after descriptor reuse and subtree replacement.

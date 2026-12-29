@@ -30,9 +30,15 @@ func TestRAMSnapshotSteadyReadsWithDirectoryChurn(t *testing.T) {
 	originalWatch := startConfigWatch
 	t.Cleanup(func() { startConfigWatch = originalWatch })
 	var armOnce sync.Once
-	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
-		stopWatch, err := originalWatch(dir, changed, failed)
-		if err == nil && filepath.Dir(dir) == ancestor {
+	startConfigWatch = func(target string, changed func(), failed func()) (func(), error) {
+		// Any target other than config.json must be a missing path component.
+		if filepath.Base(target) != "config.json" {
+			if _, statErr := os.Lstat(target); !os.IsNotExist(statErr) {
+				t.Errorf("unexpected watch target %q: %v", target, statErr)
+			}
+		}
+		stopWatch, err := originalWatch(target, changed, failed)
+		if err == nil && filepath.Dir(filepath.Dir(target)) == ancestor {
 			armOnce.Do(func() {
 				close(watchArmed)
 				<-firstChurnDone

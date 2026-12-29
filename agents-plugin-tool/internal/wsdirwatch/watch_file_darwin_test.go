@@ -35,8 +35,8 @@ func TestDarwinFileLargeDirectory(t *testing.T) {
 	before := wsstate.FileIOCounters()
 	f := startFileFixture(t, path)
 	after := wsstate.FileIOCounters()
-	if n := after["file_io_open"] - before["file_io_open"]; n != int64(2*namespaceAncestorCount(dir)+3) {
-		t.Fatalf("setup opens=%d, want two per ancestor plus parent, target, kqueue", n)
+	if n := after["file_io_open"] - before["file_io_open"]; n != int64(namespaceAncestorCount(dir)+3) {
+		t.Fatalf("setup opens=%d, want one per ancestor plus parent, target, shared kqueue", n)
 	}
 	if after["file_io_read_dir"] != before["file_io_read_dir"] {
 		t.Fatal("StartFile enumerated siblings")
@@ -98,38 +98,42 @@ func TestDarwinFileSyncIdentityAndSymlink(t *testing.T) {
 	dir := wstestutil.CanonicalTempDir(t)
 	path := filepath.Join(dir, "target")
 	writeFileFixture(t, path, "initial")
-	dirFD, err := unix.Open(dir, unix.O_EVTONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	s, err := sharedDarwinSubscribe(dir, darwinNamespaceFlags, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	kq, err := unix.Kqueue()
-	if err != nil {
-		_ = unix.Close(dirFD)
-		t.Fatal(err)
+	t.Cleanup(s.stop)
+	// Keep the fixture's direct identity transitions on the descriptor owner.
+	// No event handler is installed: only explicit syncFile calls rearm it.
+	run := func(fn func() error) {
+		t.Helper()
+		if err := s.q.call(fn); err != nil {
+			t.Fatal(err)
+		}
 	}
-	w := &darwinFileWatcher{base: "target", dirFD: dirFD, fileFD: -1, kq: kq}
-	t.Cleanup(w.closeAll)
-	if err := w.armFile(); err != nil {
-		t.Fatal(err)
-	}
+	w := &darwinFileWatcher{base: "target", sub: s}
+	run(func() error { s.cleanup = w.dropFile; return w.armFile() })
 	check := func(wantChanged bool) {
 		t.Helper()
-		changed, err := w.syncFile()
-		if err != nil || changed != wantChanged {
-			t.Fatalf("syncFile()=(%v, %v), want changed=%v", changed, err, wantChanged)
-		}
-		if w.fileFD >= 0 {
-			var armed, named unix.Stat_t
-			if err := unix.Fstat(w.fileFD, &armed); err != nil {
-				t.Fatal(err)
+		run(func() error {
+			changed, err := w.syncFile()
+			if err != nil || changed != wantChanged {
+				return fmt.Errorf("syncFile()=(%v, %v), want changed=%v", changed, err, wantChanged)
 			}
-			if err := unix.Fstatat(dirFD, "target", &named, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				t.Fatal(err)
+			if w.file != nil {
+				var armed, named unix.Stat_t
+				if err := unix.Fstat(w.file.fd, &armed); err != nil {
+					return err
+				}
+				if err := unix.Fstatat(s.dir.handle.fd, "target", &named, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+					return err
+				}
+				if armed.Dev != named.Dev || armed.Ino != named.Ino {
+					return errors.New("watch still armed on replaced inode")
+				}
 			}
-			if armed.Dev != named.Dev || armed.Ino != named.Ino {
-				t.Fatal("watch still armed on replaced inode")
-			}
-		}
+			return nil
+		})
 	}
 	writeFileFixture(t, filepath.Join(dir, "sibling"), "unrelated")
 	check(false)
@@ -144,9 +148,12 @@ func TestDarwinFileSyncIdentityAndSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
-	if w.fileFD != -1 {
-		t.Fatal("absent target retained vnode")
-	}
+	run(func() error {
+		if w.file != nil {
+			return errors.New("absent target retained vnode")
+		}
+		return nil
+	})
 	writeFileFixture(t, path, "recreated")
 	check(true)
 	if err := os.Remove(path); err != nil {
@@ -156,10 +163,13 @@ func TestDarwinFileSyncIdentityAndSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
-	if w.fileFD != -1 {
-		t.Fatal("followed replacement symlink")
-	}
-	if err := w.armFile(); err != nil || w.fileFD != -1 {
-		t.Fatalf("initial symlink arm: fd=%d err=%v", w.fileFD, err)
-	}
+	run(func() error {
+		if w.file != nil {
+			return errors.New("followed replacement symlink")
+		}
+		if err := w.armFile(); err != nil || w.file != nil {
+			return fmt.Errorf("initial symlink arm: file=%v err=%v", w.file, err)
+		}
+		return nil
+	})
 }

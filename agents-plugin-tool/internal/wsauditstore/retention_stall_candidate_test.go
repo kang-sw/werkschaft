@@ -95,9 +95,10 @@ func TestRetentionStallFastRelatchWithoutCandidates(t *testing.T) {
 		return nil
 	})
 	diff := diffIOCounters(beforeIO, wsstate.FileIOCounters())
-	// Only the append/read handle closes and RAW/archive directory deletions.
-	if diff["file_io_total"] != 4 || diff["file_io_close"] != 2 || diff["file_io_remove_all"] != 2 {
-		t.Fatalf("delete I/O=%v, want two closes + two remove_all operations", diff)
+	// This fixture never borrows a reader: only the append handle closes, plus
+	// the RAW/archive directory deletions.
+	if diff["file_io_total"] != 3 || diff["file_io_close"] != 1 || diff["file_io_remove_all"] != 2 {
+		t.Fatalf("delete I/O=%v, want one close + two remove_all operations", diff)
 	}
 	if probes.head.Load() != 0 || probes.dir.Load() != 0 || probes.file.Load() != 0 || probes.tail.Load() != 0 {
 		t.Fatalf("fast re-latch probed disk: head=%d dir=%d file=%d tail=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load(), probes.tail.Load())
@@ -321,17 +322,17 @@ func testRetentionStallProtectedRotationsPreserveLatch(t *testing.T, sc stressSc
 	if probes.head.Load() != 0 || probes.dir.Load() != 0 || probes.file.Load() != 0 || probes.tail.Load() != 0 {
 		t.Fatalf("protected rotations probed disk: head=%d dir=%d file=%d tail=%d", probes.head.Load(), probes.dir.Load(), probes.file.Load(), probes.tail.Load())
 	}
-	// Each rotation adds two opens, one close, one seal timestamp and one
+	// Each rotation adds one open, one close, one seal timestamp and one
 	// header write. No retention probes or other file operations are allowed.
 	for key, want := range map[string]int64{
 		"file_io_write":     48 + int64(rotations),
-		"file_io_open_file": 2 * int64(rotations),
+		"file_io_open_file": int64(rotations),
 		"file_io_close":     int64(rotations),
 		"file_io_chtimes":   int64(rotations),
 		"file_io_read":      0,
 		"file_io_read_dir":  0,
 		"file_io_read_file": 0,
-		"file_io_total":     48 + 5*int64(rotations),
+		"file_io_total":     48 + 4*int64(rotations),
 	} {
 		if diff[key] != want {
 			t.Fatalf("rotation %s=%d want=%d; I/O=%v", key, diff[key], want, diff)

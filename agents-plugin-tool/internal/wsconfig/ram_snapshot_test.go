@@ -195,7 +195,11 @@ func TestRAMSnapshotWatcherFailureAndRecovery(t *testing.T) {
 	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
 	var failed func()
 	starts, stops := 0, 0
-	startConfigWatch = func(_ string, _ func(string), failure func()) (func(), error) {
+	path := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
+	startConfigWatch = func(target string, _ func(), failure func()) (func(), error) {
+		if target != path {
+			t.Errorf("watch target = %q, want %q", target, path)
+		}
 		starts++
 		if starts == 1 || starts == 3 {
 			return nil, errors.New("native setup failure")
@@ -203,7 +207,6 @@ func TestRAMSnapshotWatcherFailureAndRecovery(t *testing.T) {
 		failed = failure
 		return func() { stops++ }, nil
 	}
-	path := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
 	write := func(value string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(`{"overrides":{"x":"`+value+`"}}`), 0600); err != nil {
@@ -355,10 +358,18 @@ func TestRAMSnapshotBoundedWatchersAndClose(t *testing.T) {
 	original := startConfigWatch
 	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
 	starts, stops := 0, 0
-	startConfigWatch = func(string, func(string), func()) (func(), error) { starts++; return func() { stops++ }, nil }
+	wantTarget := ""
+	startConfigWatch = func(target string, _ func(), _ func()) (func(), error) {
+		if target != wantTarget {
+			t.Errorf("watch target = %q, want %q", target, wantTarget)
+		}
+		starts++
+		return func() { stops++ }, nil
+	}
 	root := wstestutil.CanonicalTempDir(t)
 	for i := range snapshotLimit + 10 {
 		path := filepath.Join(root, fmt.Sprint(i), "config.json")
+		wantTarget = filepath.Dir(path) // The first missing component.
 		if _, err := loadConfigView(path, "test"); err != nil {
 			t.Fatal(err)
 		}
@@ -379,9 +390,15 @@ func TestRAMSnapshotPublicationCannotSwallowExternalEvent(t *testing.T) {
 	CloseWatchers()
 	original := startConfigWatch
 	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
-	var event func(string)
-	startConfigWatch = func(_ string, changed func(string), _ func()) (func(), error) { event = changed; return func() {}, nil }
+	var event func()
 	path := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
+	startConfigWatch = func(target string, changed func(), _ func()) (func(), error) {
+		if target != path {
+			t.Errorf("watch target = %q, want %q", target, path)
+		}
+		event = changed
+		return func() {}, nil
+	}
 	if _, err := loadConfigView(path, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +409,7 @@ func TestRAMSnapshotPublicationCannotSwallowExternalEvent(t *testing.T) {
 	if err := os.WriteFile(path, external, 0600); err != nil {
 		t.Fatal(err)
 	}
-	event("config.json")
+	event()
 	publishConfigPath(path, []byte(`{"overrides":{"x":"writer"}}`), publication)
 	got, err := loadConfigView(path, "test")
 	if err != nil || got.Overrides["x"] != "external" {
@@ -458,12 +475,15 @@ func TestRAMSnapshotRepeatedNativeFailuresKeepRetryBounded(t *testing.T) {
 	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
 	starts, stops := 0, 0
 	var fail func()
-	startConfigWatch = func(_ string, _ func(string), failed func()) (func(), error) {
+	path := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
+	startConfigWatch = func(target string, _ func(), failed func()) (func(), error) {
+		if target != path {
+			t.Errorf("watch target = %q, want %q", target, path)
+		}
 		starts++
 		fail = failed
 		return func() { stops++ }, nil
 	}
-	path := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
 	read := func(value string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(`{"overrides":{"x":"`+value+`"}}`), 0600); err != nil {
@@ -495,13 +515,16 @@ func TestRAMSnapshotLinuxNativeWatchBudget(t *testing.T) {
 	CloseWatchers()
 	original := startConfigWatch
 	starts, stops := 0, 0
-	startConfigWatch = func(string, func(string), func()) (func(), error) {
+	var last string
+	startConfigWatch = func(target string, _ func(), _ func()) (func(), error) {
+		if target != last {
+			t.Errorf("watch target = %q, want %q", target, last)
+		}
 		starts++
 		return func() { stops++ }, nil
 	}
 	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
 	root := wstestutil.CanonicalTempDir(t)
-	var last string
 	for i := range snapshotLimit + 3 {
 		last = filepath.Join(root, fmt.Sprint(i), "config.json")
 		if err := os.MkdirAll(filepath.Dir(last), 0700); err != nil {

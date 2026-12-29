@@ -78,9 +78,11 @@ func (s *Store) View(ctx context.Context, session string) (View, error) {
 			return View{}, nil
 		}
 		viewLookupGap()
+		var cause error
 		if r := info.view.Load(); r != nil {
 			v, err := r.readEvents(ctx, nil)
-			if !errors.Is(err, errRingUnloaded) {
+			cause = err
+			if !retrySegmentRead(err) {
 				return s.viewHistory(session, v), err
 			}
 		} else {
@@ -90,7 +92,7 @@ func (s *Store) View(ctx context.Context, session string) (View, error) {
 				return s.viewHistory(session, v), err
 			}
 		}
-		if err := s.waitViewRetry(ctx, dir, try, wait); err != nil {
+		if err := s.waitReadRetry(ctx, dir, try, wait, cause); err != nil {
 			return View{}, err
 		}
 		wait = min(2*wait, 64*time.Millisecond)
@@ -240,10 +242,10 @@ func (s *Store) selectEvents(ctx context.Context, session string, match func(eve
 			return View{}, err
 		}
 		v, err := r.readEvents(ctx, match)
-		if !errors.Is(err, errRingUnloaded) {
+		if !retrySegmentRead(err) {
 			return v, err
 		}
-		if err := s.waitViewRetry(ctx, session, try, wait); err != nil {
+		if err := s.waitReadRetry(ctx, session, try, wait, err); err != nil {
 			return View{}, err
 		}
 		wait = min(2*wait, 64*time.Millisecond)
