@@ -671,6 +671,37 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	if c.silent == nil {
 		c.decideScratchWrites(rec, def, &spec, level)
 	}
+	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
+	if c.silent != nil {
+		// The ordinary renderer requires a persistent key. The router's
+		// fixed tool profile is already direct.
+		spec.workerDirectTools = slices.Clone(def.WSTools)
+	} else if !attach && spec.WSMCP != nil && (c.r.opts.WorkerToolProjection != nil || c.r.opts.WorkerDirectTools != nil) {
+		var err error
+		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved, WorkflowMode: parentWorkflowMode}
+		c.r.mu.Lock()
+		// The staged provisional carries this launch's policy while a
+		// parked candidate awaits selection; the candidate's old
+		// FileWrites must not drive this launch's exposure.
+		if token := c.r.mcpMarkTargetLocked(rec.ReplyID); token != nil {
+			exposure.FileWrites = token.fileWrites
+		}
+		c.r.mu.Unlock()
+		if spec.ExecCutover {
+			exposure.ExecCutover = rec.Backend
+		}
+		if c.r.opts.WorkerToolProjection != nil {
+			var projection WorkerToolProjection
+			projection, err = c.r.opts.WorkerToolProjection(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
+			spec.workerDirectTools = projection.DirectTools
+			spec.prepareMode, spec.prepareListingNarrowed = projection.PrepareMode, projection.Narrowed
+		} else {
+			spec.workerDirectTools, err = c.r.opts.WorkerDirectTools(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	oldHarnessRecord := rec
 	var harnessParts HarnessInstructionParts
 	harnessSetup := c.silent == nil && !attach && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
@@ -703,30 +734,6 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			return err
 		}
 		spec.Instructions, spec.instructionsBytes = instructions, instrBytes
-	}
-	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
-	if c.silent != nil {
-		// The ordinary renderer requires a persistent key. The router's
-		// fixed tool profile is already direct.
-		spec.workerDirectTools = slices.Clone(def.WSTools)
-	} else if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
-		var err error
-		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved}
-		c.r.mu.Lock()
-		// The staged provisional carries this launch's policy while a
-		// parked candidate awaits selection; the candidate's old
-		// FileWrites must not drive this launch's exposure.
-		if token := c.r.mcpMarkTargetLocked(rec.ReplyID); token != nil {
-			exposure.FileWrites = token.fileWrites
-		}
-		c.r.mu.Unlock()
-		if spec.ExecCutover {
-			exposure.ExecCutover = rec.Backend
-		}
-		spec.workerDirectTools, err = c.r.opts.WorkerDirectTools(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
-		if err != nil {
-			return err
-		}
 	}
 	if !attach && strategy == ApprovalStrategyNativeAuto && spec.WSMCP != nil {
 		// Workers already use exact, profile-authorized canonical ws tool names.

@@ -1009,7 +1009,3 @@ func claudeInjectedPromptBytes(spec StartSpec) int {
 func claudeEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "claude_child", Wired: true, Kinds: []EscalationKind{EscalationPendingOperation, EscalationNoticeOnly}}
 }
-
-func workerDirectToolAllowed(spec StartSpec, name string) bool {
-	return spec.workerDirectTools == nil || slices.Contains(spec.workerDirectTools, name)
-}

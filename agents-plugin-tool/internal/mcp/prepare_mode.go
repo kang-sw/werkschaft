@@ -3,6 +3,8 @@ package mcp
 import (
 	"fmt"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
 // effectivePrepareMode is the common admission/rendering decision. Stored
@@ -55,26 +57,14 @@ func (s *Server) prepareExemptConnection(snapshot prepareEligibilitySnapshot) bo
 		return true
 	}
 	if rec, ok, _ := s.callerRecord(snapshot.key); ok {
-		if prepareExemptProfile(rec.Profile) || prepareExemptProfile(rec.Playbook) {
+		if wsagent.PrepareExemptProfile(rec.Profile) || wsagent.PrepareExemptProfile(rec.Playbook) {
 			return true
 		}
 	}
 	if snapshot.key != "" {
 		if playbook, ok := s.sessions.playbookMarkerOf(snapshot.key); ok {
-			return prepareExemptProfile(playbook)
+			return wsagent.PrepareExemptProfile(playbook)
 		}
 	}
 	return false
-}
-
-func prepareExemptProfile(name string) bool {
-	switch name {
-	case "prepare-selector", "whiteboard-executor", "whiteboard-explore",
-		"rig-studio", "companion-body", "companion-work", "mini-assistant",
-		"tracker-support-claude", "tracker-support-pi",
-		"search-answer-claude", "search-answer-pi":
-		return true
-	default:
-		return false
-	}
 }

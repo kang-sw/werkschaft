@@ -303,9 +303,17 @@ func hostedPlaybookCommands() ([]wslive.SlashCommand, error) {
 }
 
 func renderWorkerDirectTools(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) ([]string, error) {
+	projection, err := renderWorkerToolProjection(render, dir, key, allowedTools, permission, workerForwards)
+	if allowedTools == nil && projection.DirectTools != nil {
+		return []string{}, err
+	}
+	return projection.DirectTools, err
+}
+
+func renderWorkerToolProjection(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (wsagent.WorkerToolProjection, error) {
 	env, err := hostedRenderEnv(dir)
 	if err != nil {
-		return nil, err
+		return wsagent.WorkerToolProjection{}, err
 	}
 	kept := make([]string, 0, len(env)+2)
 	for _, kv := range env {
@@ -317,5 +325,5 @@ func renderWorkerDirectTools(render mcp.HostedRender, dir, key string, allowedTo
 	}
 	kept = append(kept, wsagent.EnvAllowedTools+"="+strings.Join(allowedTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
 	render.WorkerForwards = workerForwards
-	return mcp.RenderWorkerDirectTools(kept, dir, render, key, allowedTools)
+	return mcp.RenderWorkerToolProjection(kept, dir, render, key, allowedTools)
 }

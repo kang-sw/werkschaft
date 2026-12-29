@@ -358,17 +358,28 @@ func HostedPlaybookCommands(env []string) ([]wslive.SlashCommand, error) {
 // RenderWorkerDirectTools projects the worker allowlist through connection discovery.
 // Nil preserves legacy exposure when Code Mode is disabled or bypassed.
 func RenderWorkerDirectTools(env []string, root string, render HostedRender, key string, allowed []string) ([]string, error) {
+	projection, err := RenderWorkerToolProjection(env, root, render, key, allowed)
+	if allowed == nil && projection.DirectTools != nil {
+		return []string{}, err
+	}
+	return projection.DirectTools, err
+}
+
+// RenderWorkerToolProjection resolves listing and prepare mode together, so
+// backends can narrow static approvals without changing legacy exposure.
+func RenderWorkerToolProjection(env []string, root string, render HostedRender, key string, allowed []string) (wsagent.WorkerToolProjection, error) {
 	s, release, err := hostedRenderServer(env, root, render, key)
 	if err != nil {
-		return nil, err
+		return wsagent.WorkerToolProjection{}, err
 	}
 	defer release()
+	result := wsagent.WorkerToolProjection{PrepareMode: s.effectivePrepareMode(key)}
 	if !s.codeModeEnabledForKey(key) || s.codeModeBypassConnection() {
-		return nil, nil
+		return result, nil
 	}
 	entry, found := s.lookupSession(key)
 	if s.codeModeBypassEntry(entry) {
-		return nil, nil
+		return result, nil
 	}
 	s.prepareCodeModeAuthority(key, entry)
 	direct := []string{}
@@ -376,16 +387,23 @@ func RenderWorkerDirectTools(env []string, root string, render HostedRender, key
 	var listed []map[string]any
 	if projection, enforce := s.prepareListingFor(key, entry, found); enforce {
 		listed = projection.direct
+		result.Narrowed = true
 	} else {
 		listed = s.filterCodeModeTier0(s.connectionDescriptor(), s.filteredTools())
 	}
 	for _, tool := range listed {
 		visible[s.connectionDescriptor().aliases.canonical(tool["name"].(string))] = true
 	}
+	if allowed == nil {
+		for _, tool := range listed {
+			direct = append(direct, s.connectionDescriptor().aliases.canonical(tool["name"].(string)))
+		}
+	}
 	for _, name := range allowed {
 		if visible[name] {
 			direct = append(direct, name)
 		}
 	}
-	return direct, nil
+	result.DirectTools = direct
+	return result, nil
 }

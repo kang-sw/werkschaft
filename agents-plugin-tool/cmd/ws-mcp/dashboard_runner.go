@@ -178,13 +178,14 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			return renderLeadManualWithMode(withConversation(render(backends[backend]), key), dir, key, mode)
 		},
 		WorkerNotes: workerNotesHook(notes),
-		WorkerDirectTools: func(backend, dir, key string, allowed []string, permission wsagent.PermissionLevel, forwards bool, exposure wsagent.WorkerToolExposure) ([]string, error) {
+		WorkerToolProjection: func(backend, dir, key string, allowed []string, permission wsagent.PermissionLevel, forwards bool, exposure wsagent.WorkerToolExposure) (wsagent.WorkerToolProjection, error) {
 			projection := render(backends[backend])
 			projection.Conversation = exposure.Conversation
+			projection.WorkflowMode = exposure.WorkflowMode
 			projection.ExecCutover = exposure.ExecCutover
 			projection.NativeReadsRemoved = exposure.NativeReadsRemoved
 			projection.FileWrites = exposure.FileWrites
-			return renderWorkerDirectTools(projection, dir, key, allowed, permission, forwards)
+			return renderWorkerToolProjection(projection, dir, key, allowed, permission, forwards)
 		},
 		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
 			return renderWorkerToolCatalog(withConversation(render(backends[backend]), key), dir, key, allowedTools, permission, workerForwards)

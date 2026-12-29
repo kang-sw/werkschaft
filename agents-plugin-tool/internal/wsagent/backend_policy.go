@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -49,6 +50,24 @@ func (r *Runner) webResearchHarnesses() []string {
 		return a < b
 	})
 	return names
+}
+
+func workerDirectToolAllowed(spec StartSpec, name string) bool {
+	return spec.workerDirectTools == nil || slices.Contains(spec.workerDirectTools, name)
+}
+
+// PrepareExemptProfile identifies single-purpose profiles whose workflow
+// remains available without prepare. Callers must first prove profile identity.
+func PrepareExemptProfile(name string) bool {
+	switch name {
+	case "prepare-selector", "whiteboard-executor", "whiteboard-explore",
+		"rig-studio", "companion-body", "companion-work", "mini-assistant",
+		SupportProfileClaude, SupportProfilePi,
+		SearchAnswerProfileClaude, SearchAnswerProfilePi:
+		return true
+	default:
+		return false
+	}
 }
 
 // PermissionPolicy is how a backend's native permission modes relate to the
