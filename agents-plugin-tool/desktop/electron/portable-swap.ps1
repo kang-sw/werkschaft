@@ -11,6 +11,12 @@ param([string]$Mode = 'Apply')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+# A cold module cache can make discovery outlast the bootstrap deadline.
+# Load only the inbox commands, without changing the relaunched app's environment.
+$PSModuleAutoLoadingPreference = 'None'
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop
+
 $invariant = [Globalization.CultureInfo]::InvariantCulture
 $utf8 = [Text.UTF8Encoding]::new($false)
 $slash = [char]'/'
@@ -191,6 +197,9 @@ function Test-ExpectedCrashpad([int]$id, [string]$exe, [hashtable]$inspected) {
       # Retain the handle with the cached answer so Windows cannot reuse the id.
       $entry.process = [Diagnostics.Process]::GetProcessById($id)
       $null = $entry.process.Handle
+      if (-not (Get-Module -Name CimCmdlets)) {
+        Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1" -ErrorAction Stop
+      }
       $info = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -Property ParentProcessId, ExecutablePath, CommandLine
       if ($null -ne $info -and $info.ParentProcessId -eq $plan.parent -and
           [StringComparer]::OrdinalIgnoreCase.Equals([string]$info.ExecutablePath, $exe)) {

@@ -12,11 +12,13 @@ const { createHash } = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 const { zipArchive } = require('./e1-fakes.cjs');
 const { holdReady } = require('./fixtures/portable-app.cjs');
+const { startHandoff } = require('../electron/portable-handoff.cjs');
 const { probeProcess, runPowerShell } = require('../electron/portable-process.cjs');
 const { OWNED, BOOT_NONCE, WORK_PREFIX, attemptPaths } = require('../electron/portable-contract.cjs');
 const { suiteBudgetMs, waitBudgetMs, waitUntil } = require('../../internal/wstestutil/js/testwait.cjs');
 
 const WINDOWS = { skip: process.platform === 'win32' ? false : 'needs native Windows', timeout: suiteBudgetMs() };
+const SWAP = require.resolve('../electron/portable-swap.ps1');
 const APP = require.resolve('./fixtures/portable-app.cjs');
 const EXE = 'werkschaft-desktop.exe', MARKER = 'resources/bundle-type', VERSION = 'resources/app/version.txt';
 const CORE = [EXE, MARKER, OWNED, VERSION];
@@ -73,9 +75,13 @@ const install = (version, extra) => treeOf({ ...application(version), ...USER, .
 
 // --- processes ---
 
+const PS_SETUP = String.raw`$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'`;
+
 // Opens a file so that Windows refuses to move it, as other programs do. Ends
 // when released, or when the test process is gone.
-const HOLD = `$ErrorActionPreference = 'Stop'
+const HOLD = String.raw`${PS_SETUP}
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
 $test = [Diagnostics.Process]::GetProcessById([int]$env:WS_TEST_PID); $null = $test.Handle
 $stream = [IO.File]::Open($env:WS_TEST_HOLD, 'Open', 'Read', 'Read')
 [Console]::Out.WriteLine('held')
@@ -87,7 +93,8 @@ $stream.Dispose()`;
 // those are opened, and one that does not end fails the run. The exit status
 // is explicit: -Command would otherwise take it from the last statement, even a
 // handled error. A program of another user has no ExecutablePath here.
-const STOP = `$ErrorActionPreference = 'Stop'
+const STOP = String.raw`${PS_SETUP}
+Import-Module "$PSHOME\Modules\CimCmdlets\CimCmdlets.psd1" -ErrorAction Stop
 $failed = @()
 function Find-Process($id) { try { [Diagnostics.Process]::GetProcessById([int]$id) } catch [ArgumentException] { } }
 function Stop-Found($process) {
@@ -101,7 +108,7 @@ foreach ($helper in ($env:WS_TEST_HELPERS -split ' ' -ne '')) {
   try { if ([string]$process.StartTime.ToFileTimeUtc() -eq $created) { Stop-Found $process } }
   catch { if (-not $process.WaitForExit(10000)) { $failed += 'helper ' + $helper + ': ' + $_ } }
 }
-$root = $env:WS_TEST_ROOT + '\\'
+$root = $env:WS_TEST_ROOT + '\'
 foreach ($entry in @(Get-CimInstance Win32_Process -Filter "Name = 'werkschaft-desktop.exe'")) {
   if (-not ([string]$entry.ExecutablePath).StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
   $process = Find-Process $entry.ProcessId
@@ -136,9 +143,18 @@ function world(t, { portableData = false } = {}) {
   // PowerShell writes this cache below LOCALAPPDATA, or the working directory
   // without one. Both may be inside the install, whose contents are asserted.
   // Every process of this install inherits it, helpers and relaunches too.
-  const moduleCache = { PSModuleAnalysisCachePath: path.join(base, 'ModuleAnalysisCache') };
+  const extra = path.join(base, 'extra modules');
+  fs.mkdirSync(extra);
+  // Windows environment names are case insensitive, including when inherited
+  // with different casing. Supply one value per key only in the child fixture.
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    ![BOOT_NONCE, 'WS_CACHE_HOME', 'PSMODULEANALYSISCACHEPATH', 'PSMODULEPATH'].includes(name.toUpperCase())));
+  const env = { ...inherited, PSModuleAnalysisCachePath: path.join(base, 'ModuleAnalysisCache'),
+    PSModulePath: [extra, process.env.PSModulePath].filter(Boolean).join(';') };
+  const preload = path.join(base, 'observe.cjs'), observed = path.join(base, 'modules.txt');
+  fs.writeFileSync(preload, `require('node:fs').writeFileSync(${JSON.stringify(observed)}, process.env.PSModulePath || '');`);
   fs.mkdirSync(root);
-  const w = { root, target, userData, version: '1.0.0' };
+  const w = { root, target, userData, env, version: '1.0.0' };
   w.works = () => fs.readdirSync(root).filter(name => name.startsWith(WORK_PREFIX));
 
   t.after(async () => {
@@ -147,7 +163,7 @@ function world(t, { portableData = false } = {}) {
     const helpers = w.works().flatMap(name => {
       try { const { pid, created } = json(path.join(root, name, 'helper.json')); return [`${pid}:${created}`]; } catch { return []; }
     });
-    const stop = await runPowerShell(STOP, { limitMs: waitBudgetMs(), env: { ...process.env, ...moduleCache, WS_TEST_ROOT: base, WS_TEST_HELPERS: helpers.join(' ') } });
+    const stop = await runPowerShell(STOP, { limitMs: waitBudgetMs(), env: { ...env, WS_TEST_ROOT: base, WS_TEST_HELPERS: helpers.join(' ') } });
     for (const child of children) await waitUntil('a test process to end', () => child.done);
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 10 });
     assert.equal(stop.code, 0, stop.stderr);
@@ -159,9 +175,8 @@ function world(t, { portableData = false } = {}) {
   w.configure = healthy => fs.writeFileSync(config, JSON.stringify({ userData, reports, healthy }));
   w.configure(false);
 
-  function start(file, args, { cwd, env = {}, stdio }) {
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => ![BOOT_NONCE, 'WS_CACHE_HOME', 'PSMODULEANALYSISCACHEPATH'].includes(name.toUpperCase())));
-    const child = spawn(file, args, { cwd, env: { ...inherited, ...moduleCache, ...env }, stdio, windowsHide: true });
+  function start(file, args, { cwd, env: overrides, stdio }) {
+    const child = spawn(file, args, { cwd, env: { ...env, ...overrides }, stdio, windowsHide: true });
     Object.assign(child, { done: false, output: '', messages: [] });
     child.on('message', message => child.messages.push(message));
     child.stdout?.on('data', chunk => { child.output += chunk; });
@@ -192,7 +207,7 @@ function world(t, { portableData = false } = {}) {
   w.install = (app, incoming, { waitSeconds, late } = {}) => {
     const zip = path.join(base, `${incoming}.zip`);
     if (!fs.existsSync(zip)) fs.writeFileSync(zip, archive(incoming));
-    app.send({ action: 'install', zip, late, options: { userData, outgoing: w.version, incoming, args: [APP, 'relaunch', config], waitSeconds } });
+    app.send({ action: 'install', zip, late, options: { userData, outgoing: w.version, incoming, args: ['--require', preload, APP, 'relaunch', config], waitSeconds } });
   };
   w.prepare = async (app, incoming, options) => {
     w.install(app, incoming, options);
@@ -216,6 +231,16 @@ function world(t, { portableData = false } = {}) {
     fs.unlinkSync(file);
     assert.equal(report.error, undefined);
     assert.equal(report.cwd, target);
+    if (attempt) {
+      // PowerShell may add standard roots at startup. Every caller root must
+      // still reach both the updated app and the old app after rollback.
+      const roots = value => value.split(';').filter(Boolean).map(dir => path.normalize(dir).toLowerCase().replace(/\\$/, ''));
+      const actual = roots(fs.readFileSync(observed, 'utf8'));
+      fs.unlinkSync(observed);
+      const expected = roots(env.PSModulePath);
+      expected.forEach((dir, i) => assert.ok(actual.includes(dir), 'missing caller module root ' + i));
+      t.diagnostic(version + ' relaunch preserved ' + expected.length + ' caller roots, received ' + actual.length);
+    }
     return report;
   };
   w.relaunch = async version => { // by the user, not by a helper
@@ -224,7 +249,7 @@ function world(t, { portableData = false } = {}) {
     return w.report(version);
   };
   w.helperGone = identity => waitUntil('the helper to end', async () => {
-    const state = await probeProcess(identity, { env: { ...process.env, ...moduleCache } });
+    const state = await probeProcess(identity, { env });
     return { ok: state === 'gone', detail: state };
   });
   w.assertInstalled = (version, extra) => assert.deepEqual(tree(target), install(version, extra));
@@ -250,7 +275,7 @@ const journal = ({ paths }) => {
 };
 
 test('the late-ready barrier fits the helper that ships', () => {
-  const source = fs.readFileSync(require.resolve('../electron/portable-swap.ps1'), 'utf8');
+  const source = fs.readFileSync(SWAP, 'utf8');
   const held = holdReady(source);
   const barrier = held.indexOf("'helper-release'");
   assert.ok(barrier > held.lastIndexOf('Get-Holders $oldPaths') && barrier < held.indexOf('Publish-Json $readyFile'));
@@ -280,7 +305,8 @@ test('native Windows: only the authenticated direct crashpad holder is expected 
   ];
   // Parse the shipped helper, then exercise its predicate with controlled CIM
   // metadata and a real retained process handle. No helper or GUI is launched.
-  const script = `$ErrorActionPreference = 'Stop'
+  const script = String.raw`${PS_SETUP}
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
 $source = [IO.File]::ReadAllText($env:WS_TEST_SWAP)
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
@@ -308,10 +334,67 @@ $results = @(foreach ($sample in (ConvertFrom-Json $env:WS_TEST_CASES)) {
 })
 ConvertTo-Json -InputObject $results -Compress`;
   const result = await runPowerShell(script, { limitMs: waitBudgetMs(), env: { ...process.env,
-    WS_TEST_SWAP: require.resolve('../electron/portable-swap.ps1'), WS_TEST_EXE: exe, WS_TEST_CASES: JSON.stringify(cases) } });
+    WS_TEST_SWAP: SWAP, WS_TEST_EXE: exe, WS_TEST_CASES: JSON.stringify(cases) } });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), cases.map(({ expected }) => ({ first: expected, second: expected, loads: 1 })));
 });
+
+// Substitute only the copy read by the handoff, leaving the production
+// launcher, refusal, cancellation and recovery commands in place.
+function faultyHandoff(w, source, spawn) {
+  const nonce = 'a'.repeat(32);
+  const paths = attemptPaths(w.target, w.userData, nonce);
+  fs.mkdirSync(paths.work);
+  const result = startHandoff({ nonce, target: w.target, userData: w.userData, env: w.env, cwd: w.root,
+    outgoing: w.version, incoming: '1.1.0', oldFiles: FILES[w.version], newFiles: FILES['1.1.0'],
+    args: '', pid: process.pid, waitSeconds: 60, updaterPids: () => [], spawn,
+    fs: { ...fs, promises: { ...fs.promises, readFile: (file, ...args) =>
+      file === SWAP ? Promise.resolve(Buffer.from(source)) : fs.promises.readFile(file, ...args) } } });
+  return { result, paths };
+}
+
+test('native Windows: entry import failure surfaces in Bootstrap and recover.cmd before any moves', WINDOWS, async t => {
+  const w = world(t);
+  const source = fs.readFileSync(SWAP, 'utf8').replace('Microsoft.PowerShell.Utility.psd1', 'MissingUtility.psd1');
+  let exitCode;
+  const { result, paths } = faultyHandoff(w, source, (...args) => spawn(...args).once('exit', code => { exitCode = code; }));
+  await assert.rejects(result, error => {
+    assert.equal(error.reason, 'handshake');
+    assert.equal(error.details.kept, paths.work);
+    assert.match(error.details.problem, /helper launch: [\s\S]*Import-Module/i);
+    return true;
+  });
+  assert.ok(Number.isInteger(exitCode) && exitCode !== 0);
+  w.assertNeverApplied({ paths });
+  assert.ok(!fs.existsSync(path.join(paths.work, 'helper.json')));
+  // pause can mask PowerShell's status. Check the error on stderr directly.
+  const recovery = spawnSync('cmd.exe', ['/d', '/c', 'recover.cmd'], { cwd: paths.work, env: w.env, windowsHide: true,
+    encoding: 'utf8', input: '\r\n', timeout: waitBudgetMs() });
+  assert.ifError(recovery.error);
+  assert.match(recovery.stderr, /Import-Module/i);
+  w.assertNeverApplied({ paths });
+  t.diagnostic('Bootstrap exit ' + exitCode + ', import error on Bootstrap and Recover stderr, no moves or helper.log');
+});
+
+for (const failure of ['import', 'query']) {
+  test('native Windows: CIM ' + failure + ' failure keeps an unknown holder blocked', WINDOWS, async t => {
+    const w = world(t), holder = w.run();
+    // Prove the fault was reached. An ordinary non-Crashpad child would
+    // otherwise give the same refusal even if the injection stopped working.
+    const marker = path.join(w.root, 'caught');
+    const source = fs.readFileSync(SWAP, 'utf8')
+      .replace('} catch { } # Unknown identity', "} catch { [IO.File]::WriteAllText($env:WS_TEST_CAUGHT, $_.FullyQualifiedErrorId) } # Unknown identity");
+    const broken = failure === 'import' ? source.replace('CimCmdlets.psd1', 'MissingCim.psd1') :
+      source.replace('$info = Get-CimInstance', "function Get-CimInstance { throw 'TestQueryFailure' }\n      $info = Get-CimInstance");
+    w.env.WS_TEST_CAUGHT = marker;
+    const { result } = faultyHandoff(w, broken);
+    await assert.rejects(result, { reason: 'blocked', details: { name: path.parse(EXE).name, pid: holder.pid } });
+    assert.match(fs.readFileSync(marker, 'utf8'), failure === 'import' ? /ImportModuleCommand/ : /TestQueryFailure/);
+    w.assertInstalled('1.0.0');
+    w.assertNoTrace();
+    await w.quit(holder);
+  });
+}
 
 test('native Windows: two updates in a row replace only owned files, and only the confirmed one gives up its backup', WINDOWS, async t => {
   const w = world(t);
