@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,7 +61,9 @@ func (f *routerFixture) checkReason(t *testing.T, id, status, want string) wsdas
 	return cards[0]
 }
 
-// storedFiles counts the fixture's durable files that contain text.
+// storedFiles counts the fixture's durable files that contain text. Hidden
+// ".*.tmp" files are in-flight atomic writes, not durable ones, and are not
+// opened; other hidden files, such as staged router forwards, are counted.
 func (f *routerFixture) storedFiles(t *testing.T, text string) int {
 	t.Helper()
 	n := 0
@@ -75,7 +76,10 @@ func (f *routerFixture) storedFiles(t *testing.T, text string) int {
 			if err != nil || !d.Type().IsRegular() {
 				return err
 			}
-			raw, err := os.ReadFile(path)
+			if name := d.Name(); strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") {
+				return nil
+			}
+			raw, err := readFile(path)
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
