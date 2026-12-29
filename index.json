@@ -685,7 +685,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-29T23:50:27Z"
+        "touched_at": "2026-12-29T23:52:03Z",
+        "impl": {
+          "branch": "impl/develop/arose-barge-ship"
+        }
       }
     },
     "261230-bug-whiteboard-sidecar-toggle-llm-compaction": {
