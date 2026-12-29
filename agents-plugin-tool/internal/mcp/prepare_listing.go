@@ -137,7 +137,7 @@ func (s *Server) prepareReportingExempt(snapshot prepareEligibilitySnapshot) boo
 		}
 		_, found := s.lookupSession(snapshot.entry.parent)
 		stem := s.callerPlaybookStem(snapshot.key, wsagent.Record{}, false)
-		return found && s.preparePlaybookMailbox(stem, s.playbookHarness(), "")
+		return found && s.preparePlaybookMailbox(stem, s.playbookHarness())
 	}
 	// Ordinary native renders have no runner record. Avoid starting a daemon
 	// lookup to establish lineage already proven by the session store.
@@ -165,13 +165,15 @@ func (s *Server) prepareReportingExempt(snapshot prepareEligibilitySnapshot) boo
 	if !slices.Contains(profile.WSTools, "mailbox.send") {
 		return false
 	}
-	return s.preparePlaybookMailbox(s.callerPlaybookStem(snapshot.key, rec, true), rec.Backend, rec.Profile)
+	return s.preparePlaybookMailbox(s.callerPlaybookStem(snapshot.key, rec, true), rec.Backend)
 }
 
 // Only reporting requests consult resource metadata. Neither a profile name
 // nor a valid parent can override a playbook's explicit mailbox opt-out.
 // Load no includes: this decision needs verified metadata and the base body.
-func (s *Server) preparePlaybookMailbox(stem, harness, profile string) bool {
+// rec.Backend above is runner authority, not a wsrsrc resource profile; worker
+// playbook loads therefore always use the base resource profile.
+func (s *Server) preparePlaybookMailbox(stem, harness string) bool {
 	if stem == "" {
 		return true
 	}
@@ -179,7 +181,7 @@ func (s *Server) preparePlaybookMailbox(stem, harness, profile string) bool {
 	if err != nil {
 		return false
 	}
-	playbook, err := wsrsrc.LoadPartsFS(root, stem, harness, profile, nil, []string{}, nil)
+	playbook, err := wsrsrc.LoadPartsFS(root, stem, harness, "", nil, []string{}, nil)
 	return err == nil && playbook.Meta.Mailbox &&
 		!slices.Contains(strings.Split(playbook.Body, "\n"), wsagent.PlaybookNoMailboxMarker)
 }
