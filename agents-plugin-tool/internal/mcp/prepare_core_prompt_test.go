@@ -106,6 +106,45 @@ func TestPrepareCorePromptWordBudgetAndAnchors(t *testing.T) {
 	}
 }
 
+func TestPrepareCorePromptPeersTrigger(t *testing.T) {
+	const trigger = "**Hosted peers and command cards:**"
+	for _, variant := range []struct {
+		name, allowed string
+		want          bool
+	}{
+		{name: "neither-family", allowed: "prepare,do,workflow_manual"},
+		{name: "hiring", allowed: "prepare,do,workflow_manual,session.request_hire", want: true},
+		{name: "roster", allowed: "prepare,do,workflow_manual,session.roster", want: true},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			s, key := doTestServer(t)
+			// doTestServer demands an empty allowlist; narrow it afterwards.
+			t.Setenv(envAllowedTools, variant.allowed)
+			enableCatalogMode(t, s, key)
+			setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
+			for _, args := range []map[string]any{
+				{"session_key": key},
+				{"session_key": freshBootstrapKey, "root": s.root},
+			} {
+				sessionKey := args["session_key"].(string)
+				if s.effectivePrepareMode(sessionKey) != PrepareModeEnforce {
+					t.Fatalf("%s: fixture did not activate enforce", sessionKey)
+				}
+				manual, err := s.renderWorkflowManualParts(args, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(manual.static, "# Workflow Core") {
+					t.Fatalf("%s: core not selected", sessionKey)
+				}
+				if got := strings.Contains(manual.static, trigger); got != variant.want {
+					t.Errorf("%s: peers trigger=%t, want %t", sessionKey, got, variant.want)
+				}
+			}
+		})
+	}
+}
+
 func TestPrepareCorePromptLanguageAndPersistedOverride(t *testing.T) {
 	s, key := doTestServer(t)
 	enableCatalogMode(t, s, key)
