@@ -1,8 +1,8 @@
 ---
-title: "ws-mcp · Werkschaft 릴리스 바이너리용 Windows 코드 서명 (Certum Cloud)"
+title: "ws-mcp · Werkschaft 릴리스 바이너리용 Windows 코드 서명 (SignPath OSS 우선 · Certum Cloud 예비)"
 ---
 
-# Windows code signing for ws-mcp and Werkschaft release binaries (Certum Cloud)
+# Windows code signing for ws-mcp and Werkschaft release binaries (SignPath OSS Primary, Certum Cloud Fallback)
 
 ## Background
 
@@ -71,13 +71,14 @@ unverified for V3 in particular.
 - The repository is public and licensed Apache-2.0 (`gh repo view`).
 - SignPath Foundation's conditions are as listed above (signpath.org/terms,
   draft, read 2026-11-09).
+- **Code audit (2026-12-29):** `VERSIONINFO` is already stamped on `ws-mcp-windows-{amd64,arm64}.exe` (`scripts/build-release-assets.sh` + `desktop/scripts/windows-version-info.cjs` via `resedit`), `werkschaft-desktop.exe` (`desktop/scripts/package-win.cjs`), and NSIS `setup.exe` (`desktop/installer/bridge.nsi`, though `CompanyName` is lowercase `werkschaft` and `InternalName`/`OriginalFilename` are omitted). Public Code Signing Policy already exists in `SECURITY.md:73-97`, `README.md:203-225`, `site/index.html:228-238`, and `site/i18n.js`. Desktop packaging now uses Electron custom scripts (`desktop/scripts/package.cjs`) rather than Tauri. Remaining gaps: no Authenticode CI hook/secrets, `werkschaft-speech.node` lacks `VERSIONINFO`, and NSIS `uninstall.exe` lacks `!uninstfinalize`.
+- **Critical signing-order correction (2026-12-29):** `write-runtime-metadata.py` writes a sidecar `<binary>.metadata.json` holding `binary_sha256` (checked by `ws-mcp-launcher.py:244-262` and `desktop/scripts/daemon-selection.cjs:109`), NOT appended binary data. Authenticode signing MUST run **after** `VERSIONINFO` stamping and **before** `write-runtime-metadata.py` and `SHA256SUMS`.
 
 ### Confirmed Decisions
 - Historical decision (2026-11-09): try SignPath Foundation first after the
   0.48.12 hotfix. Superseded by the settled Certum Cloud decision below.
-- Settled on 2026-11-30: use Certum Cloud / SimplySign (RSA) for first-party
-  ws-mcp and Werkschaft release signing; retain SignPath as the free OSS backup.
-  See Settled Decisions for decision IDs, rationale, and Electron parity.
+- **Settled on 2026-12-29 (`(10454)=a`):** Switch primary Windows code signing route to **SignPath Foundation (free OSS)** and hold Certum Cloud payment (retaining Certum Cloud / SimplySign RSA as the paid fallback). Prepare shared Windows PE metadata, opt-in CI signing hooks, and public Code Signing Policy prerequisites in `261229-feat-windows-signpath-signing-prerequisites` while growing GitHub stars and community adoption prior to SignPath application.
+- Historical decision (2026-11-30, `(1839)->(1841)=a`, superseded as primary by `(10454)=a`): Certum Cloud / SimplySign (RSA) retained as fallback if needed before SignPath approval.
 - Separate unsigned upstream `pi.exe` v1.5.2 from initial signing scope;
   document its SAC caveat and track upstream signing requests. Re-signing or a
   signed Node/JS fallback is deferred to a separate follow-up.
@@ -140,9 +141,7 @@ RFC 3161 timestamp (upstream `pi.exe` is deferred):
 - Bundled `daemon/ws-mcp.exe` and standalone `ws-mcp-windows-*.exe`
 
 Strict pipeline ordering is mandatory because Authenticode mutates PE and MSI bytes:
-1. Run `write-runtime-metadata.py` **before** Authenticode signing
-   `ws-mcp-windows-*.exe` (appending metadata after signing invalidates
-   Authenticode).
+1. **[Corrected 2026-12-29]** Run `VERSIONINFO` stamping (`windows-version-info.cjs`) **before** Authenticode signing, and run `write-runtime-metadata.py` **after** Authenticode signing `ws-mcp-windows-*.exe` (`.metadata.json` is a sidecar containing `binary_sha256` checked by `ws-mcp-launcher.py` and `desktop/scripts/daemon-selection.cjs`, so signing after metadata generation makes the hash stale).
 2. Authenticode-sign `ws-mcp-windows-*.exe` **before** generating `SHA256SUMS`
    and **before** `assemble-daemon-input.cjs` hashes the bundled daemon.
 3. Authenticode-sign `werkschaft-desktop.exe`, NSIS `setup.exe` (and its
