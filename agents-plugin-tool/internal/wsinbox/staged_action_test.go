@@ -105,7 +105,7 @@ func TestStagedActionTextStaysOnOneLine(t *testing.T) {
 }
 
 func TestStagedActionDeliveryQuote(t *testing.T) {
-	file, err := TextFileBlock(1, "a.txt", filepath.Join(t.TempDir(), "a.txt"), []byte("file body"))
+	file, err := TextFileBlock(1, "a.txt", filepath.ToSlash(filepath.Join(t.TempDir(), "a.txt")), []byte("file body"))
 	if err != nil {
 		t.Fatal(err)
 	}
