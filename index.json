@@ -680,6 +680,9 @@
     },
     "261229-refactor-desktop-hosted-zero-python": {
       "registered_at": "2026-12-29T14:29:40Z"
+    },
+    "261230-bug-whiteboard-sidecar-toggle-llm-compaction": {
+      "registered_at": "2026-12-29T23:24:29Z"
     }
   }
 }
