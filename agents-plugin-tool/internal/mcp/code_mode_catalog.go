@@ -25,8 +25,9 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TS type annotations, `as`, or `interface`); `ws.*` calls are sync (return values/throw; use `try/catch`, not `.catch()`) per the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
-	PrepareListing                                                     bool `json:",omitempty"`
-	PrepareReporting                                                   bool `json:",omitempty"`
+	PrepareListing                                                     bool   `json:",omitempty"`
+	PrepareReporting                                                   bool   `json:",omitempty"`
+	PrepareListingShape                                                string `json:",omitempty"`
 	WorkflowMode                                                       string
 	Board                                                              boardDiscovery
 	Role                                                               toolRole

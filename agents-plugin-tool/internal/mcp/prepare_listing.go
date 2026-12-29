@@ -55,6 +55,11 @@ func (s *Server) prepareListingFor(key string, entry sessionEntry, found bool) (
 	if s.prepareExemptConnection(snapshot) || s.codeModeBypassConnection() || s.codeModeBypassEntry(snapshot.entry) {
 		return prepareListingProjection{}, false
 	}
+	// This connection already latched enforce. Auxiliary renders have no
+	// pinned identity, so project their static surface with prepare present
+	// even after the live mode turns off. Never change the live snapshot path.
+	snapshot.ck.PrepareEnabled, snapshot.sk.PrepareEnabled = true, true
+	directSnapshot := s.directPrepareEligibilitySnapshot(snapshot)
 	projection := prepareListingProjection{
 		ck: snapshot.ck, sk: snapshot.sk,
 		directNames: map[string]bool{}, directOnly: map[string]bool{},
@@ -62,24 +67,20 @@ func (s *Server) prepareListingFor(key string, entry sessionEntry, found bool) (
 	projection.ck.PrepareListing = true
 	reporting := s.prepareReportingExempt(snapshot)
 	projection.ck.PrepareReporting = reporting
+	catalogNames := map[string]bool{}
 	for _, tool := range s.projectEligibleTools(snapshot, false) {
 		name := s.connectionDescriptor().aliases.canonical(tool["name"].(string))
 		eligibility := s.sessionToolEligibility(snapshot, name)
 		listed := prepareBaseline(name, snapshot.ck.TopLevelLead, snapshot.ck.ReadOnly) || eligibility.DirectOnly
-		if listed {
+		if listed && s.sessionToolEligibility(directSnapshot, name).Eligible {
 			projection.direct = append(projection.direct, tool)
 			projection.directNames[name] = true
 			projection.directOnly[name] = eligibility.DirectOnly
 		}
 		if listed && name != "do" || name == "mailbox.send" && reporting {
 			projection.catalog = append(projection.catalog, tool)
+			catalogNames[name] = true
 		}
-	}
-	if own {
-		// The live connection's emitted surface cannot be evicted by an
-		// arbitrary number of unrelated keyed renders.
-		state.connection, state.connectionKey = &projection, key
-		return projection, true
 	}
 	// Auxiliary renders share only identical B/D/reporting/authority shapes.
 	// Identity strings are not retained; E was evaluated for this caller first.
@@ -89,8 +90,18 @@ func (s *Server) prepareListingFor(key string, entry sessionEntry, found bool) (
 		"namespace": snapshot.ck.Namespace, "aliases": snapshot.ck.AliasKey,
 		"allowed": snapshot.ck.ExplicitAllowedKey, "workflow": snapshot.ck.WorkflowMode,
 		"direct": projection.directNames, "direct_only": projection.directOnly,
-		"reporting": reporting,
+		"catalog": catalogNames, "reporting": reporting,
 	})
+	// Inner-only reads and their direct counterparts can have identical
+	// capability keys. Keep the catalog cache separated by projected shape too.
+	projection.ck.PrepareListingShape = shape
+	projection.sk.AuthorityKey = stableCodeModeKey(projection.ck)
+	if own {
+		// The live connection's emitted surface cannot be evicted by an
+		// arbitrary number of unrelated keyed renders.
+		state.connection, state.connectionKey = &projection, key
+		return projection, true
+	}
 	if previous, ok := state.projections[shape]; ok {
 		return previous, true
 	}
@@ -171,8 +182,8 @@ func (s *Server) prepareReportingExempt(snapshot prepareEligibilitySnapshot) boo
 // Only reporting requests consult resource metadata. Neither a profile name
 // nor a valid parent can override a playbook's explicit mailbox opt-out.
 // Load no includes: this decision needs verified metadata and the base body.
-// rec.Backend above is runner authority, not a wsrsrc resource profile; worker
-// playbook loads therefore always use the base resource profile.
+// rec.Backend selects the harness, while rec.Profile selects the runner
+// definition. Worker playbook resources always use the base resource profile.
 func (s *Server) preparePlaybookMailbox(stem, harness string) bool {
 	if stem == "" {
 		return true

@@ -9,8 +9,131 @@ import (
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
+
+func TestPrepareListingExternalExplicitKeyStable(t *testing.T) {
+	s, key := doTestServer(t)
+	enableCatalogMode(t, s, key)
+	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
+	if s.connectionSessionKey() != "" {
+		t.Fatal("fixture requires an external connection without a bound identity")
+	}
+	entry, found := s.lookupSession(key)
+	before, narrowed := s.prepareListingFor(key, entry, found)
+	if !narrowed || !before.directNames[prepareTool] {
+		t.Fatal("explicit lead did not latch prepare")
+	}
+	block, hash, surface := s.codeModeCatalog(key, entry, found)
+	wire := callToolsList(t, s)
+	for _, mode := range []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce} {
+		setPrepareMode(t, s, key, mode, wsconfig.ScopeGlobal)
+		after, narrowed := s.prepareListingFor(key, entry, found)
+		if !narrowed || !reflect.DeepEqual(after, before) {
+			t.Errorf("%s changed auxiliary static projection", mode)
+		}
+		got, gotHash, gotSurface := s.codeModeCatalog(key, entry, found)
+		if got != block || gotHash != hash || gotSurface != surface {
+			t.Errorf("%s changed auxiliary catalog/hash/surface", mode)
+		}
+		if callToolsList(t, s) != wire {
+			t.Errorf("%s changed keyless tools/list", mode)
+		}
+		visible := discoveryToolNames(s.callDiscoveryTools(key, entry, found))
+		if visible[prepareTool] != (mode != PrepareModeOff) {
+			t.Errorf("%s froze live discovery", mode)
+		}
+	}
+}
+
+func TestPrepareListingWorkerInnerReadsOnly(t *testing.T) {
+	s, key, records := matrixRole(t, "WriteWorker", wsflowmode.ModeWSFlow, PrepareModeEnforce, false)
+	s.nativeReadsRemoved = false
+	entry, found := s.lookupSession(key)
+	if s.fsReadDirectForRole(entry) || !s.fsReadInnerForRole(entry) || s.hostedSessionKey() != key || entry.isTopLevelLead() {
+		t.Fatal("fixture requires a hosted worker with inner-only reads")
+	}
+	mustWrite(t, s.root, "inner-only.txt", "inner read succeeded")
+	direct := prepareGateCall(s, key, "fs.read", map[string]any{"path": "inner-only.txt"})
+	if !responseIsError(direct) || !strings.Contains(doResponseText(direct), errNoFSReadTools.Error()) {
+		t.Fatalf("direct read did not refuse: %+v", direct)
+	}
+	inner := runDo(t, s, key, `return ws.fs.read({path: "inner-only.txt"})`)
+	if responseIsError(inner) || !strings.Contains(doResponseText(inner), "inner read succeeded") {
+		t.Fatalf("baseline inner read failed: %s", doResponseText(inner))
+	}
+	projection, narrowed := s.prepareListingFor(key, entry, found)
+	if !narrowed {
+		t.Fatal("worker did not latch enforce")
+	}
+	wire := prepareWireNames(t, s)
+	catalog := discoveryToolNames(projection.catalog)
+	for _, name := range fsReadToolNames {
+		if projection.directNames[name] || wire[name] {
+			t.Errorf("inner-only %s advertised direct", name)
+		}
+		if !catalog[name] {
+			t.Errorf("inner baseline lost %s", name)
+		}
+	}
+	block, _, _ := s.codeModeCatalog(key, entry, found)
+	if !strings.Contains(block, "function read(") {
+		t.Fatal("worker catalog lost inner read declaration")
+	}
+	backend, err := RenderWorkerToolProjection(s.environ(), s.root, HostedRender{
+		Harness: wsagent.BackendClaude, Conversation: s.conversation,
+		ExecCutover: s.execCutover, FileWrites: s.fileWrites, Records: records,
+	}, key, nil)
+	if err != nil || !backend.Narrowed {
+		t.Fatalf("worker backend projection=%+v err=%v", backend, err)
+	}
+	for _, name := range fsReadToolNames {
+		if slices.Contains(backend.DirectTools, name) || strings.Contains(block, name+" [direct]") {
+			t.Errorf("inner-only %s advertised as a backend/direct route", name)
+		}
+	}
+}
+
+func TestPrepareListingAuxiliaryReadAuthorityShapes(t *testing.T) {
+	s, lead := doTestServer(t)
+	enableCatalogMode(t, s, lead)
+	setPrepareMode(t, s, lead, PrepareModeEnforce, wsconfig.ScopeGlobal)
+	key, err := s.sessions.mint(s.root, roleLeaf, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, found := s.lookupSession(key)
+	s.conversation = "worker"
+	innerOnly, _ := s.prepareListingFor(key, entry, found)
+	innerBlock, innerHash, _ := s.codeModeCatalog(key, entry, found)
+	s.conversation = ""
+	unavailable, _ := s.prepareListingFor(key, entry, found)
+	if !reflect.DeepEqual(innerOnly.directNames, unavailable.directNames) {
+		t.Fatal("fixture requires identical direct sets")
+	}
+	if !discoveryToolNames(innerOnly.catalog)["fs.read"] || discoveryToolNames(unavailable.catalog)["fs.read"] {
+		t.Fatal("auxiliary cache coalesced distinct inner read authority")
+	}
+	if block, _, _ := s.codeModeCatalog(key, entry, found); strings.Contains(block, "function read(") {
+		t.Fatal("unavailable read inherited an inner catalog declaration")
+	}
+	s.conversation, s.nativeReadsRemoved = "worker", true
+	direct, _ := s.prepareListingFor(key, entry, found)
+	if !direct.directNames["fs.read"] || !discoveryToolNames(direct.catalog)["fs.read"] {
+		t.Fatal("direct read authority was not projected")
+	}
+	if direct.ck == innerOnly.ck {
+		t.Fatal("catalog cache key coalesced distinct direct read authority")
+	}
+	s.nativeReadsRemoved = false
+	if block, hash, _ := s.codeModeCatalog(key, entry, found); block != innerBlock || hash != innerHash {
+		t.Fatal("restored inner authority did not reuse its catalog")
+	}
+	if len(s.prepareListing.projections) != 3 {
+		t.Fatalf("retained auxiliary shapes=%d want=3", len(s.prepareListing.projections))
+	}
+}
 
 func TestPrepareListingEnforceStable(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
@@ -49,6 +172,7 @@ func TestPrepareListingWorkerBaselineAndReporting(t *testing.T) {
 	setPrepareMode(t, s, lead, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	s.conversation = "test"
 	s.execCutover = wsagent.BackendClaude
+	s.nativeReadsRemoved = true
 	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
 	entry, found := s.lookupSession(lead)
 	if _, enforce := s.prepareListingFor(lead, entry, found); !enforce {

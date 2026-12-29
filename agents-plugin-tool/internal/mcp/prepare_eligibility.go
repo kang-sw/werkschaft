@@ -48,10 +48,18 @@ func (s *Server) discoveryPrepareEligibilitySnapshot(key string, entry sessionEn
 		entry = sessionEntry{scope: roleLeaf}
 	}
 	ck, sk := s.codeModeCapabilityKeysFor(key, entry, s.inspectCodeModeAuthority(key, entry))
+	snapshot := s.prepareEligibilitySnapshotFor(key, entry, found, ck, sk)
 	if direct {
-		ck.FSRead = s.fsReadDirectForRole(entry)
+		return s.directPrepareEligibilitySnapshot(snapshot)
 	}
-	return s.prepareEligibilitySnapshotFor(key, entry, found, ck, sk)
+	return snapshot
+}
+
+// Direct surfaces must not advertise file reads admitted only inside ws/do.
+// Keep the inner snapshot intact for catalogs, palettes, docs and dispatch.
+func (s *Server) directPrepareEligibilitySnapshot(snapshot prepareEligibilitySnapshot) prepareEligibilitySnapshot {
+	snapshot.ck.FSRead = s.fsReadDirectForRole(snapshot.entry)
+	return snapshot
 }
 
 // prepareEligibilitySnapshotFor reuses the catalog's live keys without taking
