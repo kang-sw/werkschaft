@@ -109,7 +109,19 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 	// FRESH mints a parent-less lead; any other key is a top-level lead only
 	// by its own record.
 	topLevelLead := key == freshBootstrapKey || (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead()
-	body, skepticalPosture, err := s.renderManualBody(nil, rsrcRoot, key, topLevelLead, knobOpts, &knobResolver)
+	manualRoot := rec.Root
+	if canonical != "" {
+		manualRoot = canonical
+	}
+	// The wsflow core parts do not replace vanilla or plain-folder manuals.
+	coreManual := !s.vanillaManual() && !s.rootIsPlain(manualRoot) && s.effectivePrepareMode(key) == PrepareModeEnforce
+	var body string
+	var skepticalPosture bool
+	if coreManual {
+		body, skepticalPosture, err = s.renderLeadCoreBody(rsrcRoot, key, topLevelLead, knobOpts, &knobResolver)
+	} else {
+		body, skepticalPosture, err = s.renderManualBody(nil, rsrcRoot, key, topLevelLead, knobOpts, &knobResolver)
+	}
 	if err != nil {
 		return manualRender{}, err
 	}
@@ -152,7 +164,7 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 			}
 		}
 		return body
-	})
+	}, coreManual)
 	if err != nil {
 		return manualRender{}, err
 	}
@@ -243,7 +255,7 @@ func (s *Server) renderManualBody(parts *preparePartCollector, rsrcRoot fs.FS, k
 // manual. addKey, when set, places the session key text between the worktree
 // profiles and the evidence posture; ws/prepare passes nil so the key never
 // enters a rule part.
-func (s *Server) finishManualBody(body, key, root string, plain, skepticalPosture bool, addKey func(string) string) (string, error) {
+func (s *Server) finishManualBody(body, key, root string, plain, skepticalPosture bool, addKey func(string) string, coreManual ...bool) (string, error) {
 	body = stripModeGatedRegion(body, false)
 	if root != "" && s.workflowMode().IncludeSWBanners {
 		profilesBlock, err := worktreeProfilesForManual(s.sessionConfigOptions(key))
@@ -259,7 +271,11 @@ func (s *Server) finishManualBody(body, key, root string, plain, skepticalPostur
 		body = injectSkepticalPosture(body, s.vanillaManual())
 	}
 	if root != "" && !plain && s.workflowMode().IncludeSWBanners && wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(root) {
-		body = s.injectParallelWorktreeDirective(body)
+		if len(coreManual) > 0 && coreManual[0] {
+			body = s.injectParallelCoreDirective(body)
+		} else {
+			body = s.injectParallelWorktreeDirective(body)
+		}
 	}
 	return body, nil
 }
@@ -291,7 +307,7 @@ func (c manualContext) standingText() string {
 }
 
 func (s *Server) renderManualContext(key string, rec sessionRecord, oneShots bool) manualContext {
-	notes := computeNotesBlock(rec.Root, s.configOptions(), s.stateOptions())
+	notes := s.sessionNotesBlock(key, rec.Root)
 	context := manualContext{notes: notes.Text}
 	if rec.Root == "" {
 		return context

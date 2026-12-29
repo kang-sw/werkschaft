@@ -25,6 +25,9 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TS type annotations, `as`, or `interface`); `ws.*` calls are sync (return values/throw; use `try/catch`, not `.catch()`) per the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
+	PrepareListing                                                     bool   `json:",omitempty"`
+	PrepareReporting                                                   bool   `json:",omitempty"`
+	PrepareListingShape                                                string `json:",omitempty"`
 	WorkflowMode                                                       string
 	Board                                                              boardDiscovery
 	Role                                                               toolRole
@@ -236,87 +239,8 @@ func (s *Server) codeModeCapabilityKeysFor(key string, entry sessionEntry, auth 
 // identity, forwarding-endpoint, and support-profile recovery reads in the
 // response hot path. Live conv grants intentionally extend start-time listing.
 func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool, ck codeCatalogKey, sk codeSurfaceKey) []map[string]any {
-	if !found {
-		entry = sessionEntry{scope: roleLeaf}
-	}
-	descriptor := s.connectionDescriptor()
-	var support map[string]bool
-	_ = json.Unmarshal([]byte(sk.TrackerSupportKey), &support)
-	var visible []map[string]any
-	mode := s.workflowMode()
-	for _, tool := range readOnlyTools() {
-		name := tool["name"].(string)
-		if mode.HidesTool(name) {
-			continue
-		}
-		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) || isAdapterOnlyTool(name) || s.nativeAutoIndirectRefusal(name) != "" {
-			continue
-		}
-		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.locked" && name != "exec.shell" && name != "exec.write")
-		if permanentlyHiddenTool(name) && !cutover || isStudioTool(name) && entry.companionRole != CompanionRoleRigStudio {
-			continue
-		}
-		if userCommandTool(name) && !ck.UserCommandsListed || isAgentTool(name) && !ck.AgentListed {
-			continue
-		}
-		if isDaemonControlTool(name) && s.daemonControlCallRefusal(name) != "" {
-			continue
-		}
-		if isExtChatTool(name) && (sk.ExtChatLiveKey == "null" || sk.ExtChatLiveKey == "[]") {
-			continue
-		}
-		if isCurlTool(name) && (!sk.CurlAccessLive || s.curlKeyRefused(entry)) {
-			continue
-		}
-		if name == computerUseTool && !sk.ComputerUseLive {
-			continue
-		}
-		if isConvTool(name) && s.convAccessRefusal(name) != "" {
-			continue
-		}
-		if isTranscriptTool(name) && !s.transcriptListed() {
-			continue
-		}
-		if !s.toolAllowed(name) || s.permissionRefusal(name, nil) != "" || s.readOnlyChildSafeRefusal(name) != "" || s.companionMarkerAllowsTool(entry, name) != "" {
-			continue
-		}
-		workerByToken := (isPiTool(name) || isAgentTool(name)) && ck.WorkerForwards
-		if entry.scope != roleLead && !workerByToken && (isLeadOnlyTool(name) || !roleAllowsTool(entry.scope, name)) {
-			continue
-		}
-		if isNoteMutationTool(name) && !ck.TopLevelLead {
-			continue
-		}
-		if name == sessionCallUserTool && !ck.TopLevelLead {
-			continue
-		}
-		if name == sessionOpenCardTool && !ck.OpenCardListed {
-			continue
-		}
-		if name == prepareTool && !ck.PrepareEnabled {
-			continue
-		}
-		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
-			continue
-		}
-		if !ck.Board.visible(name) {
-			continue
-		}
-		if name == whiteboardExploreTool && !ck.Board.NestedExplore && (!ck.TopLevelLead || !ck.AgentListed || ck.WorkerForwards) {
-			continue
-		}
-		if isWhiteboardTool(name) && (!ck.WhiteboardAllowed || ck.BoardExplorer && !isBoardExplorerTool(name)) {
-			continue
-		}
-		if (isTrackerTool(name) || isWikiTool(name) || name == trackerShowTool || name == trackerUITool) && !ck.TopLevelLead && !support[name] {
-			continue
-		}
-		if s.companionPostureRefusal(name, key, entry, found) != "" {
-			continue
-		}
-		visible = append(visible, projectToolDefinition(tool, descriptor.aliases.advertised(name), ck.Namespace, isAgentTool(name) && ck.WorkerForwards))
-	}
-	return visible
+	snapshot := s.prepareEligibilitySnapshotFor(key, entry, found, ck, sk)
+	return s.projectEligibleTools(snapshot, true)
 }
 
 func (s *Server) ensureCodeModeAuthority(key string, entry sessionEntry, found bool) {
@@ -335,6 +259,10 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 	s.initCodeModeConnection()
 	s.ensureCodeModeAuthority(key, entry, found)
 	ck, sk := s.codeModeCapabilityKeys(key, entry, found)
+	listing, enforceListing := s.prepareListingFor(key, entry, found)
+	if enforceListing {
+		ck, sk = listing.ck, listing.sk
+	}
 	s.codeCatalog.mu.RLock()
 	catalog, hit := s.codeCatalog.catalogs[ck]
 	s.codeCatalog.mu.RUnlock()
@@ -343,9 +271,16 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 		s.codeCatalog.mu.Lock()
 		catalog, hit = s.codeCatalog.catalogs[ck]
 		if !hit {
-			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			if enforceListing {
+				visible = listing.catalog
+			} else {
+				visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			}
 			guidance := codeModeJSGuidance
 			signatures := s.renderExecCodeCatalog(visible)
+			if enforceListing {
+				signatures = s.renderPrepareListingCatalog(listing)
+			}
 			if ck.CompanionRole == CompanionRoleRigStudio {
 				guidance = "Write plain ES6+ JS; use ws/do to batch pack-confined reads, edits, previews and captures. Destructive studio.file_delete must be called directly, outside ws/do."
 				signatures = s.renderRigStudioCodeCatalog(visible)
@@ -369,7 +304,11 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 			if !auth.GlobalRead && !auth.LocalRead {
 				stateGuidance = "Persistent JSON state is unavailable for this role."
 			}
-			body := guidance + "\n" + stateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + s.renderTier2BriefIndex(visible, ck.CompanionRole)
+			tier2 := s.renderTier2BriefIndex(visible, ck.CompanionRole)
+			if enforceListing {
+				tier2 = s.renderPrepareDirectIndex(listing)
+			}
+			body := guidance + "\n" + stateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```" + tier2
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {
@@ -386,7 +325,11 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 	s.codeCatalog.mu.RUnlock()
 	if !hit {
 		if visible == nil {
-			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			if enforceListing {
+				visible = listing.catalog
+			} else {
+				visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
+			}
 		}
 		var tier2 []string
 		for _, tool := range visible {

@@ -505,6 +505,14 @@ func (s *Server) injectParallelWorktreeDirective(body string) string {
 	return injectAtSectionEnd(body, "### Git", block)
 }
 
+// injectParallelCoreDirective keeps the active-mode marker while directing
+// the lead to prepare for the full procedure, which remains in the palette.
+func (s *Server) injectParallelCoreDirective(body string) string {
+	block := "> **Active:** " + wsagent.ParallelWorktreeDirective + "\n\n" +
+		s.namespaced("#### Parallel mode\n\nCall {{ns}}/prepare for parallel worktree rules before planning or landing branches, and for review rules on review_watermark_sweep, review_watermark, or review_watermark_diverged.")
+	return injectAtSectionEnd(body, "### Git", block)
+}
+
 // injectAtSectionEnd places block at the end of the section that heading
 // opens, before the next "### " or "## " heading; a body without heading
 // gets block appended so the text is never lost. Part marker lines directly
@@ -620,12 +628,11 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	if s.hostedSessionKey() != "" {
 		return toolTextResponse(id, state+"\n(Notes delivered at session start and restore; use note.query if fresh notes are needed.)\n", nil)
 	}
-	//    Non-hosted callers match workflow_manual's exact trailing-newline and
-	//    notes-append shape (its CONTINUE branch appends "\n\n"+computeNotes(rec.Root)
-	//    after renderSessionState, then a final "\n") so workflow_state's output
-	//    stays byte-identical to workflow_manual's "## Session State" suffix
-	//    for every resolved non-hosted session.
-	return toolTextResponse(id, state+"\n\n"+computeNotes(rec.Root, s.configOptions(), s.stateOptions())+"\n", nil)
+	// Non-hosted callers append the same session-scoped Notes block and final
+	// newline as workflow_manual. Without Code Mode, the whole Session State
+	// suffix agrees; Code Mode places its catalog inside this state response
+	// and before Session State in workflow_manual.
+	return toolTextResponse(id, state+"\n\n"+s.sessionNotesBlock(key, rec.Root).Text+"\n", nil)
 }
 
 // handleWorkflowManual implements the ws.workflow_manual tool. A valid
@@ -663,6 +670,7 @@ func (s *Server) renderCallToolIndex(key string, entry sessionEntry) string {
 		return definitions[i]["name"].(string) < definitions[j]["name"].(string)
 	})
 	descriptor := s.connectionDescriptor()
+	listing, enforceListing := s.prepareListingFor(key, entry, true)
 	var b strings.Builder
 	b.WriteString("## Callable ws tools\n\n")
 	for _, tool := range definitions {
@@ -675,7 +683,7 @@ func (s *Server) renderCallToolIndex(key string, entry sessionEntry) string {
 		}
 		marker := ""
 		name := descriptor.aliases.canonical(tool["name"].(string))
-		if descriptor.directTools != nil && s.isDirectTool(descriptor, name) {
+		if enforceListing && listing.directNames[name] || !enforceListing && descriptor.directTools != nil && s.isDirectTool(descriptor, name) {
 			marker = " [direct]"
 		}
 		fmt.Fprintf(&b, "%s%s - %s\n", tool["name"], marker, description)

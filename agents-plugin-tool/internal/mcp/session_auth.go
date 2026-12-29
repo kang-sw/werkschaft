@@ -174,6 +174,9 @@ var sessionKeyFilenamePattern = regexp.MustCompile(`^[a-z0-9-]{1,128}$`)
 // presents only the opaque key, never its root, so the store resolves from
 // the key plus the globally-deterministic cache root.
 type sessionStore struct {
+	// pendingPrepare exists only on a private read-only mint evaluator, never
+	// on a published store. It projects identity/config before the claim lock.
+	pendingPrepare  *prepareMintIdentity
 	boards          *WhiteboardStores
 	boardRetirement *whiteboardRetirement
 
@@ -287,6 +290,10 @@ func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyPa
 }
 
 func (s *sessionStore) mintSessionCwd(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner, cwd string) (string, error) {
+	return s.mintSessionCwdWithPrepare(root, scope, parent, policyParent, companionRole, sidecarOwner, cwd, nil, "", false)
+}
+
+func (s *sessionStore) mintSessionCwdWithPrepare(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner, cwd string, evaluator *Server, profile string, clone bool) (string, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return "", err
@@ -309,7 +316,7 @@ func (s *sessionStore) mintSessionCwd(root string, scope toolRole, parent, polic
 		if err != nil {
 			return "", err
 		}
-		claimed, err := s.claimSession(d, candidate, payload, policyParent, sidecarOwner)
+		claimed, err := s.claimSessionWithPrepare(d, candidate, payload, policyParent, sidecarOwner, evaluator, profile, clone)
 		if err != nil {
 			return "", err
 		}
@@ -330,6 +337,9 @@ func (s *sessionStore) mintSessionCwd(root string, scope toolRole, parent, polic
 //
 // It reads only the identity column (partKey), never the other part columns.
 func (s *sessionStore) lookup(key string) (sessionEntry, bool) {
+	if pending := s.pendingPrepare; pending != nil && key == pending.key {
+		return pending.entry, true
+	}
 	d, err := s.dirs()
 	if err != nil {
 		return sessionEntry{}, false
@@ -721,6 +731,12 @@ func (s *sessionStore) setReviewTrackNudgeShown(targetKey string) error {
 //
 // s.mu is held for the duration of the read.
 func (s *sessionStore) getOverride(sessionKey, itemKey string) (string, bool) {
+	if pending := s.pendingPrepare; pending != nil && sessionKey == pending.key {
+		if pending.configParent == "" {
+			return "", false
+		}
+		return pending.source.getOverride(pending.configParent, itemKey)
+	}
 	d, err := s.dirs()
 	if err != nil {
 		return "", false

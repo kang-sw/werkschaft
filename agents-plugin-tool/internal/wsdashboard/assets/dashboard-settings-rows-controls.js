@@ -246,13 +246,6 @@
         var field = scalarControl(entry, spec, value, !canEdit);
         form.append(field.node);
         if (canEdit) bindForm(form, form, field.read, submit, status);
-        // enforce can be stored but not chosen: name what it does today.
-        if (entry.key === "prepare.mode" && value === "enforce") {
-          var enforceHint = el("div", "inline-warn", tr("js.settings.prepare_mode.enforce_hint"));
-          enforceHint.setAttribute("role", "status");
-          enforceHint.dataset.prepareEnforceHint = "1";
-          meta.append(enforceHint);
-        }
       }
       ctlWrap.append(form, status);
 

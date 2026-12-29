@@ -59,7 +59,12 @@ type HostedRender struct {
 	NativeReadsRemoved bool
 	FileWrites         *wsfs.FileWriteSession
 	ExecCutover        string
-	DashboardControl   bool
+	// ApprovalStrategy is the trusted strategy derived for this launch.
+	ApprovalStrategy wsagent.ApprovalStrategy
+	// PrepareExposure supplies current launch or bound restore facts. Apply
+	// only under effective enforce so legacy render bytes remain unchanged.
+	PrepareExposure  *wsagent.WorkerToolExposure
+	DashboardControl bool
 	// WorkerForwards reports whether a worker launch will receive a forwarding
 	// capability token (wsagent's mayHoldToken), so RenderWorkerToolCatalog
 	// projects the worker's forwarding agent.* surface without receiving any
@@ -152,6 +157,18 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 			} else if rec.DashboardControlAccess || isCompanionWorkRecord(rec) {
 				s.dashboardControlEffective = true
 			}
+		}
+	}
+	// Effective-mode evaluation primes the connection's forwarding latch.
+	// Install all legacy facts first, including worker forwarding, before
+	// either launch strategy or optional exposure evaluates effective mode.
+	if (render.ApprovalStrategy != "" || render.PrepareExposure != nil) && s.effectivePrepareMode(key) == PrepareModeEnforce {
+		s.approvalStrategy = func() string { return string(render.ApprovalStrategy) }
+		if exposure := render.PrepareExposure; exposure != nil {
+			s.fileWrites = exposure.FileWrites
+			s.nativeReadsRemoved = exposure.NativeReadsRemoved
+			s.execCutover = exposure.ExecCutover
+			s.approvalStrategy = func() string { return string(exposure.ApprovalStrategy) }
 		}
 	}
 	// A render may start the session-start tracker check (a background
@@ -283,7 +300,11 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
 		standing = wscompact.EscapeFramingCloseTags(s.renderManualContext(key, rec, false).standingText())
 	}
-	return renderHostedRestore(key, cause, rec, children, opts, recentRecv, totalRecv, catalog, standing), nil
+	recovery := ""
+	if cause == string(wsagent.RestoreRestart) && s.effectivePrepareMode(key) == PrepareModeEnforce {
+		recovery = s.namespaced("If preparation rules were lost during compaction before this restart, call {{ns}}/prepare with force_redeliver: true before continuing.")
+	}
+	return renderHostedRestore(key, cause, rec, children, opts, recentRecv, totalRecv, catalog, standing, recovery), nil
 }
 
 var restoreMailboxHistory = readMailboxHistory
@@ -358,28 +379,62 @@ func HostedPlaybookCommands(env []string) ([]wslive.SlashCommand, error) {
 // RenderWorkerDirectTools projects the worker allowlist through connection discovery.
 // Nil preserves legacy exposure when Code Mode is disabled or bypassed.
 func RenderWorkerDirectTools(env []string, root string, render HostedRender, key string, allowed []string) ([]string, error) {
+	projection, err := RenderWorkerToolProjection(env, root, render, key, allowed)
+	if allowed == nil && projection.DirectTools != nil {
+		return []string{}, err
+	}
+	return projection.DirectTools, err
+}
+
+// RenderWorkerToolProjection resolves listing and prepare mode together, so
+// backends can narrow static approvals without changing legacy exposure.
+func RenderWorkerToolProjection(env []string, root string, render HostedRender, key string, allowed []string) (wsagent.WorkerToolProjection, error) {
 	s, release, err := hostedRenderServer(env, root, render, key)
 	if err != nil {
-		return nil, err
+		return wsagent.WorkerToolProjection{}, err
 	}
 	defer release()
+	result := wsagent.WorkerToolProjection{PrepareMode: s.effectivePrepareMode(key)}
 	if !s.codeModeEnabledForKey(key) || s.codeModeBypassConnection() {
-		return nil, nil
+		return result, nil
 	}
-	entry, _ := s.lookupSession(key)
+	entry, found := s.lookupSession(key)
 	if s.codeModeBypassEntry(entry) {
-		return nil, nil
+		return result, nil
 	}
 	s.prepareCodeModeAuthority(key, entry)
 	direct := []string{}
 	visible := map[string]bool{}
-	for _, tool := range s.filterCodeModeTier0(s.connectionDescriptor(), s.filteredTools()) {
+	var listed []map[string]any
+	if projection, enforce := s.prepareListingFor(key, entry, found); enforce {
+		listed = projection.direct
+		result.Narrowed = true
+		if result.PrepareMode == PrepareModeEnforce {
+			result.PrepareReporting = projection.ck.PrepareReporting
+		}
+		if !entry.isTopLevelLead() {
+			catalog := ""
+			if !s.suppressRenderedToolCatalog(key, entry) {
+				catalog, _, _ = s.codeModeCatalog(key, entry, found)
+			}
+			result.ToolCatalog = &catalog
+		}
+	} else {
+		listed = s.filterCodeModeTier0(s.connectionDescriptor(), s.filteredTools())
+	}
+	for _, tool := range listed {
 		visible[s.connectionDescriptor().aliases.canonical(tool["name"].(string))] = true
+	}
+	if allowed == nil {
+		for _, tool := range listed {
+			direct = append(direct, s.connectionDescriptor().aliases.canonical(tool["name"].(string)))
+		}
 	}
 	for _, name := range allowed {
 		if visible[name] {
 			direct = append(direct, name)
 		}
 	}
-	return direct, nil
+	result.DirectTools = direct
+	return result, nil
 }

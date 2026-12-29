@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// The adapter's status band performs this keyed read outside model calls.
+const prepareAdapterStatusSetting = "claude.status_band_enabled"
+
 // ClaudeBackend runs Claude Code headless: print mode with stream-json in
 // and out and stdin held open, one process per conversation. It keeps
 // Claude Code's own system prompt and appends the composed instruction file
@@ -1008,8 +1011,4 @@ func claudeInjectedPromptBytes(spec StartSpec) int {
 
 func claudeEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "claude_child", Wired: true, Kinds: []EscalationKind{EscalationPendingOperation, EscalationNoticeOnly}}
-}
-
-func workerDirectToolAllowed(spec StartSpec, name string) bool {
-	return spec.workerDirectTools == nil || slices.Contains(spec.workerDirectTools, name)
 }

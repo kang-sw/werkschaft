@@ -1,0 +1,1 @@
+- **Hosted peers and command cards:** call `prepare` before requesting a hosted peer (`request_hire`), rebalancing the roster, or updating dashboard command cards (`<ws:ucmd-add>`).

@@ -178,13 +178,27 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 }
 
 func (s *sessionStore) claimSession(d sessionDirs, key string, payload []byte, policyParent, sidecarOwner string) (bool, error) {
+	return s.claimSessionWithPrepare(d, key, payload, policyParent, sidecarOwner, nil, "", false)
+}
+
+func (s *sessionStore) claimSessionWithPrepare(d sessionDirs, key string, payload []byte, policyParent, sidecarOwner string, evaluator *Server, profile string, clone bool) (bool, error) {
+	// Only a fresh clone mint carries this private intention. Consume it in
+	// the winning INSERT, leaving any already-claimed confirmation untouched.
+	confirmed := false
+	if !clone {
+		var err error
+		confirmed, err = s.confirmPrepareClaim(key, payload, policyParent, sidecarOwner, evaluator, profile)
+		if err != nil {
+			return false, err
+		}
+	}
 	unlock := s.lockSessionKey(d, key)
 	defer unlock()
 
 	var claimed bool
 	if err := s.withSessionDB(d, func(db *sessionDB) error {
 		var cerr error
-		claimed, cerr = db.claimSession(key, payload, policyParent, sidecarOwner, s.clock())
+		claimed, cerr = db.claimConfirmedSession(key, payload, policyParent, sidecarOwner, s.clock(), confirmed)
 		return cerr
 	}); err != nil {
 		return false, err

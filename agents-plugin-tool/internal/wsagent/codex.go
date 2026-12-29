@@ -523,7 +523,7 @@ func codexThreadConfigWithCarrier(spec StartSpec, disableMCP []string, staticHea
 		// prompt or refusal at every approval policy, the read-only worker's
 		// never included: ws decides an exec call's approval itself, and the
 		// fs.* reads need none.
-		for _, name := range cutoverToolsFor(spec.Profile, append(append(append([]string{}, ExecWSTools...), CodexReadWSTools...), "fs.glob")) {
+		for _, name := range cutoverToolsFor(spec.Profile, append(append([]string{}, ExecWSTools...), CodexReadWSTools...)) {
 			tools[name] = map[string]any{"approval_mode": "approve"}
 		}
 	}
@@ -544,6 +544,15 @@ func codexThreadConfigWithCarrier(spec StartSpec, disableMCP []string, staticHea
 		tools = map[string]any{}
 		for _, tool := range RigStudioPreapprovedTools {
 			tools[tool] = map[string]any{"approval_mode": "approve"}
+		}
+	}
+	if spec.prepareListingNarrowed {
+		// Discovery already intersected the authority/profile ceiling with L.
+		// Keep approval entries identical to that static surface; inner calls
+		// continue through do and retain the daemon's own permission checks.
+		tools = map[string]any{}
+		for _, name := range spec.workerDirectTools {
+			tools[name] = map[string]any{"approval_mode": "approve"}
 		}
 	}
 	if len(tools) > 0 {

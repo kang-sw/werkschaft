@@ -247,7 +247,7 @@ func TestRunnerCwdLeadAndMigrationMint(t *testing.T) {
 		t.Fatalf("lead mint cwds = %v, want exactly one empty (no synthesized cwd)", mints)
 	}
 
-	key, id, err := h.runner.mintMigrationDestination(h.root)
+	key, id, err := h.runner.mintMigrationDestination(h.root, false)
 	if err != nil || key == "" || id == "" {
 		t.Fatalf("mintMigrationDestination = %q, %q, %v", key, id, err)
 	}

@@ -355,6 +355,7 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 	// The next locked tickets.close can inspect the landed HEAD's provenance.
 	unlock()
 	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, caller)...)
+	s.prepareMergeWatermarkHint(key, &result)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}

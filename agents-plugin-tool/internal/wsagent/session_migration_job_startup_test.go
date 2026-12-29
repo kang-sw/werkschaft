@@ -33,7 +33,7 @@ func createMigrationJobRow(t *testing.T, store *wsmeta.Store, row wsmeta.Session
 
 func mintMigrationTarget(t *testing.T, h *leadHarness, root string) (string, string) {
 	t.Helper()
-	key, id, err := h.runner.mintMigrationDestination(root)
+	key, id, err := h.runner.mintMigrationDestination(root, false)
 	if err != nil {
 		t.Fatalf("mintMigrationDestination(%s): %v", root, err)
 	}

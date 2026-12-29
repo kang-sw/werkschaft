@@ -641,7 +641,7 @@ func TestPrepareEngineTurnAndHistory(t *testing.T) {
 	}
 
 	// A reset through the store alone, as the restore renderer does it.
-	if _, _, err := r.s.sessions.resetPrepareLedger(r.key, "token"); err != nil {
+	if _, _, err := r.s.sessions.resetPrepareLedger(r.key, "token", false); err != nil {
 		t.Fatal(err)
 	}
 	got = r.call(t, map[string]any{"intent": "third-intent"})
@@ -920,14 +920,14 @@ func TestPrepareClampAloneKeepsSelectorAnswer(t *testing.T) {
 		t.Fatalf("fallback %q with %s", got.FallbackMode, r.calls[0].Remaining)
 	}
 	lines := strings.Split(got.SituationalNote, "\n")
-	if len(lines) != 3 || lines[0] != "selector-note" || lines[1] != PrepareEnforceNotEnforcedWarning || !strings.Contains(lines[2], "590s") {
+	if len(lines) != 2 || lines[0] != "selector-note" || !strings.Contains(lines[1], "590s") {
 		t.Fatalf("note order = %q", lines)
 	}
 
 	r.selector(func(context.Context, int, PrepareAttemptRequest) (string, error) { return "", errors.New("down") })
 	got = r.call(t, map[string]any{"intent": "Modify .done/foo.md"})
 	lines = strings.Split(got.SituationalNote, "\n")
-	if got.IntentStatus != PrepareIntentBlock || len(lines) != 3 || !strings.Contains(lines[0], ".done") || lines[1] != PrepareEnforceNotEnforcedWarning || !strings.Contains(lines[2], "590s") {
+	if got.IntentStatus != PrepareIntentBlock || len(lines) != 2 || !strings.Contains(lines[0], ".done") || !strings.Contains(lines[1], "590s") {
 		t.Fatalf("BLOCK note order = %q", lines)
 	}
 }

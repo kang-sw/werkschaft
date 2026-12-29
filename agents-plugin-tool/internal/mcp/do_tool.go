@@ -49,9 +49,17 @@ func doInnerAuditID(seq uint64, step int, kind wsaudit.Kind) string {
 
 // doCallState belongs to one serialized ws/do invocation and is never persisted.
 type doCallState struct {
-	id, script string
-	approved   bool
-	refusal    error
+	id, script     string
+	approved       bool
+	refusal        error
+	prepareWarning string
+	prepareRefused bool
+	callerKey      string
+	caller         sessionEntry
+	callerFound    bool
+	// Only static preflight uses this bounded, per-key snapshot. Runtime gates
+	// always read storage again, even for a key checked earlier in this script.
+	preparePreflight map[string]prepareGateLedger
 }
 
 // doUnknown marks statically named properties whose values need runtime checks.
@@ -411,7 +419,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	if strings.TrimSpace(outerID) == "" {
 		outerID = fmt.Sprintf("do-%d", seq)
 	}
-	callState := &doCallState{id: outerID, script: code}
+	callState := &doCallState{id: outerID, script: code, callerKey: callerKey, caller: caller, callerFound: callerFound}
 	var blobs map[string]string
 	if raw, present := args["blobs"]; present {
 		values, ok := raw.(map[string]any)
@@ -457,6 +465,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	// the response marker (never substring matching); a static refusal
 	// surfaces it verbatim at the response boundary below.
 	var splitStaticRefusal string
+	var prepareStaticRefused bool
 	// sanitizeKeys holds the session keys this execution has seen, for the
 	// error and trace hook. Invoke calls are serialized, so no lock is needed.
 	const maxSanitizeKeys = 64
@@ -496,7 +505,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			// refusal is likewise schema-free: it surfaces distinctly via
 			// the response marker captured below, never as generic schema
 			// guidance.
-			check := s.preDispatchCheckWithGuard(ctx, doRequest(id, canonical, static, meta), guardArgs)
+			check := s.preDispatchCheckForCaller(ctx, doRequest(id, canonical, static, meta), guardArgs, callState)
 			if check.splitBaseRefusal != "" {
 				if splitStaticRefusal == "" {
 					splitStaticRefusal = check.splitBaseRefusal
@@ -504,6 +513,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 				return []wsdo.Diagnostic{{Message: check.splitBaseRefusal}}
 			}
 			if responseIsError(check) {
+				prepareStaticRefused = prepareStaticRefused || check.prepareRefusal
 				return []wsdo.Diagnostic{{Message: doResponseText(check)}}
 			}
 			// Admitted known tool past the policy check: ArgError verbatim,
@@ -552,7 +562,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	// escaping as the primary failure leaves dashboard/mailbox
 	// registration untouched; executed inner calls keep their own
 	// per-call registration.
-	if !result.StaticRefused && splitStaticRefusal == "" && result.SplitBaseRefusal == "" && callerFound && strings.TrimSpace(callerKey) != "" && caller.isTopLevelLead() && caller.companionRole == "" {
+	if !result.StaticRefused && !callState.prepareRefused && splitStaticRefusal == "" && result.SplitBaseRefusal == "" && callerFound && strings.TrimSpace(callerKey) != "" && caller.isTopLevelLead() && caller.companionRole == "" {
 		s.dashboardTouch(callerKey, caller.root, false)
 		s.ensureMailboxRegistered(caller.root)
 	}
@@ -567,9 +577,13 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		return splitBaseRefusalResponse(id, splitStaticRefusal)
 	}
 	if result.Err != nil {
-		return images.appendTo(toolErrorTextResponse(id, result.Formatted))
+		resp := images.appendTo(toolErrorTextResponse(id, result.Formatted))
+		resp.prepareRefusal = prepareStaticRefused || callState.prepareRefused
+		return resp
 	}
-	return images.appendTo(toolTextResponse(id, result.Formatted, nil))
+	resp := appendPrepareWarning(images.appendTo(toolTextResponse(id, result.Formatted, nil)), callState.prepareWarning)
+	resp.prepareRefusal = callState.prepareRefused
+	return resp
 }
 
 // doSplitBaseGuardArgs builds the typed guard-only argument view for one
@@ -751,6 +765,11 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	} else {
 		parentID = ""
 	}
+	// Capture identity before stripping the transport-only write key.
+	gateCallerKey, _ := args["session_key"].(string)
+	if strings.TrimSpace(gateCallerKey) == "" {
+		gateCallerKey = callerKey
+	}
 	// An inherited fs.write/fs.edit key only drives the split-base guard: the
 	// handler, approval preview and audit see the arguments the script passed.
 	var inheritedRefusal string
@@ -829,7 +848,13 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	if inheritedRefusal != "" {
 		resp = splitBaseRefusalResponse(id, inheritedRefusal)
 	} else {
-		resp = s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, curlAuditSeq: seq, suppressPiggyback: true, inner: &req, doCall: state, strictArgSchema: &strictArgSchema})
+		resp = s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, curlAuditSeq: seq, suppressPiggyback: true, inner: &req, doCall: state, callerKey: gateCallerKey, strictArgSchema: &strictArgSchema})
+	}
+	if state != nil {
+		state.prepareRefused = state.prepareRefused || resp.prepareRefusal
+		if !responseIsError(resp) && state.prepareWarning == "" {
+			state.prepareWarning = resp.prepareWarning
+		}
 	}
 	for _, images := range collectors {
 		images.collect(resp)

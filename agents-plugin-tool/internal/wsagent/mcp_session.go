@@ -955,6 +955,35 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	return hello, t.void, "", recoveryAttemptID, false
 }
 
+// restoreToolExposure reads the active binding, not the staged launch target.
+// A path without a live HTTP binding keeps the legacy renderer's facts.
+func (c *conv) restoreToolExposure() WorkerToolExposure {
+	rec := c.record()
+	r := c.r
+	r.mu.Lock()
+	t := r.mcpTokens[r.mcpTokenOf[rec.ReplyID]]
+	exposure := WorkerToolExposure{}
+	if r.convs[rec.ReplyID] == c && t != nil && t.id == rec.ReplyID && t.harness == rec.Backend &&
+		rec.MCPToken == t.token && (rec.HolderID == "" || rec.MCPHolder == rec.HolderID) {
+		select {
+		case <-t.ready:
+			select {
+			case <-t.void:
+			default:
+				exposure = WorkerToolExposure{Conversation: t.id, WorkflowMode: t.workflowMode,
+					FileWrites: t.fileWrites, ExecCutover: t.cutover, NativeReadsRemoved: t.nativeReadsRemoved}
+			}
+		default:
+		}
+	}
+	r.mu.Unlock()
+	if exposure.Conversation != "" {
+		// This takes c.mu and may resolve selections; never call it under r.mu.
+		exposure.ApprovalStrategy = c.effectiveApprovalStrategy()
+	}
+	return exposure
+}
+
 // markMCPExtChatAccess binds trusted discovery state, never caller input.
 func (r *Runner) markMCPExtChatAccess(id string, plugins []string) {
 	r.mu.Lock()

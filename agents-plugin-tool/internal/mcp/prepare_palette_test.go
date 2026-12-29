@@ -37,7 +37,7 @@ func TestPrepareCatalogPartIDsMatchRenderedParts(t *testing.T) {
 	}
 	bundles, rules := map[string]bool{}, map[string]bool{}
 	for _, bundle := range prepareStepBundles() {
-		if bundles[bundle.ID] || bundle.Description == "" || len(bundle.RuleIDs) == 0 {
+		if bundles[bundle.ID] || bundle.Description == "" || len(bundle.RuleIDs)+len(bundle.UnlockTools) == 0 {
 			t.Errorf("bundle %q is repeated or incomplete", bundle.ID)
 		}
 		bundles[bundle.ID] = true
@@ -146,7 +146,7 @@ func checkPrepareBundles(t *testing.T, p *PreparePalette) {
 	}
 	for _, id := range p.BundleOrder {
 		bundle := p.Bundles[id]
-		if len(bundle.RuleIDs) == 0 || !slices.Equal(bundle.RuleIDs, p.renderedRules(bundle.RuleIDs)) || !slices.Equal(bundle.UnlockTools, p.listedTools(bundle.UnlockTools)) {
+		if len(bundle.RuleIDs)+len(bundle.UnlockTools) == 0 || !slices.Equal(bundle.RuleIDs, p.renderedRules(bundle.RuleIDs)) || !slices.Equal(bundle.UnlockTools, p.listedTools(bundle.UnlockTools)) {
 			t.Errorf("bundle %s leaves the palette: rules %v, tools %v", id, bundle.RuleIDs, bundle.UnlockTools)
 		}
 	}
@@ -187,6 +187,11 @@ func TestPreparePaletteReadOnlyAuthority(t *testing.T) {
 func assertPrepareToolsMatchDiscovery(t *testing.T, s *Server, key string, entry sessionEntry, p *PreparePalette) {
 	t.Helper()
 	visible := s.codeModeDiscoveryTools(key, entry, true)
+	snapshot := s.livePrepareEligibilitySnapshot(key, entry, true)
+	active := s.effectivePrepareMode(key) != PrepareModeOff
+	if active {
+		visible = s.projectEligibleTools(snapshot, false)
+	}
 	opts := s.execCatalogOptions()
 	opts.Tiers = nil
 	catalog := RenderBriefCatalog(visible, opts)
@@ -194,6 +199,9 @@ func assertPrepareToolsMatchDiscovery(t *testing.T, s *Server, key string, entry
 	aliases := s.connectionDescriptor().aliases
 	for _, tool := range visible {
 		if name := aliases.canonical(tool["name"].(string)); name != prepareTool {
+			if active && (name == "do" || name == "call" || prepareBaseline(name, snapshot.ck.TopLevelLead, snapshot.ck.ReadOnly)) {
+				continue
+			}
 			if _, ok := ToolCatalogDetailForTool(tool, opts); ok {
 				want[name] = true
 			}

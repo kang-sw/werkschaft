@@ -333,8 +333,8 @@ var userMessagePreRouterKey = declaredConfigKey{
 var prepareModeKey = declaredConfigKey{
 	Key:          wsconfig.ItemPrepareMode,
 	Type:         declaredTypeEnum,
-	Enum:         []string{"off", "shadow", "enforce"},
-	Description:  "How the prepare step runs: off (builtin) disables it, shadow runs it without restricting any tool. Session, project, or global scope; never the committed repo file. Defaults to project scope.",
+	Enum:         []string{"off", "shadow", "warn", "enforce"},
+	Description:  "How the prepare step runs: off (builtin) disables it; shadow runs it without restricting any tool; warn allows a tool prepare has not unlocked and warns; enforce blocks it. Session, project, or global scope; never the committed repo file. Defaults to project scope.",
 	DefaultScope: wsconfig.ScopeProject,
 	Default:      "off",
 	DefaultValue: "off",

@@ -3,6 +3,7 @@ package mcp
 import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"slices"
 )
 
 // connectionSessionKey selects configuration and discovery identity only.
@@ -74,6 +75,13 @@ func (s *Server) initCodeModeConnection() {
 }
 
 func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
+	if projection, enforce := s.connectionPrepareListing(); enforce {
+		return projection.directNames[canonicalName]
+	}
+	return s.isLegacyCodeModeTier0Tool(canonicalName)
+}
+
+func (s *Server) isLegacyCodeModeTier0Tool(canonicalName string) bool {
 	if s.routerExplore {
 		return s.routerTool(canonicalName)
 	}
@@ -112,9 +120,12 @@ func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
 }
 
 func (s *Server) filterCodeModeTier0(descriptor connectionDescriptor, listed []map[string]any) []map[string]any {
+	if projection, enforce := s.connectionPrepareListing(); enforce {
+		return slices.Clone(projection.direct)
+	}
 	out := make([]map[string]any, 0, len(listed))
 	for _, tool := range listed {
-		if s.isCodeModeTier0Tool(descriptor.aliases.canonical(tool["name"].(string))) {
+		if s.isLegacyCodeModeTier0Tool(descriptor.aliases.canonical(tool["name"].(string))) {
 			out = append(out, tool)
 		}
 	}

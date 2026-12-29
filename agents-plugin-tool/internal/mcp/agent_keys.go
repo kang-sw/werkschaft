@@ -128,7 +128,7 @@ func (a *AgentKeyStore) mintPlaybookChild(root, parentKey, role, cwd string) (st
 			credentialParent = parentKey
 		}
 	}
-	key, err := a.store.mintWithPolicyParentCwd(root, toolRole(credential.Scope), credentialParent, parentKey, cwd)
+	key, err := a.store.mintSessionCwdWithPrepare(root, toolRole(credential.Scope), credentialParent, parentKey, "", "", cwd, nil, role, false)
 	return key, credential, err
 }
 
@@ -182,22 +182,29 @@ func (a *AgentKeyStore) EnsurePlaybookChildWithCwd(root, key string, credential 
 // never written into the dashboard registry, which records only its
 // reply-id.
 func (a *AgentKeyStore) MintLead(root string) (string, error) {
-	return a.mintLead(root, "")
+	return a.mintLead(root, "", false)
 }
 
 // MintLeadWithCwd is MintLead recording the launch working directory cwd.
 // root is canonicalized exactly as MintLead does; cwd is recorded as given
 // (cleaned, empty unless absolute), never canonicalized to the root.
 func (a *AgentKeyStore) MintLeadWithCwd(root, cwd string) (string, error) {
-	return a.mintLead(root, cwd)
+	return a.mintLead(root, cwd, false)
 }
 
-func (a *AgentKeyStore) mintLead(root, cwd string) (string, error) {
+// MintCloneLeadWithCwd creates a clone destination with legacy prepare grace.
+// The new identity is claimed without a prepare ledger, never confirmed and
+// subsequently cleared. Existing identities and source ledgers are untouched.
+func (a *AgentKeyStore) MintCloneLeadWithCwd(root, cwd string) (string, error) {
+	return a.mintLead(root, cwd, true)
+}
+
+func (a *AgentKeyStore) mintLead(root, cwd string, clone bool) (string, error) {
 	canonical, err := canonicalSetupRoot(wsgit.ExecRunner{}, root)
 	if err != nil {
 		return "", err
 	}
-	return a.store.mintCwd(canonical, roleLead, "", cwd)
+	return a.store.mintSessionCwdWithPrepare(canonical, roleLead, "", "", "", "", cwd, nil, "", clone)
 }
 
 // Ensure keeps key usable for root: an existing record (in sessions.db, or

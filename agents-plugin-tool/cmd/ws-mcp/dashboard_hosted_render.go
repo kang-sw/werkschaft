@@ -12,6 +12,15 @@ func hostedRender(reg wsagent.BackendRegistration, boards *mcp.WhiteboardStores,
 	return mcp.HostedRender{Version: version, Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands, PreferNativeSubagent: reg.PreferNativeSubagent, ResolveLeadSubagent: reg.ResolveLeadSubagent, ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools, Boards: boards, Records: records}
 }
 
+// withPrepareExposure preserves the legacy render and supplies proven facts
+// for the effective-enforce projection only.
+func withPrepareExposure(render mcp.HostedRender, exposure wsagent.WorkerToolExposure) mcp.HostedRender {
+	if exposure.Conversation != "" {
+		render.PrepareExposure = &exposure
+	}
+	return render
+}
+
 // withConversation binds render to key's hosted conversation, the reply-id
 // its connection's token names, unless render already names one. Catalog
 // renders need it so transcript.* lists as on the live connection and the

@@ -36,12 +36,13 @@ const (
 )
 
 type sessionAccess struct {
-	mode   sessionAccessMode
-	key    string
-	root   string // already canonicalized by the caller, preserving its error order
-	scope  toolRole
-	parent string
-	cwd    string // launch cwd to record on mint modes; empty is unknown
+	prepareProfile string // proven playbook name for a fresh render mint only
+	mode           sessionAccessMode
+	key            string
+	root           string // already canonicalized by the caller, preserving its error order
+	scope          toolRole
+	parent         string
+	cwd            string // launch cwd to record on mint modes; empty is unknown
 }
 
 // resolveSession is the shared adoption core. It deliberately owns no storage
@@ -57,7 +58,7 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 		// Existing identity-only mint consumers already supply the root and
 		// lineage. Preserve the store-only operation: no hosted probe, extra
 		// record read, or adoption normalization belongs to this path.
-		key, err := s.sessions.mintCwd(in.root, in.scope, in.parent, in.cwd)
+		key, err := s.mintConfirmedSessionCwd(in.root, in.scope, in.parent, in.cwd, in.prepareProfile)
 		if err != nil {
 			return sessionContext{}, err
 		}
@@ -96,7 +97,7 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 					return sessionContext{}, fmt.Errorf("session bootstrap: parent_session_key %q is not a known session key", in.parent)
 				}
 			}
-			key, err := s.sessions.mintCwd(in.root, in.scope, in.parent, in.cwd)
+			key, err := s.mintConfirmedSessionCwd(in.root, in.scope, in.parent, in.cwd, in.prepareProfile)
 			if err != nil {
 				return sessionContext{}, err
 			}
@@ -131,7 +132,7 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 			}
 		}
 	case sessionAccessMint:
-		key, err := s.sessions.mintCwd(in.root, in.scope, in.parent, in.cwd)
+		key, err := s.mintConfirmedSessionCwd(in.root, in.scope, in.parent, in.cwd, in.prepareProfile)
 		if err != nil {
 			return sessionContext{}, err
 		}

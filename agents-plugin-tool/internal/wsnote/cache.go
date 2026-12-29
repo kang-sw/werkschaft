@@ -311,7 +311,8 @@ func (c *Cache) Read(path string, repo, force bool) ([]Record, error) {
 // one CompareRecords order, all with bodies (no tiering). Zero matching notes
 // returns "". Resolution or read failures degrade to surviving layers and are
 // returned joined so the caller can log them without failing the spawn.
-func WorkerNotesBlock(cache *Cache, root string, config wsconfig.Options, state wsstate.Options) (string, error) {
+// machineOnly retains exposed machine notes and the ordinary overflow warning.
+func WorkerNotesBlock(cache *Cache, root string, config wsconfig.Options, state wsstate.Options, machineOnly ...bool) (string, error) {
 	if cache == nil {
 		return "", nil
 	}
@@ -351,14 +352,20 @@ func WorkerNotesBlock(cache *Cache, root string, config wsconfig.Options, state 
 		return CompareRecords(rest[i].Record, rest[j].Record)
 	})
 
+	lines, hidden := boundedWorkerNotes(rest)
+	narrow := len(machineOnly) > 0 && machineOnly[0]
+	if narrow && len(machine) == 0 && hidden == 0 {
+		return "", errors.Join(errs...)
+	}
 	var sb strings.Builder
 	sb.WriteString("# Worker Notes\n")
 	sb.WriteString("Binding operating rules exposed to spawned workers. An agent you spawn receives this block too.\n")
 	for _, note := range machine {
 		fmt.Fprintf(&sb, "- [%s] %s: %s\n", note.Layer, note.Key, note.Value)
 	}
-	lines, hidden := boundedWorkerNotes(rest)
-	sb.WriteString(lines)
+	if !narrow {
+		sb.WriteString(lines)
+	}
 	if hidden > 0 {
 		fmt.Fprintf(&sb, "+%d more — call ws/note.query\n", hidden)
 	}

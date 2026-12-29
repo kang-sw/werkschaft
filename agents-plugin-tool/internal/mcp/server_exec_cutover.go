@@ -40,6 +40,9 @@ func (s *Server) execToolsListed() bool {
 // opt-in conv.* tools are always direct so directTools does not silently strip
 // them behind call.
 func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName string) bool {
+	if projection, enforce := s.connectionPrepareListing(); enforce {
+		return projection.directNames[canonicalName]
+	}
 	if s.routerExplore {
 		return s.routerTool(canonicalName)
 	}

@@ -109,7 +109,11 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 	}
 	var bundle string
 	var err error
-	if !rec.Lead && c.r.opts.WorkerRestoreBundle != nil {
+	if !rec.Lead && c.r.opts.WorkerRestoreBundle != nil && c.r.opts.WorkerRestoreBundleWithExposure != nil {
+		bundle, err = c.r.opts.WorkerRestoreBundleWithExposure(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller), c.workerAllowedTools, c.workerPermissionLevel, c.workerForwards, c.restoreToolExposure())
+	} else if rec.Lead && c.r.opts.RestoreBundleWithExposure != nil {
+		bundle, err = c.r.opts.RestoreBundleWithExposure(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller), c.restoreToolExposure())
+	} else if !rec.Lead && c.r.opts.WorkerRestoreBundle != nil {
 		bundle, err = c.r.opts.WorkerRestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller), c.workerAllowedTools, c.workerPermissionLevel, c.workerForwards)
 	} else {
 		bundle, err = c.r.opts.RestoreBundle(rec.Backend, rec.workDir(), rec.WSKey, cause, c.r.AgentList(caller))

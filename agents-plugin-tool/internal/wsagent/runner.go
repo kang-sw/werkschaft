@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscomputeruse"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
@@ -192,10 +193,26 @@ type AuditViewReader interface {
 // Options configures a Runner.
 // WorkerToolExposure carries the current launch facts used by MCP discovery.
 type WorkerToolExposure struct {
+	WorkflowMode       wsflowmode.ModeID
 	FileWrites         *wsfs.FileWriteSession
 	Conversation       string
 	ExecCutover        string
+	ApprovalStrategy   ApprovalStrategy
 	NativeReadsRemoved bool
+}
+
+// WorkerToolProjection is the connection discovery result for a launch.
+// Narrowed distinguishes active prepare listings from legacy code-mode lists;
+// neither DirectTools nor PrepareMode changes execution authority.
+type WorkerToolProjection struct {
+	// PrepareReporting is the enforce projection's proven mailbox exemption.
+	PrepareReporting bool
+	DirectTools      []string
+	PrepareMode      string
+	Narrowed         bool
+	// ToolCatalog is the enforce worker catalog from the same launch projection.
+	// Nil retains the legacy callback; a non-nil empty string suppresses it.
+	ToolCatalog *string
 }
 
 // Runner hosts the agent conversations of one dashboard daemon.

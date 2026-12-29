@@ -73,6 +73,7 @@ type Server struct {
 	codeModeWorkerForwards   bool
 	renderWorkerForwards     bool
 	codeCatalog              codeModeCatalogCache
+	prepareListing           prepareListingState
 	webResearchListed        atomic.Bool
 	webResearchMemoEnabled   bool
 	webResearchMemo          webResearchMemo
@@ -322,6 +323,10 @@ type response struct {
 	// reaches the wire; in-process readers (the ws/do formatting layer)
 	// use it to surface the refusal verbatim. Empty on every other reply.
 	splitBaseRefusal string
+	// Preparation metadata stays in-process: handler values and wire schemas
+	// remain unchanged. ws/do relays warnings only on its outer reply.
+	prepareRefusal bool
+	prepareWarning string
 }
 
 type rpcError struct {
@@ -617,14 +622,19 @@ func (s *Server) handle(ctx context.Context, req request) response {
 		if err != nil {
 			return errorResponse(req.ID, -32000, err.Error())
 		}
-		listed := s.filteredTools()
-		if s.codeModeEnabled() && !s.codeModeBypassConnection() {
-			listed = s.filterCodeModeTier0(descriptor, listed)
-		} else if descriptor.directTools != nil {
-			listed = slices.DeleteFunc(listed, func(tool map[string]any) bool {
-				name := descriptor.aliases.canonical(tool["name"].(string))
-				return !s.isDirectTool(descriptor, name)
-			})
+		var listed []map[string]any
+		if projection, enforce := s.connectionPrepareListing(); enforce {
+			listed = slices.Clone(projection.direct)
+		} else {
+			listed = s.filteredTools()
+			if s.codeModeEnabled() && !s.codeModeBypassConnection() {
+				listed = s.filterCodeModeTier0(descriptor, listed)
+			} else if descriptor.directTools != nil {
+				listed = slices.DeleteFunc(listed, func(tool map[string]any) bool {
+					name := descriptor.aliases.canonical(tool["name"].(string))
+					return !s.isDirectTool(descriptor, name)
+				})
+			}
 		}
 		return response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": listed}}
 	case "tools/call":

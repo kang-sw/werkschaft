@@ -80,8 +80,9 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	guidance := false
 	catalogHash := ""
 	var sections map[string][32]byte
+	var launchExposure WorkerToolExposure
 	launchManual := func() string {
-		manual := c.leadManualWithMode(rec, workflowMode)
+		manual := c.leadManualWithMode(rec, workflowMode, launchExposure)
 		guidance = permanentWhiteboardGuidance(manual)
 		catalogHash = wscompact.ExtractToolCatalogHash(manual)
 		sections = wsrsrc.LeadSectionHashes(manual)
@@ -426,6 +427,33 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	resumedInstructions := spec.SessionID != "" || spec.SessionFile != ""
 	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
+	plannedNativeAuto := !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && (c.r.opts.LeadNativeAutoAllowedTools != nil || c.r.opts.LeadNativeAutoAllowedToolsWithMode != nil)
+	launchExposure = WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved, WorkflowMode: workflowMode, ApprovalStrategy: ApprovalStrategyManual}
+	if plannedNativeAuto {
+		launchExposure.ApprovalStrategy = ApprovalStrategyNativeAuto
+	}
+	if !attach && spec.MCPSession != nil {
+		exposure := &launchExposure
+		c.r.mu.Lock()
+		if token := c.r.mcpMarkTargetLocked(rec.ReplyID); token != nil {
+			exposure.FileWrites = token.fileWrites
+		}
+		c.r.mu.Unlock()
+		if spec.ExecCutover {
+			exposure.ExecCutover = rec.Backend
+		}
+	}
+	if !attach && spec.MCPSession != nil && c.r.opts.WorkerToolProjection != nil {
+		projection, projectionErr := c.r.opts.WorkerToolProjection(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, false, launchExposure)
+		if projectionErr != nil {
+			// Static approvals grant no authority. Keep legacy lead launches
+			// available if their optional render fails, as for the manual.
+			fmt.Fprintf(c.r.opts.Log, "agent %s: lead tool projection degraded: %v\n", rec.ReplyID, projectionErr)
+		} else {
+			spec.workerDirectTools = projection.DirectTools
+			spec.prepareMode, spec.prepareListingNarrowed = projection.PrepareMode, projection.Narrowed
+		}
+	}
 	// The posture this launch composes, published once the start succeeds.
 	// Read before any render, and also for a launch that renders no manual:
 	// the workflow_manual tool the prompt then names renders the same posture.
@@ -453,7 +481,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 		}
 	}
-	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && (c.r.opts.LeadNativeAutoAllowedTools != nil || c.r.opts.LeadNativeAutoAllowedToolsWithMode != nil) {
+	if plannedNativeAuto {
 		launchRec := rec
 		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")
 		launchRec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, "launch")

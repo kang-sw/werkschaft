@@ -31,8 +31,13 @@ const (
 // manuals_announcement.go): pure, root-in, and silent on any resolution error.
 // opts carries the caller's config and cache homes; state resolves the
 // worktree and clone layers under the caller's cache home and environment.
-func computeNotesBlock(root string, opts wsconfig.Options, state wsstate.Options) wsnote.Block {
-	return wsnote.ComputeIn(root, opts, state, notesInjectionCap, notesKeyOnlyCap)
+func computeNotesBlock(root string, opts wsconfig.Options, state wsstate.Options, machineOnly ...bool) wsnote.Block {
+	return wsnote.ComputeIn(root, opts, state, notesInjectionCap, notesKeyOnlyCap, machineOnly...)
+}
+
+// sessionNotesBlock keeps manual, state and restore suffixes on one mode decision.
+func (s *Server) sessionNotesBlock(key, root string) wsnote.Block {
+	return computeNotesBlock(root, s.configOptions(), s.stateOptions(), s.effectivePrepareMode(key) == PrepareModeEnforce)
 }
 
 // computeNotes is computeNotesBlock's text, for renders that raise no warning.

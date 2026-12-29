@@ -295,8 +295,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 					return State{}, fmt.Errorf("ensure the lead session key: %w", err)
 				}
 			}
-		} else if key, err = mintLeadWithLaunchCwd(r.opts.LeadKeys, root, ""); err != nil {
-			return State{}, fmt.Errorf("mint the lead session key: %w", err)
+		} else {
+			if lead.migrationSeed != nil && lead.migrationSeed.stage != nil {
+				key, err = mintCloneLeadWithLaunchCwd(r.opts.LeadKeys, root, "")
+			} else {
+				key, err = mintLeadWithLaunchCwd(r.opts.LeadKeys, root, "")
+			}
+			if err != nil {
+				return State{}, fmt.Errorf("mint the lead session key: %w", err)
+			}
 		}
 	} else if spawn != nil && spawn.silent != nil {
 		// A silent worker never owns a recoverable key, even during launch.

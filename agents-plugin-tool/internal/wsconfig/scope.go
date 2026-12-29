@@ -358,7 +358,7 @@ const (
 	ItemClaudeExecCutoverEnabled = "claude.exec_cutover_enabled"
 
 	// ItemPrepareMode selects how the prepare step runs: "off" (builtin
-	// default), "shadow", or "enforce". Allowed at session, project, and
+	// default), "shadow", "warn", or "enforce". Allowed at session, project, and
 	// global scope; a scope-less write lands in project. The committed repo
 	// scope is forbidden, so a checked-in file cannot switch it on for every
 	// contributor.

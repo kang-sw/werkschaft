@@ -300,3 +300,71 @@ catalog
 		})
 	}
 }
+
+func TestWorkerToolCatalogProjectionFallback(t *testing.T) {
+	const projected = "<tool-catalog hash=\"abcdef012345\">\nprepare\n</tool-catalog>"
+	const legacy = "<tool-catalog hash=\"012345abcdef\">\ngit.status\n</tool-catalog>"
+	for _, tc := range []struct {
+		name, mode                          string
+		narrowed, supplied, empty, fallback bool
+	}{
+		{"enforce", "enforce", true, true, false, false},
+		{"suppressed", "enforce", true, true, true, false},
+		{"optional-callback", "enforce", true, false, false, true},
+		{"off", "off", false, true, false, true},
+		{"shadow", "shadow", false, true, false, true},
+		{"warn", "warn", false, true, false, true},
+		{"degraded", "enforce", false, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"chat": strings.Replace(chatProfile, `"tools":["Read"]`, `"tools":["Read"],"ws_tools":["do","doc","prepare","git.status"]`, 1)})
+			h.config.WorkerToolProjection = func(string, string, string, []string, PermissionLevel, bool, WorkerToolExposure) (WorkerToolProjection, error) {
+				result := WorkerToolProjection{PrepareMode: tc.mode, Narrowed: tc.narrowed}
+				if tc.supplied {
+					block := projected
+					if tc.empty {
+						block = ""
+					}
+					result.ToolCatalog = &block
+				}
+				return result, nil
+			}
+			calls := 0
+			h.config.WorkerToolCatalog = func(string, string, string, []string, PermissionLevel, bool) (string, error) {
+				calls++
+				return legacy, nil
+			}
+			h.runner.Close()
+			h.start()
+			spawned := h.spawn("catalog", leadParent)
+			spec := h.backend.waitProcStart(t, 0)
+			raw, err := os.ReadFile(spec.Instructions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := projected
+			hash := "abcdef012345"
+			if tc.empty {
+				want, hash = "", ""
+			}
+			if tc.fallback {
+				want, hash = legacy, "012345abcdef"
+			}
+			if (calls == 1) != tc.fallback || calls > 1 {
+				t.Fatalf("legacy callback calls=%d fallback=%v", calls, tc.fallback)
+			}
+			if want != "" && !strings.Contains(string(raw), want) {
+				t.Fatalf("installed catalog missing %q", want)
+			}
+			if tc.empty && (strings.Contains(string(raw), projected) || strings.Contains(string(raw), legacy)) {
+				t.Fatal("suppressed projection fell back to a catalog")
+			}
+			c := h.runner.conv(spawned.ID)
+			c.doT(t, func(failf func(string, ...any)) {
+				if c.installedCatalogHash != hash {
+					failf("installed catalog hash=%q want=%q", c.installedCatalogHash, hash)
+				}
+			})
+		})
+	}
+}

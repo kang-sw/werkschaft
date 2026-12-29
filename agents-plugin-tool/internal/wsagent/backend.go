@@ -48,6 +48,10 @@ type registrationBackend interface {
 type StartSpec struct {
 	// workerDirectTools is nil for legacy exposure; otherwise it is the direct discovery projection.
 	workerDirectTools []string
+	// prepareMode and prepareListingNarrowed come from the canonical MCP
+	// projection captured before composing launch instructions.
+	prepareMode            string
+	prepareListingNarrowed bool
 	// parentWorkflowMode is the record's trusted deny-only workflow
 	// restriction for this launch: backends consult it where they project
 	// approvals from the profile (Claude read-only rules, Codex child-safe

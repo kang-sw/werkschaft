@@ -86,3 +86,15 @@ func mergeWatermarkHandoff(ctx context.Context, root string, runner wsgit.Runner
 		Resolution: fmt.Sprintf("Run an immediate range sweep over %[1]s..%[2]s (full SHAs; %[2]s is this merge). First record review.stamp(base: %[1]s, head: %[2]s, verdict: \"claimed\") on %[3]s and commit it, then sweep %[1]s..%[2]s. Serial: run lead-review over that range before the next review-track merge or commit. Parallel route or parallel-worktree mode: review a pooled worktree pinned at %[2]s with Stamp: return while merges continue, even while earlier claimed sweeps run. Commit the closing ledger stamp on %[3]s.", cursor, commit, track),
 	}
 }
+
+// prepareMergeWatermarkHint runs after merge locks and lease cleanup.
+func (s *Server) prepareMergeWatermarkHint(key string, result *implMergeResult) {
+	if !hasMergeDiagnostic(result.Diagnostics, "review_watermark_sweep") || s.effectivePrepareMode(key) != PrepareModeEnforce {
+		return
+	}
+	for i := range result.Diagnostics {
+		if result.Diagnostics[i].Code == "review_watermark_sweep" {
+			result.Diagnostics[i].Resolution += s.namespaced(" Call {{ns}}/prepare for review rules before dispatching this sweep.")
+		}
+	}
+}

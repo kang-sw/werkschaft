@@ -246,7 +246,7 @@ func TestHarnessInstructionsRegisteredLaunches(t *testing.T) {
 					ProfilePrefix + "fixture-worker": fmt.Sprintf(`{"backend":%q,"model":"exact","ws_tools":["do"]}`, name),
 				})
 				h.opts.DaemonMCP = func(string) (MCPCommand, error) { return MCPCommand{Env: map[string]string{"FIXTURE": "yes"}}, nil }
-				h.opts.WorkerNotes = func(string) (string, error) { return "WORKER NOTES", nil }
+				h.opts.WorkerNotes = func(string, string) (string, error) { return "WORKER NOTES", nil }
 				h.opts.LeadManual = func(string, string, string) (string, error) { return "LEAD MANUAL", nil }
 				var setups atomic.Int64
 				h.opts.HarnessInstructions = func(got, model string) (HarnessInstructionParts, error) {
