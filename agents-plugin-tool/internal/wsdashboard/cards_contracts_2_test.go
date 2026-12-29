@@ -89,6 +89,7 @@ now = 1100; var c = page.W.open("k", { name: "Ca" });
 c.pinBtn.fire("click");
 check("pin docks on a new page, shown", [pagesOf(), galOf().active === pageIds()[0], shown(), page.W.gallery().hidden], [[["Ca"]], true, [pageIds()[0]], false]);
 check("the narrow rail: home, the page's pane count, +, then 3 system pages", dotTexts(), [["-1", "⌂", false], ["0", "1", true], ["1", "+", false], ["2", "sys:workpanel", false], ["3", "sys:ticketmap", false], ["4", "sys:git", false]]);
+check("a repaint leaves the + glyph, with no text written over it", dots().filter(function (b) { return b.classList.contains("empty"); }).map(function (b) { return [String(b.html).indexOf('class="gal-plus-svg"') >= 0, b.textContent]; }), [[true, ""]]);
 check("dots are buttons", dots().map(function (b) { return [b.tagName, b.type]; }), [["BUTTON", "button"], ["BUTTON", "button"], ["BUTTON", "button"], ["BUTTON", "button"], ["BUTTON", "button"], ["BUTTON", "button"]]);
 clickPin(A);
 check("a topic's pin docks it on a page before +, shown", [pagesOf(), shown(), pinBtn(A).getAttribute("aria-pressed")], [[["Ca"], ["a"]], [pageIds()[1]], "true"]);
