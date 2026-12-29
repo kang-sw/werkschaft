@@ -1087,10 +1087,6 @@ internal/wsdashboard/testdata/rail-folder-drop.browser.cjs	(top)	wait-for-timeou
 internal/wsdashboard/testdata/rail-folder-drop.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(100)	3	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/rail-folder-drop.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(150)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/rail-folder-drop.browser.cjs	captureOverlay	wait-for-timeout	page.waitForTimeout(240)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/rail-git-init.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(150)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/rail-git-init.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(150)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/rail-git-init.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(150)	3	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/rail-git-init.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(150)	4	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/rail-hover.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/rail-navigation.browser.cjs	(top)	set-default-timeout	context.setDefaultTimeout(10000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/rail-navigation.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(400)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

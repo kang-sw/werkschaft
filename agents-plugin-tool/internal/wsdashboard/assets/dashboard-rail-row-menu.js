@@ -385,10 +385,11 @@
     var path = group && group.getAttribute(wt ? "data-g" : "data-ws");
     return path && path.trim() ? { el: h, kind: wt ? "wtHeader" : "repoHeader", path: path } : null;
   }
-  function railHeaderMenu(info, pt) {
+  function railHeaderMenu(info, pt, toggle) {
     var h = info.el, rr = h.getBoundingClientRect();
     var at = pt ? { dx: pt.x - rr.left, dy: pt.y - rr.top } : null;
     if (rp.P && rp.kind === info.kind && rp.ws === info.path) {
+      if (toggle) { railPopClose(true); return; }
       if (at) { rp.at = at; railPopPlace(); }
       return;
     }
@@ -396,25 +397,74 @@
     var el = mk("div", "rpop rmenu lmenu-pop");
     var col = el.appendChild(mk("div", "lmenu-col-act"));
     var identity = col.appendChild(mk("div", "lmenu-id"));
-    identity.appendChild(mk("div", "lmenu-id-title", info.path));
+    var more = info.kind === "repoHeader" && h.querySelector(".rmore");
+    if (more) {
+      el.classList.add("ws-menu");
+      var top = identity.appendChild(mk("div", "lmenu-id-top"));
+      top.appendChild(gIcon(more.hasAttribute("data-plain-folder") ? "wsfolder" : "repo"));
+      top.appendChild(mk("div", "lmenu-id-title", h.querySelector(".nm").textContent));
+      identity.appendChild(mk("div", "ws-menu-path", info.path)).title = info.path;
+    } else {
+      identity.appendChild(mk("div", "lmenu-id-title", info.path));
+    }
     var list = col.appendChild(mk("div", "rmlist"));
     list.setAttribute("role", "menu");
-    function item(icon, key, fn) {
+    list.setAttribute("aria-label", info.path);
+    var buttons = [];
+    function item(icon, label, fn, follow) {
       var b = list.appendChild(rpBtn("rmi"));
+      buttons.push(b);
       b.setAttribute("role", "menuitem");
       b.appendChild(gIcon(icon));
-      b.appendChild(mk("span", "rmt", wsT(key)));
-      b.addEventListener("click", function () { railPopClose(true); fn(); });
+      b.appendChild(mk("span", "rmt", label));
+      b.addEventListener("click", function () {
+        var opener = railPopBtn();
+        railPopClose(!follow);
+        if (opener) fn(opener);
+      });
+      return b;
     }
-    if (root.hasAttribute("data-sysopen")) item("folder", "js.rail.menu.openfolder", function () {
+    var local = root.hasAttribute("data-sysopen");
+    if (more) {
+      if (more.hasAttribute("data-plain-folder")) {
+        ["arch", "del"].forEach(function (k) {
+          var source = h.querySelector('.ws-drops .rfh[data-k="' + k + '"]');
+          var count = source.getAttribute("data-count");
+          var b = item(k === "arch" ? "archive" : "trash", source.getAttribute("data-label"),
+            function (opener) { railPopOpen("fold", opener, k); }, true);
+          b.setAttribute("data-k", k);
+          b.setAttribute("data-count", count);
+          b.setAttribute("data-empty", source.getAttribute("data-empty"));
+          b.appendChild(mk("span", "ws-count", count));
+        });
+      }
+      if (more.hasAttribute("data-wt-add")) {
+        var add = item("plus", wsT("js.rail.wt.title"), function (opener) {
+          railPopOpen("wt", opener);
+        }, true);
+        add.title = more.getAttribute("data-wt-add");
+        add.setAttribute("data-add", "wt");
+      } else if (local && more.hasAttribute("data-git-init")) {
+        item("gitinit", more.getAttribute("data-git-init"), railGitInit, true).setAttribute("data-git-init", "");
+      }
+      if (root.hasAttribute("data-can-control")) {
+        var settings = item("gear", more.getAttribute("data-settings-label"), railGearOpen, true);
+        ["data-scope-entry", "data-settings-target", "data-settings-worktree", "aria-current"].forEach(function (name) {
+          if (more.hasAttribute(name)) settings.setAttribute(name, more.getAttribute(name));
+        });
+        if (settings.getAttribute("aria-current") === "page") settings.appendChild(gIcon("check"));
+      }
+      if (buttons.length) list.appendChild(mk("div", "ws-sep")).setAttribute("role", "separator");
+    }
+    if (local) item("folder", wsT("js.rail.menu.openfolder"), function () {
       browsePost("fs/act", { path: "", action: "open", root: info.path }, function (ok, v) {
         toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
       });
     });
-    item("copy", "js.menu.copyabs", function () { copyText(info.path); });
+    item("copy", wsT("js.menu.copyabs"), function () { copyText(info.path); });
     list.addEventListener("keydown", function (e) {
       if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
-      var bs = list.children, i = Array.prototype.indexOf.call(bs, e.target), n;
+      var bs = buttons, i = bs.indexOf(e.target), n;
       if (e.key === "ArrowDown") n = (i + 1) % bs.length;
       else if (e.key === "ArrowUp") n = (i + bs.length - 1) % bs.length;
       else if (e.key === "Home") n = 0;
@@ -424,7 +474,30 @@
     });
     var P = { el: el, close: function () { el.remove(); } };
     doc.body.appendChild(el);
-    rp = { P: P, kind: info.kind, ws: info.path, btn: h, at: at, placeClean: false };
+    if (more) {
+      h.setAttribute("data-menu-open", "1");
+      more.setAttribute("aria-expanded", "true");
+      // Keep the menu and keyboard position across unrelated rail swaps.
+      // Dismiss if the available actions or their target have changed.
+      P.sync = function (b) {
+        if (local !== root.hasAttribute("data-sysopen") || !!settings !== root.hasAttribute("data-can-control") ||
+            ["data-plain-folder", "data-wt-add", "data-git-init", "data-settings-target", "aria-current"].some(function (key) {
+              return b.getAttribute(key) !== more.getAttribute(key);
+            })) return null;
+        if (b !== more) {
+          more = b;
+          h = b.closest(".wsbar");
+          h.setAttribute("data-menu-open", "1");
+          q(".ws-drops .rfh", h).forEach(function (source) {
+            var entry = list.querySelector('[data-k="' + source.dataset.k + '"]');
+            entry.dataset.count = entry.querySelector(".ws-count").textContent = source.dataset.count;
+            entry.dataset.empty = source.dataset.empty;
+          });
+        }
+        return b;
+      };
+    }
+    rp = { P: P, kind: info.kind, ws: info.path, btn: more || h, more: !!more, at: at, placeClean: false };
     railPopRootState(true);
     railPopPlace();
     rp.placeClean = true;

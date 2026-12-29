@@ -85,12 +85,12 @@ func TestGitInitListedFolderAndUnbornRail(t *testing.T) {
 		t.Fatal(err)
 	}
 	section := railSection(t, string(region.HTML), folder)
-	for _, want := range []string{`class="rnew"`, `class="radd"`, `href="#i-repo"`, `· 루트`} {
+	for _, want := range []string{`class="rnew"`, `data-wt-add=`, `href="#i-repo"`, `· 루트`} {
 		if !strings.Contains(section, want) {
 			t.Errorf("unborn rail lacks %s: %s", want, section)
 		}
 	}
-	if strings.Contains(section, `class="rgit"`) {
+	if strings.Contains(section, `data-git-init=`) {
 		t.Fatal("git-init button remains on repository bar")
 	}
 }
@@ -303,18 +303,18 @@ func TestGitInitRailMarkup(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder := railSection(t, string(reg.HTML), "/workspace/notes")
-	for _, want := range []string{`class="rgit"`, `title="git init하기" aria-label="git init하기"`, `aria-haspopup="dialog" aria-expanded="false"`, `href="#i-gitinit"`} {
+	for _, want := range []string{`data-git-init="git init하기"`, `class="rmore"`, `aria-haspopup="menu" aria-expanded="false"`} {
 		if !strings.Contains(folder, want) {
 			t.Errorf("plain folder lacks %s: %s", want, folder)
 		}
 	}
 	repo := railSection(t, string(reg.HTML), "/workspace/repo")
-	if !strings.Contains(folder, `class="rnew" data-root="/workspace/notes"`) || strings.Contains(repo, `class="rnew"`) || strings.Contains(repo, `class="rgit"`) {
+	if !strings.Contains(folder, `class="rnew" data-root="/workspace/notes"`) || strings.Contains(repo, `class="rnew"`) || strings.Contains(repo, `data-git-init=`) {
 		t.Fatal("git init and new-session buttons placed on wrong bars")
 	}
 	view.CanAdd = false
 	reg, err = renderRailRegion(view, "ko")
-	if err != nil || strings.Contains(string(reg.HTML), `class="rgit"`) {
+	if err != nil || strings.Contains(string(reg.HTML), `data-git-init=`) {
 		t.Fatalf("no workspace routes but git init shown (%v)", err)
 	}
 }

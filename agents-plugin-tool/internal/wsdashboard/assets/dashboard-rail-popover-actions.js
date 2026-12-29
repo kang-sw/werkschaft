@@ -1,6 +1,5 @@
   // --- rail: the archived and deleted lists' popup -------------------------------
-  // A group's header holds a button for its archived rows and one
-  // for its deleted ones. The rows themselves stay in the rendered rail as a
+  // Worktrees open a list from its button, plain folders from the menu. The rows themselves stay in the rendered rail as a
   // hidden source (.rended, never shown); a click on a button opens this
   // popup, a header, the two lists as tabs, a live filter, and a bounded
   // scrolling list of copies of the source rows, so a long history never
@@ -108,11 +107,15 @@
     function setTab(k) {
       var b = half(k), old = half(P.k);
       if (!b || b.disabled || k === P.k) return;
-      if (old) old.setAttribute("aria-expanded", "false");
-      b.setAttribute("aria-expanded", "true");
+      // A folder has one persistent opener for both tabs. Its .rfh spans
+      // are drag targets and metadata only, never focus or placement anchors.
+      if (!rp.btn.classList.contains("rmore")) {
+        if (old) old.setAttribute("aria-expanded", "false");
+        b.setAttribute("aria-expanded", "true");
+        rp.ws = rpKey("fold", b);
+        rp.btn = b;
+      }
       P.k = k;
-      rp.ws = rpKey("fold", b);
-      rp.btn = b;
       drawTabs();
       fill();
       list.scrollTop = 0;
@@ -135,9 +138,9 @@
       filter();
       list.scrollTop = 0;
     });
-    P.open = function (ws, name, btn) {
+    P.open = function (ws, name, btn, tab) {
       P.f = btn.closest(".rwt, .rws");
-      P.k = btn.getAttribute("data-k") === "del" ? "del" : "arch";
+      P.k = (tab || btn.getAttribute("data-k")) === "del" ? "del" : "arch";
       P.q = qin.value = "";
       head(btn);
       drawTabs();
@@ -158,7 +161,9 @@
         rp.ws = rpKey("fold", b);
       }
       rp.btn = b;
-      ["arch", "del"].forEach(function (k) { var h = half(k); if (h) h.setAttribute("aria-expanded", String(k === P.k)); });
+      if (!b.classList.contains("rmore")) {
+        ["arch", "del"].forEach(function (k) { var h = half(k); if (h) h.setAttribute("aria-expanded", String(k === P.k)); });
+      }
       drawTabs();
       fill();
       return b;
@@ -171,7 +176,7 @@
   // "sess": the viewed session's menu, or a bottom-bar popover: "settings",
   // "usage", "holders") against the button btn; the open
   // popover's own button closes it instead.
-  function railPopOpen(kind, btn) {
+  function railPopOpen(kind, btn, tab) {
     var bar = btn.closest(".rws"), ws = rpKey(kind, btn);
     if (rp.P && rp.kind === kind && rp.ws === ws) { railPopClose(true); return; }
     var anchor = btn.getBoundingClientRect();
@@ -190,7 +195,7 @@
     railPopRootState(true);
     btn.setAttribute("aria-expanded", "true");
     var nm = bar && bar.querySelector(".nm");
-    P.open(ws, nm ? nm.textContent : ws, btn);
+    P.open(ws, nm ? nm.textContent : ws, btn, tab);
     P.el.hidden = false;
     P.el.style.visibility = "hidden";
     wsReadPhase(function () {

@@ -126,11 +126,16 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
         for (const icon of await icons.all()) {
           assert.equal((await icon.textContent()).trim(), '');
           assert.equal(await icon.getAttribute('data-count'), '0');
-          assert.ok(await icon.getAttribute('aria-label'));
-          assert.equal(await icon.isVisible(), true);
+          if (group !== GAME) assert.ok(await icon.getAttribute('aria-label'));
+          assert.equal(await icon.isVisible(), group !== GAME);
         }
         assert.equal(await page.locator(group + ' .rfold').count(), 0);
-        await icons.first().click();
+        if (group === GAME) {
+          await page.locator(group + header).hover();
+          assert.equal(await icons.first().isVisible(), false);
+          await page.locator(group + ' .rmore').click();
+          await page.locator('.rmi[data-k=arch][data-empty="1"]').click();
+        } else await icons.first().click();
         await page.locator('.rfpop:not([hidden]) .rfnone:visible').waitFor();
         await closeFoldPopup(page);
       }
@@ -178,6 +183,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     assert.equal((await groupOrder(page, GAME)).join(','), 'gameone,gametwo');
 
     const plans = {
+      gametwo: { target: { id: 'gametwo', label: 'Game Two', state: 'idle' } },
       peer2: { target: { id: 'peer2', label: 'Peer Two', state: 'idle' } },
       delreopen: { target: { id: 'delreopen', label: 'Del Reopen', state: 'idle' } },
       bgrow: { target: { id: 'bgrow', label: 'BG Lead', state: 'running' } },
@@ -223,13 +229,10 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     await dialog.waitFor({ state: 'detached' });
     assert.deepEqual(calls, ['kidrow/close-preview', 'kidsrow/close-preview']);
 
-    // 1. Empty controls stay visible. The active list's buffer is a root
-    // background target, while the last row's lower edge offers a move.
-    const restEmptyDisplays = await page.evaluate(({ solo, game }) => [solo, game].map((s) => {
-      const f = document.querySelector(s + ' .rficons');
-      return f ? getComputedStyle(f).display : 'missing';
-    }), { solo: DEVENV_SOLO, game: GAME });
-    assert.deepEqual(restEmptyDisplays, ['flex', 'flex'], 'empty header controls remain visible at rest');
+    const bar = page.locator(GAME + ' > .wsbar');
+    const drops = bar.locator('.ws-drops');
+    assert.equal(await page.locator(DEVENV_SOLO + ' .rficons').isVisible(), true);
+    assert.equal(await drops.isVisible(), false);
 
     // Keep the point six pixels below the row inside this section.
     const buffer = await page.addStyleTag({ content: GAME + ' > .wsbody > .rsessions { padding-bottom: 12px }' });
@@ -252,7 +255,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
         await page.locator('.drhint', { hasText: unchanged }).waitFor();
         return page.evaluate((g) => {
           const rs = document.querySelector(g + ' > .rsessions, ' + g + ' > .wsbody > .rsessions');
-          const f = document.querySelector(g + ' .rficons');
+          const f = document.querySelector(g + ' .ws-drops');
           const l = document.querySelector('.rdrop');
           return {
             srcClass: rs.classList.contains('d-rlife-src'),
@@ -267,6 +270,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     await writes.dispose();
     await buffer.evaluate(el => el.remove());
     assert.equal(bufDrag.srcClass, true, 'source group gets d-rlife-src');
+    assert.equal(await drops.isVisible(), false);
     assert.equal(bufDrag.foldDisplay, 'flex', '0/0 fold reveals for eligible hosted drag');
     assert.equal(bufDrag.archHighlight, false, '6px below last row stays in Active');
     assert.equal(bufDrag.lineHidden, true, 'active background has no insertion line');
@@ -282,7 +286,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
 
     // Both folds mark the exact target and suppress the insertion line.
     async function foldDrop(id, k, label, group = DEVENV_MAIN, shot) {
-      const selector = group + ' > .wthd .rfh[data-k="' + k + '"]';
+      const selector = group + (group === GAME ? ' > .wsbar' : ' > .wthd') + ' .rfh[data-k="' + k + '"]';
       await drag(page, id, async () => {
         const b = await box(page, selector);
         return [b.x + b.width / 2, b.y + b.height / 2];
@@ -300,9 +304,9 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
         },
       });
     }
-    async function closeDrop(id, shot) {
+    async function closeDrop(id, shot, group = DEVENV_MAIN) {
       const { label } = plans[id].target;
-      await foldDrop(id, 'del', label, DEVENV_MAIN, shot);
+      await foldDrop(id, 'del', label, group, shot);
       await preview(page, plans[id]);
       assert.equal(calls.at(-1), id + '/close-preview');
       await dialog.locator('.danger').click();
@@ -320,6 +324,11 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
 
     async function assertRefused(id, targetSel, label) {
       const refused = await drag(page, id, async () => {
+        if (targetSel.startsWith(GAME)) {
+          assert.equal(await drops.isVisible(), true);
+          assert.equal(await bar.locator('.ct').isVisible(), false);
+          assert.equal(await bar.locator('.ws-tray').isVisible(), false);
+        }
         const b = await box(page, targetSel);
         return [b.x + b.width / 2, b.y + b.height / 2];
       }, {
@@ -351,13 +360,37 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     // 4. Refusal hints (.drhint) and non-draggable blocked rows.
     await assertRefused('termrow', `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`, 'non-hosted CLI row');
     await assertRefused('kidrow', `${DEVENV_MAIN} > .wthd .rfh[data-k="arch"]`, 'child row');
-    // Populate GAME's arch fold first so its .rfold stays visible when dragging peer2 from DEVENV_MAIN.
-    await drag(page, 'gameone', async () => {
-      const b = await box(page, `${GAME} > .wsbar .rfh[data-k="arch"]`);
-      return [b.x + b.width / 2, b.y + b.height / 2];
-    });
-    await waitUntil('gameone moved to game archived fold', async () => (await where(page, 'gameone')) === 'arch');
-    await assertRefused('peer2', `${GAME} > .wsbar .rfh[data-k="arch"]`, 'cross-workspace');
+    await foldDrop('gameone', 'arch', 'Game One', GAME);
+    await waitUntil('gameone archived', async () => (await where(page, 'gameone')) === 'arch');
+    await bar.locator('.wstog').click();
+    await page.mouse.move(900, 500);
+    assert.equal(await bar.locator('.ct').isVisible(), true);
+    await assertRefused('peer2', GAME + ' > .wsbar .rfh[data-k="arch"]', 'cross-workspace');
+    assert.equal(await drops.isVisible(), false);
+    assert.equal(await bar.locator('.ws-tray').isVisible(), true);
+    await bar.locator('.wstog').click();
+    await closeDrop('gametwo', undefined, GAME);
+    await bar.hover();
+    await bar.locator('.rmore').click();
+    await page.locator('.rmi[data-k=del][data-count="1"]').click();
+    await page.locator('.rfpop .rs[data-rid=gametwo]').waitFor();
+    await page.locator('.rfpop .rftab[data-k=arch]').click();
+    await page.locator('.rfpop .rs[data-rid=gameone]').waitFor();
+    await life(page, 'gameone', 'unhide');
+    await page.locator('.rfpop:not([hidden]) .rfnone:visible').waitFor();
+    await closeFoldPopup(page);
+    assert.ok(await bar.locator('.rmore').evaluate(b => b === document.activeElement));
+
+    // A rail refresh updates the open menu without detaching keyboard focus.
+    await bar.locator('.rmore').press('Enter');
+    await page.locator('.ws-menu .rmi[data-k=del][data-count="1"]').waitFor();
+    await life(page, 'gametwo', 'reopen', { hidden: true });
+    await page.locator('.ws-menu .rmi[data-k=del][data-count="0"][data-empty="1"]').waitFor();
+    await page.locator('.ws-menu .rmi[data-k=arch][data-count="1"]:focus').waitFor();
+    assert.equal(await bar.getAttribute('data-menu-open'), '1');
+    assert.equal(await bar.locator('.rmore').getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.ok(await bar.locator('.rmore').evaluate(b => b === document.activeElement));
 
     // Rows in the popup are not drag sources: no grip, and pressing and
     // dragging one never starts a lifecycle drag.
@@ -419,7 +452,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     assert.equal(calls.at(-1), 'bgrow/close-preview');
 
     await closeDrop('kidsrow');
-    assert.deepEqual(calls.filter(c => c.endsWith('/close')), ['peer2/close', 'delreopen/close', 'delreopen/close', 'kidsrow/close']);
+    assert.deepEqual(calls.filter(c => c.endsWith('/close')), ['gametwo/close', 'peer2/close', 'delreopen/close', 'delreopen/close', 'kidsrow/close']);
 
     // 7. The archived popup never shows as an inline list and the live row
     // still lands on the fold button (no inline list drop target remains);

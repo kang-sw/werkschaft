@@ -62,11 +62,15 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         const header = document.createElement('div');
         header.className = 'wthd';
         header.dataset.focusFixture = '';
-        header.append(document.querySelector('#rail .wsbar > .r-config-gear').cloneNode(true));
+        const gear = document.createElement('button');
+        gear.className = 'r-config-gear';
+        header.append(gear);
         document.querySelector('#r-rail').prepend(header);
       });
       for (const header of ['.wsbar', '.wthd']) {
-        const button = page.locator('#rail ' + header + ' > .r-config-gear').first();
+        const reveal = header === '.wsbar' ? '#rail .wsbar .ws-tray' : '#rail .wthd > .r-config-gear';
+        const button = page.locator(header === '.wsbar' ? reveal + ' .rmore' : reveal).first();
+        await page.locator('#rail ' + header).first().hover();
         // Exercise native pointer modality and focus while avoiding settings navigation.
         await page.evaluate(() => document.addEventListener('click', e => {
           e.preventDefault();
@@ -74,10 +78,10 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         }, { capture: true, once: true }));
         await button.click();
         await page.mouse.move(1660, 990);
-        await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel)).opacity) === 0, '#rail ' + header + ' > .r-config-gear');
+        await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel)).opacity) === 0, reveal);
         await page.keyboard.press('Tab');
         await button.focus();
-        await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel)).opacity) > 0, '#rail ' + header + ' > .r-config-gear');
+        await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel)).opacity) > 0, reveal);
         await button.evaluate(e => e.blur());
       }
       await page.evaluate(() => document.querySelector('[data-focus-fixture]')?.remove());

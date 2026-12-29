@@ -997,7 +997,7 @@ func railSection(t *testing.T, html, path string) string {
 }
 
 // TestRailMarkupAddButtonsAndForget pins the rail's + buttons and forget:
-// the header's add-workspace + and a repository bar's add-worktree + only on
+// the header's add-workspace + and a repository bar's add-worktree action only on
 // a daemon that keeps stored workspaces, never on a plain folder's bar or a
 // worktree row; forget on a stored bar only, a plain folder's too; and a
 // bar whose collapse toggle holds no other button, so the markup nests
@@ -1030,8 +1030,8 @@ func TestRailMarkupAddButtonsAndForget(t *testing.T) {
 	} {
 		section := railSection(t, html, path)
 		bar, body, _ := strings.Cut(section, `<div class="wsbody">`)
-		if got := strings.Contains(bar, `class="radd" data-add="wt"`); got != want.add {
-			t.Errorf("%s: add-worktree + on the bar = %v, want %v", path, got, want.add)
+		if got := strings.Contains(bar, `data-wt-add=`); got != want.add {
+			t.Errorf("%s: add-worktree action on the bar = %v, want %v", path, got, want.add)
 		}
 		if got := strings.Contains(bar, `class="rforget"`); got != want.forget {
 			t.Errorf("%s: forget on the bar = %v, want %v", path, got, want.forget)
@@ -1054,8 +1054,8 @@ func TestRailMarkupAddButtonsAndForget(t *testing.T) {
 	if body := railSection(t, html, "/w/stored-folder"); !strings.Contains(body, `<div class="wsbody"></div>`) {
 		t.Errorf("a stored folder without sessions = %s, want a bar with an empty body", body)
 	}
-	if !strings.Contains(railSection(t, html, "/w/stored-repo"), `title="Add a worktree to stored-repo"`) {
-		t.Error("the add-worktree + does not name its workspace")
+	if !strings.Contains(railSection(t, html, "/w/stored-repo"), `data-wt-add="Add a worktree to stored-repo"`) {
+		t.Error("the add-worktree action does not name its workspace")
 	}
 
 	view.CanAdd = false
@@ -1114,41 +1114,33 @@ func TestRailMarkupHeaderNoLiveChip(t *testing.T) {
 	}
 }
 
-// TestRailMarkupWsbarButtonOrder pins the right-edge cluster order inside
-// .wsbar: optional approvals chip, hover-revealed project settings gear, and
-// live session count badge immediately following the gear (no per-workspace
-// memo pill).
 func TestRailMarkupWsbarButtonOrder(t *testing.T) {
-	view := RailView{Workspaces: []RailWorkspace{
-		{Name: "plain", Path: "/w/plain", Live: 1},
-		{Name: "approvals", Path: "/w/approvals", Approvals: 3, Live: 4},
+	view := RailView{CanSpawn: true, Workspaces: []RailWorkspace{
+		{Name: "plain", Path: "/w/plain", Live: 1, Stored: true},
+		{Name: "repo", Path: "/w/repo", Repo: true, Stored: true, Approvals: 3, Live: 4},
 	}}
 	region, err := renderRailRegion(view, "en")
 	if err != nil {
 		t.Fatal(err)
 	}
-	html := string(region.HTML)
-	for _, path := range []string{"/w/plain", "/w/approvals"} {
-		bar, _, ok := strings.Cut(railSection(t, html, path), `<div class="wsbody">`)
-		if !ok {
-			t.Fatalf("%s: missing wsbody boundary", path)
+	for _, ws := range view.Workspaces {
+		bar, _, _ := strings.Cut(railSection(t, string(region.HTML), ws.Path), `<div class="wsbody">`)
+		_, actions, ok := strings.Cut(bar, `<span class="ws-tray">`)
+		tray, end, closed := strings.Cut(actions, `</span>`)
+		more := strings.Index(tray, `class="rmore" data-scope-entry="project" data-settings-target=`)
+		plus := strings.Index(tray, `class="rnew"`)
+		if !ok || !closed || more < 0 || strings.Index(tray, `class="rforget"`) < more ||
+			(plus >= 0) == ws.Repo || plus > more || strings.Count(tray, "<button") != 2+strings.Count(tray, `class="rnew"`) {
+			t.Fatalf("unexpected workspace actions: %s", bar)
 		}
-		gearIdx := strings.Index(bar, `class="r-config-gear" data-scope-entry="project"`)
-		gearCloseIdx := -1
-		if gearIdx >= 0 {
-			if rel := strings.Index(bar[gearIdx:], `</button>`); rel >= 0 {
-				gearCloseIdx = gearIdx + rel + len(`</button>`)
+		for _, removed := range []string{"memo-count", "r-config-gear", "rficons", "rgit", "radd"} {
+			if strings.Contains(bar, removed) {
+				t.Errorf("unexpected %s in %s", removed, bar)
 			}
 		}
-		if strings.Contains(bar, `memo-count`) {
-			t.Errorf("%s: wsbar must not contain per-workspace memo-count:\n%s", path, bar)
-		}
-		ctIdx := strings.Index(bar, `<span class="ct"`)
-		if gearIdx < 0 || ctIdx < 0 {
-			t.Fatalf("%s: missing expected wsbar controls (gear=%d ct=%d):\n%s", path, gearIdx, ctIdx, bar)
-		}
-		if gearCloseIdx != ctIdx {
-			t.Errorf("%s: project gear must immediately precede .ct with no intervening element (gearClose=%d ct=%d):\n%s", path, gearCloseIdx, ctIdx, bar)
+		if !strings.Contains(end, `class="ct"`) || strings.Contains(end, `class="chip perm"`) != (ws.Approvals > 0) ||
+			strings.Contains(end, `class="ws-drops"`) == ws.Repo {
+			t.Errorf("unexpected badges or drop targets: %s", end)
 		}
 	}
 }

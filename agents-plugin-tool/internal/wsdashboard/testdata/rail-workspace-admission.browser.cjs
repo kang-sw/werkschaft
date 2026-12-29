@@ -46,6 +46,7 @@ const key = 'ws.dashboard.workspace-admission.drafts';
   await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
   await noOverflow();await shot('rail-pending-light');
   await panel.locator('summary.unreg-sum').click();
+  assert.equal(await panel.locator('.unreg-count').isVisible(),false);
   assert.ok(await panel.getAttribute('open')!==null);
   assert.equal(await page.locator('.unreg-row').count(),30);
   assert.equal(await page.locator('#unreg-filter').count(),1);

@@ -460,7 +460,7 @@ func TestSessionPageOffersTheRailAddButtons(t *testing.T) {
 	if !strings.Contains(page, `class="radd" data-add="ws"`) {
 		t.Error("the rail lacks the add-workspace +")
 	}
-	if section := railSection(t, page, folder); !strings.Contains(section, `class="rforget"`) || strings.Contains(section, `data-add="wt"`) {
+	if section := railSection(t, page, folder); !strings.Contains(section, `class="rforget"`) || strings.Contains(section, `data-wt-add=`) {
 		t.Errorf("a stored plain folder's bar = %s, want forget and no +", section)
 	}
 

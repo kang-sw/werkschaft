@@ -394,14 +394,14 @@
     else if (rp.kind === "repoHeader" || rp.kind === "wtHeader") {
       if (r) q(rp.kind === "repoHeader" ? ".wsbar" : ".wthd", r).forEach(function (h) {
         var info = railHeaderInfo(h);
-        if (info && info.kind === rp.kind && info.path === rp.ws) found = h;
+        if (info && info.kind === rp.kind && info.path === rp.ws) found = rp.more ? h.querySelector(".rmore") : h;
       });
     } else if (rp.kind === "row") {
       var row = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: rp.ws });
       found = row && row.querySelector(rp.more ? ".rc-rail-more" : ".rl");
     } else if (rp.kind === "fold") {
-      if (r) q(".rfh", r).forEach(function (b) { if (rpKey("fold", b) === rp.ws) found = b; });
-    } else if (r) q(rp.kind === "lead" ? ".rnew" : '.radd[data-add="' + rp.kind + '"]', r).forEach(function (b) {
+      if (r) q("button.rfh, .rmore[data-plain-folder]", r).forEach(function (b) { if (rpKey("fold", b) === rp.ws) found = b; });
+    } else if (r) q(rp.kind === "lead" ? ".rnew" : rp.kind === "wt" ? ".rmore[data-wt-add]" : '.radd[data-add="' + rp.kind + '"]', r).forEach(function (b) {
       if (rpKey(rp.kind, b) === rp.ws) found = b;
     });
     rp.btn = found;
@@ -483,7 +483,7 @@
     }
     var rail = rp.kind === "fold" ? railEl.getBoundingClientRect() : null;
     var header = rp.kind === "repoHeader" || rp.kind === "wtHeader";
-    var rr = header ? b.getBoundingClientRect() : rp.kind === "row" ? (b.closest(".rs, .vrow") || b).getBoundingClientRect() : null;
+    var rr = header ? (rp.more ? b.closest(".wsbar") : b).getBoundingClientRect() : rp.kind === "row" ? (b.closest(".rs, .vrow") || b).getBoundingClientRect() : null;
     if (rp.kind === "fold") {
       // Width changes can rewrap rows, and a larger viewport can release an
       // old height cap. Measure the actual constrained box in the next frame.
@@ -601,7 +601,8 @@
     P.el.style.visibility = "";
     rp = { P: null, kind: "", ws: "", btn: null, placeClean: false };
     if (b) {
-      if (!row || b.classList.contains("rc-rail-more")) b.setAttribute("aria-expanded", "false");
+      if (b.classList.contains("rmore")) b.closest(".wsbar").removeAttribute("data-menu-open");
+      if (!row || b.classList.contains("rc-rail-more") || b.classList.contains("rmore")) b.setAttribute("aria-expanded", "false");
       if (refocus) {
         var rfocus = b.closest && b.closest(".d-rhover") ? b.closest(".rs") : null;
         if (rfocus && rfocus.classList) rfocus.classList.add("d-rfocus");

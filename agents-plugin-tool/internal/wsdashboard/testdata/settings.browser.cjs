@@ -449,6 +449,7 @@ const snapshot = '/api/config/snapshot';
     await page.keyboard.press('Shift+Tab');
     assert(await gear('project', workspace).evaluate(el => el.matches(':focus-visible')));
     await gear('project', workspace).press('Enter');
+    await page.locator('.rmi[data-scope-entry=project]').press('Enter');
     await open('project', workspace);
     assert.equal(await frame().locator('[data-settings-target-display] code').textContent(), projectPath);
     await scopeButton('builtin').click();
