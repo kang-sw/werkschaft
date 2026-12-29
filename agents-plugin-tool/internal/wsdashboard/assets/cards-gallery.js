@@ -345,6 +345,7 @@
       if (!b) {
         b = dotEls[k] = mk("button", "gal-dot");
         b.type = "button";
+        if (k === G.PLUS) b.innerHTML = '<svg class="gal-plus-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
         if (isPage) {
           wrap = dotWrapEls[k] = mk("span", "gal-dot-wrap");
           wrap.appendChild(b);
@@ -359,7 +360,7 @@
       b.removeAttribute("data-sys");
       if (isPage) b.setAttribute("data-page-id", k); else b.removeAttribute("data-page-id");
       if (k === "main") { b.removeAttribute("data-count"); b.textContent = "⌂"; label = wsT("tab.board"); }
-      else if (k === G.PLUS) { b.removeAttribute("data-count"); b.textContent = "+"; label = wsT("js.pins.drop"); }
+      else if (k === G.PLUS) { b.removeAttribute("data-count"); label = wsT("js.pins.drop"); }
       else {
         pageCapsule(b, refs);
         label = (p + 1) + ": " + refs.map(refName).join(" + ");
