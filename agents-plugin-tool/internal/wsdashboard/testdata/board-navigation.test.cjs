@@ -33,7 +33,13 @@ function environment(pending) {
   context = vm.createContext({ assert, events,
     paletteNav: null, AbortController, sessionCurrent: () => () => true,
     anchorUserScroll: 0, virtualComposing: null, boardJsonComposition: null,
-    region: () => ({}), loadClosedTopic: () => Promise.resolve(true),
+    boardFailed: null, boardJsonActive: false, boardOwn: {}, boardSeen: {}, boardImmediate: {}, boardRendered: null, boardUserCloses: new Map(),
+    prepareSwap(...args) {
+      const apply = () => { context.swap(...args); context.boardPendingBadge(); return true; };
+      apply.dispose = () => {};
+      return apply;
+    },
+    region: () => ({ getAttribute: () => 'old' }), loadClosedTopic: () => Promise.resolve(true),
     boardStubTarget: () => Promise.resolve(nodes['topic-aa']), ignorePendingAck: false,
     BoardViewport: { beginUpdate() { return {}; }, commitUpdate() {} },
     boardNoteMeta: topic => ({ kind: "topic", topic, key: "topic:" + topic }), window: { wbPill: {}, WsCards: null },
@@ -54,7 +60,7 @@ function environment(pending) {
     loadClosed() { throw Error('applied topic must exist before closed-page lookup'); },
     go() { throw Error('not a session navigation'); }
   });
-  vm.runInContext(['boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
+  vm.runInContext(['boardApplyError', 'boardSwapIsolated', 'boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
   context.window.wbHistory = { loadTarget(root, id) {
     if (!context.ignorePendingAck) assert.equal(Object.keys(context.boardPending).length, 0, 'apply before materialization');
     events.push('load:' + id); if (nodes[id]) nodes[id].scrollIntoView(); return nodes[id] || null;
@@ -94,6 +100,74 @@ function heldBoard() {
   };
   return h;
 }
+
+test('Overview and shell retries release their slots before dispatch even when callbacks throw', () => {
+  const { context: c, events } = environment(false);
+  const callbacks = [], errors = [];
+  let holding = true;
+  c.console = { error: (...args) => errors.push(args) };
+  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
+  function fail() { throw Error('SECRET topic body'); }
+  c.boardBeforeNavigate(() => events.push('stale'), { cancel: fail });
+  c.boardBeforeNavigate(() => { events.push(['navigation', c.boardAfterApply.overviewNav]); fail(); });
+  c.boardApplyPending(() => { events.push(['shell', c.boardAfterApply.length]); fail(); }, { lifecycle: true });
+  c.boardApplied.syncStamps = fail;
+  assert.equal(callbacks.length, 2);
+  holding = false;
+  callbacks.splice(0).forEach(fn => fn());
+  assert.deepEqual(events, [['navigation', null], ['shell', 0]]);
+  assert.deepEqual(errors.map(args => args[1]), ['cancel', 'overview retry', 'sync stamps', 'shell retry']);
+  assert.ok(errors.every(args => args[0] === 'Board navigation failed'));
+  assert.doesNotMatch(JSON.stringify(errors), /SECRET/);
+  holding = true;
+  c.boardApplied.syncStamps = null;
+  c.boardBeforeNavigate(() => events.push('new destination'));
+  c.boardApplyPending(() => events.push('new shell'), { lifecycle: true });
+  holding = false;
+  callbacks.splice(0).forEach(fn => fn());
+  assert.deepEqual(events.slice(2), ['new destination', 'new shell']);
+});
+
+test('failed Overview registration releases both slots and cancels the pending destination', () => {
+  const { context: c, events } = environment(false);
+  const errors = [];
+  c.console = { error: (...args) => errors.push(args) };
+  c.window.WsOverview = { holding: () => true, after() { throw Error('SECRET'); } };
+  c.boardBeforeNavigate(() => events.push('stale'), { cancel: () => events.push('cancel') });
+  c.boardApplyPending(() => events.push('shell'), { lifecycle: true });
+  assert.equal(c.boardAfterApply.overviewNav, null);
+  assert.equal(c.boardAfterApply.length, 0);
+  assert.deepEqual(events, ['cancel']);
+  assert.deepEqual(errors.map(args => args[1]), ['overview registration', 'shell registration']);
+});
+
+for (const kind of ['card', 'chip']) test(kind + ' only suppresses intersecting ranges without touching the board hold', () => {
+  const { context: c, events } = environment(false);
+  const warnings = [];
+  const node = { getAttribute: () => 'topic-aa' };
+  const target = { closest: sel => sel === (kind === 'chip' ? '[data-wb-nav]' : '.wbupdate-topic[data-wb-topic]') ? node : null };
+  let selected = {};
+  c.hostSelectionHeld = false;
+  c.console = { warn: (...args) => warnings.push(args) };
+  c.window.WsBoardSelection = { activeIn() { c.hostSelectionHeld = true; return true; } };
+  c.window.getSelection = () => ({ isCollapsed: false, rangeCount: 3, getRangeAt: i => ({
+    collapsed: i === 0, intersectsNode: n => i === 0 || (i === 2 && n === selected)
+  }) });
+  c.entriesBox = () => ({ contains: n => n === node });
+  c.effectJump = c.effectJumpTo = () => events.push('jump');
+  vm.runInContext(['conversationSelectionIntersects', 'effectJumpClick', 'conversationBoardActivate']
+    .map(name => func(dashboard, name)).join(''), c);
+  const click = kind === 'chip' ? c.conversationBoardActivate : c.effectJumpClick;
+  const event = { type: 'click', target, button: 0, preventDefault() { events.push('prevent'); } };
+  click(event);
+  assert.deepEqual(events, ['prevent', 'jump']);
+  assert.deepEqual(warnings, []);
+  selected = node;
+  click(event);
+  assert.deepEqual(events, ['prevent', 'jump']);
+  assert.deepEqual(warnings, [['Board navigation skipped', 'selection']]);
+  assert.equal(c.hostSelectionHeld, false);
+});
 
 for (const order of ['overview-first', 'shell-first']) {
   test('superseded Overview navigation keeps the shell-return callback (' + order + ')', () => {
@@ -378,7 +452,8 @@ test('boardJump quiet option preserves panel folds and forwards quiet to loadTar
   assert.deepEqual(seenOpts.map(o => o && o.quiet), [true]);
   assert.equal(panel.open, false, 'quiet boardJump keeps panel disclosure closed');
   assert.equal(context.boardJump('e42'), entry);
-  assert.deepEqual(seenOpts.map(o => o && o.quiet), [true, null]);
+  assert.deepEqual(seenOpts.map(o => o && o.quiet), [true, false]);
+  assert.deepEqual(seenOpts.map(o => o.keep), [true, true]);
   assert.equal(panel.open, true, 'non-quiet boardJump opens panel disclosure');
 });
 
@@ -443,7 +518,7 @@ test('direct Overview target selection applies before landing on its fresh ident
     select: n => events.push('select:' + n.id),
   });
   const source = readAssetSource('wsdashboard', 'overview.js');
-  vm.runInContext(func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), context);
+  vm.runInContext(func(source, 'overviewStep') + func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), context);
   context.exit(nodes['topic-aa']);
   assert.equal(context.on, false);
   assert.deepEqual(events, ['apply', 'scroll:topic-aa', 'select:topic-aa', 'focus:topic-aa']);
@@ -479,7 +554,7 @@ test('edit-held overview exit completes cleanup immediately without a navigation
     clearance: () => 0, keep: n => n.scrollIntoView(), flash() {}, select: () => events.push('stale'),
   });
   const source = readAssetSource('wsdashboard', 'overview.js');
-  vm.runInContext(func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), c);
+  vm.runInContext(func(source, 'overviewStep') + func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), c);
   c.exit(preview, () => events.push('done'));
   assert.deepEqual(events, ['scroll:topic-aa', 'stale', 'remove:data-overview-live', 'focus:topic-aa', 'done']);
   assert.equal(c.boardAfterApply.length, 0);

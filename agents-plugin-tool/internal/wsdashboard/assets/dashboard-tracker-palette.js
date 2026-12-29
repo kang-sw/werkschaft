@@ -155,7 +155,10 @@
         nav.wait = resolve;
         (function step() {
           var gate = window.wbPill && window.wbPill.beforeNavigate;
-          if (current() && gate && !gate(step, { topic: row.topic, cancel: cancel })) return;
+          if (current() && gate) {
+            if (!gate(step, { topic: row.topic, cancel: cancel, keep: nav.gated })) return;
+            nav.gated = true;
+          }
           nav.wait = null;
           resolve();
         })();
@@ -182,11 +185,12 @@
     }).then(function (present) { return present ? mount() : null; }).then(reveal).then(function (owner) {
       if (!current()) return;
       if (!owner) { missing("js.whiteboard.jump.missing"); return; }
-      if (row.kind === "board-topic" || (row.kind === "board-body" && !row.panel)) { paletteLand(owner, row, focus); return; }
+      if (row.kind === "board-topic" || (row.kind === "board-body" && !row.panel)) { paletteLand(owner, row, focus, nav.gated); return; }
       var seek = row.kind === "board-body" ? { kind: "board-panel", topic: row.topic, panel: row.panel } : row;
       // History owns disclosure, flash and viewport landing. In particular,
       // scrollIntoView would scroll its clipped box and break bottom anchoring.
       return window.wbHistory.seekPalette(owner, seek, {
+        keep: nav.gated,
         resolveAnchor: row.draft && !row.entry && !row.settled ? paletteDraftAnchor : null,
         current: current, origin: o && o.origin === "click" ? "click" : "keyboard", signal: nav.controller ? nav.controller.signal : undefined
       }).then(function (node) {
@@ -199,11 +203,11 @@
     }).then(function () { paletteEnd(nav); });
   }
   // paletteLand lands on a mounted topic, or on its body.
-  function paletteLand(topic, row, focus) {
+  function paletteLand(topic, row, focus, gated) {
     var target = row.kind === "board-body" && topic.querySelector(":scope > .tdoc") || topic;
     for (var p = target; p && p !== topic.parentElement; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
     focus(target);
-    window.wbHistory.navigate(target, { behavior: "instant" });
+    window.wbHistory.navigate(target, { behavior: "instant", keep: gated });
     target.classList.remove("palette-flash");
     void target.offsetWidth;
     target.classList.add("palette-flash");

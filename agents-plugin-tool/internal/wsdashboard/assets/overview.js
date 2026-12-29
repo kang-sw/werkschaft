@@ -58,11 +58,27 @@
       window.addEventListener("resize", function () { if (overlay) requestPosition(); });
     }
   }
+  // A callback can throw an error containing authored text. Only the fixed
+  // phase name belongs in the frontend log.
+  function overviewStep(phase, run) {
+    try { return run(); }
+    catch (_) { console.error("Board navigation failed", phase); }
+  }
+  function removeOverviewNode(phase, node) {
+    if (!node || !node.parentNode) return;
+    overviewStep(phase, function () { node.remove(); });
+    if (node.parentNode) overviewStep(phase, function () { node.parentNode.removeChild(node); });
+  }
   function unmountOverlay() {
-    if (overlayRO) { overlayRO.disconnect(); overlayRO = null; }
-    if (overlay && overlay.scroll && overlay.scrollHandler) overlay.scroll.removeEventListener("scroll", overlay.scrollHandler);
-    if (overlay && overlay.layer && overlay.layer.parentNode) overlay.layer.remove();
-    if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner("overview");
+    if (overlayRO) {
+      overviewStep("overlay observer", function () { overlayRO.disconnect(); });
+      overlayRO = null;
+    }
+    if (overlay && overlay.scroll && overlay.scrollHandler) {
+      overviewStep("overlay scroll", function () { overlay.scroll.removeEventListener("scroll", overlay.scrollHandler); });
+    }
+    removeOverviewNode("overlay layer", overlay?.layer);
+    overviewStep("overlay scheduler", function () { window.wsLayoutScheduler?.cancelOwner?.("overview"); });
     overlay = null;
     rovedKey = null;
     refreshPending = false; refreshState = null; refreshAgain = false;
@@ -132,9 +148,13 @@
       var k = "ws.dashboard.overview." + o.rid;
       if (on) sessionStorage.setItem(k, JSON.stringify({ on: true, key: entry && entry.key || null }));
       else sessionStorage.removeItem(k);
-    } catch (e) { /* denied storage must not disable the view */ }
+    } catch (e) {
+      if (!on) console.error("Board navigation failed", "save");
+    }
   }
-  function select(n) { if (window.WsBoardAnchor && n) window.WsBoardAnchor.select(n.closest ? n.closest(ITEM) || n : n); }
+  function select(n, gated) {
+    if (window.WsBoardAnchor && n) window.WsBoardAnchor.select(n.closest ? n.closest(ITEM) || n : n, { keep: gated });
+  }
   function keep(n, offset) { return o.keep(n, { offset: offset, observe: [o.board] }); }
   function flash(n) {
     n.classList.remove("overview-flash"); void n.offsetWidth; n.classList.add("overview-flash");
@@ -148,12 +168,12 @@
     if (o.toast && window.wsT) o.toast(window.wsT("js.board.overview.hint"));
   }
   function changed() {
-    if (o.changed) o.changed();
-    if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
+    if (o.changed) overviewStep("changed", function () { o.changed(); });
+    overviewStep("changed holds", function () { window.WsCards?.syncHoldAll?.(); });
   }
   function notifyDone() {
-    callbacks.splice(0).forEach(function (fn) { fn(); });
-    if (!on && releaseCallbacks.length) releaseCallbacks.splice(0).forEach(function (fn) { fn(); });
+    callbacks.splice(0).forEach(function (fn) { overviewStep("callback", fn); });
+    if (!on) releaseCallbacks.splice(0).forEach(function (fn) { overviewStep("release callback", fn); });
   }
   function currentBoardKey() {
     var a = window.WsBoardAnchor, wi = a && a.free() && a.windowInfo();
@@ -204,53 +224,68 @@
     save(); changed(); notifyDone();
     if (!state) hint();
   }
-  function commitLand(key, done, options, liveKeep) {
-    liveKeep = liveKeep?.deref();
-    var live = findBoardNode(key);
-    if (live && live.isConnected && !live.hasAttribute("data-state-filtered")) {
+  function commitLand(key, done, options, liveKeep, gated) {
+    var live = overviewStep("landing target", function () {
+      var node = findBoardNode(key);
+      return node && node.isConnected && !node.hasAttribute("data-state-filtered") ? node : null;
+    });
+    if (live) overviewStep("landing", function () {
       var anc = window.WsBoardAnchor;
       if (anc && ((anc.free && anc.free()) || (anc.bounded && anc.bounded())) && anc.select) {
-        anc.select(live, { still: false, smooth: false, force: true });
+        anc.select(live, { still: false, smooth: false, force: true, keep: gated });
       } else {
         keep(live, clearance(live));
-        select(live);
+        select(live, gated);
       }
-      if (liveKeep) liveKeep.removeAttribute("data-overview-live");
-      if (liveKeep && window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
-      flash(live);
-      if (!(options && options.keep)) {
-        if (live.getAttribute("tabindex") === null) live.setAttribute("tabindex", "-1");
-        live.focus({ preventScroll: true });
-      }
-    } else {
-      if (liveKeep) liveKeep.removeAttribute("data-overview-live");
-      if (liveKeep && window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
-      if (!(options && options.keep)) {
-        var btn = o && o.toolbar && o.toolbar.querySelector(".board-overview");
-        if (btn) btn.focus({ preventScroll: true });
-      }
+    });
+    // Keep the preview lease through selection, even when a newer jump
+    // cancels this one. A failed selection must also release it.
+    var node = liveKeep?.deref();
+    if (node) {
+      overviewStep("landing lease", function () { node.removeAttribute("data-overview-live"); });
+      overviewStep("landing holds", function () { window.WsCards?.syncHoldAll?.(); });
     }
-    if (done) done();
+    if (live) overviewStep("landing flash", function () { flash(live); });
+    if (!options?.keep) overviewStep("landing focus", function () {
+      var target = live || o?.toolbar?.querySelector(".board-overview");
+      if (live && live.getAttribute("tabindex") === null) live.setAttribute("tabindex", "-1");
+      if (target) target.focus({ preventScroll: true });
+    });
+    if (done) overviewStep("done", done);
   }
   function exit(target, done, options) {
-    if (!o || !on) { if (done) done(); return; }
-    if (agentsCtrl) agentsCtrl.exit();
-    var resolved = target ? resolveTarget(target) : null;
-    var selKey = resolved && !resolved.hasAttribute("data-state-filtered") ? keyOf(resolved) : null;
-    var samePreview = !!(selKey && preview && preview.node && matchesKey(preview.node, selKey));
-    var liveKeep = samePreview ? new WeakRef(preview.node) : null;
-    unbindPreviewCancel();
-    teardownPreview(samePreview ? { skipReconcile: true, keepLiveAttr: true } : undefined);
-    unmountOverlay();
-    on = false;
-    root.removeAttribute("data-overview");
-    o.place(false);
-    var btn = o.toolbar && o.toolbar.querySelector(".board-overview");
-    if (btn) btn.setAttribute("aria-pressed", "false");
-    save(); changed(); notifyDone();
+    if (!o || !on) { if (done) overviewStep("done", done); return; }
+    var selKey = null, samePreview = false, liveKeep = null, btn = null;
+    try {
+      if (agentsCtrl) overviewStep("agents exit", function () { agentsCtrl.exit(); });
+      if (target) overviewStep("resolve target", function () {
+        var resolved = resolveTarget(target);
+        if (resolved && !resolved.hasAttribute("data-state-filtered")) selKey = keyOf(resolved);
+        if (selKey && preview?.node && matchesKey(preview.node, selKey)) {
+          liveKeep = new WeakRef(preview.node);
+          samePreview = true;
+        }
+      });
+      overviewStep("unbind preview", unbindPreviewCancel);
+      overviewStep("teardown preview", function () {
+        teardownPreview(samePreview ? { skipReconcile: true, keepLiveAttr: true } : undefined);
+      });
+      overviewStep("unmount overlay", unmountOverlay);
+    } finally {
+      on = false;
+      overviewStep("overview attribute", function () { root.removeAttribute("data-overview"); });
+      overviewStep("place", function () { o.place(false); });
+      overviewStep("toolbar", function () {
+        btn = o.toolbar && o.toolbar.querySelector(".board-overview");
+        if (btn) btn.setAttribute("aria-pressed", "false");
+      });
+    }
+    overviewStep("save", save);
+    overviewStep("changed", changed);
+    overviewStep("notify", notifyDone);
     if (!selKey) {
-      if (!(options && options.keep) && btn) btn.focus({ preventScroll: true });
-      if (done) done();
+      if (!options?.keep && btn) overviewStep("toolbar focus", function () { btn.focus({ preventScroll: true }); });
+      if (done) overviewStep("done", done);
       return;
     }
     var gate = window.wbPill && window.wbPill.beforeNavigate;
@@ -258,8 +293,14 @@
       // A newer destination still owes this preview its cleanup and caller
       // completion. A cancelled landing never moves the viewport or focus.
       var intent = { topic: selKey.topic, cancel: function () { commitLand(null, done, { keep: true }, liveKeep); } };
-      var land = function () { if (gate(land, intent)) commitLand(selKey, done, options, liveKeep); };
-      if (!gate(land, intent)) return;
+      var land = function () {
+        var ready;
+        try { ready = gate(land, intent); }
+        catch (_) { console.error("Board navigation failed", "landing gate"); intent.cancel(); return; }
+        if (ready) commitLand(selKey, done, options, liveKeep, true);
+      };
+      land();
+      return;
     }
     commitLand(selKey, done, options, liveKeep);
   }

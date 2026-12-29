@@ -49,6 +49,7 @@ function createWorld(count = 24, options = {}) {
     n.matches = s => matches(n, s);
     n.querySelectorAll = s => { const out = []; const walk = p => { for (const ch of p.children) { if (matches(ch, s)) out.push(ch); walk(ch); } }; walk(n); return out; };
     n.querySelector = s => n.querySelectorAll(s)[0] || null;
+    n.focus = () => { document.activeElement = n; };
     n.remove = () => n.parentNode?.removeChild(n);
     n.replaceWith = other => { const p = n.parentNode; p.insertBefore(other, n); p.removeChild(n); };
     n.replaceChild = (a, b) => { n.insertBefore(a, b); n.removeChild(b); return b; };
@@ -151,7 +152,7 @@ function createWorld(count = 24, options = {}) {
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, matchMedia: () => ({ matches: true, addEventListener() {} }),
     $: id => document.getElementById(id), q: (s, box = document) => [...box.querySelectorAll(s)], region: name => name === 'board' ? board : name === 'aux' ? aux : null,
     live: false, worktree: false, mode: 'live', rid: 'x', framed: false, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null,
-    boardReturnTimer: 0, boardRelease: false, boardSnap: null, dialScrubbing: false, ctext: null, mpend: null, TAB: {}, TL_REGIONS: {},
+    boardJsonActive: false, boardReturnTimer: 0, boardRelease: false, boardSnap: null, dialScrubbing: false, ctext: null, mpend: null, TAB: {}, TL_REGIONS: {},
     editing: () => false, docHidden: () => false, frag: parse, scrollState: () => [], restoreScroll() {}, readAnswers: () => ({}), writeAnswers() {}, boardChoiceResetNotice() {}, queueDraft() {}, frameHeights: () => ({}), setFrameHeights() {},
     boardRead: f => f(board), captureBoardHistory: () => [], boardBoxes: () => [board], boardReturnApply() {}, boardHoldIndicators() {},
     restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, bandBoard() {}, bindCapsuleNotes() {}, applySent() {}, syncChips() {}, syncSpinnerPhases() {}, mermaid() {}, math() {},

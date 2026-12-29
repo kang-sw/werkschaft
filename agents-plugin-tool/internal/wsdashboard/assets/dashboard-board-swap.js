@@ -63,7 +63,7 @@
   };
   // A deferred board swap lands still (no board motion), so the board never
   // moves under a just-blurred input.
-  function prepareSwap(name, hash, html, still, forced) {
+  function prepareSwap(name, hash, html, still, forced, replay) {
     var el = region(name);
     if (!el) return;
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
@@ -81,9 +81,16 @@
       stagePhase = phase;
       stageTick = tick;
     }
+    var ended = false;
+    function finish() {
+      if (ended) return;
+      ended = true;
+      try { if (kept && kept.h.end) kept.h.end(); }
+      finally { if (boardUpdate) BoardScroll.commitUpdate(boardUpdate); }
+    }
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
-    if (board && typeof boardJsonPrepare === "function" && html && html.boardJson) {
+    if (board && !replay && typeof boardJsonPrepare === "function" && html && html.boardJson) {
       var jsonApply = boardJsonPrepare(hash, html, still);
       if (jsonApply) { if (!jsonApply.dispose) jsonApply.dispose = function () {}; return jsonApply; }
     }
@@ -149,17 +156,10 @@
     var anchored = board ? anchorCards() : null;
     kept = board ? boardKeep() : null;
     if (stageJank) stageMark(null);
-    var ended = false;
-    function finish() {
-      if (ended) return;
-      ended = true;
-      if (kept && kept.h.end) kept.h.end();
-      if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);
-    }
     var apply = function () {
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", { op: "swap", region: name }) : null;
       try {
-        if (boardUpdate && boardUpdate.gen !== BoardScroll.generation()) return;
+        if (boardUpdate && boardUpdate.gen !== BoardScroll.generation()) return "generation";
         if (name === "tree" || name === "rail" || board) {
           if (window.WsOverview && window.WsOverview.notifyAgentsChanged) window.WsOverview.notifyAgentsChanged();
         }
@@ -373,6 +373,7 @@
         if (name === "head" || name === "convlive") leadSwapped(name);
         if ((name === "convlive" || name === "entries" || name === "ctx" || name === "head") && typeof miniFrameNotifyRegion === "function") miniFrameNotifyRegion(name);
         if (name === "rail" || name === "sessions") apScan(el, name);
+        if (board) return true;
         } finally {
           finish();
           if (stageJank) {
@@ -389,14 +390,13 @@
     apply.dispose = finish;
     return apply;
     } catch (e) {
-      if (kept && kept.h.end) kept.h.end();
-      if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);
+      finish();
       throw e;
     }
   }
   function swap(name, hash, html, still) {
     var apply = prepareSwap(name, hash, html, still);
-    if (apply) apply();
+    if (apply) return apply();
   }
   function applyRegions(updates) {
     var applies = [];
@@ -405,15 +405,21 @@
     }
     updates.forEach(function (ev) {
       try {
+        if (ev.name === "board") {
+          boardSwapIsolated(ev.hash, ev.html, undefined, false, { batch: applies, forced: ev.forced });
+          return;
+        }
         var apply = prepareSwap(ev.name, ev.hash, ev.html, undefined, ev.forced);
-        if (apply) applies.push(apply);
+        if (apply) applies.push(function () {
+          try { apply(); } catch (error) { report(error); }
+          finally { try { apply.dispose(); } catch (error) { report(error); } }
+        });
       } catch (error) { report(error); }
     });
     // Keep the isolation that separate stream messages had: a broken region
     // cannot discard its neighbors or the event that forced this flush.
     applies.forEach(function (apply) {
       try { apply(); } catch (error) { report(error); }
-      finally { try { apply.dispose(); } catch (error) { report(error); } }
     });
     // Equal hashes, lazy trees and JSON boards can skip the normal swap's
     // title update. Release only their previews, keeping counts for regions

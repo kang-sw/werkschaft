@@ -305,6 +305,7 @@
     if (!result.ok) return null;
     if (snapshot) boardMotionReset();
     boardJsonActive = true;
+    boardFailed = null;
     boardJsonStats[snapshot ? "snapshots" : "deltas"]++;
     var sh = boardJsonCtrl.shell(), old = boardJsonInput;
     var shellChanged = sh.ref !== boardJsonShellRef;

@@ -414,7 +414,7 @@
       if (!deferred || editing()) return;
       var d = deferred;
       deferred = null;
-      swap("board", d.hash, d.html, true);
+      boardSwapIsolated(d.hash, d.html, true, false);
     }, 0);
   });
 

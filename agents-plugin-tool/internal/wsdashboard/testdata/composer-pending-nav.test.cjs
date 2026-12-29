@@ -103,7 +103,7 @@ class El {
     cchips: chipsBar,
     ctext,
     bselections,
-    window: { getSelection() { return { isCollapsed: collapsed }; } },
+    window: { getSelection() { return { isCollapsed: collapsed, rangeCount: 1, getRangeAt: () => ({ intersectsNode: n => n === ans.cap }) }; } },
     effectJump(topic, id, done, opts) {
       jumps.push({ topic, id, opts: opts ? JSON.parse(JSON.stringify(opts)) : undefined });
       done(found, exact);

@@ -84,7 +84,7 @@
   }
   function clearPreviewTimer() { if (previewTimer) { clearTimeout(previewTimer); previewTimer = 0; } }
   function cancelHoverPreview() { clearPreviewTimer(); previewHoverKey = null; }
-  function unbindPreviewCancel() { if (previewLeaveCleanup) previewLeaveCleanup(); }
+  function unbindPreviewCancel() { var cleanup = previewLeaveCleanup; previewLeaveCleanup = null; if (cleanup) cleanup(); }
   function bindPreviewCancel() {
     unbindPreviewCancel();
     var targets = [];
@@ -95,7 +95,6 @@
     previewLeaveCleanup = function () {
       targets.forEach(function (target) { target.removeEventListener("pointerleave", cancelHoverPreview); });
       if (window.removeEventListener) window.removeEventListener("blur", cancelHoverPreview);
-      previewLeaveCleanup = null;
     };
   }
   function canPreview() {
@@ -328,48 +327,61 @@
     return preview;
   }
   function restorePreviewNode(opts) {
-    unobservePreviewNode();
+    overviewStep("preview observer", unobservePreviewNode);
     if (!preview || !preview.node) return false;
     var node = preview.node, ph = preview.placeholder;
-    var preScrollTop = opts && opts.discard ? 0 : node.scrollTop || 0;
-    if (!(opts && opts.keepLiveAttr)) node.removeAttribute("data-overview-live");
-    if (!(opts && opts.keepLiveAttr) && window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
-    if (doc.activeElement && node.contains && node.contains(doc.activeElement) && doc.activeElement.blur) doc.activeElement.blur();
-    if (ph && ph.parentNode) {
-      if (ph.style && ph.style.top) node.style.top = ph.style.top;
-      moveNode(ph.parentNode, node, ph);
-      ph.remove();
+    var preScrollTop = opts?.discard ? 0 : overviewStep("preview scroll", function () { return node.scrollTop; }) || 0;
+    if (!opts?.keepLiveAttr) {
+      overviewStep("preview lease", function () { node.removeAttribute("data-overview-live"); });
+      overviewStep("preview holds", function () { window.WsCards?.syncHoldAll?.(); });
     }
-    else if (node.parentNode === preview.stage) node.remove();
+    overviewStep("preview blur", function () {
+      var active = doc.activeElement;
+      if (active && node.contains && node.contains(active) && active.blur) active.blur();
+    });
+    if (ph && ph.parentNode) {
+      overviewStep("preview position", function () { if (ph.style && ph.style.top) node.style.top = ph.style.top; });
+      overviewStep("preview move", function () { moveNode(ph.parentNode, node, ph); });
+      removeOverviewNode("preview placeholder", ph);
+    }
+    // A detached placeholder or failed move must not strand the live topic
+    // in a host that teardown is about to remove.
+    if (node.parentNode === preview.stage) overviewStep("preview fallback", function () {
+      if (opts?.discard) node.remove();
+      else o.board.appendChild(node);
+    });
     preview.node = preview.placeholder = preview.key = null;
     preview.changed = false;
-    setPreviewLoading(false);
-    syncPreviewMark();
-    if (window.WsBoardVirtual && window.WsBoardVirtual.markExemptDirty) window.WsBoardVirtual.markExemptDirty(node);
-    if (!(opts && opts.skipReconcile) && window.WsBoardAnchor) {
+    overviewStep("preview loading", function () { setPreviewLoading(false); });
+    overviewStep("preview mark", syncPreviewMark);
+    overviewStep("preview virtual", function () { window.WsBoardVirtual?.markExemptDirty?.(node); });
+    if (!opts?.skipReconcile && window.WsBoardAnchor) overviewStep("preview reconcile", function () {
       if (window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
       else if (window.WsBoardAnchor.reconcile) window.WsBoardAnchor.reconcile({ preScrollTops: new Map([[node, preScrollTop]]) });
-    }
+    });
     return true;
   }
   function teardownPreview(opts) {
-    clearPreviewTimer();
+    overviewStep("preview timer", clearPreviewTimer);
     previewLocked = false;
     previewHoverKey = null;
-    if (!preview) { root.removeAttribute("data-overview-preview"); return false; }
-    unobservePreviewNode();
-    var restored = restorePreviewNode(opts);
+    var restored = overviewStep("restore preview", function () { return restorePreviewNode(opts); });
+    overviewStep("preview attribute", function () { root.removeAttribute("data-overview-preview"); });
+    if (!preview) return false;
     [preview.dockedViewport, preview.dockedRail].forEach(function (el) {
-      if (el) { el.inert = false; el.removeAttribute("aria-hidden"); }
+      if (!el) return;
+      overviewStep("preview inert", function () { el.inert = false; });
+      overviewStep("preview aria", function () { el.removeAttribute("aria-hidden"); });
     });
-    if (preview.host && preview.host.parentNode) preview.host.remove();
     var gal = preview.gal, galWasHidden = preview.galWasHidden;
-    root.removeAttribute("data-overview-preview");
+    removeOverviewNode("preview host", preview.host);
     preview = null;
-    syncPreviewMark();
-    if (!(opts && opts.skipRelayout) && window.WsCards && window.WsCards.relayout) window.WsCards.relayout();
-    else if (gal) gal.hidden = galWasHidden;
-    if (on) positionOverlay();
+    overviewStep("preview mark", syncPreviewMark);
+    overviewStep("preview layout", function () {
+      if (!opts?.skipRelayout && window.WsCards?.relayout) window.WsCards.relayout();
+      else if (gal) gal.hidden = galWasHidden;
+    });
+    if (on) overviewStep("overlay position", positionOverlay);
     return restored;
   }
   function showPreview(target) {

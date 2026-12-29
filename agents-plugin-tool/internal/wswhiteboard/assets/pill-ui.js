@@ -477,20 +477,20 @@
       var gate = st.beforeNavigate;
       if (gate && !gate(jump.bind(null, id, topic), { topic: topic })) return;
       var el = findItem(id);
-      if (el) navigate(el);
+      if (el) navigate(el, !!gate);
       else {
         // The row may now be in an inert history gap.
         var history = window.wbHistory;
-        if (history && history.loadTarget) history.loadTarget(d, id, window.WsCards && window.WsCards.unfoldTopic);
+        if (history && history.loadTarget) history.loadTarget(d, id, window.WsCards && window.WsCards.unfoldTopic, false, gate ? { keep: true } : undefined);
       }
     }
-    function navigate(el) {
+    function navigate(el, gated) {
       var w = window.wbHistory;
-      if (w && w.navigate) w.navigate(el, { behavior: "instant" });
+      if (w && w.navigate) w.navigate(el, { behavior: "instant", keep: gated });
       else {
         if (window.WsCards && window.WsCards.activate) window.WsCards.activate(el);
         var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(el);
-        if (card) { anchor.select(card, { smooth: false }); if (el === card) return; }
+        if (card) { anchor.select(card, { smooth: false, keep: gated }); if (el === card) return; }
         el.scrollIntoView({ block: "center", behavior: "instant" });
       }
     }
@@ -514,8 +514,11 @@
       var id = el.id || itemKey(el), gate = st.beforeNavigate;
       if (id) jump(id, section && section.getAttribute("data-topic"));
       else {
-        var land = function () { var fresh = el.isConnected === false ? null : el; if (fresh) navigate(fresh); };
-        if (!gate || gate(land, { topic: section && section.getAttribute("data-topic") })) land();
+        var land = function () {
+          if (gate && !gate(land, { topic: section && section.getAttribute("data-topic") })) return;
+          if (el.isConnected !== false) navigate(el, !!gate);
+        };
+        land();
       }
     };
   }

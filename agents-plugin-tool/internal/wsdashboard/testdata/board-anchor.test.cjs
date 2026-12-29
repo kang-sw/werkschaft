@@ -43,7 +43,7 @@ const shipped = anchorSrc + '\n' +
   vars(boardSrc, ['boardSeen', 'boardOwn', 'boardChanges', 'boardPaged', 'boardUserCloses']) +
   funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardWithSnap', 'boardExposed', 'boardLivePanels', 'boardPanelNodes', 'boardPanelKey', 'boardPanelMap',
     'boardFullscreenPanel', 'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
-    'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
+    'boardSwapIsolated', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
   vars(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingGuard']) +
   funcs(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingRelease', 'boardLandingDrain', 'boardLandingRetire', 'boardLandingMeasured']) +
   vars(framesSrc, ['frameSizes']) + funcs(framesSrc, ['queueFrameHeight', 'applyFrameHeights']);
@@ -162,6 +162,12 @@ function world(spec, opt = {}) {
         const src = staged.topics[k];
         if (live && src && live.attrs['data-th'] !== src.attrs['data-th']) { live.replaceWith(topic(k, src.attrs['data-th'])); }
       });
+    },
+    boardJsonActive: false,
+    prepareSwap(...args) {
+      const apply = () => { c.swap(...args); return true; };
+      apply.dispose = () => {};
+      return apply;
     },
     swap(name, hash, h) {
       if (g.boardDragHeld) { g.heldSwap = { hash, html: h }; return; }
@@ -402,8 +408,11 @@ test('home: apply then select the first eligible topic; skips filtered and docke
 test('home selects immediately while a deferred swap is held', () => {
   const w = world([T('A'), T('B')]);
   w.select('t:B'); w.update({ B: 'b2' });
+  const warnings = [];
+  w.c.console = { ...console, warn: (...args) => warnings.push(args) };
   w.g.boardDragHeld = {};
   w.c.boardHome();
+  assert.deepEqual(warnings.map(args => args[1]), ['read', 'drag']);
   assert.ok(w.g.heldSwap, 'the background swap remains deferred');
   assert.equal(w.cur(), 't:A', 'user home navigation is not held by the swap');
   assert.equal(w.c.boardAfterApply.length, 0);

@@ -45,13 +45,13 @@
         if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
         else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
       }
-      if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
+      if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant", keep: lopts?.keep });
       else if (!loaded && cards && cards.activate) cards.activate(target);
       // loadTarget owns lazy-history positioning, including version folds.
       if (!target.closest(".wb-history")) {
         if (!loaded && (!window.wbHistory || !window.wbHistory.navigate)) {
           var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
-          if (card) anchor.select(card, { smooth: false });
+          if (card) anchor.select(card, { smooth: false, keep: lopts?.keep });
           if (target !== card) {
             target.scrollIntoView({ block: "start", behavior: "instant" });
             if (card && anchor.land) anchor.land(target);
@@ -78,7 +78,10 @@
       if (gate) {
         var owner = !boardWide && window.wbPill.pending && $(topicID);
         var name = owner && inBoard(owner) && owner.getAttribute("data-topic");
-        if (!gate(step, { topic: name })) return;
+        if (!gate(step, { topic: name, keep: lopts?.keep })) return;
+        // The gate already tried the pending update. A second flush during
+        // anchor selection could replace the target just before focus.
+        lopts = { quiet: quiet, keep: true };
       }
       var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
       if (boardWide && id !== topicID) {
@@ -242,8 +245,10 @@
     if (!card || !box.contains(card)) return;
     var link = t.closest("a[data-wb-jump]");
     if (!link && t.closest("a, summary, button, input, textarea, select")) return;
-    var selection = window.getSelection && window.getSelection();
-    if (!link && selection && !selection.isCollapsed) return;
+    if (!link && conversationSelectionIntersects(card)) {
+      console.warn("Board navigation skipped", "selection");
+      return;
+    }
     e.preventDefault();
     var row = t.closest("[data-wb-element]");
     if (row && card.contains && !card.contains(row)) row = null;
@@ -278,8 +283,10 @@
     var owned = inBoard(link) || (box && box.contains(link)) || (held && held.contains(link)) || (pop && pop.contains(link));
     var pendingKind = !owned ? pendingComposerNav(link, e) : "";
     if (!pendingKind && !owned) return;
-    var selection = window.getSelection && window.getSelection();
-    if (e.type !== "keydown" && selection && !selection.isCollapsed) return;
+    if (e.type !== "keydown" && conversationSelectionIntersects(link)) {
+      console.warn("Board navigation skipped", "selection");
+      return;
+    }
     if (pendingKind === "capsule" && down && typeof e.clientX === "number" && typeof e.clientY === "number" &&
         (Math.abs(e.clientX - down.x) > 5 || Math.abs(e.clientY - down.y) > 5)) return;
     e.preventDefault();
@@ -302,6 +309,16 @@
       if (!found || !exact) { toast(wsT("js.whiteboard.jump.itemmissing")); return; }
       if (tchipName && typeof focusTopicNote === "function") focusTopicNote(tchipName);
     }, keepSelectionFocus ? { preventFocus: true } : undefined);
+  }
+  // A navigation probe must not acquire the board's host-selection hold.
+  function conversationSelectionIntersects(node) {
+    var selection = window.getSelection && window.getSelection();
+    if (!selection || selection.isCollapsed) return false;
+    for (var i = 0; i < selection.rangeCount; i++) {
+      var range = selection.getRangeAt(i);
+      if (!range.collapsed && range.intersectsNode(node)) return true;
+    }
+    return false;
   }
   function pendingComposerNav(link, e) {
     var target = e && e.target;

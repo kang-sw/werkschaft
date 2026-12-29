@@ -168,6 +168,78 @@ function fakeWindow(opts) {
   };
 }
 
+test('board snapshot copies only hashes, pending reasons, flags and known scalar counters', async () => {
+  const C = collectCtx().C, win = fakeWindow();
+  const secret = 'SECRET topic body', entry = 'SECRET entry body';
+  const topic = { body: secret, entries: [{ body: entry }] };
+  const boardAfterApply = [{ retry() {}, body: secret }];
+  boardAfterApply.overviewNav = { retry() {}, body: secret };
+  const boardPending = { alpha: 'read', beta: 'edit', gamma: 'selection', delta: true };
+  win.__wsBoardJsonStats = {
+    snapshots: 3, retries: 1, cache: () => entry, body: secret, patched: entry, slow: Infinity,
+    deltas: 5, deferred: 6, fallback: 7, rejections: 8, downgrades: 9, inserted: 10, mutations: 11, adopted: 12,
+    extraCount: 77, slowReasons: {
+      overview: 0, coalesced: 2, shell: 1, projection: { body: entry }, arbitrary: 9, missing: 3,
+      virtual: 4, framePending: 5, order: 6, removed: 7, panelVersion: 8, history: 9,
+    },
+  };
+  win.WsOverview = { active: () => true, previewNode: () => ({ textContent: secret }) };
+  win.wbPill = { pending: 3, body: secret };
+  const accessor = read('dashboard-lifecycle.js').match(/  window\.WsBoardState = function \(\) \{[\s\S]*?\n  \};/)[0];
+  vm.runInNewContext(accessor, {
+    window: win, boardAfterApply, boardPending, hostSelectionHeld: true,
+    boardRendered: { topics: { alpha: topic } }, boardLatest: { hash: 'new', html: { topics: { alpha: topic } } },
+    boardFailed: { hash: 'failed', html: entry }, boardJsonInput: { projections: { alpha: topic } },
+    region: key => key === 'board' ? { getAttribute: name => name === 'data-h' ? 'old' : secret } : null,
+  });
+  const expected = {
+    renderedHash: 'old', latestHash: 'new', pending: [
+      { key: 'alpha', reason: 'read' }, { key: 'beta', reason: 'edit' },
+      { key: 'gamma', reason: 'selection' }, { key: 'delta', reason: 'pending' },
+    ],
+    pillCount: 3, overviewOn: true, afterApplyKeys: ['0', 'overviewNav'], hostSelectionHeld: true,
+    jsonStats: {
+      snapshots: 3, retries: 1, deltas: 5, deferred: 6, fallback: 7, rejections: 8, downgrades: 9,
+      inserted: 10, mutations: 11, adopted: 12,
+      slowReasons: {
+        overview: 0, coalesced: 2, shell: 1, missing: 3, virtual: 4, framePending: 5,
+        order: 6, removed: 7, panelVersion: 8, history: 9,
+      },
+    },
+  };
+  const snapshot = C.docSnapshot(win, false).board;
+  // Compare the actual nested fields and types before JSON can omit functions,
+  // undefined properties or silently coerce non-finite counters to null.
+  assert.deepEqual(structuredClone(snapshot), expected);
+  assert.doesNotMatch(JSON.stringify(snapshot), /SECRET/);
+  snapshot.pending[0].reason = 'edit';
+  snapshot.pending[1].key = 'replaced';
+  snapshot.afterApplyKeys.length = 0;
+  snapshot.jsonStats.snapshots = 100;
+  snapshot.jsonStats.slowReasons.coalesced = 100;
+  snapshot.pillCount = 0;
+  assert.deepEqual(boardPending, { alpha: 'read', beta: 'edit', gamma: 'selection', delta: true });
+  assert.equal(boardAfterApply.length, 1);
+  assert.equal(win.__wsBoardJsonStats.snapshots, 3);
+  assert.equal(win.__wsBoardJsonStats.slowReasons.coalesced, 2);
+  assert.equal(win.wbPill.pending, 3);
+  assert.deepEqual(structuredClone(win.WsBoardState()), expected);
+  assert.deepEqual(structuredClone(C.docSnapshot(win, false).board), expected);
+  const res = await C.collectAll(win, { healthMs: 0 });
+  const frames = res.files.find(f => f.name === 'frames.json').data;
+  assert.doesNotMatch(frames, /SECRET/);
+  assert.deepEqual(JSON.parse(frames).shell.board, expected);
+  boardAfterApply.overviewNav = null;
+  assert.deepEqual([...win.WsBoardState().afterApplyKeys], ['0']);
+  win.WsBoardState = () => { throw Error(secret); };
+  const failed = C.docSnapshot(win, false);
+  assert.ok(failed.errors.some(e => e.section === 'board'));
+  assert.doesNotMatch(JSON.stringify(failed), /SECRET/);
+  assert.equal(failed.doc.readyState, 'complete');
+  delete win.WsBoardState;
+  assert.equal(C.docSnapshot(win, false).board, null);
+});
+
 test('topic hydration prioritizes failed stubs, bounds layout reads and exposes no authored data', async () => {
   const C = collectCtx().C, selector = 'section.topic[data-topic]';
   let reads = 0;

@@ -198,10 +198,16 @@
   }
   // User closes are scoped to this session's lifetime, including resets that
   // reuse the same rid/incarnation. boardOwn is replaced by session reset.
-  var boardUserCloses = new Map();
+  var boardUserCloses = new Map(), boardFailed = null;
+  function boardCloseArm(key, marker) {
+    clearTimeout(marker.timer);
+    marker.timer = setTimeout(function () { boardUserCloses.delete(key); }, 60000);
+    boardUserCloses.set(key, marker);
+  }
   onSessionReset(function () {
     boardUserCloses.forEach(function (v) { clearTimeout(v.timer); });
     boardUserCloses.clear();
+    boardFailed = null;
   });
   function boardClosePrune() {
     boardUserCloses.forEach(function (v, k) {
@@ -218,8 +224,7 @@
     if (v.phase === "start") {
       if (old) clearTimeout(old.timer);
       var marker = { rid: v.rid, incarnation: v.incarnation, scope: boardOwn, attempt: v.attempt };
-      marker.timer = setTimeout(function () { boardUserCloses.delete(v.topic); }, 60000);
-      boardUserCloses.set(v.topic, marker);
+      boardCloseArm(v.topic, marker);
     } else if (v.phase === "cancel" && old && old.attempt === v.attempt) {
       if (old) clearTimeout(old.timer);
       boardUserCloses.delete(v.topic);
@@ -362,22 +367,25 @@
     var lifecycle = !!options?.lifecycle;
     var overview = window.WsOverview, holding = overview && overview.holding();
     if (holding) {
+      if (!lifecycle) console.warn("Board apply skipped", "overview");
       if (!lifecycle || !retry) return false;
       if (!boardAfterApply.length) {
         var waiting = { retry: retry };
         boardAfterApply.push(waiting);
-        overview.after(function () {
-          if (boardAfterApply[0] !== waiting) return;
-          boardApplied();
-        });
+        try {
+          overview.after(function () {
+            if (boardAfterApply[0] === waiting) boardApplied(waiting);
+          });
+        } catch (error) {
+          if (boardAfterApply[0] === waiting) boardAfterApply.shift();
+          boardApplyError("Board navigation failed", "shell registration", error);
+        }
       }
       return false;
     }
-    if (Object.keys(boardPending).length) boardFlushViewed(true);
-    // Explicit pull reports whether the update landed. Navigation has its own gate.
-    return !deferred && !boardDragHeld && !Object.keys(boardPending).some(function (k) {
-      return boardPending[k] === "selection" || boardPending[k] === "edit";
-    });
+    if (Object.keys(boardPending).length) boardFlushViewed(true, false, lifecycle);
+    else if (!lifecycle && (deferred || boardDragHeld)) console.warn("Board apply skipped", boardDragHeld ? "drag" : "deferred");
+    return !deferred && !boardDragHeld && !Object.keys(boardPending).length;
   }
   // User navigation acknowledges pending bytes before doing any destination
   // lookup. Only an active Overview needs a replaceable continuation; edit,
@@ -386,38 +394,55 @@
   function boardBeforeNavigate(retry, options) {
     var overview = window.WsOverview, holding = overview && overview.holding();
     boardQ(".wb-csr-choice-notice").forEach(function (notice) { notice.remove(); });
-    if (boardAfterApply.overviewNav && boardAfterApply.overviewNav.retry !== retry) {
-      var prior = boardAfterApply.overviewNav;
-      if (prior.cancel) prior.cancel();
-      if (!holding) boardAfterApply.overviewNav = null;
+    function cancel(fn) {
+      try { fn?.(); }
+      catch (error) { boardApplyError("Board navigation failed", "cancel", error); }
     }
-    if (holding) {
-      if (retry) {
-        var waiting = boardAfterApply.overviewNav;
-        if (waiting) {
-          waiting.retry = retry;
-          waiting.cancel = options?.cancel;
-        } else {
-          waiting = boardAfterApply.overviewNav = { retry: retry, cancel: options?.cancel };
-          overview.after(function () {
-            if (boardAfterApply.overviewNav !== waiting) return;
-            boardAfterApply.overviewNav = null;
-            waiting.retry();
-          });
+    var waiting = boardAfterApply.overviewNav;
+    if (waiting) {
+      // Replace the destination before cancellation can synchronously reenter.
+      var superseded = waiting.retry !== retry && waiting.cancel;
+      if (holding && retry) {
+        waiting.retry = retry;
+        waiting.cancel = options?.cancel;
+      } else boardAfterApply.overviewNav = null;
+      if (superseded) cancel(superseded);
+    } else if (holding && retry) {
+      waiting = boardAfterApply.overviewNav = { retry: retry, cancel: options?.cancel };
+      try {
+        overview.after(function () {
+          if (boardAfterApply.overviewNav !== waiting) return;
+          boardAfterApply.overviewNav = null;
+          try { waiting.retry(); }
+          catch (error) { boardApplyError("Board navigation failed", "overview retry", error); }
+        });
+      } catch (error) {
+        if (boardAfterApply.overviewNav === waiting) {
+          boardAfterApply.overviewNav = null;
+          cancel(waiting.cancel);
         }
+        boardApplyError("Board navigation failed", "overview registration", error);
       }
-      return false;
     }
+    if (holding) return false;
+    // A resumed lookup still competes for the Overview continuation, but
+    // only the first admission of this navigation may release pending bytes.
+    if (options?.keep) return true;
     if (Object.keys(boardPending).length) boardFlushViewed(true);
+    else if (boardDragHeld) console.warn("Board apply skipped", "drag");
     return true;
   }
-  function boardApplied() {
-    boardApplied.syncStamps?.();
-    if (!boardAfterApply.length || window.WsOverview?.holding()) return;
+  function boardApplied(released) {
+    try { boardApplied.syncStamps?.(); }
+    catch (error) { boardApplyError("Board navigation failed", "sync stamps", error); }
+    // A release belongs to this job alone, even if another callback has
+    // reopened Overview. The shell retry can then register a new job.
+    if (!boardAfterApply.length || (released ? boardAfterApply[0] !== released : window.WsOverview?.holding())) return;
     boardAfterApply.splice(0).forEach(function (job) {
       // The session reset clears the array before an old lifecycle callback
       // can run, and the callback itself may synchronously apply another swap.
-      if (job.retry) job.retry();
+      try { job.retry?.(); }
+      catch (error) { boardApplyError("Board navigation failed", "shell retry", error); }
     });
   }
   // Only a cached shell frame's return gets this exemption, not a browser
@@ -461,21 +486,26 @@
   function boardHome() {
     var names = boardPendingNames(), generation = anchorUserScroll;
     function go() {
+      if (gate && !gate(go)) return;
       var first = anchorCards().filter(function (n) { return topicKey(n) !== null; })[0];
-      if (first && generation === anchorUserScroll) {
-        if (first.closest && first.closest(".dgrid.board")) {
-          anchorSelect(first, { still: true });
+      if (generation !== anchorUserScroll) console.warn("Board navigation skipped", "generation");
+      else if (first) {
+        // The gate already flushed once. Do not let anchorSelect repeat a
+        // failed apply or a protected hold during this same home click.
+        var documentBoard = first.closest && first.closest(".dgrid.board");
+        var select = documentBoard ? { still: true } : { smooth: false };
+        if (gate && Object.keys(boardPending).length) select.keep = true;
+        anchorSelect(first, select);
+        if (documentBoard) {
           if (window.wbHistory && window.wbHistory.jump) {
             window.wbHistory.jump(first, { top: 0, behavior: "instant" });
           }
-        } else {
-          anchorSelect(first, { smooth: false });
         }
       }
       boardFlash(names, false);
     }
     var gate = window.wbPill && window.wbPill.beforeNavigate;
-    if (!gate || gate(go)) go();
+    go();
   }
   function boardHoldIndicators() {
     var names = boardPendingNames(), input = boardLatest && boardLatest.html;
@@ -532,7 +562,7 @@
       boardFlushViewed(false, true);
     });
   }
-  function boardFlushViewed(explicit, released) {
+  function boardFlushViewed(explicit, released, lifecycle) {
     // Scrolling past a hard hold cannot release it. Leave any scheduled
     // editor or selection release intact until its own callback runs.
     if (!explicit && !released && !Object.keys(boardPending).some(function (k) {
@@ -548,12 +578,18 @@
     }
     if (!Object.keys(boardPending).length) return;
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", "boardFlushViewed") : null;
-    boardRelease = !!explicit;
     try {
-      if (boardLatest) swap("board", boardLatest.hash, boardLatest.html || boardLatest.raw, true);
-      boardPendingBadge();
+      if (boardFailed && (!explicit || boardFailed.html === undefined)) return;
+      var next = boardFailed || boardLatest;
+      if (next) boardSwapIsolated(next.hash, next.html ?? next.raw, true, explicit, { lifecycle: lifecycle });
+      if (explicit && !lifecycle) {
+        var reasons = new Set(Object.values(boardPending));
+        if (boardDragHeld) reasons.add("drag");
+        reasons.forEach(function (reason) {
+          console.warn("Board apply skipped", ["read", "selection", "edit", "drag"].includes(reason) ? reason : "pending");
+        });
+      }
     } finally {
-      boardRelease = false;
       if (jTok) WsJank.end(jTok);
     }
   }
