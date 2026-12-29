@@ -45,13 +45,13 @@
         if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
         else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
       }
-      if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
+      if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant", keep: lopts?.keep });
       else if (!loaded && cards && cards.activate) cards.activate(target);
       // loadTarget owns lazy-history positioning, including version folds.
       if (!target.closest(".wb-history")) {
         if (!loaded && (!window.wbHistory || !window.wbHistory.navigate)) {
           var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
-          if (card) anchor.select(card, { smooth: false });
+          if (card) anchor.select(card, { smooth: false, keep: lopts?.keep });
           if (target !== card) {
             target.scrollIntoView({ block: "start", behavior: "instant" });
             if (card && anchor.land) anchor.land(target);
@@ -79,6 +79,9 @@
         var owner = !boardWide && window.wbPill.pending && $(topicID);
         var name = owner && inBoard(owner) && owner.getAttribute("data-topic");
         if (!gate(step, { topic: name })) return;
+        // The gate already tried the pending update. A second flush during
+        // anchor selection could replace the target just before focus.
+        lopts = { quiet: quiet, keep: true };
       }
       var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
       if (boardWide && id !== topicID) {

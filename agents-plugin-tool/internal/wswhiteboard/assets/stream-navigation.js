@@ -126,7 +126,7 @@
     if (panel && !(opts && opts.quiet)) { setPanelOpen(panel, true); if (panelState) panelState.opened(panel); }
     var mark = panel || node;
     mark.classList.toggle('flash', false); void mark.offsetWidth; mark.classList.toggle('flash', true);
-    navigate(node);
+    navigate(node, opts);
     return node;
   }
   function resolveTarget(node) {
@@ -150,13 +150,12 @@
     var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(node);
     if (card) {
       var smooth = !!(options && options.behavior === "smooth") && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
-      if (node === card) {
-        anchor.select(card, { smooth: smooth });
-        return node;
-      }
       // Snap the deck synchronously before inner measurement so viewport()
       // sees the owning panel on screen.
-      anchor.select(card, { smooth: false });
+      var select = { smooth: node === card && smooth };
+      if (options && options.keep) select.keep = true;
+      anchor.select(card, select);
+      if (node === card) return node;
     }
     function clearance() {
       var topic = node.closest('.topic'), head = topic && topic.querySelector('.tophead'), offset = 0;

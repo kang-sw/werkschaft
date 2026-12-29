@@ -196,3 +196,60 @@ test('explicit pull clears a sole read hold after a morph failure and returns su
   assert.deepEqual(w.warnings, []);
   assert.equal(w.errors.length, 1);
 });
+
+for (const history of [true, false]) {
+  test('summary click across topics bounds failed resync and focuses live node, history=' + history, () => {
+    const w = clickWorld(), { c } = w;
+    w.stage(false);
+    w.select(1, { keep: true });
+    assert.equal(c.BoardViewport.selectedKey(), 't:t1');
+    if (!history) delete c.wbHistory.navigate;
+    const failures = w.inject('morph', 2);
+    assert.equal(w.click(w.card), true);
+    assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+    assert.equal(failures.length, 2);
+    assert.equal(w.errors.length, 2);
+    assert.equal(c.BoardViewport.selectedKey(), 't:t0');
+    assert.ok(c.doc.activeElement === w.board.querySelector('#topic-aa'));
+    checkTopics(w, 'r1', { t0: 'read' });
+    assert.deepEqual(w.badges, [1]);
+    assert.equal(w.click(w.card), true);
+    assert.equal(w.attempts.length, 3);
+    checkTopics(w, 'r2', {});
+    assert.ok(c.doc.activeElement === w.board.querySelector('#topic-aa'));
+  });
+}
+
+test('a cross-topic chip keeps the failed update pending when loadTarget lands an entry', () => {
+  const w = clickWorld(), { c } = w;
+  w.stage(false);
+  w.select(1, { keep: true });
+  const entry = w.board.querySelector('#topic-aa p');
+  entry.setAttribute('id', 'e7');
+  w.chip.setAttribute('data-wb-nav', 'e7');
+  vm.runInContext(['loadTarget', 'landTarget', 'openTarget'].map(name =>
+    fn('stream-navigation.js', name, 'wswhiteboard')).join('\n'), c);
+  c.valid = id => id === 'e7';
+  c.materialize = (root, id) => root.querySelector('#' + id);
+  c.wbHistory.loadTarget = c.loadTarget;
+  w.inject('morph', 2);
+  assert.equal(w.click(w.chip), true);
+  assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+  assert.equal(c.BoardViewport.selectedKey(), 't:t0');
+  assert.ok(c.doc.activeElement === entry && entry.isConnected);
+  checkTopics(w, 'r1', { t0: 'read' });
+});
+
+for (const history of [true, false]) {
+  test('direct cross-topic navigation releases pending updates, history=' + history, () => {
+    const w = clickWorld(), { c } = w;
+    w.stage(false);
+    w.select(1, { keep: true });
+    const topic = w.board.querySelector('#topic-aa');
+    if (history) c.wbHistory.navigate(topic);
+    else c.WsBoardAnchor.select(topic);
+    assert.deepEqual(w.attempts, [['b2', true]]);
+    assert.equal(c.BoardViewport.selectedKey(), 't:t0');
+    checkTopics(w, 'r2', {});
+  });
+}
