@@ -655,7 +655,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-29T10:02:06Z",
         "impl": {
           "branch": "impl/develop/stump-twig-tilt"
@@ -672,19 +672,6 @@
         "touched_at": "2026-12-29T10:19:53Z",
         "impl": {
           "branch": "impl/develop/fable-epic-amber"
-        }
-      }
-    },
-    "261229-feat-session-rail-workspace-header-cleanup": {
-      "registered_at": "2026-12-29T09:36:43Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-29T10:28:41Z",
-        "impl": {
-          "branch": "impl/develop/blob-gusto-anvil"
         }
       }
     }
