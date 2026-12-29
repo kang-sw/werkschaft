@@ -276,6 +276,7 @@ func (s *Store) sweep() {
 func (s *Store) evictIdleRings(includeTTL bool, protect *sessionInfo) {
 	if includeTTL {
 		s.readers.expire()
+		s.expireIdleAppends()
 	}
 	type candidate struct {
 		info       *sessionInfo

@@ -224,6 +224,7 @@ func (r *ring) recover() error {
 			r.forceRotate = true
 		} else {
 			r.file = f
+			r.noteAppendUse()
 		}
 	}
 	return nil

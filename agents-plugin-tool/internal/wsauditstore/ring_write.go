@@ -204,6 +204,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 			return 0, err
 		}
 		r.file = f
+		r.noteAppendUse()
 	}
 	if r.file == nil || r.forceRotate || cur < 0 || r.segs[cur].size+n > segBytes {
 		header, err := r.headerLine()
@@ -235,6 +236,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 		r.readers[seq] = r.newReader(seq)
 		r.view.Unlock()
 		written, werr := writeFile(f, header)
+		r.noteAppendUse()
 		r.segs[len(r.segs)-1].size += int64(written)
 		r.bytes += int64(written)
 		if werr != nil {
@@ -267,6 +269,7 @@ func (r *ring) write(payload []byte, segBytes, capBytes int64, room func(n int64
 	}
 	r.writeSeq, r.writeOffset = seq, r.segs[len(r.segs)-1].size
 	written, werr := writeFile(r.file, payload)
+	r.noteAppendUse()
 	r.writeN = written
 	r.segs[len(r.segs)-1].size += int64(written)
 	r.bytes += int64(written)
@@ -335,8 +338,5 @@ func (r *ring) close() {
 	r.view.Lock()
 	r.invalidateView()
 	r.view.Unlock()
-	if r.file != nil {
-		_ = closeFile(r.file)
-		r.file = nil
-	}
+	r.releaseAppend()
 }

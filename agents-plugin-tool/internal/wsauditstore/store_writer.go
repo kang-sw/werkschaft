@@ -239,6 +239,7 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	r := newRing(session, filepath.Join(s.opts.Root, dir))
 	r.cacheSlots = &s.viewCacheSlots
 	r.readerPool = &s.readers
+	r.appendIdle = appendIdleHandle{queue: &s.appendIdle, info: info, now: s.opts.Now}
 	s.attachSegmentInventory(info, r)
 	if err := r.recover(); err != nil {
 		end()

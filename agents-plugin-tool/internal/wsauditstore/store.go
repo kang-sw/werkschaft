@@ -250,6 +250,7 @@ func (info *sessionInfo) changing() func() {
 // Store is the audit segment ring store. It implements wsaudit.SourcedSink.
 type Store struct {
 	readers        segmentReaders
+	appendIdle     appendIdleQueue // writer-owned open append handles, ordered by use
 	reads          pageCaches
 	scans          pageFlights
 	archiveSlots   chan struct{} // see archiveSlot

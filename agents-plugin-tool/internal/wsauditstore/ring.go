@@ -124,8 +124,9 @@ type ring struct {
 
 	// Slice shape and sequence identities also hold view; other fields are writer-owned.
 	segs        []segment
-	file        *os.File       // newest segment, held open for appends
-	seal        func(*segment) // optional writer hook, called after closing the prior tail
+	file        *os.File         // newest segment, held open for appends
+	appendIdle  appendIdleHandle // writer-owned append lifetime, independent of views
+	seal        func(*segment)   // optional writer hook, called after closing the prior tail
 	forceRotate bool
 	readOnly    error
 	// windowSeq is the segment of the latest indexed compaction, or zero
