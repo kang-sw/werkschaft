@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c2ec41890f3658cc
 sage-review-completeness-reviewed: c2ec41890f3658cc
 promoted: 2026-12-29
+completed: 2026-12-30
 ---
 
 # Windows Code Signing Prerequisites (SignPath Foundation OSS Primary)
@@ -26,6 +27,8 @@ Four concrete gaps remain before the repository is signing-ready:
 4. **Public Code Signing Policy & release doc alignment:** `SECURITY.md`, `README.md`, `site/`, and `agents-plugin-tool/desktop/RELEASE.md` need verification against SignPath Foundation's exact attribution wording, pre-approval disclaimer, artifact inventory, and submission readiness checklist.
 
 ## Decisions
+
+- **Compatibility confirmed on 2026-12-30.** T0 transparent against `v0.57.1`. The build changes PE resources and can attach Authenticode signatures before hashing. Old and new readers verify the same sidecar, payload and feed formats. Neither writes new persistent state on reopen. The portable ownership contract in release-compatibility.md row 146 and the registry upgrade identity stay unchanged. No new MCP, protocol, store or compatibility scenario is introduced.
 
 - **`(10454)=a` (2026-12-29):** Switch primary Windows code signing route to **SignPath Foundation (free OSS)** and hold Certum Cloud payment (retaining Certum Cloud / SimplySign as fallback). Prepare shared Windows PE metadata, CI signing hooks, and public Code Signing Policy prerequisites now while growing GitHub stars and community adoption prior to SignPath submission.
 - **`(1840)=a` (2026-11-30, retained):** Upstream `pi.exe` stays outside initial first-party Authenticode signing scope; document the SAC caveat and do not re-sign third-party upstream binaries without license/redistribution review.
@@ -127,3 +130,13 @@ Grounded on 2026-12-29 from the working tree; paths below are evidence anchors, 
    - Desktop inner seam: simulate mutation of desktop exe, addon, and extracted uninstaller before NSIS/MSI/portable packaging; verify returned signed uninstaller bytes are embedded, the daemon stays unchanged, and `portable-owned.json` round-trips correctly. Verify addon release-version VFT_DLL resources and unchanged NSIS registry identity.
    - Outer seam: simulate setup/MSI mutation before Minisign signatures, platform manifest/feed, and final checksum creation. `release.cjs --verify` must pass on final artifacts and reject mutation after Minisign; checksum coverage must still include `.sig` and feed files.
    - Workflow YAML/contract verification covers disabled mode, partial/missing enabled configuration, signing rejection/error/timeout, missing output, and stable-only opt-in. Verify canary tags, `ws-canary.yml`, PRs, and dry runs stay unsigned even with repository signing configuration present; preserve the 35-asset guard, exact release file sets, four-job topology, and existing timeout pins. Use mocked/injected signing actions and runners; live service approval and signed-machine acceptance remain deferred.
+
+### Result (d1322b693a) - 2026-12-30
+
+- Implemented explicit stable-publish signing with the official SignPath v3 action, GitHub-hosted runners, native artifact IDs and three flat ZIP layouts. Canary, PR, dry-run and local builds stay outside Authenticode signing. The reusable package job now has `actions: read` and `contents: read`. A partial configuration or failed signing request stops the release.
+- Stamped the speech addon as a DLL and kept registry identity separate from installer display metadata. The signed path exports and re-embeds the NSIS uninstaller. Runtime metadata and checksums bind the final signed bytes. The archive and desktop bundle reuse that daemon unchanged. Outer installers return before Minisign, feed and checksum generation.
+- Chose a 300-second default approval wait, configurable from 1 to 600 seconds, with an 11-minute total cap per action. At maximum waits the 20/50-minute jobs leave 10/30 minutes before transport overhead, or 9/28 minutes at full step caps. The original 1800-second retry cutoff remains. Updated public policy, privacy disclosures, release readiness and canary guidance, including a check of the shell revision before first enablement.
+- Verified the runtime split, signed-byte mutations, addon resources, daemon selection and archive equality, portable ownership, installer handoffs, final `release.cjs --verify` and rejection of late mutation. Desktop `npm test` passed 1,612 tests with 15 native Windows tests and one optional Chromium test skipped. Python release and launcher suites passed 88 tests. All 29 targeted `wsrsrc` contracts passed. `go vet` passed for Darwin, Linux and Windows. The Go and JS wait ratchets and Windows static guards passed without new baselines.
+- Shell syntax, ShellCheck, three-workflow YAML and actionlint checks passed. The unmodified canary workflow retains its 35-asset guard. All 66 site checks and 38 documentation link checks passed. Headless Chromium verified both languages at 320 and 1280 pixels. Final code checks had zero warnings. Each remote check emitted one SSH transport warning.
+- Full independent correctness, fit, test and performance review cleared `fd2e1bb5ce..d1322b693a` with no Critical or Important findings. Minor notes covered duplicate outer signature handling, positional filename mapping and static PowerShell checks.
+- Authenticode mutations, action outcomes and native installer compilers were simulated. No application, credentials, live signing or native Windows acceptance were attempted. Live artifact XML, approval timing, optional future test signing and clean Windows 11 SAC and AhnLab V3 checks remain deferred. Current Windows downloads remain unsigned.
