@@ -932,7 +932,7 @@ func TestCIWaitBudgetTimeoutAlignment(t *testing.T) {
 	run := ciStepBlock(t, matrix, "Run tests")
 	runEnv := ciMappingEntry(t, run, 8, "env")
 	for _, want := range []string{
-		"          WS_SHARD_DEADLINE_SEC: \"840\"\n",
+		"          WS_SHARD_DEADLINE_SEC: \"960\"\n",
 		"          WS_SHARD_DISCOVERY_TIMEOUT_SEC: \"360\"\n",
 		"          GOTRACEBACK: all\n",
 		"          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs\n",
