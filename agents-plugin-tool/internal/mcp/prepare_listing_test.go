@@ -152,6 +152,13 @@ func TestPrepareDocLockedSchemasAndLiveMode(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeSession)
+	if _, err := s.sessions.updatePrepareLedger(f.hosted, func(l *PrepareLedger) error {
+		l.EnforceConfirmed = true
+		l.UnlockedTools = []string{"doc"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var detail map[string]any
 	docJSON(t, s, f.hosted, map[string]any{"tool": "git.status"}, &detail)
 	if detail["locked"] != true || !strings.Contains(detail["brief"].(string), prepareDocLockMarker) {
@@ -219,6 +226,13 @@ func TestPrepareDocDirectOnly(t *testing.T) {
 	s.execCutover = wsagent.BackendClaude
 	s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
 	s.approvalStrategy = func() string { return string(wsagent.ApprovalStrategyNativeAuto) }
+	if _, err := s.sessions.updatePrepareLedger(f.hosted, func(l *PrepareLedger) error {
+		l.EnforceConfirmed = true
+		l.UnlockedTools = []string{"doc"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var detail map[string]any
 	docJSON(t, s, f.hosted, map[string]any{"tool": "exec.run"}, &detail)
 	if detail["locked"] != true || detail["input_schema"] != nil {
