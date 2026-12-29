@@ -83,6 +83,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	MetaSessionPromotePath:     false,
 	"/internal/user-alert":     false,
 	ConfigChangedPath:          false,
+	webCardLookupPath:          false,
 	"/agents/by-token/":        false,
 	pwaPrefix:                  true,
 	"publicAsset":              true,
@@ -112,6 +113,9 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		}
 	}
 	switch {
+	case lower == "/internal/webcard" || strings.HasPrefix(lower, "/internal/webcard/"):
+		// Admission lookup is a pinned-daemon bearer surface, including aliases.
+		return true
 	case lower == "/api/dev/live-source/swap":
 		// A live source controls executable code on the dashboard origin.
 		return true

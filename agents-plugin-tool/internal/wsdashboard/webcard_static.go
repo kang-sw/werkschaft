@@ -12,7 +12,7 @@ import (
 // restricted registerDir entry point retains its existing narrower contract.
 // Outside mounts must be explicitly absolute directories: neither a relative
 // escape nor an in-root symlink can select the outside policy.
-func (g *webRegistry) registerDirForOwner(root, p string, owner bool) (*webEntry, string, error) {
+func (g *webRegistry) registerDirForOwner(root, p string, owner bool, registration ...webRegistrationContext) (*webEntry, string, error) {
 	refuse := &webRefusal{"a web card opens a file or folder under the session root, or an outside folder for the local owner"}
 	if !validEntrySyntax(root) || !validEntrySyntax(p) {
 		return nil, "", refuse
@@ -102,15 +102,15 @@ func (g *webRegistry) registerDirForOwner(root, p string, owner bool) (*webEntry
 	if g.closed {
 		return nil, "", errWebClosed
 	}
+	if g.byKey[key] == nil && len(g.byID) >= webRegistryCap {
+		return nil, "", errWebRegistryCap
+	}
 	e, created := g.entry(key, func(e *webEntry) {
 		e.dir, e.file, e.base = candidate.dir, candidate.file, candidate.base
 		e.root, e.mount = candidate.root, candidate.mount
 		e.ownerOnly, e.outside = candidate.ownerOnly, candidate.outside
 	})
-	if _, err := g.ensure(e); err != nil {
-		if created {
-			g.forget(e)
-		}
+	if err := g.finishRegistration(e, created, registration); err != nil {
 		return nil, "", err
 	}
 	return e, inner, nil

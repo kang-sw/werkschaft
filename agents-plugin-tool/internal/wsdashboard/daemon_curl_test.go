@@ -58,6 +58,7 @@ func TestDaemonCurlAccessExemptClassificationComplete(t *testing.T) {
 		"MetaPrunePath":             MetaPrunePath,
 		"MetaSessionPromotePath":    MetaSessionPromotePath,
 		"ConfigChangedPath":         ConfigChangedPath,
+		"webCardLookupPath":         webCardLookupPath,
 		"pwaPrefix":                 pwaPrefix,
 		"httpAuthOAuthCallbackPath": httpAuthOAuthCallbackPath,
 	}

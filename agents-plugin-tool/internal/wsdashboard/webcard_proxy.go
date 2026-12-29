@@ -79,7 +79,9 @@ import (
 // wrapper load recreates it on the same port when it can, so the page's
 // origin, and the storage keyed to it, survive. Daemon.Close closes every
 // listener, and the registry then refuses new ones. Registrations live in
-// daemon memory only.
+// daemon memory only. Static instance registrations are removed and their
+// listener closed immediately on the last explicit release or lease expiry,
+// unless a genuine legacy load/heartbeat still keeps the target live.
 
 const (
 	// webListenerCap bounds the live listeners; a new one past it is
@@ -158,12 +160,18 @@ type webEntry struct {
 	base    string
 	// Static policy is immutable after registration. mount is the lexical
 	// scope, root the session root for dot checks (the volume root outside).
-	root, mount string
-	ownerOnly   bool
-	outside     bool
-	port        int
-	ln          *webListener
-	beat        time.Time
+	root, mount   string
+	ownerOnly     bool
+	outside       bool
+	port          int
+	ln            *webListener
+	beat          time.Time // genuine ID-less loads and heartbeats only
+	activity      time.Time // registry retention, independent of legacy liveness
+	managed       bool
+	leases        map[string]*webLease
+	expiry        webLeaseHeap
+	origins       map[string]int
+	legacyOrigins map[string]time.Time
 }
 
 // webListener is a target's live listener.
@@ -226,19 +234,27 @@ func (g *webRegistry) run(every time.Duration) {
 	}
 }
 
-// sweep closes every listener idle past g.idle. A request in flight, an
-// open upgraded connection, or a live card keeps a listener's idle clock at
-// zero.
+// sweep expires static instance leases and closes legacy/dev listeners idle
+// past g.idle. In-flight requests, upgrades, and live cards reset the idle clock;
+// explicit static release and last-lease expiry do not wait for that clock.
 func (g *webRegistry) sweep() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
 	for _, e := range g.byKey {
 		l := e.ln
-		if l == nil {
+		g.pruneLeases(e, now)
+		if e.target == nil && e.managed && len(e.leases) == 0 && !g.legacyLive(e, now) {
+			g.releaseEntry(e)
 			continue
 		}
-		if l.inflight > 0 || len(l.conns) > 0 || now.Sub(e.beat) < g.live {
+		if l == nil {
+			if now.Sub(e.activity) >= g.idle+g.live {
+				g.forget(e)
+			}
+			continue
+		}
+		if l.inflight > 0 || len(l.conns) > 0 || g.legacyLive(e, now) || len(e.leases) > 0 {
 			l.active = now
 			continue
 		}
@@ -334,7 +350,7 @@ func webTarget(raw string) (*url.URL, string, error) {
 // registerURL registers the dev-server page at raw and makes sure its
 // listener runs. It returns the entry and the path to open on the proxy
 // origin. A refused target is a *webRefusal; a full registry errWebCap.
-func (g *webRegistry) registerURL(raw string) (*webEntry, string, error) {
+func (g *webRegistry) registerURL(raw string, registration ...webRegistrationContext) (*webEntry, string, error) {
 	target, inner, err := webTarget(raw)
 	if err != nil {
 		return nil, "", err
@@ -349,11 +365,11 @@ func (g *webRegistry) registerURL(raw string) (*webEntry, string, error) {
 		return nil, "", &webRefusal{fmt.Sprintf("port %d is the dashboard's own", port)}
 	}
 	key := target.String()
+	if g.byKey[key] == nil && len(g.byID) >= webRegistryCap {
+		return nil, "", errWebRegistryCap
+	}
 	e, created := g.entry(key, func(e *webEntry) { e.target, e.base = target, key })
-	if _, err := g.ensure(e); err != nil {
-		if created {
-			g.forget(e)
-		}
+	if err := g.finishRegistration(e, created, registration); err != nil {
 		return nil, "", err
 	}
 	return e, inner, nil
@@ -396,28 +412,12 @@ func (g *webRegistry) forget(e *webEntry) {
 // listener started or recreated, and its port. A wrapper load counts as a
 // live card. A nil entry is an unknown id.
 func (g *webRegistry) frame(id string) (*webEntry, int, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	e := g.byID[id]
-	if e == nil {
-		return nil, 0, nil
-	}
-	e.beat = g.now()
-	port, err := g.ensure(e)
-	return e, port, err
+	return g.frameForInstance(id, "", "")
 }
 
-// heartbeat marks the target registered as id live; false for an unknown
-// id.
+// heartbeat is the legacy ID-less heartbeat entry point.
 func (g *webRegistry) heartbeat(id string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	e := g.byID[id]
-	if e == nil {
-		return false
-	}
-	e.beat = g.now()
-	return true
+	return g.beatInstance(id, "", "")
 }
 
 // ensure starts e's listener when it has none: on its last port when that
@@ -453,6 +453,9 @@ func (g *webRegistry) ensure(e *webEntry) (int, error) {
 		l.proxy = g.reverseProxy(e.target)
 	}
 	l.srv = &http.Server{Handler: l, ReadHeaderTimeout: 10 * time.Second}
+	if e.port != l.port {
+		e.legacyOrigins = nil // the previous bound origin is no longer registered
+	}
 	e.ln, e.port = l, l.port
 	go func() { _ = l.srv.Serve(ln) }()
 	return l.port, nil

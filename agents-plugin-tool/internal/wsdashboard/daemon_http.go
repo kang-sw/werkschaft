@@ -116,6 +116,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/alerts/history", d.handleAlertHistory)
 	mux.HandleFunc("/api/alerts/read", d.handleAlertRead)
 	mux.HandleFunc("/internal/user-alert", d.handleInternalUserAlert)
+	mux.HandleFunc(webCardLookupPath, d.handleWebCardLookup)
 	d.registerCompanionPackRoutes(mux)
 	d.registerCatalogRoutes(mux)
 	d.registerSceneryPackRoutes(mux)

@@ -34,16 +34,22 @@ import (
 //     at registration, wrapper loads, and beats. Outside base is absolute.
 //     Every registration also returns origin_host (unbracketed hostname)
 //     and origin (the full bound proxy origin without a trailing slash).
+//     An optional card_instance_id acquires a lease and is echoed back.
 //   - GET /s/<reply-id>/web/<id>?p=<path> is the card's wrapper frame. The
 //     card's iframe loads it by a plain navigation, which sends no Origin,
 //     so sameOrigin cannot gate it: it takes localViewer (else 404) plus
 //     Sec-Fetch-Site same-origin and Sec-Fetch-Dest iframe (else 403). It
 //     starts or recreates the target's listener and frames the proxied page
 //     at p on the proxy origin. An unknown id answers 404 and the card
-//     registers again once.
+//     registers again once. Modern wrappers carry card_instance_id and the
+//     admitted full origin; a mismatch emits gone without an inner iframe.
 //   - POST /s/<reply-id>/web/<id>/beat is the wrapper's heartbeat, every
 //     minute while it is open, which keeps the target live (webLiveWindow).
-//     TrustedWrite-gated; an unknown id answers 404.
+//     TrustedWrite-gated; an unknown/expired instance answers 404. Empty bodies
+//     remain genuine ID-less legacy heartbeats.
+//   - POST /s/<reply-id>/web/<id>/unregister releases one live static instance
+//     named by card_instance_id. The last release closes the listener unless a
+//     real legacy heartbeat/load is still live. Dev/global URL cards are refused.
 //
 // The wrapper's response is the one exception to writeHTML's frame refusal
 // (frameAncestorsNone and X-Frame-Options DENY, pages.go): the session page
@@ -97,12 +103,13 @@ const webInnerSandbox = "allow-scripts allow-same-origin allow-forms allow-popup
 
 // webRegistration is the registration route's answer.
 type webRegistration struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Base       string `json:"base"`
-	Path       string `json:"path"`
-	OriginHost string `json:"origin_host"`
-	Origin     string `json:"origin"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Base           string `json:"base"`
+	Path           string `json:"path"`
+	OriginHost     string `json:"origin_host"`
+	Origin         string `json:"origin"`
+	CardInstanceID string `json:"card_instance_id,omitempty"`
 }
 
 // handleWeb serves the web card routes of one session; rest is the path
@@ -119,6 +126,8 @@ func (d *Daemon) handleWeb(w http.ResponseWriter, r *http.Request, replyID, rest
 		d.serveWebFrame(w, r, replyID, id)
 	case "beat":
 		d.webBeat(w, r, replyID, id)
+	case "unregister":
+		d.webUnregister(w, r, replyID, id)
 	default:
 		http.NotFound(w, r)
 	}
@@ -148,13 +157,23 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 		}
 	}
 	var req struct {
-		URL  string `json:"url"`
-		Path string `json:"path"`
+		URL            string          `json:"url"`
+		Path           string          `json:"path"`
+		CardInstanceID json.RawMessage `json:"card_instance_id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, webRequestLimit)).Decode(&req); err != nil || (req.URL == "") == (req.Path == "") {
 		http.Error(w, "the body names a url or a path", http.StatusBadRequest)
 		return
 	}
+	instance := ""
+	if len(req.CardInstanceID) != 0 {
+		if json.Unmarshal(req.CardInstanceID, &instance) != nil || !validWebInstanceID(instance) {
+			http.Error(w, "invalid card_instance_id", http.StatusBadRequest)
+			return
+		}
+	}
+	var response webRegistration
+	registration := webRegistrationContext{instance: instance, viewerHost: canonicalLoopback(r.Host), response: &response}
 	if replyID == LocalBrowseAnchor && req.Path != "" {
 		http.Error(w, "host web card supports url targets only", http.StatusBadRequest)
 		return
@@ -165,9 +184,9 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 		err   error
 	)
 	if req.URL != "" {
-		e, inner, err = d.web.registerURL(req.URL)
+		e, inner, err = d.web.registerURL(req.URL, registration)
 	} else {
-		e, inner, err = d.web.registerDirForOwner(s.Project, req.Path, d.fileViewer(r).owner)
+		e, inner, err = d.web.registerDirForOwner(s.Project, req.Path, d.fileViewer(r).owner, registration)
 	}
 	var refusal *webRefusal
 	switch {
@@ -183,8 +202,9 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 		kind = "static"
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	host, origin := d.web.registrationOrigin(e, canonicalLoopback(r.Host))
-	writeJSON(w, http.StatusOK, webRegistration{ID: e.id, Kind: kind, Base: e.base, Path: inner, OriginHost: host, Origin: origin})
+	response.ID, response.Kind, response.Base, response.Path = e.id, kind, e.base, inner
+	response.CardInstanceID = instance
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (d *Daemon) webBeat(w http.ResponseWriter, r *http.Request, replyID, id string) {
@@ -209,11 +229,82 @@ func (d *Daemon) webBeat(w http.ResponseWriter, r *http.Request, replyID, id str
 		http.NotFound(w, r)
 		return
 	}
-	if !d.web.heartbeat(id) {
+	instance, ok := readWebInstance(w, r, false)
+	if !ok {
+		return
+	}
+	if !d.web.beatInstance(id, instance, canonicalLoopback(r.Host)) {
 		http.Error(w, "unknown web card target", http.StatusNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// readWebInstance accepts an empty legacy beat body, but unregister always
+// requires a valid nonempty instance. Malformed JSON never becomes a legacy beat.
+func readWebInstance(w http.ResponseWriter, r *http.Request, required bool) (string, bool) {
+	var req map[string]json.RawMessage
+	dec := json.NewDecoder(io.LimitReader(r.Body, webRequestLimit))
+	err := dec.Decode(&req)
+	if err == io.EOF && !required {
+		return "", true
+	}
+	if err != nil || req == nil {
+		http.Error(w, "the body names a card_instance_id", http.StatusBadRequest)
+		return "", false
+	}
+	var extra any
+	if dec.Decode(&extra) != io.EOF {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return "", false
+	}
+	raw, supplied := req["card_instance_id"]
+	if !supplied && !required {
+		return "", true
+	}
+	var instance string
+	if !supplied || json.Unmarshal(raw, &instance) != nil || !validWebInstanceID(instance) {
+		http.Error(w, "invalid card_instance_id", http.StatusBadRequest)
+		return "", false
+	}
+	return instance, true
+}
+
+func (d *Daemon) webUnregister(w http.ResponseWriter, r *http.Request, replyID, id string) {
+	local, own := TrustedWrite(r)
+	if !local {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !own {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	if replyID == LocalBrowseAnchor || (d.web.ownerOnlyTarget(id) && !d.fileViewer(r).owner) {
+		http.NotFound(w, r)
+		return
+	}
+	instance, ok := readWebInstance(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.web.unregisterInstance(id, instance, canonicalLoopback(r.Host)) {
+		http.Error(w, "unknown web card instance", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeWebGone deliberately emits no inner iframe. The dashboard must register
+// and admit the new listener origin before retrying after a forced port rebind.
+func writeWebGone(w http.ResponseWriter) {
+	nonce := webNonce()
+	w.Header().Set("Content-Security-Policy", webFrameCSP(nonce, "'none'"))
+	writeWebFrame(w, http.StatusOK, "", `<script nonce="`+nonce+`">parent.postMessage({wsWeb:'gone'},location.origin)</script>`)
 }
 
 func (g *webRegistry) isDevTarget(id string) bool {
@@ -265,9 +356,18 @@ func (d *Daemon) serveWebFrame(w http.ResponseWriter, r *http.Request, replyID, 
 		http.NotFound(w, r)
 		return
 	}
-	e, port, err := d.web.frame(id)
+	instance := r.URL.Query().Get("card_instance_id")
+	if _, supplied := r.URL.Query()["card_instance_id"]; supplied && !validWebInstanceID(instance) {
+		http.Error(w, "invalid card_instance_id", http.StatusBadRequest)
+		return
+	}
+	e, port, err := d.web.frameForInstance(id, instance, host)
 	if e == nil || (replyID == LocalBrowseAnchor && e.target == nil) {
 		http.Error(w, "unknown web card target", http.StatusNotFound)
+		return
+	}
+	if errors.Is(err, errWebOriginChanged) {
+		writeWebGone(w)
 		return
 	}
 	if err != nil {
@@ -285,6 +385,11 @@ func (d *Daemon) serveWebFrame(w http.ResponseWriter, r *http.Request, replyID, 
 	// in-root/dev cards and their proxies stay same-site. Outside scopes
 	// select their entry-specific isolated hostname instead.
 	proxy := "http://" + net.JoinHostPort(e.originHost(host), strconv.Itoa(port))
+	if expected, supplied := r.URL.Query()["origin"]; (instance != "" || supplied) &&
+		(len(expected) != 1 || expected[0] != proxy) {
+		writeWebGone(w)
+		return
+	}
 	snap := wsdevassets.Current()
 	frame, err := webAssetFor(snap, "webframe.js")
 	if err != nil {
@@ -305,7 +410,7 @@ func (d *Daemon) serveWebFrame(w http.ResponseWriter, r *http.Request, replyID, 
 	body := `<iframe id="f" src="` + html.EscapeString(proxy+p) + `" sandbox="` + webInnerSandbox + `" referrerpolicy="no-referrer"></iframe>` +
 		`<script nonce="` + nonce + `">` + string(frame) + `</script>`
 	w.Header().Set("Content-Security-Policy", webFrameCSP(nonce, proxy))
-	writeWebFrame(w, http.StatusOK, ` data-proxy="`+html.EscapeString(proxy)+`" data-beat="/s/`+html.EscapeString(replyID)+`/web/`+html.EscapeString(id)+`/beat"`, body)
+	writeWebFrame(w, http.StatusOK, ` data-instance="`+html.EscapeString(instance)+`" data-proxy="`+html.EscapeString(proxy)+`" data-beat="/s/`+html.EscapeString(replyID)+`/web/`+html.EscapeString(id)+`/beat"`, body)
 }
 
 // webFrameCSP is the wrapper's policy: its own nonced script, inline style,
