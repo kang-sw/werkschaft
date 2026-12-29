@@ -342,33 +342,63 @@ export function createAdvancedScenarios({ opt, inst, assert, sleep, until, makeC
     name: "restart",
     about: "a static card comes back after a daemon restart: the page reload re-registers its path",
     async run(t) {
+      const dashboard = await t.isolateDashboardReloads();
       await t.open();
       await t.plusWeb("site/app.html");
       await t.ready(t.card());
       await t.inner(t.card(), "/app.html");
-      await t.fx.restart();
+      const registerPath = `/s/${t.fx.rid}/web`;
+      const registrations = () => t.posts.filter((p) => p === registerPath).length;
+      let verifyHeld = await dashboard.hold();
       t.posts.length = 0;
+      await t.fx.restart();
+      await verifyHeld();
+      assert(registrations() === 0, "the static card registered before the explicit page reload");
       await t.reload();
-      await until("the restored card", async () => (await t.count()) === 1, 15000);
+      await waitUntil("the restored card", async () => (await t.count()) === 1);
       await t.ready(t.card());
       const f = await t.inner(t.card(), "/app.html");
       assert(await f.locator("#static-title").count(), "the restored static card does not show its page");
-      assert(t.posts.includes(`/s/${t.fx.rid}/web`), `the restored card did not register again: ${t.posts.join(", ")}`);
-      // A card left open across the restart re-registers on its own.
-      await t.fx.restart();
+      assert(registrations() === 1, `the restored card did not register exactly once: ${t.posts.join(", ")}`);
+      // Keep this session's old wrapper across the next reboot. Only the
+      // unrelated dashboard boot-change reload is held. Reload the old
+      // wrapper URL itself to exercise gone/retry, then the UI reload action.
+      const staleStatic = t.card();
+      const staleStaticPath = new URL((await t.wrapper(staleStatic)).url()).pathname;
+      verifyHeld = await dashboard.hold();
       t.posts.length = 0;
-      await t.swap(t.card(), () => t.card().locator('.bc-acts button[title="Reload"]').click(), "/app.html");
-      assert(t.posts.includes(`/s/${t.fx.rid}/web`), "the reload after a restart did not register again");
+      await t.fx.restart();
+      await verifyHeld();
+      assert(registrations() === 0, "the static wrapper recovered before its stale-ID reload");
+      const [staleStaticReply, restored] = await Promise.all([
+        t.page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === staleStaticPath),
+        t.swap(staleStatic, () => staleStatic.locator("iframe.wc-frame").evaluate((f) => { f.src = f.src; }), "/app.html"),
+      ]);
+      assert(staleStaticReply.status() === 404, "the old static wrapper URL did not report a stale ID");
+      assert(await restored.locator("#static-title").count(), "the stale static wrapper did not recover its page");
+      assert(registrations() === 1, `the stale static wrapper did not register exactly once: ${t.posts.join(", ")}`);
+      assert(await staleStatic.locator(".wc-note").isHidden(), "the recovered static card shows a note");
+      t.posts.length = 0;
+      await t.swap(staleStatic, () => staleStatic.locator('.bc-acts button[title="Reload"]').click(), "/app.html");
+      assert(registrations() === 1, `the explicit static reload did not register exactly once: ${t.posts.join(", ")}`);
       // A dev card left open across a restart: moving it to another page on
       // the same server loads the wrapper under its old id, which answers
       // 404; the card registers again once and shows the page.
       await t.closeWebCards();
       const dev = await openDev(t, "/");
-      await t.fx.restart();
+      const staleDevPath = new URL((await t.wrapper(dev)).url()).pathname;
+      verifyHeld = await dashboard.hold();
       t.posts.length = 0;
+      await t.fx.restart();
+      await verifyHeld();
+      assert(registrations() === 0, "the dev wrapper recovered before its stale-ID navigation");
       await dev.locator(".wc-url").fill(`http://127.0.0.1:${t.fx.up.port}/errors`);
-      await t.swap(dev, () => dev.locator(".wc-url").press("Enter"), "/errors");
-      assert(t.posts.filter((p) => p === `/s/${t.fx.rid}/web`).length === 1, `the stale wrapper did not register again exactly once: ${t.posts.join(", ")}`);
+      const [staleDevReply] = await Promise.all([
+        t.page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === staleDevPath),
+        t.swap(dev, () => dev.locator(".wc-url").press("Enter"), "/errors"),
+      ]);
+      assert(staleDevReply.status() === 404, "the old dev wrapper URL did not report a stale ID");
+      assert(registrations() === 1, `the stale wrapper did not register again exactly once: ${t.posts.join(", ")}`);
       assert(await dev.locator(".wc-note").isHidden(), "the re-registered card shows a note");
     },
   },
@@ -379,17 +409,25 @@ export function createAdvancedScenarios({ opt, inst, assert, sleep, until, makeC
       // A fake clock in every frame of this context, so the wrapper's
       // minute-long heartbeat interval can be run forward.
       await t.context.clock.install();
+      const dashboard = await t.isolateDashboardReloads();
       await t.open();
       const dev = await openDev(t, "/");
-      await t.fx.restart();
+      const verifyHeld = await dashboard.hold();
+      const wrapper = await t.wrapper(dev), staleBeat = new URL(wrapper.url()).pathname + "/beat";
       t.posts.length = 0;
+      await t.fx.restart();
+      const beatReply = t.page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === staleBeat);
       await t.page.clock.runFor(61000);
-      await until("a heartbeat and a new registration", () => t.posts.includes(`/s/${t.fx.rid}/web`), 8000);
+      assert((await beatReply).status() === 404, "the old wrapper's heartbeat did not report a stale ID");
+      await verifyHeld();
+      await waitUntil("a heartbeat and a new registration", () => t.posts.includes(`/s/${t.fx.rid}/web`));
       const beats = t.posts.filter((p) => p.endsWith("/beat")).length;
       assert(beats >= 1, `no heartbeat was posted: ${t.posts.join(", ")}`);
       await t.page.clock.runFor(1000);
       await t.ready(dev);
       await t.inner(dev, "/");
+      assert(t.posts.filter((p) => p === `/s/${t.fx.rid}/web`).length === 1,
+        `the heartbeat recovery did not register exactly once: ${t.posts.join(", ")}`);
     },
   },
   {

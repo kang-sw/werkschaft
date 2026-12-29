@@ -222,6 +222,58 @@ export async function makeContext(browser, fx, o = {}) {
     },
     cards: () => session.locator(WEB),
     count: () => session.locator(WEB).count(),
+    // Web references live in the rich editor, not the legacy #cchips tray.
+    capsules: (kind) => session.locator(`#ctext + .wsc-editor [data-wsc-kind="${kind}"]`),
+    async capsulePayload(kind, i = -1) {
+      const capsules = t.capsules(kind);
+      const capsule = i < 0 ? capsules.last() : capsules.nth(i);
+      return JSON.parse(await capsule.getAttribute("data-wsc-payload"));
+    },
+    // Install before open(). Keep real stream handshakes and all other data,
+    // but hold boot-change assets notifications after the session establishes.
+    // Otherwise dashboard-stream-reload.js intentionally reloads the shell,
+    // destroying the old wrappers whose recovery these scenarios exercise.
+    async isolateDashboardReloads() {
+      const paths = ["/rail/events", `/s/${fx.rid}/events`];
+      const host = new URL(fx.base).host;
+      const initialBoots = new Map(), latestBoots = new Map(), suppressed = new Map();
+      let paused = false;
+      await context.routeWebSocket((u) => u.protocol === "ws:" && u.host === host && paths.includes(u.pathname), (socket) => {
+        const pathname = new URL(socket.url()).pathname;
+        const server = socket.connectToServer();
+        server.onMessage((message) => {
+          // Forward binary envelopes and non-JSON data verbatim as well.
+          let envelope;
+          if (typeof message === "string") {
+            try { envelope = JSON.parse(message); } catch { /* forward unchanged */ }
+          }
+          if (envelope?.event === "assets" && typeof envelope.data?.bootId === "string" && envelope.data.bootId) {
+            const boot = envelope.data.bootId;
+            if (!initialBoots.has(pathname)) initialBoots.set(pathname, boot);
+            latestBoots.set(pathname, boot);
+            if (paused && boot !== initialBoots.get(pathname)) {
+              suppressed.set(pathname, (suppressed.get(pathname) || 0) + 1);
+              return;
+            }
+          }
+          socket.send(message);
+        });
+      });
+      return {
+        async hold() {
+          await waitUntil("the shell and session streams' initial boot notifications", () => paths.every((p) => latestBoots.has(p)));
+          paused = true;
+          const before = paths.map((p) => ({ path: p, boot: latestBoots.get(p), count: suppressed.get(p) || 0 }));
+          const heldSession = session;
+          // Call after restart (and after advancing the fake clock, if used).
+          return async () => {
+            await waitUntil("new boot notifications held on both dashboard streams", () => before.every((s) =>
+              latestBoots.get(s.path) !== s.boot && (suppressed.get(s.path) || 0) > s.count));
+            assert(session === heldSession && !heldSession.isDetached(), "the shell reloaded during the stale-wrapper check");
+          };
+        },
+      };
+    },
     // card is the web card at index i in page order (-1: the last); a
     // scenario with one card uses it, otherwise opened() names the card.
     card: (i = -1) => (i < 0 ? session.locator(WEB).last() : session.locator(WEB).nth(i)),
