@@ -64,12 +64,13 @@ import (
 // wrapper's inner frame, a grandchild of the session page, so its posts
 // reach the card only through the wrapper's relay (webframe.js):
 //
-//   - inner -> wrapper: posted to the dashboard origin only (http, the
-//     page's own host name, the daemon's port), never "*". The wrapper
-//     relays a message whose source is its inner frame, whose origin is
-//     the proxy origin, and whose type is an inner -> host one (never
-//     frame or gone: the card cannot tell a relayed message from the
-//     wrapper's own) up to its parent, with targetOrigin its own origin.
+//   - The wrapper sends {wsWeb: "init", origin, late} to the exact proxy
+//     origin. An isolated page binds the dashboard origin only when it
+//     matches its parent sender on a supported loopback host and daemon
+//     port. Same-host pages can also speak to a legacy wrapper directly.
+//   - The inner frame posts only to that dashboard origin. The wrapper
+//     relays only inner message types from its inner window at the proxy
+//     origin. It reserves frame, beat and gone for its own use.
 //   - host -> wrapper -> inner: the card posts to its iframe's window with
 //     targetOrigin its own origin; the wrapper relays a message whose source
 //     is its parent and whose origin is its own down to the inner frame with
@@ -79,10 +80,10 @@ import (
 //     and its source is the card's iframe window; a direct post from the
 //     inner frame (another source) is dropped.
 //
-// Types, wrapper -> host: {wsWeb: "frame", proxy} once the wrapper loads
-// (proxy is the proxy origin); {wsWeb: "gone"} when a heartbeat finds the id
-// unknown. Inner -> host (relayed): {wsWeb: "ready", path} once the script
-// runs (path: the page's location path, search, and hash on the proxy
+// The wrapper sends {wsWeb: "frame", proxy} on load and {wsWeb: "beat",
+// proxy} on heartbeat success. A stale registration or changed listener
+// origin yields {wsWeb: "gone"}. The inner frame signals readiness
+// separately via {wsWeb: "ready", path} (the path, search and hash on the proxy
 // origin); {wsWeb: "pick", path, selector, text} for a picked element;
 // {wsWeb: "picking", on} when pick mode turns on or off on the page's side
 // (a pick or Escape ends it); {wsWeb: "errors", count} when the error count

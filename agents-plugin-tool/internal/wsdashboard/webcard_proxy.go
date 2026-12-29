@@ -800,9 +800,8 @@ func startTag(lower []byte, tag string) int {
 	}
 }
 
-// serveInject serves the injected script with the daemon's port baked in:
-// the script posts only to the dashboard's origin, its own host name on
-// that port.
+// serveInject embeds the daemon port so an isolated page can validate
+// the dashboard origin announced by its parent wrapper.
 func (l *webListener) serveInject(w http.ResponseWriter, r *http.Request) {
 	if !readMethod(w, r) {
 		return
