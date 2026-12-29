@@ -673,7 +673,14 @@
       }
     },
     "261229-feat-remote-pwa-mobile-lightbox-back-idb-cache": {
-      "registered_at": "2026-12-29T09:38:18Z"
+      "registered_at": "2026-12-29T09:38:18Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-29T10:19:22Z"
+      }
     },
     "261229-feat-session-rail-workspace-header-cleanup": {
       "registered_at": "2026-12-29T09:36:43Z"
