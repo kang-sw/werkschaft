@@ -99,24 +99,41 @@ test("mobile bootstrap clears loading content before mounting, reconnects on foc
     close() {}
   }
   const container = { ownerDocument: document, textContent: "Loading Werkschaft Remote…" };
+  const store = { listHosts: async () => [] };
+  let diskCacheCreations = 0, mountedDisk: unknown, attachmentDestroyCalls = 0, diskCloseCalls = 0;
+  const diskCache = {
+    lookup: async () => undefined,
+    purgeHost: async () => {},
+    clearAll: async () => {},
+    close() { diskCloseCalls++; },
+  };
   const context = { URL, navigator: {}, RemoteChatBroker: Broker, RemoteRelayHostAdapter: RemoteAdapter,
     watchPushPrefs: () => () => {},
     watchNotifications: () => () => {}, dismissConversationNotifications: async () => {},
     watchConnectionRecovery: (doc: Document, win: Window, recover: () => void) => watchConnectionRecovery(doc, win, recover, timers),
+    createAttachmentDiskCache: (providedStore: unknown) => {
+      assert.equal(providedStore, store); diskCacheCreations++; return diskCache;
+    },
+    createAttachmentMount: (_broker: unknown, providedDisk: unknown) => {
+      mountedDisk = providedDisk;
+      return { settled: async () => {}, destroy() { attachmentDestroyCalls++; diskCache.close(); } };
+    },
     mountRemoteChat: (element: typeof container) => {
       assert.equal(element, container); assert.equal(element.textContent, "", "the mounted shell replaces the loading text");
       return { focusLatestUnread() { focuses++; }, destroy() {} };
     },
   };
   const boot = runInNewContext(code + "\nbootstrapMobileRemoteChat", context);
-  const view = await boot(container, { store: { listHosts: async () => [] } });
+  const view = await boot(container, { store });
+  assert.equal(diskCacheCreations, 1); assert.equal(mountedDisk, diskCache);
   assert.equal(connects, 1); assert.equal(focuses, 1);
   subscribers.forEach((fn) => fn({ type: "adapter", hostId: "remote", event: { type: "state", state: "reconnecting" } }));
   listeners.get("message")!({ data: { type: "remote_focus_latest" } });
   assert.equal(connects, 1); assert.equal(focuses, 2); assert.equal(probes, 1);
   listeners.get("visibilitychange")!({}); timers.advance(300); assert.equal(probes, 2);
   document.visibilityState = "hidden"; listeners.get("visibilitychange")!({}); timers.advance(300); assert.equal(probes, 2);
-  view.destroy(); assert.equal(listeners.size, 0);
+  view.destroy(); view.destroy();
+  assert.equal(attachmentDestroyCalls, 1); assert.equal(diskCloseCalls, 1); assert.equal(listeners.size, 0);
 });
 
 test("shell scrubs pairing before network work and preserves it for localized retries", () => {
