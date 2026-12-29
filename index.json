@@ -679,7 +679,14 @@
       }
     },
     "261229-refactor-desktop-hosted-zero-python": {
-      "registered_at": "2026-12-29T14:29:40Z"
+      "registered_at": "2026-12-29T14:29:40Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-29T23:50:27Z"
+      }
     },
     "261230-bug-whiteboard-sidecar-toggle-llm-compaction": {
       "registered_at": "2026-12-29T23:24:29Z",
