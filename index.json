@@ -659,7 +659,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-29T22:04:41Z"
+        "touched_at": "2026-12-29T22:06:23Z",
+        "impl": {
+          "branch": "impl/develop/goes-emu-hull"
+        }
       }
     },
     "261229-refactor-daemon-darwin-watcher-mux-and-audit-read-fds": {
