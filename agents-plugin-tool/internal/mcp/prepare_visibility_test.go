@@ -63,7 +63,7 @@ func TestPrepareVisibilityFollowsMode(t *testing.T) {
 	}
 
 	offCatalog, offSurface := check("builtin", false)
-	for _, mode := range []string{PrepareModeShadow, PrepareModeEnforce} {
+	for _, mode := range []string{PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce} {
 		setPrepareMode(t, s, key, mode, wsconfig.ScopeProject)
 		ck, sk := check(mode, true)
 		if reflect.DeepEqual(ck, offCatalog) || reflect.DeepEqual(sk, offSurface) {
@@ -124,11 +124,11 @@ func TestPrepareIsChildSafe(t *testing.T) {
 	}
 }
 
-// Discovery offers off and shadow only. A stored enforce stays writable and
-// says that it runs as shadow.
-func TestPrepareModeOffersOffAndShadowOnly(t *testing.T) {
+// Discovery and the settings page offer all four modes, and each one is
+// writable without a warning.
+func TestPrepareModeOffersAllFourModes(t *testing.T) {
 	t.Parallel()
-	offered := []string{PrepareModeOff, PrepareModeShadow}
+	offered := []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce}
 	entry := registryEntryByKey(wsconfig.ItemPrepareMode)
 	if entry.HiddenFromDiscovery() || registryEntryByKey(wsconfig.ItemPrepareTimeoutSec).HiddenFromDiscovery() {
 		t.Fatal("prepare settings are hidden from discovery")
@@ -149,20 +149,17 @@ func TestPrepareModeOffersOffAndShadowOnly(t *testing.T) {
 
 	s, _, lead := newParallelManifestServer(t)
 	list := keyedCall(t, s, 954000, lead, "config.list", map[string]any{"format": "json"})
-	if out := toolText(t, list); toolIsError(t, list) || !strings.Contains(out, wsconfig.ItemPrepareMode) || !strings.Contains(out, wsconfig.ItemPrepareTimeoutSec) || strings.Contains(out, PrepareModeEnforce+`"`) {
+	if out := toolText(t, list); toolIsError(t, list) || !strings.Contains(out, wsconfig.ItemPrepareMode) || !strings.Contains(out, wsconfig.ItemPrepareTimeoutSec) || !strings.Contains(out, PrepareModeWarn+`"`) || !strings.Contains(out, PrepareModeEnforce+`"`) {
 		t.Fatalf("config.list does not offer the prepare settings as expected:\n%s", out)
 	}
 
-	for i, tc := range []struct {
-		mode string
-		warn bool
-	}{{PrepareModeShadow, false}, {PrepareModeEnforce, true}} {
-		resp := keyedCall(t, s, 954010+2*i, lead, "config.tune", map[string]any{"key": wsconfig.ItemPrepareMode, "value": tc.mode})
-		if toolIsError(t, resp) || strings.Contains(toolText(t, resp), PrepareEnforceNotEnforcedWarning) != tc.warn {
-			t.Errorf("config.tune %s = %s, want warning %t", tc.mode, toolText(t, resp), tc.warn)
+	for i, mode := range offered {
+		resp := keyedCall(t, s, 954010+2*i, lead, "config.tune", map[string]any{"key": wsconfig.ItemPrepareMode, "value": mode})
+		if toolIsError(t, resp) || strings.Contains(toolText(t, resp), "warning:") {
+			t.Errorf("config.tune %s = %s, want a clean write", mode, toolText(t, resp))
 		}
-		if got := configGetJSON(t, s, 954011+2*i, map[string]any{"session_key": lead, "key": wsconfig.ItemPrepareMode}); got.Value != tc.mode {
-			t.Errorf("stored prepare.mode = %+v, want %s", got, tc.mode)
+		if got := configGetJSON(t, s, 954011+2*i, map[string]any{"session_key": lead, "key": wsconfig.ItemPrepareMode}); got.Value != mode {
+			t.Errorf("stored prepare.mode = %+v, want %s", got, mode)
 		}
 	}
 }

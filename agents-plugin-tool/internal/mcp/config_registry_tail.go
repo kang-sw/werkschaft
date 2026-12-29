@@ -253,9 +253,8 @@ var configRegistryEntriesTail = []configKeyEntry{
 		}},
 		ValueFields: []tuningField{{
 			Name:        "value",
-			Description: "off or shadow. Omit when reset is true.",
-			// enforce stays writable (prepareModeKey.Enum) but is not offered.
-			Enum: []string{PrepareModeOff, PrepareModeShadow},
+			Description: "off, shadow, warn, or enforce. Omit when reset is true.",
+			Enum:        []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce},
 		}},
 		NoAgentVisible: true,
 		ResolverBacked: true,

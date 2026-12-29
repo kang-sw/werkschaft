@@ -58,7 +58,7 @@ func (s *Server) resolvePrepareMode(sessionKey string) string {
 		return PrepareModeOff
 	}
 	switch mode := strings.ToLower(strings.TrimSpace(resolved.Value)); mode {
-	case PrepareModeShadow, PrepareModeEnforce:
+	case PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce:
 		return mode
 	default:
 		return PrepareModeOff
