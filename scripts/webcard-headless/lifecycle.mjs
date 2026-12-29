@@ -218,6 +218,8 @@ export async function makeContext(browser, fx, o = {}) {
       await context.addCookies([{ ...inst.cookie, url: new URL(url).origin }]);
       await page.goto(url);
       await t.sessionFrame();
+      // The one-column layout opens on Conversation and defers hidden topics.
+      if (!await session.locator("#bcol").isVisible()) await session.locator('[data-cv-right="board"]:visible').click();
       await until("the board's topic", () => t.boardFrame(), 15000);
     },
     cards: () => session.locator(WEB),
