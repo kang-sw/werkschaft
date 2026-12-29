@@ -505,6 +505,14 @@ func (s *Server) injectParallelWorktreeDirective(body string) string {
 	return injectAtSectionEnd(body, "### Git", block)
 }
 
+// injectParallelCoreDirective keeps the active-mode marker while directing
+// the lead to prepare for the full procedure, which remains in the palette.
+func (s *Server) injectParallelCoreDirective(body string) string {
+	block := "> **Active:** " + wsagent.ParallelWorktreeDirective + "\n\n" +
+		s.namespaced("#### Parallel mode\n\nCall {{ns}}/prepare for parallel worktree rules before planning or landing branches, and for review rules on review_watermark_sweep, review_watermark, or review_watermark_diverged.")
+	return injectAtSectionEnd(body, "### Git", block)
+}
+
 // injectAtSectionEnd places block at the end of the section that heading
 // opens, before the next "### " or "## " heading; a body without heading
 // gets block appended so the text is never lost. Part marker lines directly

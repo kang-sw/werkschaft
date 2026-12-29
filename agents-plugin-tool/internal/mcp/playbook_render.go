@@ -198,6 +198,14 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 // part collector, which marks where each workflow manual part starts (see
 // preparePartCollector). A nil collector leaves the body untouched.
 func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	return renderPlaybookBodyWithManualParts(s, parts, nil, callerKey, profile, rsrcRoot, name, group, callerContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, selfExecuted, inline...)
+}
+
+// renderPlaybookBodyWithManualParts shares the canonical render pipeline with
+// the explicit core-manual include selection. A nil selection is canonical;
+// only renderLeadCoreBody supplies an alternate list.
+func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, manualParts []string, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	coreManual := name == workflowManualPlaybookName && manualParts != nil
 	if name != workflowManualPlaybookName {
 		parts = nil
 	}
@@ -241,6 +249,25 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 	load := func(target string) (wsrsrc.LoadedPlaybook, error) {
 		if daemonAgents && name == workflowManualPlaybookName {
 			target = ""
+		}
+		if coreManual {
+			// LoadPartsFS verifies both the main resource and every selected
+			// include. Keep only the verified includes: the loader's canonical
+			// main-body prefix has its own session invariant.
+			var bodies []string
+			loaded, err := wsrsrc.LoadPartsFS(rsrcRoot, name, target, profile, nil, manualParts, func(_ string, body string) (string, error) {
+				bodies = append(bodies, strings.TrimSpace(body))
+				return body, nil
+			})
+			if err != nil {
+				return wsrsrc.LoadedPlaybook{}, err
+			}
+			includes := strings.Join(bodies, "\n\n")
+			if includes == "" || !strings.HasSuffix(loaded.Body, includes) {
+				return wsrsrc.LoadedPlaybook{}, fmt.Errorf("core manual: verified includes do not match loaded body")
+			}
+			loaded.Body = includes
+			return loaded, nil
 		}
 		if name == workflowManualPlaybookName && s.vanillaManual() {
 			prefer, err := posture.enabled()
@@ -290,7 +317,7 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 				return guide, "", err
 			}
 		case workflowManualPlaybookName, "lead-ticket", "lead-mockup", "lead-coauthor-paged-document":
-			if s.sidecarLeadPrompt(callerKey) {
+			if !coreManual && s.sidecarLeadPrompt(callerKey) {
 				pb.Body = executeLeadTemplate(name, pb.Body)
 				sidecarManual = name == workflowManualPlaybookName
 			}
@@ -481,7 +508,7 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 			return "", "", err
 		}
 	}
-	if selfExecuted && name == workflowManualPlaybookName && !s.vanillaManual() {
+	if selfExecuted && name == workflowManualPlaybookName && !coreManual && !s.vanillaManual() {
 		// The delegation preference adds an invocation hint, not an executor
 		// procedure: eligibility remains owned by lead-delegate. In vanilla
 		// the alternate parts carry the preference (vanilla-delegation,
