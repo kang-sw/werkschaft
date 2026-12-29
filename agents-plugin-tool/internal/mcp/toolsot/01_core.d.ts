@@ -49,7 +49,7 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * State what you are about to do and get the rules, tool signatures and notes that apply. Call it directly before starting a task or moving to its next step, then follow rules_verbatim. A BLOCK or REDIRECT status unlocks no tools; read situational_note. Text already delivered to this session is left out unless force_redeliver is true.
+   * Call directly before a task or step for rules, tool signatures and notes. Follow rules_verbatim, then execute via ws/do using schemas_verbatim in a separate call; [direct] tools require top-level calls. Re-call if truncated, deferred_rule_ids or deferred_tools is set. BLOCK/REDIRECT unlocks nothing; obey situational_note. Set force_redeliver when prior rules are missing.
    * @returnsGo mcp.PrepareResponse
    * @tier 0
    * @brief Get the rules and tools for your next step.

@@ -59,14 +59,23 @@ func (s *Server) buildPreparePalette(sessionKey string) (*PreparePalette, error)
 		Bundles:      map[string]PrepareStepBundle{},
 		Tools:        map[string]PrepareToolEntry{},
 	}
-	s.addPrepareTools(p, key, entry)
-	if err := s.addPrepareParts(p, key, entry); err != nil {
+	snapshot := s.livePrepareEligibilitySnapshot(key, entry, true)
+	// Inspection resolves configuration without retaining a prepare-mode memo.
+	mode, _ := s.effectivePrepareModeFor(snapshot, s.resolvePrepareMode(key))
+	active := mode != PrepareModeOff
+	s.addPrepareTools(p, snapshot, active)
+	_, readsManual := p.Tools["workflow_manual"]
+	if active {
+		// Rule visibility follows E, independently of the baseline subtraction.
+		readsManual = s.sessionToolEligibility(snapshot, "workflow_manual").Eligible
+	}
+	if err := s.addPrepareParts(p, key, entry, readsManual); err != nil {
 		return nil, err
 	}
 	for _, bundle := range prepareStepBundles() {
 		bundle.RuleIDs = p.renderedRules(bundle.RuleIDs)
 		bundle.UnlockTools = p.listedTools(bundle.UnlockTools)
-		if len(bundle.RuleIDs) == 0 {
+		if len(bundle.RuleIDs) == 0 && (!active || len(bundle.UnlockTools) == 0) {
 			continue
 		}
 		p.Bundles[bundle.ID] = bundle
@@ -76,24 +85,30 @@ func (s *Server) buildPreparePalette(sessionKey string) (*PreparePalette, error)
 	return p, nil
 }
 
-// addPrepareTools projects the tools codeModeDiscoveryTools would list for
-// key, from authority it recovers without storing.
-func (s *Server) addPrepareTools(p *PreparePalette, key string, entry sessionEntry) {
-	// The connection latch, not session authority: every dispatch takes it.
-	s.initCodeModeConnection()
-	ck, sk := s.codeModeCapabilityKeysFor(key, entry, s.inspectCodeModeAuthority(key, entry))
+// addPrepareTools projects live E minus the role baseline in active modes.
+// The off path retains the legacy inner discovery projection.
+func (s *Server) addPrepareTools(p *PreparePalette, snapshot prepareEligibilitySnapshot, active bool) {
+	var visible []map[string]any
+	if active {
+		visible = s.projectEligibleTools(snapshot, false)
+	} else {
+		visible = s.codeModeVisibleTools(snapshot.key, snapshot.entry, snapshot.found, snapshot.ck, snapshot.sk)
+	}
 	opts := s.execCatalogOptions()
 	opts.Tiers = nil
 	aliases := s.connectionDescriptor().aliases
-	for _, tool := range s.codeModeVisibleTools(key, entry, true, ck, sk) {
+	for _, tool := range visible {
 		name := aliases.canonical(tool["name"].(string))
-		if name == prepareTool {
+		if name == prepareTool || active && (name == "do" || name == "call" || prepareBaseline(name, snapshot.ck.TopLevelLead, snapshot.ck.ReadOnly)) {
 			continue
 		}
 		if _, ok := ToolCatalogDetailForTool(tool, opts); !ok {
 			continue
 		}
 		dts := RenderBriefCatalog([]map[string]any{tool}, opts)
+		if active && s.sessionToolEligibility(snapshot, name).DirectOnly {
+			dts = "// [direct] After prepare unlock, call " + tool["name"].(string) + " directly at top level; never inside " + snapshot.ck.Namespace + "/do.\n" + dts
+		}
 		p.Tools[name] = PrepareToolEntry{Name: name, DTS: dts, Hash: prepareContentHash(dts)}
 		p.ToolOrder = append(p.ToolOrder, name)
 	}
@@ -101,12 +116,11 @@ func (s *Server) addPrepareTools(p *PreparePalette, key string, entry sessionEnt
 
 // addPrepareParts renders the manual for a session that can load it, then the
 // workflow playbooks of its role, mode, and authority.
-func (s *Server) addPrepareParts(p *PreparePalette, key string, entry sessionEntry) error {
+func (s *Server) addPrepareParts(p *PreparePalette, key string, entry sessionEntry, readsManual bool) error {
 	root, err := s.resolveRsrcRoot("")
 	if err != nil {
 		return fmt.Errorf("prepare: resolve rsrc root: %w", err)
 	}
-	_, readsManual := p.Tools["workflow_manual"]
 	if readsManual {
 		opts, resolver := s.sessionConfigOptions(key), s.sessionResolver(key, builtinConfigDefaults())
 		body, skeptical, err := s.renderManualBody(&preparePartCollector{}, root, key, entry.isTopLevelLead(), opts, &resolver)

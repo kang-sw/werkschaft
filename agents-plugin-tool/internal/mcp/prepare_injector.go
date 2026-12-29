@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -125,7 +126,12 @@ func (l *PrepareLedger) toolQueue(in prepareInjection) []prepareQueued {
 	// Delivered tools do not count, so asking again reaches the later ones.
 	requested = filterPrepareIDs(requested, undelivered)
 	if in.deterministic() && len(requested) > PrepareFallbackMaxTools {
-		requested = requested[:PrepareFallbackMaxTools]
+		// Explicit requests beyond this turn's cap remain deferred. Hints alone
+		// retain the legacy conservative subset; fit still caps actual unlocks.
+		text := in.Intent + "\n" + in.Step
+		requested = slices.Concat(requested[:PrepareFallbackMaxTools], filterPrepareIDs(requested[PrepareFallbackMaxTools:], func(name string) bool {
+			return namesPrepareTool(text, name)
+		}))
 	}
 	names := filterPrepareIDs(slices.Concat(l.PendingTools, requested), undelivered)
 	var queue []prepareQueued
@@ -414,7 +420,24 @@ func namesPrepareID(text, id string) bool {
 	}
 }
 
-// deterministicPrepareSelection answers from the keyword rules alone. It
+// namesPrepareTool recognizes a canonical name as one case-sensitive token.
+// Sentence periods and surrounding punctuation are allowed; identifier, path,
+// alias, and Unicode-letter extensions cannot turn a substring into a tool.
+func namesPrepareTool(text, name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, token := range strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/#\\", r)
+	}) {
+		if strings.TrimRight(token, ".") == name {
+			return true
+		}
+	}
+	return false
+}
+
+// deterministicPrepareSelection answers from keyword rules and exact tool names. It
 // blocks only on an explicit prohibition and never redirects. Without any
 // keyword match it selects the bundles and parts whose whole ID the caller's
 // words spell out. Notes come from their own word match. injectPrepareResponse
@@ -431,7 +454,16 @@ func deterministicPrepareSelection(intent, step string, palette *PreparePalette,
 		IntentStatus: PrepareIntentAllow, RuleIDs: match.RuleIDs,
 		StepBundleIDs: match.StepBundleIDs, UnlockTools: match.UnlockTools, NoteKeys: notes,
 	}
-	if len(out.RuleIDs)+len(out.StepBundleIDs)+len(out.UnlockTools) > 0 {
+	hinted := len(out.RuleIDs)+len(out.StepBundleIDs)+len(out.UnlockTools) > 0
+	// Exact canonical names take priority over hinted tools under the fallback
+	// cap, including when the surrounding prose also matches a keyword rule.
+	text := intent + "\n" + step
+	named := filterPrepareIDs(palette.ToolOrder, func(name string) bool {
+		_, eligible := palette.Tools[name]
+		return eligible && namesPrepareTool(text, name)
+	})
+	out.UnlockTools = filterPrepareIDs(slices.Concat(named, out.UnlockTools), func(string) bool { return true })
+	if hinted {
 		return out
 	}
 	words := prepareIDTokens(intent + "\n" + step)

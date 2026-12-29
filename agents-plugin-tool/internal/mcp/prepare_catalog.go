@@ -7,10 +7,20 @@ import (
 
 // prepareStepBundles maps the shipped workflow's steps to the rule parts that
 // govern them. A bundle lists the parts of every mode and role;
-// buildPreparePalette keeps the ones its session rendered and drops a bundle
-// left with none.
+// buildPreparePalette keeps rendered rules and eligible tools; active palettes
+// retain tool-bearing bundles even when the session renders no cited rules.
 func prepareStepBundles() []PrepareStepBundle {
 	return []PrepareStepBundle{
+		{
+			ID:          "file-access",
+			Description: "Read, search, list, or edit files and inspect tool documentation.",
+			UnlockTools: []string{"fs.read", "fs.grep", "fs.glob", "fs.list", "fs.edit", "fs.write", "doc"},
+		},
+		{
+			ID:          "command-execution",
+			Description: "Execute commands and inspect, stop, or supply input to running jobs.",
+			UnlockTools: []string{"exec.shell", "exec.run", "exec.locked", "exec.list", "exec.tail", "exec.stop", "exec.write"},
+		},
 		{
 			ID:          "ticket-authoring",
 			Description: "Draft or refine a ticket and settle its open decisions with the user.",
@@ -30,7 +40,7 @@ func prepareStepBundles() []PrepareStepBundle {
 			ID:          "ticket-execution",
 			Description: "Select a ticket, launch its worker, and handle the worker's report.",
 			RuleIDs:     []string{"run-section", "risk-rubric", "wsflow-git-and-worktree"},
-			UnlockTools: []string{"tickets.query", "tickets.acquire", "agent.spawn_playbook", "worktree.acquire", "worktree.release", "git.status", "git.merge", "mailbox.send"},
+			UnlockTools: []string{"tickets.query", "tickets.acquire", "tickets.close", "tickets.release", "agent.spawn_playbook", "worktree.acquire", "worktree.release", "git.status", "git.merge", "mailbox.send"},
 			FlowOverview: "1. Select a ticket and check what blocks it.\n" +
 				"2. Pick the tier, lease the ticket on the base branch, and launch the worker.\n" +
 				"3. Handle the report: merge behind its gate, ask the user, or retry.",
@@ -39,7 +49,7 @@ func prepareStepBundles() []PrepareStepBundle {
 			ID:          "ticket-implementation",
 			Description: "Implement, verify, and report one assigned ticket as its worker.",
 			RuleIDs:     []string{"ticket-worker#hard-invariants", "ticket-worker#lifecycle", "ticket-worker#implement", "ticket-worker#verification", "ticket-worker#review", "ticket-worker#stop-list-terminal-report"},
-			UnlockTools: []string{"route.resolve_implement", "todo.list", "todo.check", "git.status", "git.diff", "git.commit", "tickets.verify", "mailbox.send"},
+			UnlockTools: []string{"route.resolve_implement", "todo.add", "todo.read", "todo.list", "todo.check", "agent.spawn_playbook", "playbook.render", "worktree.acquire", "worktree.release", "git.status", "git.diff", "git.commit", "tickets.verify", "mailbox.send"},
 			FlowOverview: "1. Resolve the route, then implement on the ticket's branch.\n" +
 				"2. Verify, commit, and run the review the route calls for.\n" +
 				"3. Record each phase's result and report to the lead.",
@@ -48,7 +58,7 @@ func prepareStepBundles() []PrepareStepBundle {
 			ID:          "delegation",
 			Description: "Hand a bounded task to a helper: choose the playbook, tier, and authority.",
 			RuleIDs:     []string{"delegate-section", "spawning-helpers", "vanilla-delegation", "wsflow-tiers", "vanilla-helpers", tierRoutingPartID, "tier-table"},
-			UnlockTools: []string{"agent.spawn_playbook", "agent.spawn", "agent.list", "playbook.render", "config.resolve_agent", "worktree.acquire", "mailbox.send"},
+			UnlockTools: []string{"agent.spawn_playbook", "agent.spawn", "agent.list", "agent.interrupt", "agent.tiers", "agent.spawn_batch", "agent.collection_release", "agent.grant", "agent.revoke", "agent.decide_approval", "playbook.render", "config.resolve_agent", "worktree.acquire", "mailbox.send"},
 		},
 		{
 			ID:          "assignment-implementation",
@@ -108,7 +118,7 @@ func prepareStepBundles() []PrepareStepBundle {
 			ID:          "session-continuity",
 			Description: "Save working state before compaction, or pick work back up after a restore.",
 			RuleIDs:     []string{"notes-and-agenda", "vanilla-notes"},
-			UnlockTools: []string{"workflow_state", "agenda.list", "agenda.set", "todo.list", "note.query", "note.write", "mailbox.recv", "compact"},
+			UnlockTools: []string{"workflow_manual", "workflow_state", "runtime.read", "agenda.list", "agenda.set", "todo.add", "todo.list", "note.query", "note.write", "note.erase", "note.mute", "note.unmute", "mailbox.recv", "compact"},
 		},
 		{
 			ID:          "discussion",
@@ -166,6 +176,33 @@ func prepareStepBundles() []PrepareStepBundle {
 	}
 }
 
+// prepareSelectorOnlyTools names specialty surfaces without a deterministic
+// keyword bundle. This is a coverage declaration, never an eligibility grant:
+// the Selector and exact-name fallback may choose these only from live P.
+// Keep names explicit so adding a tool requires a deliberate coverage decision.
+func prepareSelectorOnlyTools() []string {
+	return []string{
+		"whiteboard.update", "whiteboard.query", "whiteboard.execute", "whiteboard.explore", "whiteboard.read_referenced", "whiteboard.load",
+		"tracker.update", "tracker.query", "tracker.show", "tracker.ui", "wiki.query", "wiki.update",
+		"computer_use",
+		"companion.speak", "companion.face", "companion.motion", "companion.phone_pickup", "companion.phone_read", "companion.phone_send", "companion.phone_putdown",
+		"companion.delegate_work", "companion.act", "companion.remember_soul", "companion.remember_episode", "companion.recall_memory",
+		"memo.list", "memo.add", "memo.edit", "memo.delete",
+		"daemon.curl", "daemon.tabs", "daemon.dom", "daemon.ui", "daemon.screenshot", "daemon.request_permission", "daemon.highlight", "daemon.monitor",
+		"conv.sessions", "conv.search", "conv.history", "conv.read", "conv.reveal", "conv.board", "conv.workspace",
+		"ext.chat.list_conversations", "ext.chat.get_messages", "ext.chat.search", "ext.chat.propose_message", "ext.chat.propose_reaction",
+		"ext.chat.list_linked_mail_drafts", "ext.chat.get_linked_mail_draft", "ext.chat.propose_mail_draft_edit",
+		"cron", "curl", "curl.result", "curl.list", "curl.stop", "transcript.search", "transcript.read", "http_auth.request_secret", "web.fetch", "web.research",
+		"session.children", "session.call_user", "session.request_hire", "session.open_card", "session.roster",
+		"session.register_user_command", "session.unregister_user_command", "session.list_user_commands",
+		"runtime.debug_events", "infra.read", "mailbox.history", "mailbox.read", "mailbox.recipients",
+		"worktree.remove", "worktree.list", "git.search", "git.merge_base", "git.resolve_impl_branch", "tickets.index_init",
+		"todo.erase", "todo.clear", "todo.reorder", "agenda.clear", "ferrule",
+		"dashboard.intake", "dashboard.inbox_drain", "delegation.report", "router.escalate_to_lead",
+		"studio.std_list", "studio.std_read", "studio.unpack", "studio.materialize", "studio.inspect", "studio.preview", "studio.file_delete", "studio.file_rename", "studio.capture", "studio.view_attachment",
+	}
+}
+
 // prepareKeywordRules lists the hint rules, then the BLOCK rules.
 //
 // A hint rule matches on any Keywords word or Phrases phrase and only suggests
@@ -175,6 +212,8 @@ func prepareStepBundles() []PrepareStepBundle {
 // parts that forbid them.
 func prepareKeywordRules() []PrepareKeywordRule {
 	return []PrepareKeywordRule{
+		{ID: "hint-files", Keywords: []string{"file", "files", "directory", "directories", "grep", "glob"}, Phrases: []string{"read source", "search source", "edit source", "tool documentation"}, StepBundleIDs: []string{"file-access"}},
+		{ID: "hint-execution", Keywords: []string{"execute", "shell", "command", "commands", "build", "tests"}, Phrases: []string{"run test", "run the test", "run command", "run commands", "run the command", "run the build", "run the tests"}, StepBundleIDs: []string{"command-execution"}},
 		{ID: "hint-ticket", Keywords: []string{"ticket", "tickets", "epic", "backlog"}, Phrases: []string{"open decision", "decision queue"}, StepBundleIDs: []string{"ticket-authoring", "ticket-handling"}},
 		{ID: "hint-run", Keywords: []string{"implement", "implementing", "implementation"}, Phrases: []string{"run ticket", "run the ticket", "ticket execution", "ready ticket", "route facts"}, StepBundleIDs: []string{"ticket-execution", "ticket-implementation", "assignment-implementation"}},
 		{ID: "hint-delegate", Keywords: []string{"delegate", "delegating", "delegation", "subagent", "subagents", "spawn", "worker", "workers", "helper", "tier"}, StepBundleIDs: []string{"delegation"}},
