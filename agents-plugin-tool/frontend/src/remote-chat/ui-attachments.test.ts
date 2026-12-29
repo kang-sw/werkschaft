@@ -61,10 +61,12 @@ function intersections() {
 
 async function setup(t: TestContext, options: {
   io?: ReturnType<typeof intersections>; mode?: "desktop" | "mobile"; fetch?: typeof globalThis.fetch;
+  maxCount?: number; maxBytes?: number;
 } = {}) {
   const f = documentFixture(); const tr = translator({ locale: "ko" }); const net = server(); const { created, revoked } = urls(t);
   if (options.io) Object.assign(f.raw.defaultView, { IntersectionObserver: options.io.Observer });
-  const viewer = new AttachmentViewer({ host: (id) => host({ host_id: id }), fetch: options.fetch ?? net.fetch });
+  const viewer = new AttachmentViewer({ host: (id) => host({ host_id: id }), fetch: options.fetch ?? net.fetch,
+    maxCount: options.maxCount, maxBytes: options.maxBytes });
   const root = f.raw.createElement("div"); f.raw.body.append(root);
   const mode = options.mode ?? "desktop";
   root.className = "rc-root"; root.dataset.mode = mode;
@@ -82,6 +84,29 @@ async function setup(t: TestContext, options: {
   }
   const card = (node: FixtureNode) => find(node, ".rc-att-card");
   return { f, root, timeline, net, viewer, lightbox, cards, created, revoked, add, row, card };
+}
+
+function downloads(t: TestContext, s: Awaited<ReturnType<typeof setup>>) {
+  const saves: { link: FixtureNode; url: string; name: string; rel: string; connected: boolean; revoked: boolean }[] = [];
+  const events: string[] = [], leases: ReturnType<AttachmentViewer["resolve"]>[] = [];
+  const create = s.f.raw.createElement.bind(s.f.raw), resolve = s.viewer.resolve.bind(s.viewer);
+  t.mock.method(s.f.raw, "createElement", (tag: string) => {
+    const node = create(tag);
+    if (tag === "a") node.addEventListener("click", () => {
+      const link = node as unknown as HTMLAnchorElement;
+      events.push("save");
+      saves.push({ link: node, url: link.href, name: link.download, rel: link.rel,
+        connected: node.isConnected, revoked: s.revoked.includes(link.href) });
+    });
+    return node;
+  });
+  t.mock.method(s.viewer, "resolve", (...args: Parameters<AttachmentViewer["resolve"]>) => {
+    const lease = resolve(...args), release = lease.release.bind(lease);
+    leases.push(lease);
+    t.mock.method(lease, "release", () => { events.push("release"); release(); });
+    return lease;
+  });
+  return { saves, events, leases };
 }
 
 test("without IntersectionObserver an image loads eagerly from a blurred thumbnail into the lease URL", async (t) => {
@@ -210,20 +235,106 @@ test("mobile lightbox owns its lease while the source card is off screen and cle
   assert.deepEqual(s.revoked, [s.created[0]]);
 });
 
-test("non-image descriptors are file cards that fetch only when the owner downloads", async (t) => {
-  const s = await setup(t);
+test("non-image descriptors download on demand and repeat saves resolve the idle cache", async (t) => {
+  const s = await setup(t), handoff = downloads(t, s);
   const file = await s.add(new TextEncoder().encode("report"), { name: "report.pdf", mime: "application/pdf" });
   const card = s.card(s.row([file.descriptor]));
   assert.equal(card.dataset.kind, "file"); assert.equal(card.dataset.state, "idle");
   assert.equal(card.querySelector("img"), null); assert.equal(s.net.fetches, 0);
-  let saved = 0;
   find(card, ".rc-att-download").click();
-  await until(() => card.dataset.state === "file", "file resolves");
-  const link = find(card, ".rc-att-download");
-  assert.equal(link.localName, "a"); assert.equal(link.href, s.created[0]);
-  assert.equal((link as unknown as HTMLAnchorElement).download, "report.pdf");
-  link.addEventListener("click", () => saved++); link.click(); assert.equal(saved, 1);
-  assert.equal(s.net.fetches, 1);
+  await waitUntil("file handed to the browser", () => handoff.saves.length === 1);
+  const save = handoff.saves[0]!;
+  assert.equal(save.link.localName, "a"); assert.equal(save.url, s.created[0]);
+  assert.equal(save.name, "report.pdf"); assert.equal(save.rel, "noopener");
+  assert.equal(save.connected, true); assert.equal(save.revoked, false);
+  assert.deepEqual(handoff.events, ["save", "release"]);
+  assert.equal(card.dataset.state, "idle"); assert.equal(card.querySelector("a"), null);
+  assert.equal(save.link.isConnected, false);
+  assert.equal(find(card, ".rc-att-download").localName, "button");
+  find(card, ".rc-att-download").click();
+  assert.equal(handoff.saves.length, 2); assert.equal(handoff.saves[1]!.url, save.url);
+  assert.deepEqual(handoff.events, ["save", "release", "save", "release"]);
+  assert.equal(s.net.fetches, 1); assert.equal(s.created.length, 1);
+  await s.viewer.purgeHost("host_one");
+  assert.deepEqual(s.revoked, s.created, "completed saves leave no pinned URL");
+});
+
+for (const [limit, budget] of [
+  ["count", { maxCount: 1, maxBytes: 64 }],
+  ["bytes", { maxCount: 4, maxBytes: 10 }],
+] as const) test(`mounted file cards release downloads under ${limit} pressure without IntersectionObserver`, async (t) => {
+  const s = await setup(t, budget), handoff = downloads(t, s);
+  const files = await Promise.all([1, 2, 3].map(n => s.add(new Uint8Array(6).fill(n), { name: `report-${n}.pdf` })));
+  const cards = files.map(file => s.card(s.row([file.descriptor])));
+  assert.equal(s.net.fetches, 0);
+  for (const [index, card] of cards.entries()) {
+    find(card, ".rc-att-download").click();
+    await waitUntil(`file ${index} handed off`, () => handoff.saves.length === index + 1);
+    assert.equal(card.dataset.state, "idle");
+    assert.equal(card.querySelector("a"), null, "no mounted link retains an evictable URL");
+    assert.equal(card.isConnected, true, "eviction does not depend on row removal");
+    assert.equal(handoff.saves[index]!.revoked, false);
+    assert.equal(handoff.saves[index]!.connected, true);
+    assert.equal(s.revoked.length, index);
+  }
+  assert.deepEqual(handoff.events, ["save", "release", "save", "release", "save", "release"]);
+  assert.deepEqual(s.revoked, s.created.slice(0, 2));
+  find(cards[0]!, ".rc-att-download").click();
+  await waitUntil("repeat save reloads an evicted file", () => handoff.saves.length === 4);
+  assert.equal(s.net.fetches, 4); assert.equal(handoff.saves[3]!.url, s.created[3]);
+  assert.notEqual(handoff.saves[3]!.url, handoff.saves[0]!.url);
+  await s.viewer.purgeHost("host_one");
+  assert.deepEqual(s.revoked, s.created);
+  find(cards[0]!, ".rc-att-download").click();
+  await waitUntil("purged file downloads again", () => handoff.saves.length === 5);
+  s.cards.destroy(); s.viewer.destroy();
+  assert.deepEqual(s.revoked, s.created); assert.equal(s.created.length, 5);
+  assert.equal(s.timeline.querySelector(".rc-att-list"), null);
+});
+
+test("an oversized file stays leased through handoff and releases immediately afterwards", async (t) => {
+  const s = await setup(t, { maxBytes: 1 }), handoff = downloads(t, s);
+  const file = await s.add(new TextEncoder().encode("report"), { name: "report.pdf" });
+  const card = s.card(s.row([file.descriptor]));
+  find(card, ".rc-att-download").click();
+  await waitUntil("oversized file handed off", () => handoff.saves.length === 1);
+  assert.equal(handoff.saves[0]!.revoked, false);
+  assert.deepEqual(handoff.events, ["save", "release"]);
+  assert.deepEqual(s.revoked, s.created);
+  assert.equal(card.dataset.state, "idle"); assert.equal(card.querySelector("a"), null);
+});
+
+test("file download retry hands off once and releases its lease", async (t) => {
+  const s = await setup(t), handoff = downloads(t, s);
+  const file = await s.add(new TextEncoder().encode("report"), { name: "report.pdf" }, 503);
+  const card = s.card(s.row([file.descriptor]));
+  find(card, ".rc-att-download").click();
+  await waitUntil("file outage shows retry", () => card.dataset.state === "unavailable");
+  assert.equal(handoff.saves.length, 0);
+  s.net.files.set(file.descriptor.blob_id, file.sealed);
+  find(card, ".rc-att-retry").click();
+  await waitUntil("retry handed off", () => handoff.saves.length === 1);
+  assert.equal(handoff.saves[0]!.name, "report.pdf");
+  assert.equal(handoff.events.at(-1), "release");
+  assert.equal(card.dataset.state, "idle");
+  await s.viewer.purgeHost("host_one"); assert.deepEqual(s.revoked, s.created);
+});
+
+test("teardown cancels a pending file download before browser handoff", async (t) => {
+  let started: AbortSignal | undefined, finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const s = await setup(t, { fetch: async (_, init) => { started = init!.signal!; return pending; } });
+  const handoff = downloads(t, s);
+  const file = await s.add(new TextEncoder().encode("report"), { name: "report.pdf" });
+  const card = s.card(s.row([file.descriptor]));
+  find(card, ".rc-att-download").click();
+  await waitUntil("file fetch starts", () => !!started);
+  s.cards.destroy(); s.viewer.destroy();
+  assert.equal(started?.aborted, true);
+  finish(new Response(new Uint8Array(file.sealed)));
+  await handoff.leases[0]!.ready;
+  assert.equal(handoff.saves.length, 0); assert.deepEqual(s.created, []);
+  assert.equal(s.timeline.querySelector(".rc-att-list"), null);
 });
 
 test("SVG bytes claimed as an image render as a file card without any <img>", async (t) => {

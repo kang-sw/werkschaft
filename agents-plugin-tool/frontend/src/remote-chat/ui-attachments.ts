@@ -70,8 +70,15 @@ export function createAttachmentCards(doc: Document, t: Translate, viewer: Attac
       const show = (state: AttachmentViewState) => {
         if (active !== lease) return;
         paint(state);
-        // A requested download starts once; later repaints keep the link for another save.
-        if (pending && state.type === "file" && download) { pending = false; download.click(); }
+        // Keep the lease through browser handoff, then make files evictable even
+        // while their rows remain mounted. Another save resolves the idle cache again.
+        if (pending && state.type === "file" && download) {
+          pending = false;
+          try { download.click(); }
+          finally {
+            if (d.kind === "file" && active === lease) { paint(undefined); release(); }
+          }
+        }
       };
       stop = lease.subscribe(show); show(lease.state);
     }
