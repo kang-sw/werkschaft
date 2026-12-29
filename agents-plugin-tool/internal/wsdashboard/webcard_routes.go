@@ -29,7 +29,11 @@ import (
 //     to open on the proxy origin. The card never stores the id; a restored
 //     card registers again. Gated by TrustedWrite (not local 404, another
 //     origin 403); a refused target answers 400 with why, a full registry
-//     or a bind failure 503.
+//     or a bind failure 503. Verified owners may also mount outside folders
+//     and ignored builds; owner entries require fileViewer's owner policy
+//     at registration, wrapper loads, and beats. Outside base is absolute.
+//     Every registration also returns origin_host (unbracketed hostname)
+//     and origin (the full bound proxy origin without a trailing slash).
 //   - GET /s/<reply-id>/web/<id>?p=<path> is the card's wrapper frame. The
 //     card's iframe loads it by a plain navigation, which sends no Origin,
 //     so sameOrigin cannot gate it: it takes localViewer (else 404) plus
@@ -93,10 +97,12 @@ const webInnerSandbox = "allow-scripts allow-same-origin allow-forms allow-popup
 
 // webRegistration is the registration route's answer.
 type webRegistration struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	Base string `json:"base"`
-	Path string `json:"path"`
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Base       string `json:"base"`
+	Path       string `json:"path"`
+	OriginHost string `json:"origin_host"`
+	Origin     string `json:"origin"`
 }
 
 // handleWeb serves the web card routes of one session; rest is the path
@@ -161,7 +167,7 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 	if req.URL != "" {
 		e, inner, err = d.web.registerURL(req.URL)
 	} else {
-		e, inner, err = d.web.registerDir(s.Project, req.Path)
+		e, inner, err = d.web.registerDirForOwner(s.Project, req.Path, d.fileViewer(r).owner)
 	}
 	var refusal *webRefusal
 	switch {
@@ -177,7 +183,8 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 		kind = "static"
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, webRegistration{ID: e.id, Kind: kind, Base: e.base, Path: inner})
+	host, origin := d.web.registrationOrigin(e, canonicalLoopback(r.Host))
+	writeJSON(w, http.StatusOK, webRegistration{ID: e.id, Kind: kind, Base: e.base, Path: inner, OriginHost: host, Origin: origin})
 }
 
 func (d *Daemon) webBeat(w http.ResponseWriter, r *http.Request, replyID, id string) {
@@ -196,6 +203,10 @@ func (d *Daemon) webBeat(w http.ResponseWriter, r *http.Request, replyID, id str
 	}
 	if replyID == LocalBrowseAnchor && !d.web.isDevTarget(id) {
 		http.Error(w, "unknown web card target", http.StatusNotFound)
+		return
+	}
+	if d.web.ownerOnlyTarget(id) && !d.fileViewer(r).owner {
+		http.NotFound(w, r)
 		return
 	}
 	if !d.web.heartbeat(id) {
@@ -247,6 +258,13 @@ func (d *Daemon) serveWebFrame(w http.ResponseWriter, r *http.Request, replyID, 
 		http.NotFound(w, r)
 		return
 	}
+	// Apply the same owner restriction before touching activity or recreating
+	// the listener. Fetch metadata above is the wrapper's navigation gate;
+	// iframe navigations carry no Origin header.
+	if d.web.ownerOnlyTarget(id) && !d.fileViewer(r).owner {
+		http.NotFound(w, r)
+		return
+	}
 	e, port, err := d.web.frame(id)
 	if e == nil || (replyID == LocalBrowseAnchor && e.target == nil) {
 		http.Error(w, "unknown web card target", http.StatusNotFound)
@@ -264,8 +282,9 @@ func (d *Daemon) serveWebFrame(w http.ResponseWriter, r *http.Request, replyID, 
 	// a loopback name, and canonicalLoopback maps it to one of three fixed
 	// spellings, never the raw header text: the frame-src, the inner frame,
 	// and the script's dashboard origin all use that same host name, so the
-	// card and its proxy stay same-site.
-	proxy := "http://" + net.JoinHostPort(host, strconv.Itoa(port))
+	// in-root/dev cards and their proxies stay same-site. Outside scopes
+	// select their entry-specific isolated hostname instead.
+	proxy := "http://" + net.JoinHostPort(e.originHost(host), strconv.Itoa(port))
 	snap := wsdevassets.Current()
 	frame, err := webAssetFor(snap, "webframe.js")
 	if err != nil {
