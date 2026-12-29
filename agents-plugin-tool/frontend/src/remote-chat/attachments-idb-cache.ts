@@ -32,7 +32,7 @@ export function createAttachmentDiskCache(
   let pendingPurges = 0;
   const warnings = new Set<FailureKind>();
   const warn = (kind: FailureKind): void => {
-    if (closed || warnings.has(kind)) return;
+    if ((closed && !pendingPurges) || warnings.has(kind)) return;
     warnings.add(kind);
     console.warn("Attachment disk cache: " + kind);
   };
@@ -142,7 +142,7 @@ export function createAttachmentDiskCache(
         if (typeof quota === "number" && Number.isFinite(quota) && quota >= 0) budget = Math.min(MAX_BYTES, Math.floor(quota * 0.20));
       } catch { /* The documented fallback is independent of storage access. */ }
     }
-    if (closed) return;
+    if (closed && !pendingPurges) return;
     if (!factory) { warn("open"); return; }
     return new Promise((resolve) => {
       let settled = false;
@@ -153,7 +153,7 @@ export function createAttachmentDiskCache(
         req.onblocked = () => { warn("blocked"); finish(); };
         req.onerror = () => { failure(req.error, "open"); finish(); };
         req.onupgradeneeded = () => {
-          if (closed || settled) { req.transaction?.abort(); return; }
+          if ((closed && !pendingPurges) || settled) { req.transaction?.abort(); return; }
           const db = req.result;
           db.createObjectStore("blobs");
           const meta = db.createObjectStore("meta");
@@ -162,7 +162,7 @@ export function createAttachmentDiskCache(
         };
         req.onsuccess = () => {
           const db = req.result;
-          if (closed || settled) { db.close(); return; }
+          if ((closed && !pendingPurges) || settled) { db.close(); return; }
           connection = db;
           db.onversionchange = () => { close(); };
           db.onclose = () => { close(); };
@@ -275,6 +275,7 @@ export function createAttachmentDiskCache(
         request(meta.get(STATE_KEY), (state: unknown) => {
           if (!validState(state)) { reset(tx); return; }
           if (state.epoch !== expected || fence !== generation || closed) return;
+          if (sealed === undefined) warn("corrupt");
           request(meta.get(key), (old: unknown) => {
             if (old !== undefined) {
               if (!validMeta(old, key)) { reset(tx); return; }
@@ -343,7 +344,9 @@ export function createAttachmentDiskCache(
   function close(): void {
     if (closed) return;
     closed = true; generation++;
-    cancelOpen?.();
+    // Pending invalidations must finish opening before their maintenance tx can
+    // erase ciphertext. Normal reads and puts remain fenced by closed above.
+    if (!pendingPurges) cancelOpen?.();
     for (const tx of active) {
       if (pendingPurges && maintenance.has(tx)) continue;
       try { tx.abort(); } catch { /* Already completed. */ }
