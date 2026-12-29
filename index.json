@@ -622,19 +622,6 @@
     "261227-feat-review-handler-branch-size-split": {
       "registered_at": "2026-12-26T17:14:10Z"
     },
-    "261227-feat-ws-prepare-progressive-unlock-and-proactive-core": {
-      "registered_at": "2026-12-27T02:59:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-29T14:11:20Z",
-        "impl": {
-          "branch": "impl/develop/boss-clean-gave"
-        }
-      }
-    },
     "261227-refactor-scenery-world-direct-rustc-build": {
       "registered_at": "2026-12-26T15:15:32Z"
     },
