@@ -317,3 +317,52 @@ test('railParallelToggle lives in dashboard-rail-worktree-actions.js and toggles
   assert.equal(c.railSaving, 0);
   assert.equal(released, 2);
 });
+
+// Runs the real drop host, railMarks and scroll restoration against fake frames.
+function dropWorld() {
+  let seq = 0;
+  const frames = new Map(), list = { scrollTop: 0 }, rail = { getAttribute: () => null };
+  const c = {
+    requestAnimationFrame(f) { frames.set(++seq, f); return seq; }, cancelAnimationFrame: id => frames.delete(id),
+    reducedMotion: () => true, framed: false, railEl: {}, shell: false, railWide: () => true, region: () => rail, $: () => list,
+    q: () => [], rid: '', railSets: null, railRevealState: null, railStopNeedsHold: new Set(), stopBusy: null,
+    usageGutter: null, memoPad: null, revBusy: null, location: { pathname: '/' }, wsT: k => k,
+    WsRail: { marks() {}, wtRollup() {}, markRevive() {} }, railAttention: { mark() {} },
+    railCloseRows() {}, railSettingsMark() {}, admissionSync() {}, railPopSync() {}, railRevealApply() {},
+    railRevealExpand() {}, railBarQueue() {}, markArchiveTrash() {}, markArchiveButton() {}
+  };
+  c.window = c; vm.createContext(c);
+  const source = asset('dashboard-rail.js');
+  const host = source.slice(source.indexOf('  var railDropAfterSwap'), source.indexOf('  var railHoverUpdates'));
+  const scroll = source.indexOf('  var railScrollRaf');
+  vm.runInContext(host + source.slice(scroll, source.indexOf('\n', scroll)), c);
+  ['cancelRailScroll', 'bindRailScrollCancel', 'restoreRailTop', 'railScrollTo', 'railMarks']
+    .forEach(n => vm.runInContext(fn('dashboard-rail.js', n), c));
+  // Like a browser, a callback cancelled earlier in the same frame does not run.
+  const frame = () => [...frames.keys()].forEach(id => { const f = frames.get(id); if (f) { frames.delete(id); f(); } });
+  const row = { scrollIntoView(o) { assert.equal(o.behavior, 'instant'); list.scrollTop = 428; } };
+  const swap = () => { c.railMarks(); c.railScrollTo(0); };
+  return { c, list, row, frame, swap, frames, host: c.WsRailDropHost };
+}
+test('a newer rail swap cancels the previous pending drop reveal', () => {
+  const w = dropWorld();
+  let reveals = 0;
+  w.host.onAfterSwap(() => { reveals++; w.host.revealRow(w.row); });
+  w.swap(); w.frame(); // Swap 1, Frame N
+  w.list.scrollTop = 7;
+  w.swap(); w.frame(); // Swap 2, Frame N+1
+  assert.equal(reveals, 0, 'the first swap reveal is stale'); assert.equal(w.list.scrollTop, 0);
+  w.frame();
+  assert.equal(reveals, 1); assert.equal(w.list.scrollTop, 428); assert.equal(w.frames.size, 0);
+});
+test('drop reveal cancels a pending rail scroll restoration', () => {
+  const w = dropWorld();
+  w.c.railScrollTo(0); w.host.revealRow(w.row); w.frame();
+  assert.equal(w.list.scrollTop, 428);
+});
+test('clearing the drop hook cancels its pending frame', () => {
+  const w = dropWorld();
+  w.host.onAfterSwap(() => assert.fail('cleared hook ran'));
+  w.c.railMarks(); w.host.onAfterSwap(null);
+  assert.equal(w.frames.size, 0);
+});

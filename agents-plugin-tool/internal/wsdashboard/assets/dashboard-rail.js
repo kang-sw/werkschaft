@@ -35,7 +35,11 @@
     var a = e.target && e.target.closest && e.target.closest("a[href]");
     if (a && railEl.contains(a)) a.blur();
   }, true);
-  var railDropAfterSwap = null;
+  var railDropAfterSwap = null, railDropAfterSwapRaf = 0;
+  function cancelRailDropAfterSwap() {
+    if (railDropAfterSwapRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(railDropAfterSwapRaf);
+    railDropAfterSwapRaf = 0;
+  }
   if (framed) window.WsRailDropHost = {
     framed: true,
     postFrameDrag: function (active, native) { if (typeof shPost === "function") shPost("rail-drop-drag", { active: !!active, native: !!native }); }
@@ -47,10 +51,14 @@
     isIdeCollapsed: function () { return !!(shell && railWide() && ideRailCollapsed); },
     expandIdeRail: function () { if (shell && railWide() && ideRailCollapsed) ideRailToggleCollapse(); },
     showToast: function (lines, ok) { railToast(lines, ok); },
-    onAfterSwap: function (fn) { railDropAfterSwap = typeof fn === "function" ? fn : null; },
+    onAfterSwap: function (fn) {
+      railDropAfterSwap = typeof fn === "function" ? fn : null;
+      if (!railDropAfterSwap) cancelRailDropAfterSwap();
+    },
     revealRow: function (el) {
       if (!el) return;
       railRevealExpand(region("rail"), el);
+      cancelRailScroll(); // a queued restore would otherwise undo the reveal
       el.scrollIntoView({ block: "nearest", behavior: typeof reducedMotion === "function" && reducedMotion() ? "instant" : "smooth" });
     }
   };
@@ -267,8 +275,11 @@
     if (railDropAfterSwap) {
       // The swap schedules scroll restoration after marks. Reveal on the
       // following frame so even an instant reduced-motion reveal wins.
-      requestAnimationFrame(function () {
-        requestAnimationFrame(function () {
+      // A newer swap supersedes the previous one's pending reveal.
+      cancelRailDropAfterSwap();
+      railDropAfterSwapRaf = requestAnimationFrame(function () {
+        railDropAfterSwapRaf = requestAnimationFrame(function () {
+          railDropAfterSwapRaf = 0;
           if (railDropAfterSwap) railDropAfterSwap(region("rail"));
         });
       });
