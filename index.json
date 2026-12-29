@@ -682,7 +682,14 @@
       "registered_at": "2026-12-29T14:29:40Z"
     },
     "261230-bug-whiteboard-sidecar-toggle-llm-compaction": {
-      "registered_at": "2026-12-29T23:24:29Z"
+      "registered_at": "2026-12-29T23:24:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-29T23:26:49Z"
+      }
     },
     "261230-bug-windows-portable-updater-ps5-module-autoload-and-realpath": {
       "registered_at": "2026-12-29T23:24:30Z"
