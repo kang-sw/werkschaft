@@ -4,6 +4,8 @@
   --tasks-disk: var(--wb-warn-ink);
   --tasks-network: color-mix(in srgb, var(--wb-ok) 65%, var(--wb-primary));
   --tasks-gpu: var(--wb-accent-assumed);
+  --tasks-plot: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  --tasks-fg: var(--wb-fg);
   --tasks-ink: var(--wb-muted-fg);
   --tasks-grid: color-mix(in srgb, var(--wb-fg) 13%, transparent);
   --tasks-wash: var(--wb-wash);
@@ -105,7 +107,7 @@
 .tasks-graph { margin-top: 5px; }
 .tasks-plot {
   position: relative;
-  background: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  background: var(--tasks-plot);
   border-radius: 10px;
   height: 176px;
   overflow: hidden;

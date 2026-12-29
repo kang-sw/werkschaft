@@ -1,10 +1,10 @@
 import type { ActivityLeaseHandle } from "../lib/activity-lease.ts";
 import { layoutSchedulerFor } from "../lib/layout-scheduler.ts";
-import { lines, surface, type Palette } from "./charts.ts";
+import { ChartLayers, lines, surface, type Palette } from "./charts.ts";
 import type { ProcessTree, Snapshot, Translator } from "./contract.ts";
 import { bytes } from "./format.ts";
 import type { TaskHistory } from "./history.ts";
-import { coreRows, drawCPU, hit, movePin, retained, type Projection, type Selection } from "./iso-cpu.ts";
+import { CoreRanking, coreRows, drawCPU, hit, movePin, retained, type Projection, type Selection } from "./iso-cpu.ts";
 import { metrics, metricViews, statusText, type Metric, type MetricView } from "./metrics.ts";
 
 const icons = {
@@ -53,7 +53,7 @@ function palette(style: CSSStyleDeclaration): Palette {
   const token = (key: string) => style.getPropertyValue("--tasks-" + key).trim();
   return {
     cpu: token("cpu"), ram: token("ram"), disk: token("disk"), network: token("network"), gpu: token("gpu"),
-    ink: token("ink"), grid: token("grid"), wash: token("wash"), hot: token("hot"),
+    plot: token("plot"), fg: token("fg"), ink: token("ink"), grid: token("grid"), wash: token("wash"), hot: token("hot"),
   };
 }
 
@@ -139,6 +139,7 @@ export function createPerformance(doc: Document, tr: Translator) {
   tip.setAttribute("role", "status");
   tip.hidden = true;
   const caveat = add(plot, "div", "caveat");
+  caveat.hidden = true;
   const notice = add(plot, "div", "notice");
   const path = icon(notice, "gpu");
   const heading = add(notice, "b"), description = add(notice, "p");
@@ -157,12 +158,13 @@ export function createPerformance(doc: Document, tr: Translator) {
   let mode: Projection = "iso";
   let ratio: number | undefined;
   let pin: Selection | undefined;
-  let data: { views: Record<Metric, MetricView>; history: TaskHistory } | undefined;
+  const ranking = new CoreRanking();
+  let data: { top: readonly number[]; views: Record<Metric, MetricView>; history: TaskHistory } | undefined;
   let schedule: (() => void) | undefined;
   let changed = true;
 
   function update(snapshot: Snapshot, history: TaskHistory, tree: ProcessTree | undefined): void {
-    data = { views: metricViews(tr, snapshot, history, tree), history };
+    data = { top: ranking.update(history), views: metricViews(tr, snapshot, history, tree), history };
     pin = retained(history, pin);
     changed = true;
     schedule?.();
@@ -214,6 +216,8 @@ export function createPerformance(doc: Document, tr: Translator) {
     const win = doc.defaultView!;
     const scheduler = layoutSchedulerFor(win);
     if (!scheduler) throw new Error("tasks-performance: missing layout scheduler");
+    const layers = new ChartLayers(doc);
+    const showingIso = () => !collapsed && metric === "cpu" && mode === "iso" && !data?.views.cpu.notice;
     const job = { owner, key: "paint" };
     const panel = root.parentElement!;
     let panelWidth = 0, panelHeight = 0, width = 0, height = 0, sparkWidth = 0, sparkHeight = 0;
@@ -231,7 +235,7 @@ export function createPerformance(doc: Document, tr: Translator) {
       queue();
     };
 
-    function paint(scale: number, theme: Palette, px?: number, py?: number) {
+    function paint(scale: number, theme: Palette, badgeY: number, px?: number, py?: number) {
       if (disposed || !lease.isActive() || !data) return;
       const { history, views } = data;
       if (changed) render(views);
@@ -251,14 +255,14 @@ export function createPerformance(doc: Document, tr: Translator) {
             clear(spark);
             continue;
           }
-          const mini = surface(spark, sparkWidth, sparkHeight, scale, theme, tr);
+          const mini = surface(spark, sparkWidth, sparkHeight, scale, theme, tr, layers);
           if (mini) lines(mini, history, key, true);
         }
       }
       changed = sparks = false;
       const hidden = collapsed || views[metric].notice;
       if (hidden) clear(chart);
-      const s = hidden ? undefined : surface(chart, width, height, scale, theme, tr);
+      const s = hidden ? undefined : surface(chart, width, height, scale, theme, tr, layers);
       let tooltip;
       if (s && metric === "cpu") {
         const rows = coreRows(width, height, history, mode);
@@ -270,7 +274,7 @@ export function createPerformance(doc: Document, tr: Translator) {
           } else hover = target;
         }
         hover = retained(history, hover);
-        tooltip = drawCPU(s, history, rows, mode, pin ?? hover, !!pin);
+        tooltip = drawCPU(s, history, rows, mode, pin ?? hover, !!pin, data.top, badgeY);
       } else if (s) lines(s, history, metric);
       pointer = undefined;
       visible(tip, !!tooltip);
@@ -293,12 +297,21 @@ export function createPerformance(doc: Document, tr: Translator) {
         const scale = Math.min(2, win.devicePixelRatio || 1);
         const rect = pointer && chart.getBoundingClientRect();
         const x = rect && pointer!.x - rect.left, y = rect && pointer!.y - rect.top;
-        scheduler!.writePhase(() => paint(scale, theme, x, y), job);
+        const clearance = showingIso() && !caveat.hidden ? caveat.getBoundingClientRect().height + 2 : 0;
+        scheduler!.writePhase(() => paint(scale, theme, 5 + clearance, x, y), job);
       }, job);
     }
 
     const sizes = new win.ResizeObserver(entries => {
+      let repaint = false;
       for (const { target, contentRect: rect } of entries) {
+        // render() changes the hint after measurement. Only the iso badges
+        // need another read when the hint appears or disappears.
+        if (target === caveat) {
+          repaint ||= showingIso();
+          continue;
+        }
+        repaint = true;
         if (target === panel) {
           panelWidth = rect.width;
           panelHeight = rect.height;
@@ -309,7 +322,7 @@ export function createPerformance(doc: Document, tr: Translator) {
           sparks = true;
         }
       }
-      queue();
+      if (repaint) queue();
     });
     const theme = new win.MutationObserver(() => {
       colors = undefined;
@@ -337,6 +350,7 @@ export function createPerformance(doc: Document, tr: Translator) {
     const off = [
       lease.observe(sizes, panel),
       lease.observe(sizes, strip),
+      lease.observe(sizes, caveat),
       lease.observe(sizes, cards[0]!.spark),
       lease.observe(theme, doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] }),
       lease.addListener(win, "resize", () => { sparks = true; queue(); }),
@@ -394,6 +408,7 @@ export function createPerformance(doc: Document, tr: Translator) {
       if (drag && split.hasPointerCapture(drag.pointerId)) split.releasePointerCapture(drag.pointerId);
       for (const { spark } of cards) clear(spark);
       clear(chart);
+      layers.release();
       visible(tip, false);
     };
   }

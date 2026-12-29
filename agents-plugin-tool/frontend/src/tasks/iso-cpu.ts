@@ -1,4 +1,7 @@
-import { ageLabel, label, line, tint, trace, type Palette, type Row, type Surface } from "./charts.ts";
+import {
+  ageLabel, illuminate, label, line, loadStops, neon, surface, tint, trace,
+  type Frontier, type Palette, type Row, type Surface,
+} from "./charts.ts";
 import type { Measurement } from "./contract.ts";
 import { percent } from "./format.ts";
 import { WINDOW_MS, type TaskHistory } from "./history.ts";
@@ -17,6 +20,50 @@ function color(c: Palette, value: Measurement): string {
 
 function count(history: TaskHistory): number {
   return Math.min(512, history.live.at(-1)?.core_pct.length ?? 0);
+}
+
+// Only sample updates advance rank. Compare the same pair on successive ticks
+// so one challenger cannot inherit another's lead when slots move.
+export class CoreRanking {
+  private ts: number | null = null;
+  private previous: readonly Measurement[] = [];
+  private slots: number[] = [];
+
+  update(history: TaskHistory): readonly number[] {
+    const ts = history.latestTs;
+    const values = history.live.at(-1)?.core_pct ?? [];
+    const sameTick = ts === this.ts;
+    const reset = ts === null || this.ts === null || ts < this.ts;
+    const incumbents = reset ? [] : this.slots.filter(i => values[i] != null);
+    // A corrected snapshot can invalidate a core without advancing the clock.
+    // Only refill vacancies in that case, never count it as another lead.
+    if (sameTick && incumbents.length === this.slots.length) return this.slots;
+    const next: number[] = [];
+    const n = count(history);
+    while (next.length < 3) {
+      const incumbent = incumbents[0];
+      let winner = incumbent;
+      for (let i = 0; i < n; i++) {
+        const v = values[i];
+        if (v == null || next.includes(i)) continue;
+        if (incumbent !== undefined) {
+          const current = values[incumbent]!;
+          if (sameTick || v <= current) continue;
+          const prior = this.previous[i], priorIncumbent = this.previous[incumbent];
+          const ledBefore = prior != null && priorIncumbent != null && prior > priorIncumbent;
+          if (v < current + 3 && !ledBefore) continue;
+        }
+        if (winner === undefined || v > values[winner]! || (v === values[winner] && i < winner)) winner = i;
+      }
+      if (winner === undefined) break;
+      next.push(winner);
+      const index = incumbents.indexOf(winner);
+      if (index >= 0) incumbents.splice(index, 1);
+    }
+    this.ts = ts;
+    if (!sameTick) this.previous = values.slice(0, n);
+    return this.slots = next;
+  }
 }
 
 export function retained(history: TaskHistory, selection?: Selection): Selection | undefined {
@@ -115,13 +162,13 @@ function grid(s: Surface, rows: CoreRow[], history: TaskHistory) {
   });
 }
 
-function axes(s: Surface, rows: CoreRow[], active?: Selection) {
+function axes(s: Surface, rows: CoreRow[], badgeBottom: number, active?: Selection) {
   if (!rows.length) return;
   const first = rows[0]!, back = rows.at(-1)!;
   const { x, y, dx, dy, height } = first;
   for (const value of [0, 50, 100]) {
     const offset = value * height / 100;
-    label(s, value + "%", 32, y - offset, "right");
+    if (value !== 100 || y - offset > badgeBottom + 5) label(s, value + "%", 32, y - offset, "right");
     line(s, x, y - offset, back.x, back.y - offset);
     line(s, back.x, back.y - offset, back.x + dx, back.y + dy - offset);
   }
@@ -132,7 +179,9 @@ function axes(s: Surface, rows: CoreRow[], active?: Selection) {
     const time = dx * i / 12, slope = dy * i / 12;
     line(s, x + time, y + slope, back.x + time, back.y + slope);
     if (i % stride === 0) {
-      label(s, ageLabel(s.tr, WINDOW_MS * (12 - i) / 12), x + time, y + slope + 13, "center", s.colors.ink, dx * stride / 12 - 3);
+      const now = i === 12;
+      label(s, ageLabel(s.tr, WINDOW_MS * (12 - i) / 12), x + time + (now ? 3 : 0), y + slope + 13,
+        now ? "right" : "center", s.colors.ink, dx * stride / 12 - 3);
     }
   }
   const step = Math.max(1, Math.ceil(rows.length / (y - back.y < 56 ? 2 : 4)));
@@ -141,49 +190,177 @@ function axes(s: Surface, rows: CoreRow[], active?: Selection) {
     if (i % Math.ceil(rows.length / 32) === 0) line(s, r.x, r.y, r.x + dx, r.y + dy);
     const show = i === 0 || i === rows.length - 1 || (i + 1) % step === 0;
     if (r === selected || (show && (!selected || Math.abs(r.y - selected.y) > 11))) {
-      label(s, s.tr("js.tasks.perf.core_short", pad(i + 1)), r.x + dx + 9, r.y + dy, "left",
-        r === selected ? s.colors.network : s.colors.ink, 34);
+      const ink = r === selected ? s.colors.network : s.colors.ink;
+      const ex = r.x + dx, ey = r.y + dy;
+      line(s, ex + 2.5, ey + 2, ex + 6, ey + 5, ink);
+      label(s, s.tr("js.tasks.perf.core_short", pad(i + 1)), ex + 8, ey + 9, "left", ink, 34);
     }
   });
 }
 
-function ridge(s: Surface, history: TaskHistory, row: Row, i: number, n: number, active?: Selection) {
+function guides(s: Surface, rows: CoreRow[]) {
+  const front = rows[0]!, back = rows.at(-1)!;
+  const x = back.x + back.dx;
+  for (const value of [0, 50, 100]) {
+    const offset = front.height * value / 100;
+    const y = back.y + back.dy - offset;
+    s.ctx.globalAlpha = (value === 50 ? .34 : .5) * .6;
+    line(s, front.x + front.dx, front.y + front.dy - offset, x, y, s.colors.ink);
+    s.ctx.globalAlpha = 1;
+    if (value) label(s, String(value), x + 7, y);
+  }
+}
+
+function badges(s: Surface, values: readonly Measurement[], top: readonly number[], y0: number) {
   const { ctx, colors } = s;
-  const { x, y, dx, dy, height } = row;
-  const selected = i === active?.core;
-  const crowded = n > 64 && dy !== 0;
-  const slope = dy / dx;
+  top.forEach((core, i) => {
+    const value = values[core];
+    if (value == null) return;
+    const x = 6, y = y0 + 16 * i, c = color(colors, value);
+    ctx.fillStyle = tint(c, 17);
+    ctx.beginPath();
+    ctx.roundRect(x, y, 61, 14, 7);
+    ctx.fill();
+    label(s, s.tr("js.tasks.perf.core_short", pad(core + 1)), x + 7, y + 7.5, "left", colors.fg, 24);
+    label(s, rounded(value), x + 55, y + 7.5, "right", `color-mix(in srgb, ${c} 82%, ${colors.fg})`, 24);
+  });
+}
+
+// All iso ridges are translations of one another. Bake the time mask into
+// their shared load paints, avoiding a scratch readback for every core.
+function ridgePaint(s: Surface, row: Row, n: number, selected: boolean, masked: boolean) {
+  const { ctx, colors, layers, scale } = s;
+  const { dx, dy, height } = row;
+  const iso = dy !== 0, slope = dy / dx;
+  const x = masked ? 5 : row.x, y = masked ? 5 + height : row.y;
   const gradient = () => ctx.createLinearGradient(x, y, x + height * slope, y - height);
   const stroke = gradient();
-  const fill = !crowded || selected ? gradient() : undefined;
-  // Keep threshold bands parallel to the sloping floor.
-  const stops = [
-    [0, colors.cpu], [.36, colors.cpu], [.67, colors.network], [.70, colors.network],
-    [.705, colors.disk], [.90, colors.disk], [.905, colors.hot], [1, colors.hot],
-  ] as const;
-  for (const [at, c] of stops) {
-    const offset = at / (1 + slope ** 2);
-    stroke.addColorStop(offset, c);
-    fill?.addColorStop(offset, tint(c, at === 0 ? 3 : selected ? 58 : n > 8 ? 20 : 35));
+  const fill = !iso || n <= 64 || selected ? gradient() : undefined;
+  const area = iso ? 12 : 20;
+  for (const [at, key] of loadStops) {
+    const offset = at / 100 / (1 + slope ** 2);
+    stroke.addColorStop(offset, colors[key]);
+    fill?.addColorStop(offset, tint(colors[key], at === 0 ? 3 : selected ? 58 : n > 8 ? area : area * 1.75));
   }
-  const opacity = crowded ? Math.min(1, 64 / n) : 1;
-  ctx.globalAlpha = selected ? 1 : opacity * (active ? .28 : 1);
-  trace(ctx, history, row, history.live, p => p.core_pct[i] ?? null, 100, stroke, fill,
-    selected ? 2.5 : n > 8 ? 1.1 : 1.6, selected ? .25 : crowded ? 0 : .105);
+  if (!masked) return { stroke, fill };
+
+  const w = dx + 10, h = height + dy + 10;
+  const g = surface(layers.scratch, w, h, scale, colors, s.tr, layers)!.ctx;
+  const mask = g.createLinearGradient(x, 0, x + dx, 0);
+  const old = selected ? 1 : .55;
+  mask.addColorStop(0, "transparent");
+  mask.addColorStop(.03, `rgba(0,0,0,${.1 * old})`);
+  mask.addColorStop(.115, `rgba(0,0,0,${old})`);
+  mask.addColorStop(.78, `rgba(0,0,0,${old})`);
+  mask.addColorStop(1, "black");
+  function maskedPaint(paint: CanvasGradient) {
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = paint;
+    g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "destination-in";
+    g.fillStyle = mask;
+    g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "source-over";
+    return ctx.createPattern(layers.scratch, "no-repeat")!;
+  }
+  const outline = maskedPaint(stroke), wash = fill && maskedPaint(fill);
+  return {
+    stroke: outline, fill: wash,
+    place(r: Row) {
+      const matrix = { a: 1 / scale, d: 1 / scale, e: r.x - x, f: r.y - y };
+      outline.setTransform(matrix);
+      wash?.setTransform(matrix);
+    },
+  };
+}
+
+interface Tip {
+  live: Frontier;
+  strong: boolean;
+  dim: boolean;
+}
+
+function neonCPU(s: Surface, rows: CoreRow[], tips: Tip[]) {
+  const { ctx, lit, layers, scale } = s;
+  const a = rows[0]!, b = rows.at(-1)!;
+  const gap = rows.length === 1 ? Infinity : Math.hypot(b.x - a.x, b.y - a.y) / (rows.length - 1);
+  const space = Math.max(.28, Math.min(1, gap / 9));
+  // With no additive pass, source-over is associative. Paint the soft
+  // strokes directly in the same order and skip the intermediate copy.
+  const additive = lit.dark ? clamp((space - .28) / .4, 1) : 0;
+  const g = additive ? surface(layers.glow, s.w, s.h, scale, s.colors, s.tr, layers)!.ctx : ctx;
+  const lights = tips.sort((a, b) => Number(a.strong) - Number(b.strong)).map(({ live, strong, dim }) => {
+    const size = strong ? 1 : space;
+    const dot = strong ? 2.9 : gap >= 6 ? 2.6 : gap >= 3 ? 1.7 : 1.1;
+    const light = neon(s, live, lit.ramp, 3.4 + 6.6 * size, strong ? 11 : 3.5 + 5.5 * size,
+      1.1 + .7 * size, dot, .4 + .6 * size, .62);
+    g.globalAlpha = dim ? .2 : 1;
+    light.soft(g);
+    return { light, dim };
+  });
+  g.globalAlpha = 1;
+  if (additive) {
+    for (const mode of ["source-over", "lighter"] as const) {
+      ctx.globalAlpha = mode === "lighter" ? additive : 1 - additive;
+      if (!ctx.globalAlpha) continue;
+      ctx.globalCompositeOperation = mode;
+      ctx.drawImage(layers.glow, 0, 0, layers.glow.width / scale, layers.glow.height / scale);
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+  for (const { light, dim } of lights) {
+    ctx.globalAlpha = dim ? .2 : 1;
+    light.crisp();
+  }
+  for (const { light, dim } of lights) {
+    ctx.globalAlpha = dim ? .4 : 1;
+    light.dot();
+  }
   ctx.globalAlpha = 1;
 }
 
 export function drawCPU(s: Surface, history: TaskHistory, rows: CoreRow[], mode: Projection,
-  active: Selection | undefined, pinned: boolean) {
-  if (mode === "grid") grid(s, rows, history);
-  else axes(s, rows, active);
-  for (let i = rows.length - 1; i >= 0; i--) {
-    if (i !== active?.core) ridge(s, history, rows[i]!, i, rows.length, active);
+  active: Selection | undefined, pinned: boolean, top: readonly number[], badgeY: number) {
+  const iso = mode === "iso", n = rows.length;
+  if (iso) axes(s, rows, badgeY + top.length * 16 - 2, active);
+  else grid(s, rows, history);
+  const values = history.live.at(-1)?.core_pct ?? [];
+  const tips: Tip[] = [];
+  let shared: ReturnType<typeof ridgePaint> | undefined;
+  function draw(i: number) {
+    const row = rows[i]!;
+    const strong = i === active?.core || (top.includes(i) && (values[i] ?? 0) > 70);
+    const masked = iso && (n <= 64 || strong);
+    const selected = i === active?.core, crowded = iso && n > 64;
+    const paint = masked && !selected
+      ? shared ??= ridgePaint(s, row, n, false, true)
+      : ridgePaint(s, row, n, selected, masked);
+    paint.place?.(row);
+    const opacity = crowded ? 64 / n : iso ? 1 : .72;
+    s.ctx.globalAlpha = selected ? 1 : opacity * (active ? .28 : 1);
+    const live = trace(s.ctx, history, row, history.live, p => p.core_pct[i] ?? null, 100, paint.stroke, paint.fill,
+      selected ? 2.5 : n > 8 ? 1.1 : 1.6, selected ? .25 : crowded ? 0 : .105);
+    s.ctx.globalAlpha = 1;
+    if (live && (masked || (!iso && row.y - row.top! >= 22 && row.dx >= 30))) {
+      tips.push({ live, strong, dim: !!active && !strong });
+    }
+  }
+  for (let i = n - 1; i >= 0; i--) if (i !== active?.core) draw(i);
+  if (active) draw(active.core);
+  if (iso && n) {
+    guides(s, rows);
+    if (tips.length) neonCPU(s, rows, tips);
+    badges(s, values, top, badgeY);
+  } else {
+    for (const { live, dim } of tips) {
+      s.ctx.globalAlpha = dim ? .4 : 1;
+      illuminate(s.ctx, neon(s, live, s.lit.ramp, 6, 6.5, 1.6, 1.9));
+    }
+    s.ctx.globalAlpha = 1;
   }
   if (!active) return;
   const { core, ts } = active;
   const row = rows[core]!;
-  ridge(s, history, row, core, rows.length, active);
   const value = history.live.find(p => p.ts === ts)?.core_pct[core] ?? null;
   const x = row.x + history.x(ts, row.dx);
   const base = row.y + history.x(ts, row.dy);
