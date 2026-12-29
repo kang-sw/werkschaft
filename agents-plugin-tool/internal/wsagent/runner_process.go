@@ -671,6 +671,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	if c.silent == nil {
 		c.decideScratchWrites(rec, def, &spec, level)
 	}
+	var workerPrepare WorkerToolProjection
 	var projectedCatalog *string
 	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
 	if c.silent != nil {
@@ -694,6 +695,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		if c.r.opts.WorkerToolProjection != nil {
 			var projection WorkerToolProjection
 			projection, err = c.r.opts.WorkerToolProjection(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
+			workerPrepare = projection
 			spec.workerDirectTools = projection.DirectTools
 			spec.prepareMode, spec.prepareListingNarrowed = projection.PrepareMode, projection.Narrowed
 			if projection.Narrowed && projection.PrepareMode == "enforce" {
@@ -733,7 +735,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		if rec.WebResearchOnly || c.silent != nil {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, false, c.systemPrompt, "", "", "", "")
 		} else {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, hostedExecLockedAvailable(rec, def, level, spec.ExecCutover, c.r.lifecycle(rec.Backend)), c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), catalog)
+			instructions, instrBytes, err = composeInstructionsWithPrepare(c.dir, rec, def, level, hostedExecLockedAvailable(rec, def, level, spec.ExecCutover, c.r.lifecycle(rec.Backend), spec.prepareMode), c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), workerPrepare, catalog)
 		}
 		if err != nil {
 			c.r.revokeToken(rec.ReplyID)

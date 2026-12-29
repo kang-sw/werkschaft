@@ -205,9 +205,11 @@ type WorkerToolExposure struct {
 // Narrowed distinguishes active prepare listings from legacy code-mode lists;
 // neither DirectTools nor PrepareMode changes execution authority.
 type WorkerToolProjection struct {
-	DirectTools []string
-	PrepareMode string
-	Narrowed    bool
+	// PrepareReporting is the enforce projection's proven mailbox exemption.
+	PrepareReporting bool
+	DirectTools      []string
+	PrepareMode      string
+	Narrowed         bool
 	// ToolCatalog is the enforce worker catalog from the same launch projection.
 	// Nil retains the legacy callback; a non-nil empty string suppresses it.
 	ToolCatalog *string

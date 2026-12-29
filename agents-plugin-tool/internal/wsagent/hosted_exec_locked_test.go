@@ -10,6 +10,7 @@ import (
 
 func TestHostedExecLockedGuidanceEligibility(t *testing.T) {
 	for _, tc := range []struct {
+		mode                            string
 		name                            string
 		lead, cutover, readOnly, noExec bool
 		tools                           []string
@@ -19,6 +20,10 @@ func TestHostedExecLockedGuidanceEligibility(t *testing.T) {
 		{name: "worker_no_cutover", tools: []string{"exec.locked"}},
 		{name: "worker_no_tools", cutover: true},
 		{name: "worker_missing_locked", cutover: true, tools: []string{"exec.shell"}},
+		{name: "readonly_worker_checked_exec_off", mode: "off", cutover: true, readOnly: true, noExec: true, tools: []string{"exec.locked"}, want: true},
+		{name: "readonly_worker_checked_exec_shadow", mode: "shadow", cutover: true, readOnly: true, noExec: true, tools: []string{"exec.locked"}, want: true},
+		{name: "readonly_worker_checked_exec_warn", mode: "warn", cutover: true, readOnly: true, noExec: true, tools: []string{"exec.locked"}, want: true},
+		{name: "readonly_worker_checked_exec_enforce", mode: "enforce", cutover: true, readOnly: true, noExec: true, tools: []string{"exec.locked"}},
 		{name: "readonly_worker_checked_exec", cutover: true, readOnly: true, noExec: true, tools: []string{"exec.locked"}, want: true},
 		{name: "lead_unrestricted", lead: true, cutover: true, want: true},
 		{name: "lead_no_cutover", lead: true},
@@ -32,7 +37,7 @@ func TestHostedExecLockedGuidanceEligibility(t *testing.T) {
 			if tc.readOnly {
 				level = PermissionReadOnly
 			}
-			got := hostedExecLockedAvailable(Record{Lead: tc.lead}, Profile{WSTools: tc.tools}, level, tc.cutover, LifecyclePolicy{ReadOnlyNoExec: tc.noExec})
+			got := hostedExecLockedAvailable(Record{Lead: tc.lead}, Profile{WSTools: tc.tools}, level, tc.cutover, LifecyclePolicy{ReadOnlyNoExec: tc.noExec}, tc.mode)
 			if got != tc.want {
 				t.Fatalf("eligibility=%v want=%v", got, tc.want)
 			}
@@ -41,6 +46,24 @@ func TestHostedExecLockedGuidanceEligibility(t *testing.T) {
 }
 
 func TestHostedExecLockedGuidanceCompositionAllBackends(t *testing.T) {
+	for _, mode := range []string{"off", "shadow", "warn", "enforce"} {
+		t.Run("readonly_worker_checked_exec/"+mode, func(t *testing.T) {
+			rec := Record{Root: t.TempDir(), WSKey: "worker"}
+			p := Profile{WSTools: []string{"do", "prepare", "exec.locked"}}
+			available := hostedExecLockedAvailable(rec, p, PermissionReadOnly, true, LifecyclePolicy{ReadOnlyNoExec: true}, mode)
+			path, _, err := composeInstructionsWithPrepare(t.TempDir(), rec, p, PermissionReadOnly, available, "Body", "", "", "", "", WorkerToolProjection{PrepareMode: mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), hostedExecLockedGuidance) != (mode != "enforce") {
+				t.Fatal("read-only guidance mode branch disagrees")
+			}
+		})
+	}
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPiRPC, BackendWerk} {
 		for _, lead := range []bool{false, true} {
 			noRepoCases := []bool{false, true}

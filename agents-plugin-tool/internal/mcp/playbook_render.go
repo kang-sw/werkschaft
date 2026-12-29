@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -402,6 +403,7 @@ func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, m
 		body += delegationTip(terminology, spawnedWith)
 	}
 
+	workerKey, workerCredential := "", ""
 	// Unit 1: render-minted child key — only when caller is lead (mintRoot != "").
 	if strings.TrimSpace(mintRoot) != "" {
 		if childScope, ok := childRoleForPlaybookRole(pb.Meta.Role); ok && !(daemonAgents && childScope == roleDelegate) {
@@ -410,6 +412,7 @@ func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, m
 				return "", "", fmt.Errorf("mint child session key: %w", err)
 			}
 			childKey := resolved.key
+			workerKey = childKey
 			if strings.ToLower(strings.TrimSpace(pb.Meta.Role)) == subleadPlaybookRole {
 				if err := s.sessions.writeSubleadMarker(childKey, name); err != nil {
 					return "", "", fmt.Errorf("mark sub-lead session key: %w", err)
@@ -433,8 +436,36 @@ func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, m
 			if daemonAgents && childScope == roleLead {
 				keyUse = "Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope."
 			}
-			body = playbookCredential(childKey, keyUse) + body
+			workerCredential = playbookCredential(childKey, keyUse)
+			body = workerCredential + body
 		}
+	}
+
+	modeKey := workerKey
+	if modeKey == "" {
+		modeKey = callerKey
+	}
+	_, workerRole := childRoleForPlaybookRole(pb.Meta.Role)
+	// The shipped explore resource has a worker tier role but no credential role.
+	// Recognize it only for prose; minting and permission rules stay unchanged.
+	workerRole = workerRole || name == "explore" && pb.Meta.TierRole == "playbook-explore"
+	if !selfExecuted && !daemonAgents && workerRole && !wsagent.PrepareExemptProfile(name) && s.effectivePrepareMode(modeKey) == PrepareModeEnforce {
+		authority := s.prepareWorkerAuthority()
+		reporting := false
+		parentAddress := ""
+		if entry, found := s.lookupSession(workerKey); workerKey != "" && found && pb.Meta.Mailbox {
+			snapshot := s.livePrepareEligibilitySnapshot(workerKey, entry, found)
+			if s.prepareReportingExempt(snapshot) {
+				if parent, ok, err := s.callerRecord(entry.parent); err == nil && ok && parent.ClosedAt == "" && parent.ReplyID == wsmailbox.ReplyID(entry.parent) && wsmailbox.IsValidReplyID(parent.ReplyID) {
+					reporting, parentAddress = true, parent.ReplyID
+				}
+			}
+		}
+		contract := wsagent.RenderWorkerPrepare(wsagent.WorkerPrepareContext{Authority: authority, McpNamespace: s.runtimeNamespace(), Reporting: reporting, AuthorityCeiling: true})
+		if reporting {
+			contract = fmt.Sprintf("Your direct parent's mailbox address is `id:%s`.\n\n", parentAddress) + contract
+		}
+		body = workerCredential + contract + "\n" + strings.TrimPrefix(body, workerCredential)
 	}
 
 	// ws:mode blocks resolve only in the alternate vanilla manual load,
@@ -601,4 +632,25 @@ func callerPlaybookConfigOptions(s *Server, key string, opts wsconfig.Options) w
 		opts.RepoRoot = root
 	}
 	return opts
+}
+
+// prepareWorkerAuthority describes a connection ceiling, never playbook-derived
+// authority. Unknown or stale values describe inspect-only access.
+func (s *Server) prepareWorkerAuthority() wsagent.PermissionLevel {
+	if s.immutableReadOnlyWorker() || s.readOnlyAuthority() {
+		return wsagent.PermissionReadOnly
+	}
+	level := wsagent.PermissionLevel(strings.TrimSpace(s.getenv(wsagent.EnvPermissionLevel)))
+	if s.fileWrites != nil {
+		level = wsagent.PermissionLevel(s.fileWrites.AuthorityForCall())
+	} else if level == "" {
+		// An unrestricted standalone connection has no explicit permission field.
+		level = wsagent.PermissionFull
+	}
+	switch level {
+	case wsagent.PermissionFull, wsagent.PermissionWorkdirWrite:
+		return level
+	default:
+		return wsagent.PermissionReadOnly
+	}
 }

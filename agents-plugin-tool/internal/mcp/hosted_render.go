@@ -395,6 +395,9 @@ func RenderWorkerToolProjection(env []string, root string, render HostedRender, 
 	if projection, enforce := s.prepareListingFor(key, entry, found); enforce {
 		listed = projection.direct
 		result.Narrowed = true
+		if result.PrepareMode == PrepareModeEnforce {
+			result.PrepareReporting = projection.ck.PrepareReporting
+		}
 		if !entry.isTopLevelLead() {
 			catalog := ""
 			if !s.suppressRenderedToolCatalog(key, entry) {
