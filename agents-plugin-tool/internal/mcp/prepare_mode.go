@@ -52,6 +52,9 @@ func (s *Server) effectivePrepareModeFor(snapshot prepareEligibilitySnapshot, co
 // Single-purpose helpers keep their narrow workflows. Identity markers and
 // recorded profiles only exempt them from prepare; they never add eligibility.
 func (s *Server) prepareExemptConnection(snapshot prepareEligibilitySnapshot) bool {
+	if pending := s.sessions.pendingPrepare; pending != nil && snapshot.key == pending.key {
+		return pending.exempt
+	}
 	if s.routerExplore || snapshot.entry.companionRole != "" || snapshot.ck.Board.SidecarMarked ||
 		snapshot.ck.Board.ExplorerMarked || len(snapshot.support) > 0 {
 		return true

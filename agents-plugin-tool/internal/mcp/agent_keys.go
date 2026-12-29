@@ -128,7 +128,7 @@ func (a *AgentKeyStore) mintPlaybookChild(root, parentKey, role, cwd string) (st
 			credentialParent = parentKey
 		}
 	}
-	key, err := a.store.mintWithPolicyParentCwd(root, toolRole(credential.Scope), credentialParent, parentKey, cwd)
+	key, err := a.store.mintSessionCwdWithPrepare(root, toolRole(credential.Scope), credentialParent, parentKey, "", "", cwd, nil, role)
 	return key, credential, err
 }
 

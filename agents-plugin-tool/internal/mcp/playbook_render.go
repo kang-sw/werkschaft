@@ -378,7 +378,7 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 	// Unit 1: render-minted child key — only when caller is lead (mintRoot != "").
 	if strings.TrimSpace(mintRoot) != "" {
 		if childScope, ok := childRoleForPlaybookRole(pb.Meta.Role); ok && !(daemonAgents && childScope == roleDelegate) {
-			resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, root: mintRoot, scope: childScope, parent: parentKey})
+			resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, root: mintRoot, scope: childScope, parent: parentKey, prepareProfile: name})
 			if err != nil {
 				return "", "", fmt.Errorf("mint child session key: %w", err)
 			}

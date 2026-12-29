@@ -641,7 +641,7 @@ func TestPrepareEngineTurnAndHistory(t *testing.T) {
 	}
 
 	// A reset through the store alone, as the restore renderer does it.
-	if _, _, err := r.s.sessions.resetPrepareLedger(r.key, "token"); err != nil {
+	if _, _, err := r.s.sessions.resetPrepareLedger(r.key, "token", false); err != nil {
 		t.Fatal(err)
 	}
 	got = r.call(t, map[string]any{"intent": "third-intent"})
