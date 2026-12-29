@@ -36,6 +36,7 @@ export function createOverlayHistory(win: Window | null, options: {
     pending = kind; // Set before back(): small embedded hosts can dispatch synchronously.
     try { history!.back(); }
     catch {
+      history = undefined; // A denied traversal cannot be retried against its stale state.
       pending = undefined;
       turns.length = 0;
       if (kind === "pane") options.onPane();
