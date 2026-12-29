@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>고정 갤러리 레일 (#bgal) · Windows 100% DPI 흐림 개선 비교</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mk-shell">
+    <header class="mk-header">
+      <div class="mk-title-block">
+        <h1 class="mk-title">
+          고정 갤러리 레일 <code class="mk-code">#bgal</code> · Windows 100% DPI 흐림 개선 비교
+        </h1>
+        <p class="mk-sub">
+          실제 대시보드 CSS 토큰 · 치수 · DOM · SVG 경로 기준 — <strong>1:1 실제 CSS 픽셀</strong>로 선명도 직접 비교 (A안)
+        </p>
+      </div>
+      <div class="mk-header-actions">
+        <span class="mk-dpr-pill" id="dpr-pill" title="브라우저 확대/축소 배율 및 모니터 DPI 확인">
+          <span class="mk-dpr-dot" aria-hidden="true"></span>
+          <span id="dpr-text">배율 확인 중…</span>
+        </span>
+        <button type="button" class="mk-chip-btn" id="toggle-inspect" aria-expanded="true" aria-controls="inspect-section">
+          4x 확대 분석 숨기기
+        </button>
+        <div class="mk-seg" role="group" aria-label="테마 선택">
+          <button type="button" class="mk-seg-btn is-on" data-theme-btn="dark" aria-pressed="true">Dark</button>
+          <button type="button" class="mk-seg-btn" data-theme-btn="light" aria-pressed="false">Light</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mk-stage">
+      <!-- Interactive parameter controls for After (A안 개선) -->
+      <section class="mk-controls" aria-label="After (A안 개선) 세부 파라미터">
+        <div class="mk-ctrl-group">
+          <div class="mk-ctrl-lbl">1. Hover / Focus 확대(scale) 제거</div>
+          <div class="mk-seg" role="group" aria-label="Hover/Focus scale 제거">
+            <button type="button" class="mk-seg-btn is-on" data-ctrl="scaleOff" data-val="on" aria-pressed="true">제거 ON (권장)</button>
+            <button type="button" class="mk-seg-btn" data-ctrl="scaleOff" data-val="off" aria-pressed="false">제거 OFF (현재 1.08/1.06)</button>
+          </div>
+        </div>
+
+        <div class="mk-ctrl-group">
+          <div class="mk-ctrl-lbl">2. 글로벌 버튼 (.gal-dot.global) 활성 링</div>
+          <div class="mk-seg" role="group" aria-label="글로벌 버튼 활성 링">
+            <button type="button" class="mk-seg-btn is-on" data-ctrl="globalRing" data-val="thin1" aria-pressed="true">얇은 1px 톤 링</button>
+            <button type="button" class="mk-seg-btn" data-ctrl="globalRing" data-val="sys2" aria-pressed="false">2px 시스템 통일 링</button>
+            <button type="button" class="mk-seg-btn" data-ctrl="globalRing" data-val="none" aria-pressed="false">무테두리 톤 채움만</button>
+          </div>
+        </div>
+
+        <div class="mk-ctrl-group">
+          <div class="mk-ctrl-lbl">3. 아이콘 크기 · 선 굵기 (1x DPI vs 2x Retina)</div>
+          <div class="mk-seg" role="group" aria-label="아이콘 크기 및 선 굵기">
+            <button type="button" class="mk-seg-btn is-on" data-ctrl="iconPreset" data-val="1x-rec" aria-pressed="true">1x 권장 (16px, stroke 1.75)</button>
+            <button type="button" class="mk-seg-btn" data-ctrl="iconPreset" data-val="1x-bal" aria-pressed="false">1x 균형 (16px, stroke 1.65)</button>
+            <button type="button" class="mk-seg-btn" data-ctrl="iconPreset" data-val="2x-ret" aria-pressed="false">2x Retina 유지 (14px, stroke 1.8)</button>
+            <button type="button" class="mk-seg-btn" data-ctrl="iconPreset" data-val="cur" aria-pressed="false">현재 (13px/14px)</button>
+          </div>
+        </div>
+
+        <div class="mk-ctrl-group">
+          <div class="mk-ctrl-lbl">4. ‘+’ 새 페이지 버튼 비교</div>
+          <div class="mk-seg" role="group" aria-label="+ 버튼 스타일">
+            <button type="button" class="mk-seg-btn" data-ctrl="plusMode" data-val="cur" aria-pressed="false">현재 CSS 1.5px 점선 + 텍스트</button>
+            <button type="button" class="mk-seg-btn is-on" data-ctrl="plusMode" data-val="solid" aria-pressed="true">1px 연한 실선 원 + SVG +</button>
+            <button type="button" class="mk-seg-btn" data-ctrl="plusMode" data-val="svg-dash" aria-pressed="false">튜닝된 SVG 점선 원 + SVG +</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Side-by-side TRUE 1:1 CSS Pixel comparison -->
+      <section class="mk-compare" aria-label="1:1 실제 CSS 픽셀 비교">
+        <article class="mk-panel mk-panel-before" id="before-panel">
+          <header class="mk-panel-hd">
+            <div class="mk-panel-title-row">
+              <h2 class="mk-panel-h">Before (현재)</h2>
+              <span class="mk-badge mk-badge-warn">1x DPI 흐림 재현</span>
+            </div>
+            <p class="mk-panel-meta">
+              <code>1.5px</code> 테두리 · <code>scale(1.08/1.06)</code> · 누출된 <code>3px</code> halo · <code>13px/14px</code> 아이콘
+            </p>
+          </header>
+          <div class="mk-states-grid" id="before-states"></div>
+          <footer class="mk-panel-foot">
+            <span class="mk-foot-hint">모든 레일에 직접 마우스를 올려 <code>.gal-pop</code> 툴팁과 hover 흐림 차이를 확인할 수 있습니다.</span>
+          </footer>
+        </article>
+
+        <article class="mk-panel mk-panel-after" id="after-panel" data-scale="off" data-global-ring="thin1" data-icon-preset="1x-rec" data-plus-mode="solid">
+          <header class="mk-panel-hd">
+            <div class="mk-panel-title-row">
+              <h2 class="mk-panel-h">After (A안 개선)</h2>
+              <span class="mk-badge mk-badge-primary">1:1 CSS px 실시간 반영</span>
+            </div>
+            <p class="mk-panel-meta">
+              정수 <code>1px</code> 테두리 정렬 · <code>3px</code> halo 제거 · 위 토글로 최종 수치 확정
+            </p>
+          </header>
+          <div class="mk-states-grid" id="after-states"></div>
+          <footer class="mk-panel-foot mk-spec-bar" id="after-spec"></footer>
+        </article>
+      </section>
+
+      <!-- Toggleable 4x Crisp Pixel Inspection Strip -->
+      <section class="mk-inspect" id="inspect-section" aria-label="4x 확대 픽셀 정렬 분석">
+        <header class="mk-inspect-hd">
+          <div>
+            <h2 class="mk-panel-h">4x 확대 픽셀 정렬 분석 (Nearest-Neighbor)</h2>
+            <p class="mk-panel-meta">
+              1:1 오프스크린 캔버스에 실제 SVG/테두리를 렌더링한 뒤 <strong>보간 없이 4배 확대</strong>해 서브픽셀 번짐을 시각화합니다.
+            </p>
+          </div>
+          <div class="mk-inspect-tools">
+            <button type="button" class="mk-chip-btn is-on" id="toggle-grid" aria-pressed="true">픽셀 격자 표시</button>
+          </div>
+        </header>
+
+        <div class="mk-zoom-strip" id="zoom-strip"></div>
+
+        <div class="mk-reasons">
+          <article class="mk-reason">
+            <h3 class="mk-reason-h">1. <code>transform: scale(1.08 / 1.06)</code> 리샘플링 블러</h3>
+            <p class="mk-reason-p">
+              100% DPI(1x)에서 <code>24×24px</code> 버튼을 <code>1.06</code>배(<code>25.44px</code>) 또는 <code>1.08</code>배(<code>25.92px</code>)로 확대하면 합성 레이어 전체가 이중선형 보간되어 테두리와 선이 번집니다. 확대 대신 톤 배경/아이콘 색상 전환만 유지합니다.
+            </p>
+          </article>
+          <article class="mk-reason">
+            <h3 class="mk-reason-h">2. <code>border: 1.5px</code> &amp; 누출된 <code>3px</code> 활성 halo</h3>
+            <p class="mk-reason-p">
+              <code>.gal-dot.global</code>이 <code>.gal-dot</code>의 <code>1.5px solid</code> 기본 테두리와 <code>.gal-dot.active</code>의 <code>box-shadow: 0 0 0 3px</code> halo를 그대로 상속합니다. <code>.gal-dot.sys</code>와 동일한 <code>border: 1px solid transparent</code> 기준으로 맞추고 halo 누출을 제거합니다.
+            </p>
+          </article>
+          <article class="mk-reason">
+            <h3 class="mk-reason-h">3. <code>13px / 14px</code> → <code>16px</code> 스케일 비율</h3>
+            <p class="mk-reason-p">
+              <code>viewBox="0 0 24 24"</code> 아이콘을 <code>13px</code>(0.542×)나 <code>14px</code>(0.583×)로 줄이면 선 굵기가 1px 미만으로 무너집니다. <code>16px</code>(0.667×)에서 획 간격이 살아나고, 페이지 점의 <code>#i-st-impl</code>(<code>viewBox="0 0 16 16"</code>)은 정확히 <strong>1:1</strong>로 맞물립니다.
+            </p>
+          </article>
+          <article class="mk-reason">
+            <h3 class="mk-reason-h">4. <code>+</code> 버튼 점선 · 텍스트 힌팅 편차</h3>
+            <p class="mk-reason-p">
+              <code>border: 1.5px dashed</code>와 <code>13px</code> 모노스페이스 텍스트 <code>+</code>는 Windows 브라우저별 대시 위상 및 폰트 힌팅에 따라 흐려지거나 쏠립니다. <code>1px</code> 실선 원 또는 <code>22×22</code> 정수 SVG 점선 원 + <code>plus.svg</code> 벡터로 통일합니다.
+            </p>
+          </article>
+        </div>
+
+        <p class="mk-source-note">
+          원본 출처: <code>dashboard-gallery.css</code> · <code>dashboard-gallery-global.css</code> · <code>dashboard-gallery-dock.css</code> · <code>cards-gallery.js</code>(<code>SYS_META</code> 인라인 24×24 SVG: workpanel/ticketmap/git; 별도 <code>git-graph.svg</code>/<code>git-branch.svg</code>는 미벤더링) · <code>assets/lucide/icons/{list,zap,plus,layout-grid}.svg</code> · <code>wswhiteboard/assets/sprite.svg</code>(<code>#i-st-impl</code>).
+        </p>
+      </section>
+    </main>
+  </div>
+
+  <!-- Shared dynamic hover tooltip (.gal-pop) for live pointer inspection -->
+  <div class="gal-pop" id="live-pop" data-mode="pill" data-side="right" role="tooltip" hidden>
+    <div class="gal-pop-body">
+      <div class="gal-pop-pill">
+        <span class="gal-pop-pill-text" id="live-pop-title"></span>
+        <span class="gal-pop-sys-sub" id="live-pop-sub"></span>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1169 @@
+/* ============================================================================
+   Canonical tokens mirrored verbatim from:
+   - agents-plugin-tool/internal/wswhiteboard/assets/page.css
+   - agents-plugin-tool/internal/wsdashboard/assets/dashboard.css
+   - agents-plugin-tool/internal/wsdashboard/assets/dashboard-ide-shell.css
+   Borderless Material tonal surfaces per ai-docs/manuals/dashboard-style.md
+   ============================================================================ */
+:root {
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wb-radius: 12px;
+
+  --wb-bg: #f3f3f0;
+  --wb-fg: #1b1d21;
+  --wb-card: #ffffff;
+  --wb-muted: #e9e8e3;
+  --wb-muted-fg: #5f646b;
+  --wb-primary: #2b62d9;
+  --wb-primary-fg: #ffffff;
+  --wb-warn: #c27a00;
+  --wb-warn-ink: #a35f00;
+  --wb-ok: #1d7348;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+
+  --d-shell-bg: #e7e7e2;
+  --d-stage-bg: #f4f4f1;
+  --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  --mk-well: #ecebe6;
+  color-scheme: light;
+}
+
+:root:not([data-theme="light"]),
+:root[data-theme="dark"] {
+  --wb-bg: #141518;
+  --wb-fg: #e7e7e4;
+  --wb-card: #1e2024;
+  --wb-muted: #2b2d32;
+  --wb-muted-fg: #a2a6ad;
+  --wb-primary: #7aa2ff;
+  --wb-primary-fg: #0c1424;
+  --wb-warn: #e0a36c;
+  --wb-warn-ink: #e0a36c;
+  --wb-ok: #6cc39a;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+
+  --d-shell-bg: #111216;
+  --d-stage-bg: #16181d;
+  --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  --mk-well: #16181c;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--d-shell-bg);
+  color: var(--wb-fg);
+  font-family: var(--wb-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+code {
+  font-family: var(--wb-mono);
+  font-size: 0.92em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--wb-fg) 7%, transparent);
+  color: var(--wb-fg);
+}
+
+/* ============================================================================
+   Mockup outer chrome (Variant D tonal shell -> inset stage well)
+   IMPORTANT: Never apply transform: scale() to any ancestor of .gal-rail so
+   the comparison renders at TRUE 1:1 CSS pixels.
+   ============================================================================ */
+.mk-shell {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mk-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 2px 4px;
+}
+
+.mk-title-block {
+  min-width: 0;
+}
+
+.mk-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--wb-fg);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mk-code {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+}
+
+.mk-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--wb-muted-fg);
+}
+
+.mk-sub strong {
+  color: var(--wb-fg);
+  font-weight: 700;
+}
+
+.mk-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mk-dpr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+
+.mk-dpr-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wb-ok);
+}
+
+.mk-dpr-pill.is-warn {
+  background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card));
+  color: var(--wb-warn-ink);
+}
+
+.mk-dpr-pill.is-warn .mk-dpr-dot {
+  background: var(--wb-warn);
+}
+
+.mk-chip-btn {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow);
+  font: 700 11.5px/1 var(--wb-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s ease, color .12s ease;
+}
+
+.mk-chip-btn:hover {
+  background: var(--wb-muted);
+}
+
+.mk-chip-btn.is-on {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+}
+
+.mk-chip-btn:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+
+/* Inset stage well (matching Variant D .stage-well-bg whisper rim) */
+.mk-stage {
+  border-radius: var(--wb-radius);
+  background: var(--d-stage-bg);
+  box-shadow: inset 0 0 0 1px var(--stage-rim);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ============================================================================
+   Controls bar (borderless tonal card + recessed segmented tracks)
+   ============================================================================ */
+.mk-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border-radius: var(--wb-radius);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+}
+
+@media (max-width: 960px) {
+  .mk-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mk-ctrl-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mk-ctrl-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .02em;
+  color: var(--wb-muted-fg);
+}
+
+.mk-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--mk-well);
+  width: fit-content;
+  max-width: 100%;
+}
+
+.mk-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font: 600 11.5px/1.2 var(--wb-sans);
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s ease, color .12s ease, box-shadow .12s ease;
+}
+
+.mk-seg-btn:hover {
+  color: var(--wb-fg);
+  background: var(--wb-wash);
+}
+
+.mk-seg-btn.is-on {
+  background: var(--wb-card);
+  color: var(--wb-primary);
+  font-weight: 700;
+  box-shadow: var(--wb-shadow);
+}
+
+.mk-seg-btn:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+/* ============================================================================
+   Side-by-side Before / After cards
+   ============================================================================ */
+.mk-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+@media (max-width: 1180px) {
+  .mk-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mk-panel {
+  border-radius: var(--wb-radius);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mk-panel-hd {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mk-panel-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mk-panel-h {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+
+.mk-panel-meta {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+}
+
+.mk-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.mk-badge-warn {
+  background: color-mix(in srgb, var(--wb-warn) 16%, transparent);
+  color: var(--wb-warn-ink);
+}
+
+.mk-badge-primary {
+  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+  color: var(--wb-primary);
+}
+
+.mk-states-grid {
+  display: grid;
+  grid-template-columns: minmax(112px, 0.85fr) minmax(252px, 1.75fr) minmax(112px, 0.9fr);
+  gap: 10px;
+}
+
+@media (max-width: 580px) {
+  .mk-states-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mk-state-cell {
+  border-radius: 10px;
+  background: var(--d-stage-bg);
+  padding: 10px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mk-state-hd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+}
+
+.mk-state-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+
+.mk-state-sub {
+  font-size: 10.5px;
+  color: var(--wb-muted-fg);
+}
+
+.mk-state-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 268px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+}
+
+.mk-state-stage.has-pinned-pop {
+  justify-content: flex-start;
+  padding-left: 14px;
+}
+
+.mk-rail-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mk-panel-foot {
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--mk-well);
+}
+
+.mk-spec-bar {
+  font-family: var(--wb-mono);
+  font-size: 11px;
+  color: var(--wb-fg);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mk-spec-item {
+  white-space: nowrap;
+}
+
+.mk-spec-k {
+  color: var(--wb-muted-fg);
+}
+
+/* ============================================================================
+   REAL #bgal RAIL CSS (copied verbatim from dashboard-gallery.css,
+   dashboard-gallery-global.css, dashboard-gallery-dock.css)
+   Scoped to .bgal-mock (class equivalent of #bgal)
+   ============================================================================ */
+.bgal-mock {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.gal-rail {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 256px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: var(--wb-radius);
+  background: color-mix(in srgb, var(--wb-bg) 70%, var(--wb-card));
+  box-shadow: var(--wb-shadow);
+  cursor: ns-resize;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.gal-rzone {
+  flex: 1 1 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--wb-muted-fg);
+  font-size: 10px;
+  opacity: .5;
+  cursor: pointer;
+  transition: background .12s, opacity .12s;
+}
+
+.gal-rzone:hover {
+  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  opacity: 1;
+  color: var(--wb-primary);
+}
+
+.gal-dots {
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.gal-dots::-webkit-scrollbar {
+  display: none;
+}
+
+.gal-dot-wrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gal-dot {
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--wb-muted-fg);
+  background: var(--wb-card);
+  color: var(--wb-muted-fg);
+  font: 700 10px var(--wb-mono);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform .12s, background .12s, border-color .12s, height .14s;
+}
+
+.gal-dot:hover,
+.gal-dot:focus-visible,
+.gal-dot.is-hover,
+.gal-dot.is-focus {
+  border-color: var(--wb-primary);
+  color: var(--wb-fg);
+  transform: scale(1.08);
+}
+
+.gal-dot.active {
+  height: 28px;
+  border-color: var(--wb-primary);
+  background: var(--wb-primary);
+  color: var(--wb-card);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 24%, transparent);
+}
+
+.gal-dot.page {
+  position: relative;
+  width: 28px;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 2px;
+  border-radius: 14px;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--wb-muted-fg);
+}
+
+.gal-dot.page.active {
+  height: auto;
+  background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card));
+  color: var(--wb-fg);
+  border-color: var(--wb-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 32%, transparent);
+}
+
+.gal-dot-icon {
+  display: block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.gal-dot-icon.d-gal-impl {
+  color: light-dark(#2457c5, #8db8ff);
+}
+
+.gal-dot.empty {
+  position: relative;
+  border-style: dashed;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.gal-sep {
+  flex: none;
+  width: 18px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--wb-line);
+  border-radius: 999px;
+}
+
+.gal-group-sys {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wb-muted) 68%, transparent);
+}
+
+.gal-dot.sys {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--wb-muted-fg);
+}
+
+.gal-dot.sys:hover,
+.gal-dot.sys:focus-visible,
+.gal-dot.sys.is-hover,
+.gal-dot.sys.is-focus {
+  border-color: color-mix(in srgb, var(--wb-primary) 45%, var(--wb-line));
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  transform: scale(1.06);
+}
+
+.gal-dot.sys.active {
+  height: 24px;
+  border-color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 26%, transparent);
+}
+
+/* dashboard-gallery-global.css (loaded after dashboard-gallery.css)
+   NOTE: Faithfully reproduces the bug where .gal-dot.global omits
+   `border: 1px solid transparent;` and `.gal-dot.global.active` inherits
+   `box-shadow: 0 0 0 3px ...` from `.gal-dot.active`! */
+.gal-group-global {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 2px 0;
+  border-radius: 8px;
+  transition: background .12s ease;
+}
+
+.gal-dot.global {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--wb-muted-fg);
+  background: transparent;
+}
+
+.gal-dot.global:hover,
+.gal-dot.global.is-hover {
+  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-muted));
+}
+
+.gal-dot.global.active,
+.gal-dot.global.on {
+  color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+}
+
+.gal-dot.global .gal-dot-icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* Focus outline baseline in Before relies on browser/default + scale(1.08/1.06) */
+.mk-panel-before .gal-dot:focus-visible,
+.mk-panel-before .gal-dot.is-focus {
+  outline: 2px solid color-mix(in srgb, var(--wb-primary) 85%, transparent);
+  outline-offset: 0px;
+}
+
+/* ============================================================================
+   .gal-pop tooltip (copied verbatim from dashboard-gallery-dock.css)
+   ============================================================================ */
+.gal-pop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 42;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  border: 1px solid var(--wb-line);
+  box-shadow: var(--wb-shadow-hi);
+}
+
+.gal-pop[hidden] {
+  display: none;
+}
+
+.gal-pop::before {
+  content: "";
+  position: absolute;
+  top: var(--caret-y, 50%);
+  width: 8px;
+  height: 8px;
+  background: var(--wb-card);
+  border: 1px solid var(--wb-line);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.gal-pop[data-side="right"]::before {
+  left: -5px;
+  border-right: 0;
+  border-top: 0;
+}
+
+.gal-pop[data-mode="pill"] {
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+
+.gal-pop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 12px/1.3 var(--wb-sans);
+  white-space: nowrap;
+}
+
+.gal-pop-sys-sub {
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+}
+
+/* Static pinned tooltip inside State 2 cell */
+.gal-pop.is-pinned {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: var(--pin-top, 114px);
+  transform: translateY(-50%);
+  z-index: 4;
+}
+
+.gal-pop.is-pinned.is-yielded {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* ============================================================================
+   AFTER (A안 개선) OVERRIDES — controlled by data-* attributes on #after-panel
+   ============================================================================ */
+#after-panel {
+  --after-icon-global: 16px;
+  --after-icon-sys: 16px;
+  --after-icon-page: 16px;
+  --after-stroke: 1.75;
+}
+
+/* Integer 1px border on all resting dots (removes fractional 1.5px AA blur) */
+#after-panel .gal-dot {
+  border-width: 1px;
+  transition: background .12s, border-color .12s, color .12s, height .14s;
+}
+
+/* 1. Hover/focus scale removal */
+#after-panel[data-scale="off"] .gal-dot:hover,
+#after-panel[data-scale="off"] .gal-dot:focus-visible,
+#after-panel[data-scale="off"] .gal-dot.is-hover,
+#after-panel[data-scale="off"] .gal-dot.is-focus,
+#after-panel[data-scale="off"] .gal-dot.sys:hover,
+#after-panel[data-scale="off"] .gal-dot.sys:focus-visible,
+#after-panel[data-scale="off"] .gal-dot.sys.is-hover,
+#after-panel[data-scale="off"] .gal-dot.sys.is-focus {
+  transform: none;
+}
+
+#after-panel[data-scale="on"] .gal-dot:hover,
+#after-panel[data-scale="on"] .gal-dot:focus-visible,
+#after-panel[data-scale="on"] .gal-dot.is-hover,
+#after-panel[data-scale="on"] .gal-dot.is-focus {
+  transform: scale(1.08);
+}
+
+#after-panel[data-scale="on"] .gal-dot.sys:hover,
+#after-panel[data-scale="on"] .gal-dot.sys:focus-visible,
+#after-panel[data-scale="on"] .gal-dot.sys.is-hover,
+#after-panel[data-scale="on"] .gal-dot.sys.is-focus {
+  transform: scale(1.06);
+}
+
+/* Crisp integer :focus-visible ring */
+#after-panel .gal-dot:focus-visible,
+#after-panel .gal-dot.is-focus {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+#after-panel .gal-dot.page:focus-visible,
+#after-panel .gal-dot.page.is-focus {
+  outline-offset: 1px;
+}
+
+/* 2. Global panel button chrome aligned with .gal-dot.sys
+      - transparent 1px resting border
+      - removes leaked 3px halo from .gal-dot.active */
+#after-panel .gal-dot.global {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  box-shadow: none;
+}
+
+#after-panel .gal-dot.global:hover,
+#after-panel .gal-dot.global:focus-visible,
+#after-panel .gal-dot.global.is-hover,
+#after-panel .gal-dot.global.is-focus {
+  border-color: color-mix(in srgb, var(--wb-primary) 45%, var(--wb-line));
+  background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+
+/* Variant: thin 1px tonal ring */
+#after-panel[data-global-ring="thin1"] .gal-dot.global.active,
+#after-panel[data-global-ring="thin1"] .gal-dot.global.on {
+  border-color: color-mix(in srgb, var(--wb-primary) 62%, transparent);
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+  box-shadow: none;
+}
+
+#after-panel[data-global-ring="thin1"] .gal-dot.sys.active {
+  border-color: color-mix(in srgb, var(--wb-primary) 62%, transparent);
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+  box-shadow: none;
+}
+
+/* Variant: 2px system-parity ring */
+#after-panel[data-global-ring="sys2"] .gal-dot.global.active,
+#after-panel[data-global-ring="sys2"] .gal-dot.global.on {
+  border-color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 26%, transparent);
+}
+
+/* Variant: borderless tonal fill only */
+#after-panel[data-global-ring="none"] .gal-dot.global:hover,
+#after-panel[data-global-ring="none"] .gal-dot.global.is-hover {
+  border-color: transparent;
+}
+
+#after-panel[data-global-ring="none"] .gal-dot.global.active,
+#after-panel[data-global-ring="none"] .gal-dot.global.on {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card));
+  color: var(--wb-primary);
+  box-shadow: none;
+}
+
+#after-panel[data-global-ring="none"] .gal-dot.sys:hover,
+#after-panel[data-global-ring="none"] .gal-dot.sys.is-hover {
+  border-color: transparent;
+}
+
+#after-panel[data-global-ring="none"] .gal-dot.sys.active {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card));
+  color: var(--wb-primary);
+  box-shadow: none;
+}
+
+/* 3. Icon size & stroke-width presets */
+#after-panel[data-icon-preset="1x-rec"] {
+  --after-icon-global: 16px;
+  --after-icon-sys: 16px;
+  --after-icon-page: 16px;
+  --after-stroke: 1.75;
+}
+
+#after-panel[data-icon-preset="1x-bal"] {
+  --after-icon-global: 16px;
+  --after-icon-sys: 16px;
+  --after-icon-page: 16px;
+  --after-stroke: 1.65;
+}
+
+#after-panel[data-icon-preset="2x-ret"] {
+  --after-icon-global: 14px;
+  --after-icon-sys: 14px;
+  --after-icon-page: 14px;
+  --after-stroke: 1.8;
+}
+
+#after-panel[data-icon-preset="cur"] {
+  --after-icon-global: 13px;
+  --after-icon-sys: 14px;
+  --after-icon-page: 14px;
+  --after-stroke: 1.8;
+}
+
+#after-panel .gal-dot-icon {
+  stroke-width: var(--after-stroke);
+}
+
+#after-panel .gal-dot.page .gal-dot-icon {
+  width: var(--after-icon-page);
+  height: var(--after-icon-page);
+}
+
+#after-panel .gal-dot.global .gal-dot-icon {
+  width: var(--after-icon-global);
+  height: var(--after-icon-global);
+}
+
+#after-panel .gal-dot.sys .gal-dot-icon {
+  width: var(--after-icon-sys);
+  height: var(--after-icon-sys);
+}
+
+/* 4. '+' Add-panel button modes */
+#after-panel[data-plus-mode="cur"] .gal-dot.empty {
+  border: 1.5px dashed var(--wb-muted-fg);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+#after-panel[data-plus-mode="cur"] .gal-dot.empty:hover {
+  border-color: var(--wb-primary);
+}
+
+#after-panel[data-plus-mode="solid"] .gal-dot.empty {
+  border: 1px solid color-mix(in srgb, var(--wb-muted-fg) 48%, transparent);
+  background: transparent;
+}
+
+#after-panel[data-plus-mode="solid"] .gal-dot.empty:hover {
+  border-color: color-mix(in srgb, var(--wb-primary) 65%, transparent);
+  background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card));
+}
+
+#after-panel[data-plus-mode="svg-dash"] .gal-dot.empty {
+  border: 0;
+  background: transparent;
+}
+
+#after-panel[data-plus-mode="svg-dash"] .gal-dot.empty:hover {
+  background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card));
+}
+
+.gal-empty-ring {
+  position: absolute;
+  inset: 0;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--wb-muted-fg) 68%, transparent);
+}
+
+.gal-dot.empty:hover .gal-empty-ring {
+  color: var(--wb-primary);
+}
+
+.gal-plus-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--after-stroke, 1.75);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* Keep focus ring subtle and crisp on 1px rounded page dot */
+#after-panel .gal-dot.page {
+  border-color: color-mix(in srgb, var(--wb-muted-fg) 56%, transparent);
+}
+
+#after-panel .gal-dot.page:hover {
+  border-color: var(--wb-primary);
+}
+
+/* ============================================================================
+   4x Crisp Pixel Inspection Strip
+   ============================================================================ */
+.mk-inspect {
+  border-radius: var(--wb-radius);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mk-inspect[hidden] {
+  display: none;
+}
+
+.mk-inspect-hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mk-inspect-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.mk-zoom-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .mk-zoom-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mk-zoom-card {
+  border-radius: 10px;
+  background: var(--d-stage-bg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mk-zoom-card-hd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mk-zoom-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+
+.mk-zoom-sub {
+  font-family: var(--wb-mono);
+  font-size: 10px;
+  color: var(--wb-muted-fg);
+}
+
+.mk-zoom-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mk-zoom-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.mk-zoom-frame {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-bg) 70%, var(--wb-card));
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.mk-zoom-canvas {
+  width: 128px;
+  height: 128px;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.mk-zoom-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--wb-muted-fg);
+}
+
+.mk-zoom-lbl.is-after {
+  color: var(--wb-primary);
+}
+
+.mk-reasons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 1040px) {
+  .mk-reasons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .mk-reasons {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mk-reason {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--mk-well);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mk-reason-h {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+
+.mk-reason-p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--wb-muted-fg);
+}
+
+.mk-source-note {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--wb-muted-fg);
+  padding: 0 2px;
+}
