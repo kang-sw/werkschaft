@@ -666,7 +666,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-29T09:59:43Z"
+        "touched_at": "2026-12-29T10:02:06Z",
+        "impl": {
+          "branch": "impl/develop/stump-twig-tilt"
+        }
       }
     },
     "261229-feat-remote-pwa-mobile-lightbox-back-idb-cache": {
