@@ -119,11 +119,14 @@ test("removed and re-rendered rows release their leases; destroy releases the re
   const [urlA, urlB] = [src(find(s.card(first), "img")), src(find(s.card(second), "img"))];
   s.row([b!.descriptor], second); assert.deepEqual(s.revoked, [], "an unchanged row keeps its lease");
   first.remove(); s.cards.sweep(s.timeline as unknown as Node);
-  assert.deepEqual(s.revoked, [urlA]);
+  assert.deepEqual(s.revoked, [], "released URLs remain in the bounded cache");
+  s.viewer.purgeHostMemory("host_one");
+  assert.deepEqual(s.revoked, [urlA], "only the removed row is unleased at purge");
   s.row([c!.descriptor], second);
   assert.deepEqual(s.revoked, [urlA, urlB]); assert.equal(second.querySelectorAll(".rc-att-card").length, 1);
   await until(() => s.card(second).dataset.state === "image", "replacement loads");
   s.cards.destroy();
+  s.viewer.purgeHostMemory("host_one");
   assert.equal(s.revoked.length, 3); assert.equal(second.querySelector(".rc-att-list"), null);
 });
 
@@ -168,7 +171,8 @@ test("the lightbox releases its own lease on close and on unmount", async (t) =>
   const ui = createAttachmentUI(f.doc, tr, broker, modals, net.fetch);
   ui.lightbox.open(a.descriptor, { host_id: "host_one" });
   await until(() => created.length === 1 && !find(root, ".rc-lightbox-img").hidden, "lightbox loads");
-  modals.close(); assert.deepEqual(revoked, [created[0]]);
+  modals.close(); assert.deepEqual(revoked, [], "closing releases the lease into the bounded cache");
+  ui.viewer.purgeHostMemory("host_one"); assert.deepEqual(revoked, [created[0]], "purge proves the lightbox released its lease");
   ui.lightbox.open(b.descriptor, { host_id: "host_one" });
   await until(() => created.length === 2, "second image loads");
   ui.destroy();
