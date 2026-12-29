@@ -63,10 +63,10 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       const f = await t.inner(card, "/");
       const u = new URL(f.url());
       assert(u.hostname === "localhost", `the localhost viewer's proxy page is on ${u.host}`);
-      await card.locator(".bc-acts .wc-pick").click();
-      const b = await f.locator("#headline").boundingBox();
-      await t.page.mouse.move(b.x + 5, b.y + 5);
-      await t.page.mouse.click(b.x + 5, b.y + 5);
+      const pick = card.locator(".bc-acts .wc-pick");
+      await pick.click();
+      await waitUntil("the page to acknowledge pick mode", async () => await pick.getAttribute("aria-pressed") === "true");
+      await f.locator("#headline").click({ position: { x: 5, y: 5 } });
       await waitUntil("the pick capsule", async () => (await t.capsules("pick").count()) === 1);
     },
   },
@@ -80,10 +80,10 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       const cb = await card.boundingBox();
       assert(cb && cb.width > 300 && cb.height > 200, `the card is not shown: ${JSON.stringify(cb)}`);
       const f = await t.inner(card, "/");
-      await card.locator(".bc-acts .wc-pick").click();
-      const b = await f.locator("#headline").boundingBox();
-      await t.page.mouse.move(b.x + 5, b.y + 5);
-      await t.page.mouse.click(b.x + 5, b.y + 5);
+      const pick = card.locator(".bc-acts .wc-pick");
+      await pick.click();
+      await waitUntil("the page to acknowledge pick mode", async () => await pick.getAttribute("aria-pressed") === "true");
+      await f.locator("#headline").click({ position: { x: 5, y: 5 } });
       await waitUntil("the pick capsule", async () => (await t.capsules("pick").count()) === 1);
       const comp = await t.session.locator("#composer").boundingBox();
       t.note(`at 900px the composer is ${comp && comp.height > 0 ? "shown" : "hidden"} beside the card`);
@@ -337,10 +337,10 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       const { console: attached } = await t.capsulePayload("console");
       assert(attached.url === "site/app.html" && attached.lines.length === 1 && attached.lines[0] === "static: a logged error",
         `the static console capsule holds ${JSON.stringify(attached)}`);
-      await card.locator(".bc-acts .wc-pick").click();
-      const sb = await h.locator("#static-title").boundingBox();
-      await t.page.mouse.move(sb.x + 5, sb.y + 5);
-      await t.page.mouse.click(sb.x + 5, sb.y + 5);
+      const pick = card.locator(".bc-acts .wc-pick");
+      await pick.click();
+      await waitUntil("the page to acknowledge pick mode", async () => await pick.getAttribute("aria-pressed") === "true");
+      await h.locator("#static-title").click({ position: { x: 5, y: 5 } });
       await waitUntil("the static pick capsule", async () => (await t.capsules("pick").count()) === 1);
       const { pick: picked } = await t.capsulePayload("pick");
       assert(picked.url === "site/app.html" && picked.selector === "#static-title", `the static pick capsule holds ${JSON.stringify(picked)}`);
