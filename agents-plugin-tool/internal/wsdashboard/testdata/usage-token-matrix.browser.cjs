@@ -277,6 +277,8 @@ async function captureReference(browser, mode, width, out) {
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
     await page.route('**/rail/usage/heatmap*', route => route.fulfill({ json: pricedHistory(payload.tokenMatrix) }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
+    // Live host telemetry resizes the bottom bar and moves the popover's anchor mid-assertion.
+    await page.route('**/api/locks/metrics*', route => route.fulfill({ status: 404 }));
     await page.goto(base + '/s/livesession');
     await page.locator('.usage-toggle').click();
 
@@ -503,6 +505,7 @@ async function captureReference(browser, mode, width, out) {
       let requests = 0;
       await pricingPage.route('**/rail/usage*', route => { requests++; return route.fulfill({ json: pricingPayload }); });
       await pricingPage.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
+      await pricingPage.route('**/api/locks/metrics*', route => route.fulfill({ status: 404 }));
       for (const variant of ['known', 'partial', 'fallback']) {
         pricingPayload = { entries: [], tokenMatrix: tokenFixture(now, variant) };
         await pricingPage.goto(base + '/s/livesession');
@@ -577,6 +580,7 @@ async function captureReference(browser, mode, width, out) {
       return route.fulfill({ json: { startMs: pi.startMs, endMs: pi.endMs, pricing: tokenMatrix.pricing,
         harnesses: { 'pi-rpc': pi } } });
     });
+    await costs.route('**/api/locks/metrics*', route => route.fulfill({ status: 404 }));
     await costs.goto(base + '/s/livesession');
     await costs.locator('.usage-toggle').click();
     const costPop = costs.locator('.usage-pop');
