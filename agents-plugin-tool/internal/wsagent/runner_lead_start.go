@@ -166,7 +166,8 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	leadSubagent := c.r.leadSubagentPolicy(rec)
 	var injectedBytes int
 	var hasInjectedBytes bool
-	spec := StartSpec{
+	var spec StartSpec
+	spec = StartSpec{
 		lookPath:         c.r.lookPathFn(),
 		binaryResolver:   c.r.harnessResolver(),
 		Root:             rec.Root,
@@ -246,6 +247,10 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 				c.setStatus(func() { c.launchedNativeAuto = launchedAuto })
 				c.update(func(rec *Record) {
 					rec.resetHolder(holderID, pid)
+					if !attach && spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+						rec.HolderNativeAutoID = holderID
+						rec.HolderNativeAutoAttestation = leadNativeAutoAttestation(holderID, spec.Lead.NativeAutoAllowedTools)
+					}
 					rec.ExecCutoverHolder = cutoverHolder(cutover, holderID)
 					rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, holderID)
 				})
@@ -488,12 +493,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 		launchRec := rec
 		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")
 		launchRec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, "launch")
-		var allowed []string
-		if c.r.opts.LeadNativeAutoAllowedToolsWithMode != nil {
-			allowed, err = c.r.opts.LeadNativeAutoAllowedToolsWithMode(rec.Backend, rec.workDir(), rec.WSKey, launchRec, workflowMode)
-		} else {
-			allowed, err = c.r.opts.LeadNativeAutoAllowedTools(rec.Backend, rec.workDir(), rec.WSKey, launchRec)
-		}
+		allowed, err := c.r.leadNativeAutoAllowedTools(launchRec, workflowMode)
 		if err != nil || len(allowed) == 0 {
 			c.spawning = false
 			c.writeRegistration()
@@ -615,6 +615,11 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	c.seq, c.lineOpen, c.seqDirty, c.live.ringDirty = 0, 0, false, false
 	c.update(func(rec *Record) {
 		rec.resetHolder(id, pid)
+		// This reset also runs after Spawned; retain only this spec's proof.
+		if spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+			rec.HolderNativeAutoID = id
+			rec.HolderNativeAutoAttestation = leadNativeAutoAttestation(id, spec.Lead.NativeAutoAllowedTools)
+		}
 		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)
 		// The durable-fresh marker has done its job once a start carrying
 		// the minted id succeeded, whatever label this launch stamps:

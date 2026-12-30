@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -21,18 +22,19 @@ type ApprovalCapabilities struct {
 	RetryAfterDenial     bool `json:"retry_after_denial,omitempty"`
 }
 
-var NativeAutoExcludedExecTools = []string{"exec.shell", "exec.run", "exec.locked", "exec.write"}
+var nativeAutoProtectedExecTools = [...]string{"exec.shell", "exec.run", "exec.locked", "exec.write"}
+var nativeAutoIndirectOnlyExecTools = [...]string{"exec.spawn"}
+
+// NativeAutoExcludedExecTools is a snapshot of the protected tools. Mutating it
+// does not change the admission policy or holder launch attestation.
+var NativeAutoExcludedExecTools = slices.Clone(nativeAutoProtectedExecTools[:])
 
 func IsNativeAutoExcludedExec(canonical string) bool {
-	switch canonical {
-	case "exec.shell", "exec.run", "exec.locked", "exec.write":
-		return true
-	}
-	return false
+	return slices.Contains(nativeAutoProtectedExecTools[:], canonical)
 }
 
 func IsNativeAutoIndirectBlockedExec(canonical string) bool {
-	return IsNativeAutoExcludedExec(canonical) || canonical == "exec.spawn"
+	return IsNativeAutoExcludedExec(canonical) || slices.Contains(nativeAutoIndirectOnlyExecTools[:], canonical)
 }
 
 func isTopLevelPlainHostedLead(rec Record) bool {
