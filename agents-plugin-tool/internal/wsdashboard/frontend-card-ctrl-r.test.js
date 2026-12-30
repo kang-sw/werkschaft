@@ -489,7 +489,7 @@ function boardApplyWorld() {
     boardReturnTimer: 0, deferred: null, ctext: null, mpend: null, live: false, TL_REGIONS: {},
     root: w.root,
     topicKey: n => n.getAttribute('data-topic'), topicSeen: n => n === oldTopics[n.getAttribute('data-topic')] ? 'old' : 'new',
-    boardBoxes: () => [w.boardEl], anchorVisibleCards: () => [changed],
+    boardBoxes: () => [w.boardEl],
     boardAdmitUserCloses() {},
     streamInputResolve: (name, hash, html) => html,
     boardRead: fn => fn(w.boardEl), readAnswers: () => answers, frameHeights: () => heights,
@@ -502,7 +502,7 @@ function boardApplyWorld() {
       assert.equal(el, w.boardEl); mounted = staged;
       assert.equal(staged.topics.composer, composer, 'open composer owner survives');
       assert.equal(staged.topics.notes, note, 'unfocused stored note owner survives');
-      assert.equal(staged.topics.other, nextTopics.other, 'force bypasses read-only visible latch');
+      assert.equal(staged.topics.other, nextTopics.other, 'visible topic updates alongside guarded editors');
       scroller.scrollTop = 999;
       return [staged.topics.other];
     },
@@ -520,6 +520,7 @@ function boardApplyWorld() {
     }
   });
   Object.assign(w.window, {
+    WsBoardAnchor: { captureOrder: () => new Map([['other', c.boardRendered.topics.other]]) },
     BoardPopupComposer: { shared: () => popup },
     WsBoardNotes: { entries: () => [noteDraft], syncPills() { restored.push('notes'); } },
     wbHistory: { init() {}, restore(n, saved) { assert.equal(saved, history); restored.push('history'); } }
@@ -527,7 +528,7 @@ function boardApplyWorld() {
   for (const name of ['bandBoard', 'restoreOpen', 'fmtTimes', 'sweepOutImgs', 'mountFrames',
     'syncSpinnerPhases', 'indexFrames', 'bindCapsuleNotes', 'mermaid', 'math', 'syncChips', 'applySent',
     'boardReturnApply', 'boardApplied']) c[name] = () => {};
-  run(c, functions('dashboard-board-staging.js', ['boardGuards', 'boardStageInput']) +
+  run(c, functions('dashboard-board-staging.js', ['boardPresentation', 'boardOrderFinish', 'boardGuards', 'boardStageInput']) +
     functions('dashboard-board.js', ['prepareSwap']));
   w.doc.activeElement = element('button', {}, w.convo);
   return { ...w, restored, input, popup, noteDraft, scroller, note, nextTopics,
@@ -552,7 +553,6 @@ function coalescedBoardWorld() {
       return { childNodes: nodes, firstElementChild: nodes[0] || null };
     },
     topicSeen: n => n.getAttribute('data-th'),
-    anchorVisibleCards: () => [c.boardRendered.topics.other],
     anchorNode: key => c.boardRendered.topics[key.slice(2)],
     boardMotionDelta() {},
     morphBoard(el, staged) {
@@ -576,9 +576,9 @@ function coalescedBoardWorld() {
   run(c, stream.slice(stream.indexOf('  var pendingRegions ='), stream.indexOf('  var lastBootId =')) +
     functions('dashboard-session-swap.js', ['showRegions']));
   const stage = c.boardStageInput;
-  c.boardStageInput = (input, force) => {
+  c.boardStageInput = (input, force, blocked) => {
     stagedForce.push(!!(force || input.forced));
-    return stage(input, force);
+    return stage(input, force, blocked);
   };
   const frame = () => { assert.ok(frames.length, 'scheduled frame'); frames.shift()(); };
   return { ...w, frames, resets, applied, stagedForce, snapshot, topicHTML, frame };

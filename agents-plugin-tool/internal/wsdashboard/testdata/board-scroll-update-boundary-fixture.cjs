@@ -287,6 +287,7 @@ function boundarySource(opts = {}) {
     var deferred=null,boardOverviewHeld=null,boardDragHeld=null,ctext=null,mpend=null;
     var TAB={},TL_REGIONS={},mountList=[],mountTask=false;
     window.WsCards={
+      toolbar:function(){return $("btoolbar");},
       docked:function(){return [];}, isDocked:function(n){return !!n.closest('.bgal');},
       weave:function(want){return {board:want,pins:[]};},
       settle:function(el,plan){

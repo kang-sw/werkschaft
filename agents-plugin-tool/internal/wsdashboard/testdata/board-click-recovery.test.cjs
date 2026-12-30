@@ -98,7 +98,7 @@ function checkTopics(w, revision, pending) {
     const section = board.querySelector('[data-topic="' + key + '"]');
     assert.equal(section.querySelector('p').getAttribute('data-revision'), rev);
     assert.equal(c.boardRendered.topics[key].getAttribute('data-th'), rev);
-    if (key !== 't0') assert.ok(section === w.nodes[Number(key[1])], 'protected live ' + key);
+    assert.ok(section === w.nodes[Number(key[1])] && section.isConnected, 'retained live topic ' + key);
     if (key !== 't0' || revision === 'r2') assert.equal(c.boardSeen['t:' + key], rev);
   }
 }
@@ -179,7 +179,7 @@ for (const reason of ['edit', 'selection']) {
   });
 }
 
-test('summary click across topics focuses the replacement after successful resync', () => {
+test('summary click across topics focuses the retained topic after successful resync', () => {
   const w = clickWorld(), { c } = w;
   w.stage(false);
   w.select(1, { keep: true });
@@ -348,7 +348,7 @@ for (const action of ['Overview', 'Overview fallback', 'note', 'jump topic', 'ju
     w.retry();
     assert.equal(w.attempts.length, 3);
     checkTopics(w, 'r2', held);
-    assert.equal(w.nodes[0].isConnected, false);
+    assert.equal(w.nodes[0].querySelector('#e7').getAttribute('data-revision'), 'r2');
     await w.land();
     w.checkLanding();
     assert.equal(c.hostSelectionHeld, true);

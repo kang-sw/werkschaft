@@ -376,6 +376,7 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
     },
     $: id => id === 'bcol' ? bcol : null,
     region: name => name === 'board' ? board : null,
+    boardRendered: null,
     topicKey: n => n && n.getAttribute ? n.getAttribute('data-topic') : null,
     getComputedStyle: () => ({ overflowY: 'auto', paddingTop: '0px', paddingBottom: '0px' }),
     load: () => null,

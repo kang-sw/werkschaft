@@ -75,11 +75,11 @@ for (const phase of ['prepare', 'morph', 'hash write', 'dispose']) {
   });
 }
 
-test('explicit recovery outside flush discards a stamped but incomplete graft', () => {
+test('explicit recovery outside flush repairs a stamped but incomplete graft in place', () => {
   const w = boardWorld(), { c } = w;
   const old = w.nodes[0], seen = [], prepare = c.prepareSwap;
   c.prepareSwap = (...args) => {
-    seen.push(c.boardSeen['t:t0']);
+    seen.push([c.boardSeen['t:t0'], old.getAttribute('data-th'), old.querySelector('p').getAttribute('data-revision')]);
     return prepare(...args);
   };
   c.frameGraftable = (old, n) => ({ old, n, oc: [], nc: [] });
@@ -93,9 +93,10 @@ test('explicit recovery outside flush discards a stamped but incomplete graft', 
   assert.deepEqual(w.attempts, ['b2', 'b2']);
   assert.equal(w.errors.length, 1);
   assert.deepEqual(w.errors[0].slice(0, 2), ['Board apply failed', 'apply']);
+  assert.deepEqual(seen, [['r1', 'r1', 'r1'], [undefined, 'r2', 'r1']], 'retry distrusts the incomplete stamp');
+  assert.ok(old.isConnected && w.board.querySelector('[data-topic="t0"]') === old);
   assert.equal(old.getAttribute('data-th'), 'r2');
-  assert.equal(old.querySelector('p').getAttribute('data-revision'), 'r1');
-  assert.deepEqual(seen, ['r1', undefined]);
+  assert.equal(old.querySelector('p').getAttribute('data-revision'), 'r2');
   assert.equal(c.boardSeen['t:t0'], 'r2');
   assert.equal(w.revision('t0'), 'r2');
   assert.equal(c.wbPill.pending, undefined);
