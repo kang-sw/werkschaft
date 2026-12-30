@@ -650,7 +650,14 @@
       "registered_at": "2026-12-29T11:51:40Z"
     },
     "261230-bug-m26-closing-suite-regressions-and-wsrsrc-sync": {
-      "registered_at": "2026-12-30T12:54:31Z"
+      "registered_at": "2026-12-30T12:54:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-30T13:05:58Z"
+      }
     },
     "261230-feat-fs-read-confinement-for-subagents": {
       "registered_at": "2026-12-30T10:14:57Z",
