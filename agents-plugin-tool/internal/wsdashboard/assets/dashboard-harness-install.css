@@ -51,7 +51,7 @@
   border-top-color: var(--wb-primary); animation: ws-install-rotate 1s steps(8) infinite;
 }
 @keyframes ws-install-rotate { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { .ws-install-spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ws-install-spin { animation: none !important; } }
 .ws-install-warning {
   display: grid; gap: 2px; padding: 9px 12px; font-size: 12.5px; border-radius: 10px;
   background: color-mix(in srgb, var(--wb-warn) 13%, transparent);
