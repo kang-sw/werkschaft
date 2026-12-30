@@ -7,6 +7,7 @@ import (
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"slices"
 	"strings"
 	"testing"
@@ -73,9 +74,11 @@ func nativeAutoLeadHarness(t *testing.T) *leadHarness {
 	}
 	return h
 }
-func TestNativeAutoFreshLeadLaunchAndLegacyRejoin(t *testing.T) {
+func TestNativeAutoFreshLeadLaunchRestoresVerifiedProof(t *testing.T) {
 	t.Parallel()
-	h := nativeAutoLeadHarness(t).start()
+	h := nativeAutoLeadHarness(t)
+	h.endpoint = "http://127.0.0.1:1"
+	h.start()
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	h.send(st.ID, "running")
 	holder := h.holder(st.ID)
@@ -93,25 +96,24 @@ func TestNativeAutoFreshLeadLaunchAndLegacyRejoin(t *testing.T) {
 	if err != nil || grant != ExecGrantPosture {
 		t.Fatalf("native auto: %v %v", grant, err)
 	}
-	// Rejoin cannot prove which tools an old process allowed.
+	// HTTP launch snapshots and the effective workflow stamp bind this proof.
+	nativeAutoAssertPersistedProof(t, h.record(st.ID), holder)
 	h.restart()
 	wait(t, "lead holder ownership", h.runner.rejoined)
-	c = h.runner.conv(st.ID)
-	c.do(func() {
-		if c.launchedNativeAuto || c.effectiveApprovalStrategy() != ApprovalStrategyManual || c.execImmediate() {
-			t.Error("reattach inferred a new allowlist")
-		}
-	})
-	nativeAutoAssertExecModal(t, h, st.ID)
+	nativeAutoWaitStrategy(t, h, st.ID, ApprovalStrategyNativeAuto)
+	nativeAutoAssertExecPosture(t, h, st.ID)
 }
+
 func nativeAutoAssertExecModal(t *testing.T, h *leadHarness, id string) {
 	t.Helper()
-	res := askExec(context.Background(), h, id, "echo permission")
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res := askExec(ctx, h, id, "echo permission")
 	p := execPrompt(t, h, id)
 	if _, err := h.runner.AnswerApproval(id, p.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := takeExecResult(t, res); got.err != nil || got.grant != ExecGrantAnswer {
+	if got := nativeAutoTakeExecResult(t, res); got.err != nil || got.grant != ExecGrantAnswer {
 		t.Fatalf("%+v", got)
 	}
 }
