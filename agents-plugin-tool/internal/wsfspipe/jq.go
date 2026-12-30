@@ -12,6 +12,7 @@ import (
 var _ ExtensionBuiltin = jqBuiltin
 
 var (
+	errJQHalt       = errors.New("jq halted")
 	errJQInput      = errors.New("jq input read failed")
 	errJQInputLimit = errors.New("jq input limit exceeded")
 )
@@ -64,6 +65,7 @@ func jqBuiltin(ctx context.Context, vfs VFS, stdin io.Reader, stdout, stderr io.
 	if err != nil {
 		return 2, errors.New("jq query compilation failed")
 	}
+	status := 1
 	output := jqOutput{ctx: ctx, dst: stdout, budget: budget, compact: compact}
 	run := func(value any) error {
 		if err := ctx.Err(); err != nil {
@@ -80,6 +82,17 @@ func jqBuiltin(ctx context.Context, vfs VFS, stdin io.Reader, stdout, stderr io.
 			}
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if halt, ok := value.(*gojq.HaltError); ok {
+				if halt.Value() == nil && halt.ExitCode() == 0 {
+					// Propagate successful termination through the stream and
+					// operand loops without cancelling the invocation budget.
+					return errJQHalt
+				}
+				if code := halt.ExitCode(); code > 0 && code <= 255 {
+					status = code
+				}
+				return jqFailure(budget, "jq_runtime_error", "jq execution failed")
 			}
 			if _, isError := value.(error); isError {
 				return jqFailure(budget, "jq_runtime_error", "jq execution failed")
@@ -124,7 +137,7 @@ func jqBuiltin(ctx context.Context, vfs VFS, stdin io.Reader, stdout, stderr io.
 			err = jqStream(ctx, &jqReader{shared: &input, src: src}, budget, run)
 			if file != nil {
 				closeErr := file.Close()
-				if err == nil && closeErr != nil {
+				if (err == nil || errors.Is(err, errJQHalt)) && closeErr != nil {
 					err = jqFailure(budget, "jq_input_error", "jq input close failed")
 				}
 			}
@@ -141,18 +154,18 @@ func jqBuiltin(ctx context.Context, vfs VFS, stdin io.Reader, stdout, stderr io.
 		}
 		// Fail cancels this context too. Preserve a fixed, already-sanitized
 		// resource/decoder/output error instead of replacing it with cancellation.
-		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			return 1, err
+		if err != nil && !errors.Is(err, errJQHalt) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			return status, err
 		}
 		return 1, errors.New("jq cancelled")
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, errJQHalt) {
 		// The executor recognizes this signal for an early head/grep consumer.
 		if errors.Is(err, io.ErrClosedPipe) {
 			return 1, io.ErrClosedPipe
 		}
 		// All source/stock errors have already been replaced with fixed text.
-		return 1, err
+		return status, err
 	}
 	return 0, nil
 }

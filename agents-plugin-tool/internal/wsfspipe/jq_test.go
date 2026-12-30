@@ -416,3 +416,127 @@ type jqTestErrorWriter struct{}
 func (jqTestErrorWriter) Write([]byte) (int, error) {
 	return 0, errors.New("private write error")
 }
+
+func TestPipeJQHalt(t *testing.T) {
+	for _, tc := range []struct{ script, want string }{
+		{`jq -n halt; echo done`, "done\n"},
+		{`printf "1 2" | jq '., halt'`, "1\n"},
+		{`printf "1 2" | jq '., halt, 99'; echo done`, "1\ndone\n"},
+		{`jq -n 'halt_error(0)'; echo done`, "done\n"},
+	} {
+		t.Run(tc.script, func(t *testing.T) {
+			var reasons []string
+			got := pipeJQRun(t, context.Background(), wstestutil.CanonicalTempDir(t), tc.script, &pipeTestGuard{}, func(code string) { reasons = append(reasons, code) })
+			if got.ExitCode != 0 || got.Stdout != tc.want || got.Stderr != "" || len(reasons) != 0 {
+				t.Fatalf("successful halt failed: %+v reasons=%v", got, reasons)
+			}
+		})
+	}
+}
+
+func TestPipeJQHaltOperandsAndClose(t *testing.T) {
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{
+		{`., halt, 99`, 0},
+		{`., (null | halt_error(7)), 99`, 7},
+		{`., ("private-value" | halt_error(0)), 99`, 1},
+		{`., ("private-value" | halt_error(255)), 99`, 255},
+		{`., (null | halt_error(256)), 99`, 1},
+		{`., (null | halt_error(-1)), 99`, 1},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			files := &jqHaltTestFS{}
+			budget := &textTestBudget{}
+			var out bytes.Buffer
+			status, err := jqBuiltin(context.Background(), files, jqTestErrorReader{}, &out, io.Discard, budget,
+				[]string{"jq", tc.query, "first", "later", "-"}, nil)
+			if status != tc.status || out.String() != "1\n" || !reflect.DeepEqual(files.opened, []string{"first"}) || files.reads != 1 || files.closed != 1 {
+				t.Fatalf("halt did not stop and close: status=%d err=%v out=%q files=%+v", status, err, &out, files)
+			}
+			if tc.status == 0 {
+				if err != nil || len(budget.reasons) != 0 {
+					t.Fatalf("successful halt failed budget: err=%v reasons=%v", err, budget.reasons)
+				}
+			} else if err == nil || err.Error() != "jq execution failed" || !reflect.DeepEqual(budget.reasons, []string{"jq_runtime_error"}) {
+				t.Fatalf("halt error not sanitized: err=%v reasons=%v", err, budget.reasons)
+			}
+		})
+	}
+}
+
+func TestPipeJQHaltFailureSticky(t *testing.T) {
+	for _, suffix := range []string{"", "; echo done", " | sed"} {
+		t.Run(suffix, func(t *testing.T) {
+			var reasons []string
+			got := pipeJQRun(t, context.Background(), wstestutil.CanonicalTempDir(t), `jq -n '"private-value" | halt_error(7)'`+suffix, &pipeTestGuard{}, func(code string) { reasons = append(reasons, code) })
+			if got.ExitCode == 0 || got.Stdout != "" || got.Stderr != "jq: jq execution failed\n" || !reflect.DeepEqual(reasons, []string{"jq_runtime_error"}) {
+				t.Fatalf("halt failure lost or leaked: %+v reasons=%v", got, reasons)
+			}
+		})
+	}
+}
+
+func TestPipeJQHaltClosePreservesFailures(t *testing.T) {
+	for _, mode := range []string{"close_error", "cancel", "budget", "halt_error"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			budget := &textTestBudget{}
+			query := "halt"
+			want := "jq cancelled"
+			wantReasons := []string{reasonCancelled}
+			wantStatus := 1
+			files := &jqHaltTestFS{onClose: func() error { cancel(); return nil }}
+			switch mode {
+			case "close_error":
+				files.onClose = func() error { return errors.New("private close error") }
+				want, wantReasons = "jq input close failed", []string{"jq_input_error"}
+			case "budget":
+				files.onClose = func() error { budget.Fail(reasonInputLimit); cancel(); return nil }
+				wantReasons = []string{reasonInputLimit, reasonCancelled}
+			case "halt_error":
+				query = `null | halt_error(7)`
+				want, wantStatus = "jq execution failed", 7
+				wantReasons = []string{"jq_runtime_error", reasonCancelled}
+			}
+			status, err := jqBuiltin(ctx, files, jqTestErrorReader{}, io.Discard, io.Discard, budget, []string{"jq", query, "first", "later"}, nil)
+			if status != wantStatus || err == nil || err.Error() != want || !reflect.DeepEqual(budget.reasons, wantReasons) || !reflect.DeepEqual(files.opened, []string{"first"}) || files.closed != 1 {
+				t.Fatalf("halt masked failure: status=%d err=%v reasons=%v files=%+v", status, err, budget.reasons, files)
+			}
+		})
+	}
+}
+
+// The first read provides a complete JSON value. Any further read or operand
+// open is observable, so halt's outer-loop termination needs no timing checks.
+type jqHaltTestFS struct {
+	VFS
+	opened        []string
+	reads, closed int
+	onClose       func() error
+}
+
+func (v *jqHaltTestFS) Open(path string) (io.ReadCloser, error) {
+	v.opened = append(v.opened, path)
+	return &jqHaltTestFile{owner: v}, nil
+}
+
+type jqHaltTestFile struct{ owner *jqHaltTestFS }
+
+func (f *jqHaltTestFile) Read(p []byte) (int, error) {
+	f.owner.reads++
+	if f.owner.reads != 1 {
+		return 0, errors.New("private unexpected read")
+	}
+	return copy(p, "1 "), nil
+}
+
+func (f *jqHaltTestFile) Close() error {
+	f.owner.closed++
+	if f.owner.onClose != nil {
+		return f.owner.onClose()
+	}
+	return nil
+}
