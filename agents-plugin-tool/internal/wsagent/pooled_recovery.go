@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,7 +12,8 @@ import (
 
 // sessionRecovery is the unacknowledged input of a lost native session. It
 // belongs to the logical turn, not the retired holder or its unanswered journal.
-// Small mutable state lives with PendingCompaction in the existing record store.
+// Small mutable state uses the existing record store, with one top-level wire
+// receipt because older writers rewrite the known PendingCompaction struct.
 type sessionRecovery struct {
 	TriggerPath       string   `json:"trigger_path"`
 	Inputs            []string `json:"inputs,omitempty"`
@@ -25,6 +27,57 @@ type sessionRecovery struct {
 	IdleContinuation  bool     `json:"idle_continuation,omitempty"`
 	NativeRetried     bool     `json:"native_retried,omitempty"`
 	ACPRetried        bool     `json:"acp_retried,omitempty"`
+}
+
+// sessionRecoveryReceipt is immutable wire metadata, derived from the current
+// in-memory owner at each write. Clearing Recovery never leaves a second owner.
+type sessionRecoveryReceipt struct {
+	Fence    string           `json:"fence"`
+	Recovery *sessionRecovery `json:"recovery"`
+}
+
+// Bind the receipt to the baseline writer's known handoff, logical turn and
+// launch target. An older daemon may preserve unknown top-level metadata after
+// settling, withdrawing or replacing that owner. None of those stale receipts
+// may supply input on reopen. Label and other unrelated edits do not invalidate it.
+func (rec Record) sessionRecoveryFence() string {
+	pc := rec.PendingCompaction
+	if pc == nil {
+		return ""
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%q %q %q %q %q %q %q %q %q %q %q %q %d %d ",
+		rec.ReplyID, rec.Root, rec.Cwd, rec.Backend, rec.Profile, rec.Model, rec.Provider, rec.Effort,
+		rec.AccountSlotID, rec.PendingAccountSlotID, rec.SessionID, rec.SessionFile, rec.OpenGen, rec.Sends)
+	fmt.Fprintf(h, "%q %q %t %d %d %d %d %v ", rec.HolderID, rec.ClosedAt,
+		rec.TurnOpen, rec.TurnMark, rec.TurnStartedAt, rec.LastTurnStartedAt, rec.ActivityStartedAt, rec.LastTurn)
+	fmt.Fprintf(h, "%q %t %t %t %q %q %d %q ", pc.Note, pc.RestoreBundle, pc.Resume,
+		pc.ResumeInternal, pc.Origin, pc.Stage, pc.AfterSeq, pc.Hint)
+	if pc.RotatedAfterSends == nil {
+		fmt.Fprint(h, "nil")
+	} else {
+		fmt.Fprintf(h, "%d", *pc.RotatedAfterSends)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func (rec Record) sessionRecoveryReceipt() *sessionRecoveryReceipt {
+	if recovery := sessionRecoveryOf(rec); recovery != nil {
+		return &sessionRecoveryReceipt{Fence: rec.sessionRecoveryFence(), Recovery: recovery}
+	}
+	return nil
+}
+
+func (rec *Record) restoreSessionRecoveryReceipt() {
+	receipt := rec.PendingSessionRecovery
+	// The logical owner remains PendingCompaction.Recovery in RAM. Do not
+	// retain stale wire state that a later unrelated write could resurrect.
+	rec.PendingSessionRecovery = nil
+	if receipt == nil || receipt.Recovery == nil || receipt.Fence == "" ||
+		receipt.Fence != rec.sessionRecoveryFence() {
+		return
+	}
+	rec.PendingCompaction.Recovery = receipt.Recovery
 }
 
 func cloneSessionRecovery(in *sessionRecovery) *sessionRecovery {

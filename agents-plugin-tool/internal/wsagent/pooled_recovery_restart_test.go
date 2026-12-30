@@ -1,7 +1,9 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -298,5 +300,168 @@ func TestPooledRecoveryFullQuit(t *testing.T) {
 	}
 	if h.holders.opCount("launch") != 1 || len(got.list()) > 1 {
 		t.Errorf("full-quit reopen resumed or double-settled: ops=%v reports=%+v", h.holders.opList(), got.list())
+	}
+}
+
+// Exercise real queued -> retired -> completed writes, then put the retired
+// record through the baseline writer before restarting the runner. The completed
+// stage is also decoded through that writer: its input is still unacknowledged.
+func TestPooledRecoveryV0571LifecycleRestart(t *testing.T) {
+	pool := newHandoffSummaryPool()
+	h, got, id, old := pooledRecoveryWorker(t, pool)
+	before := h.record(id)
+	c := h.runner.conv(id)
+	var snapshots [][]byte
+	capture := func(c *conv) {
+		c.do(func() {
+			previous := c.onPersistRecord
+			c.onPersistRecord = func(rec Record) error {
+				raw, err := json.Marshal(rec)
+				if err != nil {
+					return err
+				}
+				snapshots = append(snapshots, raw)
+				if previous != nil {
+					return previous(rec)
+				}
+				return nil
+			}
+		})
+	}
+	capture(c)
+	failPooledRecoveryACP(t, h, id, old, pool)
+	h.runner.Close()
+	wstestutil.WaitSignal(t, "baseline rewrite follows shutdown cancellation", pool.canceled)
+	saved, err := readRecord(c.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := rewritePooledRecoveryV0571(t, pooledRecoveryJSON(t, saved), func(old *pooledRecoveryV0571Record) {
+		old.Label = "baseline edited label"
+	})
+	if err := writeFileAtomic(recordPath(c.dir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.holders.restart()
+	restarted := newRestartSummaryPool()
+	startPooledRecoveryRunner(t, h, restarted)
+	req := awaitSummaryRequest(t, restarted)
+	if !strings.Contains(req.Prompt, "work") {
+		t.Fatal("baseline rewrite lost accepted recovery input")
+	}
+	c = h.runner.conv(id)
+	capture(c)
+	pending := pooledRecoveryPending(t, c)
+	close(restarted.release)
+	finishPooledRecovery(t, c, pending)
+	fresh := h.holder(id)
+	wstestutil.Wait(t, "baseline rewrite permits one recovery continuation", func() (bool, string) {
+		n := len(agyPromptIDs(h, fresh))
+		return n == 1, fmt.Sprintf("prompts=%d", n)
+	})
+	// Take the completed capture prefix on the actor, including the input-accept
+	// write. Later writes cannot race with this private snapshot.
+	var captured [][]byte
+	c.do(func() { captured = append([][]byte(nil), snapshots...) })
+	seen := make(map[string]bool)
+	hadReceipt, clears := false, 0
+	for _, raw := range captured {
+		var rec Record
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if sessionRecoveryOf(rec) == nil {
+			if hadReceipt {
+				clears++
+			}
+			hadReceipt = false
+			continue
+		}
+		hadReceipt = true
+		seen[rec.PendingCompaction.Stage] = true
+		oldRaw := rewritePooledRecoveryV0571(t, raw, func(old *pooledRecoveryV0571Record) {
+			old.Label = "unrelated lifecycle edit"
+		})
+		var reopened Record
+		if err := json.Unmarshal(oldRaw, &reopened); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(rec.PendingCompaction, reopened.PendingCompaction) {
+			t.Fatalf("baseline rewrite lost actual %s receipt: before=%+v after=%+v", rec.PendingCompaction.Stage, sessionRecoveryOf(rec), sessionRecoveryOf(reopened))
+		}
+	}
+	for _, stage := range []string{compactStageQueued, compactStageRetired, compactStageCompleted} {
+		if !seen[stage] {
+			t.Errorf("did not exercise actual %s persistence", stage)
+		}
+	}
+	if hadReceipt || clears != 1 {
+		t.Fatalf("acceptance cleared receipt %d times, retained=%v", clears, hadReceipt)
+	}
+	completeRecoveryWorker(t, h, BackendAgy, fresh)
+	assertPooledRecoveryWorkerResult(t, h, got, id, before, TurnDone)
+	if len(agyPromptIDs(h, fresh)) != 1 {
+		t.Fatal("recovery input was delivered more than once")
+	}
+}
+
+func TestPooledRecoveryV0571CancellationAcrossRestart(t *testing.T) {
+	for _, action := range []string{"clear", "withdraw", "settle", "replace"} {
+		t.Run(action, func(t *testing.T) {
+			pool := newHandoffSummaryPool()
+			h, got, id, old := pooledRecoveryWorker(t, pool)
+			c := h.runner.conv(id)
+			failPooledRecoveryACP(t, h, id, old, pool)
+			h.runner.Close()
+			wstestutil.WaitSignal(t, "shutdown precedes baseline cancellation", pool.canceled)
+			saved, err := readRecord(c.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := rewritePooledRecoveryV0571(t, pooledRecoveryJSON(t, saved), func(old *pooledRecoveryV0571Record) {
+				old.TurnOpen = false
+				old.TurnStartedAt = 0
+				old.LastTurn = turnStamp(old.TurnMark, TurnInterrupted)
+				switch action {
+				case "clear":
+					old.PendingCompaction = nil
+				case "withdraw":
+					old.PendingCompaction.Resume, old.PendingCompaction.ResumeInternal = false, false
+				case "settle":
+					old.PendingCompaction.Stage = compactStageCompleted
+					old.PendingCompaction.Resume, old.PendingCompaction.ResumeInternal = false, false
+					old.LastTurn = turnStamp(old.TurnMark, TurnDone)
+				case "replace":
+					old.PendingCompaction = &pooledRecoveryV0571Compaction{Stage: compactStageCompleted, Note: "a later handoff"}
+					old.TurnMark++
+				}
+			})
+			// Unknown metadata survives the baseline cancellation, even though
+			// the known handoff no longer owns its input.
+			var members map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &members); err != nil {
+				t.Fatal(err)
+			}
+			if len(members["pending_session_recovery"]) == 0 {
+				t.Fatal("baseline fixture accidentally dropped the stale receipt")
+			}
+			if err := writeFileAtomic(recordPath(c.dir), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h.holders.restart()
+			startPooledRecoveryRunner(t, h, newRestartSummaryPool())
+			c = h.runner.conv(id)
+			if c != nil {
+				c.do(func() {
+					c.kick()
+					if sessionRecoveryOf(c.record()) != nil || c.hasSessionRecoveryResume() || c.turn {
+						t.Error("baseline cancellation revived a recovery turn")
+					}
+				})
+			}
+			if sessionRecoveryOf(h.record(id)) != nil || h.holders.opCount("launch") != 1 || len(got.list()) != 0 {
+				t.Fatalf("canceled input resumed or re-reported: launches=%d reports=%d", h.holders.opCount("launch"), len(got.list()))
+			}
+		})
 	}
 }

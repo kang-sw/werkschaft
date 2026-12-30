@@ -73,8 +73,9 @@ type PendingCompaction struct {
 	// hint-less record keeps the pre-hint JSON shape byte-identical, and an
 	// older daemon drops it on rewrite (restart then renders no <hint>).
 	Hint string `json:"hint,omitempty"`
-	// Recovery retains unacknowledged native/ACP input until acceptance or withdrawal.
-	Recovery *sessionRecovery `json:"recovery,omitempty"`
+	// Recovery retains unacknowledged native/ACP input in memory. The Record
+	// codec persists it once at the top level, where older writers preserve it.
+	Recovery *sessionRecovery `json:"-"`
 }
 
 func clonePendingCompaction(pc *PendingCompaction) *PendingCompaction {

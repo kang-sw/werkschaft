@@ -178,6 +178,10 @@ type Record struct {
 	// Additive top-level member on Record; preserved as unknown by older
 	// daemons (T0).
 	PendingCompaction *PendingCompaction `json:"pending_compaction,omitempty"`
+	// PendingSessionRecovery is the wire carrier for PendingCompaction.Recovery.
+	// Older writers preserve this top-level metadata (T0); its fence rejects
+	// input whose compaction or logical turn they cleared or replaced.
+	PendingSessionRecovery *sessionRecoveryReceipt `json:"pending_session_recovery,omitempty"`
 	// PendingRestoreID identifies the active compaction restore handoff across
 	// send retries and daemon restarts so downstream consumers (such as
 	// ws/prepare ledger reset) deduplicate per compaction event. Additive
