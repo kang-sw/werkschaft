@@ -375,8 +375,15 @@ func TestFileViewRendersHTMLPage(t *testing.T) {
 		for _, v := range []viewer{local, lan} {
 			rec := serve(f.d, v, http.MethodGet, "/s/livesession/file?path=outlink/sub/page.html", "")
 			if v.name == local.name {
-				if rec.Code != http.StatusOK || rec.Body.String() != "<h1>HTML-OUTSIDE</h1>" || rec.Header().Get("Location") != "" || rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
-					t.Errorf("local outside HTML = %d %v %q, want source without a capability", rec.Code, rec.Header(), rec.Body.String())
+				target := rec.Header().Get("Location")
+				if rec.Code != http.StatusFound || !strings.HasPrefix(target, "/s/livesession/fs/oview/") {
+					t.Errorf("local outside HTML = %d, want outside page redirect", rec.Code)
+				} else {
+					page := serve(f.d, local, http.MethodGet, target, "")
+					if page.Code != http.StatusOK || page.Body.String() != "<h1>HTML-OUTSIDE</h1>" ||
+						!strings.Contains(page.Header().Get("Content-Security-Policy"), "sandbox allow-scripts;") {
+						t.Errorf("local outside page = %d, want sandboxed HTML", page.Code)
+					}
 				}
 			} else if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "HTML-OUTSIDE") {
 				t.Errorf("LAN outside HTML = %d %q, want 404", rec.Code, rec.Body.String())

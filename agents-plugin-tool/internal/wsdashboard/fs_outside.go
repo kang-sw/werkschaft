@@ -69,8 +69,8 @@ import (
 // a patch come back in it, read under the grant by the POST itself, so no
 // route hands their bytes to a fetch; an HTML or SVG file is a frame on the
 // ocap route, an image or a video loads from it, and View is the oview URL
-// of an HTML file. Markdown renders with no link rule: its relative links
-// and images stay path text, as under any root that is not the session's.
+// of an HTML file. Owner Markdown resolves relative targets within the same
+// grant; file-only grants never resolve siblings.
 //
 // An outside capability is the in-root one's shape (fs_capability.go) with
 // the grant in it:
@@ -100,6 +100,7 @@ import (
 const (
 	fsOutCapRoutePart  = "/fs/ocap/"
 	fsOutViewRoutePart = "/fs/oview/"
+	fsOutFileRoutePart = "/fs/ofile/"
 	// fsOutsidePathMax bounds the folder and file name a capability carries:
 	// the route writes its own URL prefix into every directive of its policy.
 	fsOutsidePathMax = 1024
@@ -336,16 +337,16 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		http.NotFound(w, r)
 		return
 	}
-	if !sameOrigin(r) {
+	if !sameOrigin(r) || crossSiteFetch(r) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
-	if d.index == nil || !ValidReplyID(replyID) {
+	if replyID == LocalBrowseAnchor && !d.outsideOwner(r) {
 		fsNotFound(w)
 		return
 	}
-	s, ok := d.index.Session(replyID)
-	if !ok || s.Project == "" {
+	project, ok := d.outsideProject(replyID)
+	if !ok {
 		fsNotFound(w)
 		return
 	}
@@ -389,7 +390,7 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		return
 	}
 	defer f.Close()
-	capability := d.mintOutside(fsOutCapRoutePart, replyID, s.Project, g)
+	capability := d.mintOutside(fsOutCapRoutePart, replyID, project, g)
 	if capability == "" {
 		fsNotFound(w)
 		return
@@ -405,7 +406,7 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		a.Kind = "frame"
 		a.Frame, a.TTL = d.capabilityURL(fsOutCapRoutePart, capability, replyID, rel), int(fsCapabilityTTL/time.Second)
 		if ext == ".html" || ext == ".htm" {
-			a.View = d.capabilityURL(fsOutViewRoutePart, d.mintOutside(fsOutViewRoutePart, replyID, s.Project, g), replyID, rel)
+			a.View = d.capabilityURL(fsOutViewRoutePart, d.mintOutside(fsOutViewRoutePart, replyID, project, g), replyID, rel)
 		}
 	case image:
 		a.Kind, a.Src = "image", d.capabilityURL(fsOutCapRoutePart, capability, replyID, rel)
@@ -413,6 +414,12 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		a.Kind, a.Src = "video", d.capabilityURL(fsOutCapRoutePart, capability, replyID, rel)
 	case audio:
 		a.Kind, a.Src = "audio", d.capabilityURL(fsOutCapRoutePart, capability, replyID, rel)
+	case ext == ".pdf":
+		if !viewer.owner {
+			fsNotFound(w)
+			return
+		}
+		a.Kind, a.Src = "pdf", d.capabilityURL(fsOutCapRoutePart, capability, replyID, rel)
 	case info.Size() > fileViewMax:
 		a.Kind, a.Reason = "none", wsi18n.T(lang, "file.reason.large", fileViewMax>>20)
 	default:
@@ -426,8 +433,11 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		case !viewableText(data):
 			a.Kind, a.Reason, a.ReasonCode = "none", wsi18n.T(lang, "file.reason.binary"), "binary"
 		case ext == ".md" || ext == ".markdown":
-			// No link rule: a relative link or image stays path text.
-			a.Kind, a.HTML = "markdown", string(wswhiteboard.RenderText(string(data), wswhiteboard.TextTargets{}))
+			targets := wswhiteboard.TextTargets{}
+			if viewer.owner && !screenshotRenderStream(r) {
+				targets = d.outsideTextTargets(r, replyID, project, g, rel)
+			}
+			a.Kind, a.HTML = "markdown", string(wswhiteboard.RenderText(string(data), targets))
 		case ext == ".diff" || ext == ".patch":
 			a.Kind, a.Diff = "diff", patchDiffs(data)
 		default:
@@ -442,12 +452,12 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 // file's path under the granted folder.
 func (d *Daemon) handleFSOutsideCapability(w http.ResponseWriter, r *http.Request, replyID, rest string, view bool) {
 	capability, path, ok := strings.Cut(rest, "/")
-	if !localViewer(r) || !ok || path == "" || capRefused(r) || d.index == nil || !ValidReplyID(replyID) || !capHost.MatchString(r.Host) {
+	if !localViewer(r) || !ok || path == "" || capRefused(r) || !capHost.MatchString(r.Host) {
 		fsNotFound(w)
 		return
 	}
-	s, found := d.index.Session(replyID)
-	if !found || s.Project == "" {
+	project, found := d.outsideProject(replyID)
+	if !found || (replyID == LocalBrowseAnchor && (!d.fileViewer(r).owner || screenshotRenderStream(r))) {
 		fsNotFound(w)
 		return
 	}
@@ -455,7 +465,7 @@ func (d *Daemon) handleFSOutsideCapability(w http.ResponseWriter, r *http.Reques
 	if view {
 		part = fsOutViewRoutePart
 	}
-	g, ok := d.outsideCapability(part, capability, replyID, s.Project)
+	g, ok := d.outsideCapability(part, capability, replyID, project)
 	if !ok {
 		if view && r.Header.Get("Sec-Fetch-Dest") == "document" {
 			d.writeOutsideRemint(w, r, replyID, capability, path)
@@ -464,37 +474,24 @@ func (d *Daemon) handleFSOutsideCapability(w http.ResponseWriter, r *http.Reques
 		fsNotFound(w)
 		return
 	}
-	// The path is the URL's, so it is relative to the folder by
-	// construction; an absolute spelling is refused rather than resolved.
-	native := filepath.FromSlash(path)
-	if filepath.IsAbs(native) || isRooted(native) || filepath.VolumeName(native) != "" {
-		fsNotFound(w)
-		return
-	}
-	// The redeeming request's own policy, never the minting one's: a
-	// capability minted for the owner still refuses an agent's request.
-	viewer := d.fileViewer(r)
-	deny := viewer.newDenySet()
-	if !viewer.owner && g.Only && path == g.Name {
-		if allowed, ok := attachmentDenySet(entrySpelling(g.Root, path)); ok {
-			deny = allowed
-		}
-	}
-	f, rel, info, ok := deny.openLocal(g.Root, path)
+	f, rel, info, ok := d.openOutsideGrant(r, g, path)
 	if !ok {
 		fsNotFound(w)
 		return
 	}
 	defer f.Close()
-	// The linked file is the one path the lead named: it alone is served
-	// dot-named, and it is all a file-only grant serves.
-	if rel != g.Name && (g.Only || framedDenied(r, g.Root, rel)) {
-		fsNotFound(w)
-		return
-	}
-	full := filepath.Join(g.Root, rel)
-	if real, err := filepath.EvalSymlinks(full); err != nil || deny.lexical(full) || deny.lexical(real) || deny.identityAtOrAbove(real) {
-		fsNotFound(w)
+	if strings.EqualFold(filepath.Ext(rel), ".pdf") {
+		if !d.fileViewer(r).owner || !localBrowseViewer(r) || screenshotRenderStream(r) {
+			fsNotFound(w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Security-Policy", pdfContentSecurityPolicy)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		http.ServeContent(w, r, "", info.ModTime(), f)
 		return
 	}
 	d.serveCapabilityFile(w, r, f, rel, info, "http://"+r.Host+"/s/"+replyID+part+capability+"/", view)
@@ -515,6 +512,10 @@ type outsideRemintPage struct {
 // comment); 404 when the URL names no capability shape at all. Unlike a
 // valid capability read, posting the unverified path requires a logged-in page.
 func (d *Daemon) writeOutsideRemint(w http.ResponseWriter, r *http.Request, replyID, capability, path string) {
+	if !localBrowseViewer(r) || !d.fileViewer(r).owner || screenshotRenderStream(r) {
+		fsNotFound(w)
+		return
+	}
 	if !d.localhostAuthenticated(r) {
 		if !d.loginNavigation(w, r) {
 			d.refuseLogin(w, r, false)
