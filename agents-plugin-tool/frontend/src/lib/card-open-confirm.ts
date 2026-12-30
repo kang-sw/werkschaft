@@ -15,6 +15,12 @@ export interface ConfirmHost {
 }
 type Action = 'approve' | 'dismiss';
 type Problem = 'failed' | 'expired' | 'moved';
+// Double-quoted literals: wsi18n's key-usage scanner reads only those.
+const problemKeys: Record<Problem, string> = {
+  failed: "js.card.confirm.failed",
+  expired: "js.card.confirm.expired",
+  moved: "js.card.confirm.moved",
+};
 const route = '/api/card-open/confirm';
 const limit = 16; // The hub keeps at most this many pending requests per lead.
 
@@ -73,7 +79,7 @@ export function createConfirmations(host: () => ConfirmHost,
       if (!live()) return;
       dispose();
       if (problem !== 'failed') remember(id);
-      if (problem) WsToast?.show(t('js.card.confirm.' + problem), { kind: 'warn' });
+      if (problem) WsToast?.show(t(problemKeys[problem]), { kind: 'warn' });
     }
 
     async function request(action?: Action) {
@@ -108,7 +114,7 @@ export function createConfirmations(host: () => ConfirmHost,
       root.setAttribute('data-ws-dom-exclude', '1');
       root.setAttribute('role', 'group');
       const question = doc.createElement('strong');
-      question.textContent = t(target.target_kind === 'dir' ? 'js.card.confirm.dir' : 'js.card.confirm.file');
+      question.textContent = t(target.target_kind === 'dir' ? "js.card.confirm.dir" : "js.card.confirm.file");
       const path = doc.createElement('code');
       path.textContent = target.resolved_path;
       root.append(question, path);
@@ -134,7 +140,7 @@ export function createConfirmations(host: () => ConfirmHost,
         }, { signal });
         return el;
       }
-      const approve = button('approve', 'js.card.confirm.open');
+      const approve = button('approve', "js.card.confirm.open");
       const dismiss = button('dismiss', 'js.dc.confirm.dismiss');
       root.append(approve, dismiss);
       if (!stack) {
