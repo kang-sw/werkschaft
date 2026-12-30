@@ -910,3 +910,10 @@ func boardRows(state *State, known map[string]string, nextTopic int, before *Sta
 	}
 	return rows, nil
 }
+
+// FullHistoryLoaded reports whether this board has materialized full history.
+func (b *BoardDB) FullHistoryLoaded() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.full
+}

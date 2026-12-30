@@ -99,7 +99,7 @@ func TestCompanionClipV2RelaxedWriteWarningsAndRoundTrip(t *testing.T) {
 	}
 	companionAssertRelaxedBytes(t, f, "future", raw)
 	pack := f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack]
-	if !bytes.Equal(pack.clips[companionClipV2File("future")], []byte(raw)) || len(pack.info.ClipWarnings) != 3 {
+	if !pack.fileEquals(companionClipV2File("future"), []byte(raw)) || len(pack.info.ClipWarnings) != 3 {
 		t.Fatalf("reload lost raw clip or warnings: %q", pack.info.ClipWarnings)
 	}
 }

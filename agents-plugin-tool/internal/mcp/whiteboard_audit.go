@@ -62,7 +62,7 @@ func (s *WhiteboardStores) withHeldBoard(root, replyID string, activity bool, re
 		s.mu.Unlock()
 		return "", fmt.Errorf("board is not loaded")
 	}
-	slot.users++
+	s.takeSlotLocked(slot)
 	s.mu.Unlock()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()

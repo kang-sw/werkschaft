@@ -250,9 +250,8 @@ func (d *Daemon) serveCompanionClip(w http.ResponseWriter, r *http.Request) {
 	if match[2] == "vrma" {
 		contentType = "model/gltf-binary"
 	}
-	d.serveCompanionPackData(w, r, contentType, true, func(pack *companionPack) ([]byte, bool) {
-		data, ok := pack.clips[companionClipsDirName+"/"+file]
-		return data, ok
+	d.serveCompanionPackData(w, r, contentType, true, func(pack *companionPack) (companionPackResource, bool) {
+		return pack.resource(companionClipsDirName + "/" + file)
 	})
 }
 
@@ -462,7 +461,7 @@ func planCompanionClipPut(key string, body []byte) (func(*companionPack) (*compa
 		}
 		change := &companionClipChange{v1Key: key}
 		if data != nil {
-			if old, ok := pack.clips[entry.File]; !ok || !bytes.Equal(old, data) {
+			if !pack.fileEquals(entry.File, data) {
 				change.write, change.data = entry.File, data
 			}
 		} else if _, ok := pack.clips[entry.File]; !ok {
@@ -626,7 +625,7 @@ func planCompanionClipImport(key string, data []byte, replace, expose, sentinel 
 			}
 		}
 		change := &companionClipChange{v1Key: key}
-		if prev, ok := pack.clips[file]; !ok || !bytes.Equal(prev, data) {
+		if !pack.fileEquals(file, data) {
 			change.write, change.data = file, data
 		}
 		changed, err := companionSetEntry(obj, key, entry)

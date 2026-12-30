@@ -85,7 +85,7 @@ func TestWhiteboardHygieneWakeUnwokenLeadHasNoDeadline(t *testing.T) {
 		r := &waitingNudgeTickets{status: "ready"}
 		f.n.tickets = func(string) wswhiteboard.TicketResolver { return r }
 		f.pass(t, "overdue", overdue, time.Time{})
-		if r.calls != 0 || f.n.checks[f.target].tickets {
+		if r.calls != 0 || len(f.n.checks[f.target].tickets) != 0 {
 			t.Fatalf("hygiene looked up tickets %d times, re-check=%v", r.calls, f.n.checks[f.target].tickets)
 		}
 	})

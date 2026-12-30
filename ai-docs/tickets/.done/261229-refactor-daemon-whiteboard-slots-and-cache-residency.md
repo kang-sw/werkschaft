@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 6b24c9109c95cde1
 sage-review-completeness-reviewed: 6b24c9109c95cde1
 promoted: 2026-12-29
+completed: 2026-12-30
 ---
 
 # Daemon Whiteboard Slot Residency Cap, Nudge-Reopen Fix, and Cache Memory Diet
@@ -53,6 +54,8 @@ During Home Mac Canary #115 -> #116 (`2026-12-29`, daemon PID `37202 @ 26ebac8fe
 
 - (10515) **Reviewer-autonomous closed-mirror overflow safety (2026-12-29):** Keep closed-mirror residency strictly bounded while preventing unchanged boards from reopening when the eligible roster exceeds mirror capacity. Maintain a store-wide mutation changeSeq, per-board mutatedAtSeq and evictedMutationHighWater; nudge checks retain storeChangeSeq. On a closed-mirror miss, a high-water value no newer than the check proves no intervening mutation and keeps the board closed. Newer unknown mutations use bounded per-pass refresh batches. Idle close and read-only reopen do not advance changeSeq.
   - Rejected: Treating every bounded-mirror miss as an unconditional refresh, or relying on capacity alone to prevent deterministic sequential-scan LRU thrash.
+
+- **Implementation bounds (2026-12-30, before coding).** Keep up to 128 closed board mirrors separately from the eight idle open slots. This leaves room above the observed 25-board working set. Allow at most 16 uncertain mirror-miss refreshes per recovery pass, so a fixed sorted roster of 144 checked boards with a completed burst of mutations and no new writes must converge within nine passes (ceiling of 144 / 16). Known changes, explicit pokes and due deadlines remain prompt. Limit resident companion file bytes to 40 MiB per store, enough for one maximum-size VRM pack, and trim files idle for five minutes on the next existing daemon tick. Keep the installed admission limit at 128 MiB and the sidecar exclusion unchanged.
 
 ## Constraints
 
@@ -121,3 +124,44 @@ During Home Mac Canary #115 -> #116 (`2026-12-29`, daemon PID `37202 @ 26ebac8fe
    - `go test -count=1 ./internal/wsauditstore ./internal/wswhiteboard` and targeted `go test -race -count=1 -run '^(...)$'` on new and touched tests
    - `go test -count=1 ./internal/wsdashboard -run '^(TestCompanion.*|TestSelfMetrics.*)$'`
    - Cross-OS parity: `go test ./internal/wstestutil -run '^TestWindowsTestStaticGuards$'`, `GOOS=windows go vet ./...`, `GOOS=linux go vet ./...`, and before/after memory & board-slot metrics report per `performance.md:240-245`.
+
+### Result (128683a80f22) - 2026-12-30
+
+1. **Whiteboards.** An asynchronous LRU closes excess idle boards above eight while busy boards remain exempt. A separate 128-entry closed mirror retains revision, hygiene and archive summaries. The scheduler checks the union of ticket statuses outside board admission and uses mutation sequence numbers to distinguish lost metadata from changed boards. In the 144-board regression, 16 uncertain refreshes per pass converged in nine passes. Repeated unchanged passes reopened zero boards. The public revision probe remains held-only. The internal `BoardDB.FullHistoryLoaded` accessor feeds additive session gauges.
+2. **Audit segment cache.** Insert and reuse update the injected last-use clock. Both writer tick paths and explicit idle maintenance trim the LRU tail after 15 minutes. Ring unload alone keeps segment metadata. Lazy readers and pinned append handles keep their own expiry rules.
+3. **Archive inventory.** The per-directory index stores sequence and seal. A singleton has no resident copy slice. Canonical cold names retain 16 unique bytes. RAW primary names and noncanonical seal spellings remain exact. Lookup and snapshot projections own their full filenames and copies. Tests cover duplicate promotion, partial removal, revisions, page fences and byte accounting.
+4. **Companion packs.** Published local packs retain metadata and digests. Verified file bytes share a 40 MiB LRU with a 4,096-entry ceiling for small files and a five-minute idle sweep on the existing daemon clock. Admission stays at 128 MiB excluding sidecars. The raw-byte revision algorithm preserves stored installation comparisons. Resource HEAD and export checks use metadata. ZIP GET and HEAD verify the included files even after a cache hit. A failed lazy read returns 409 with explicit reload advice, no ETag or Current-Rev and no snapshot swap. A stale requested revision still returns the active revision header. T0 throughout, with no ledger row or store migration.
+
+#### Controlled measurements
+
+Each column compares `3ad5c20da562` with `1f61bd96bc00` on Darwin in fresh local test processes with isolated HOME and temporary directories. The run records supply the revision and platform. The raw Go test logs omit those identifiers. The later test-only change in `128683a80f22` separates first-read I/O from repeat reads. Run `go test -tags timing -count=1 -v -run '^TestDaemonResidencyMeasurement$'` separately for `./internal/mcp`, `./internal/wsauditstore` and `./internal/wsdashboard` from the Go module. Each package's `residency_timing_test.go` uses the same fixtures, warm-up and sampling order, one GC per sample, `wsostelemetry` for process RSS, `runtime.ReadMemStats` for heap bytes, `/dev/fd` for descriptor counts and `time.Since` for elapsed work. The probes trigger the idle boundary directly. No wall-clock sleep or live daemon was involved.
+
+| Sample | RSS bytes | HeapInuse bytes | HeapSys bytes | FDs |
+|---|---:|---:|---:|---:|
+| Boards, empty | 58195968 → 58834944 | 14082048 → 13975552 | 24477696 → 20250624 | 5 → 5 |
+| Boards, warm | 113885184 → 100974592 | 23797760 → 25346048 | 53641216 → 45219840 | 53 → 21 |
+| Boards, 30 min expiry | 97796096 → 92504064 | 20668416 → 17342464 | 53673984 → 45252608 | 5 → 5 |
+| Boards, reread | 106545152 → 97353728 | 29417472 → 26320896 | 53575680 → 45154304 | 53 → 21 |
+| Audit, empty | 28360704 → 28721152 | 7643136 → 7790592 | 11730944 → 16056320 | 6 → 6 |
+| Audit, warm | 42139648 → 44269568 | 15294464 → 15409152 | 24477696 → 32866304 | 6 → 6 |
+| Audit, 15 min trim | 42221568 → 44302336 | 15294464 → 7823360 | 24477696 → 32866304 | 5 → 5 |
+| Inventory, populated | 75120640 → 69402624 | 37691392 → 32415744 | 57999360 → 53739520 | 5 → 5 |
+| Packs, before scan | 122929152 → 121716736 | 14106624 → 13615104 | 95813632 → 91586560 | 5 → 5 |
+| Packs, scanned | 134561792 → 124010496 | 64831488 → 13991936 | 95813632 → 91521024 | 5 → 5 |
+| Packs, warm | 185171968 → 171311104 | 64806912 → 51707904 | 146145280 → 141852672 | 5 → 5 |
+| Packs, 5 min trim | 185237504 → 171311104 | 64774144 → 13918208 | 146145280 → 141852672 | 5 → 5 |
+| Packs, reread | 185319424 → 184107008 | 64806912 → 51691520 | 146145280 → 141819904 | 5 → 5 |
+
+- **Boards.** Imported 24 histories of 32 entries with 8,192 padding bytes per entry, then read all, expired the 30-minute deadline by one second and reread all. Open slots at warm, expiry and reread went from 24/0/24 to 8/0/8. The baseline counted slots directly. New `DashboardSessionSource.Counters()` values at those points were 8/0/8 open and full, 40/48/64 cumulative evictions and 24/24/48 reopens. The baseline had no full or cumulative gauges. Import took 2.391 → 2.466 s and cold reads 90.61 → 86.45 ms. A separate unchanged ticket fixture went from one refresh and one open board per pass to zero each on all three passes. Recovery took 1.210/1.271/1.204 ms before and 18.084/3.167/3.000 µs after.
+- **Audit.** The locked segment cache held eight segments of 4,096 events, charged at 9,904,408 bytes in both runs. After 15m1s and `UnloadIdle`, baseline retained all eight and the new cache retained zero entries and zero bytes. Loaded rings fell from one to zero in both. Populate took 9.91 → 9.97 ms and idle maintenance 5.20 → 0.055 ms. Eight lookups changed from eight hits in 1.75 µs to eight misses in 0.292 µs, excluding any subsequent disk reload.
+- **Inventory.** For 60,000 canonical archive insertions, retained `HeapAlloc` delta across two GCs with the inventory kept alive fell from 29,855,888 to 24,053,368 bytes, or 497.60 → 400.89 bytes per entry (19.4% less). Insert time was 37.37 → 45.78 ms.
+- **Packs.** Four distinct 12 MiB model chunks produced 50,332,064 response bytes per pass. Baseline active slices held four files and 50,332,064 bytes throughout, without idle eviction. The new locked resident cache held 0/3/0/3 files, 0/37,749,048/0/37,749,048 bytes and 0/1/4/5 cumulative evictions after scan, GETs, 5m1s plus `sweepBytes`, and reread. Scan took 40.49 → 55.72 ms with 116 instrumented reads of 50,332,468 bytes both times. Sequential GETs took 3.51 → 30.94 ms and post-idle GETs 1.37 → 31.17 ms. Each pass went from zero reads to 108 reads of 50,332,064 bytes because this working set exceeds the cap. Idle trim took 1.042 µs without file reads.
+
+These are single controlled samples. Idle audit RSS rose even as live cache bytes fell. Allocator reservations and process RSS may outlast the data. Canary RSS and CPU measurements remain follow-up work before any runtime memory tuning.
+
+#### Verification and review
+
+- Local targeted runs passed 489 MCP tests (six opt-in skips) and 473 companion and self-metrics tests. Linux audit and whiteboard suites passed 1,604 tests (six opt-in skips) with the preinstalled Node toolchain on PATH. The two badge cases that initially lacked Node also passed in isolation.
+- Anchored race runs passed 38 MCP, 21 audit, 38 dashboard and five whiteboard tests. Both static guards passed with no new baseline. `GOOS=darwin`, `linux` and `windows` each passed `go vet ./...`. All test and vet commands reported zero warnings. Six remote invocations each emitted one SSH transport warning.
+- Full Linux MCP had 3,959 top-level passes, 13 skips and four failures. Full local dashboard had 4,796 passes, eight skips and two failures. All six reproduced on a clean archive of `30dd52446d` and the candidate using the same isolated selectors. MCP failed `TestKeyedCallReadsKeyAndConfigAtMostOnce`, `TestSessionAccessIdentityMintKeepsStoreOnlyBehavior`, `TestDocReturnShapePreservesExistingSurfaces` and `TestToolsGoldenParity` on identity counts and the prepare catalog. Dashboard failed `TestAuditSearchRawDefaultNeverOpensThousandsOfArchives` and `TestAuditEventsArchiveFlagLiveTail` on global file-open counts. The lead confirmed separate M23 tracking.
+- Full independent large-tier correctness, fit, test and performance review covered `30dd52446d..128683a80f22` with no Critical or Important findings. Minor fit notes concerned the script digest header on failed reads and encapsulation of cache retagging and closed archive counts. No post-review code changes.

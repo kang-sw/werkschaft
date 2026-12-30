@@ -23,6 +23,7 @@ type companionStudioFile struct {
 	modified time.Time
 	data     []byte
 	read     time.Time // wall clock just before data was read
+	cacheKey companionByteKey
 }
 
 // reusable reports whether a cached read still stands for an unchanged stat.
@@ -109,13 +110,30 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	}
 	var diskWarn companionClipWarnings
 	diskDeclared := parseCompanionClipV2Catalog(rawObj, &diskWarn).declared
-	base := *old
+	material, err := old.hydrate(false, func(name string) bool {
+		return strings.HasPrefix(name, companionClipsV2DirName+"/") || name == companionStateMachineFile
+	})
+	if err != nil {
+		return d.companionStudioScanFailed(id, old.info.Rev, err)
+	}
+	// A rejected native script may keep its last verified bytes only through
+	// the bounded LRU, never through an alias on the published pack.
+	if old.fileMeta != nil {
+		if _, known := old.fileMeta[companionStateMachineFile]; known {
+			if data, ok := s.resident.get(old.byteKey(companionStateMachineFile)); ok {
+				material.assets[companionStateMachineFile] = data
+			}
+		}
+	} else if data, ok := old.assets[companionStateMachineFile]; ok {
+		material.assets[companionStateMachineFile] = data
+	}
+	base := *material
 	cat := *old.catalog
 	base.catalog = &cat
 	cat.v2.files = map[string]bool{}
 	cat.v2.digests = map[string][sha256.Size]byte{}
 	clips := map[string][]byte{}
-	for name, data := range old.clips {
+	for name, data := range material.clips {
 		if !strings.HasPrefix(name, companionClipsV2DirName+"/") {
 			clips[name] = data
 		}
@@ -134,7 +152,9 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		cat.v2.digests[name] = digest
 		previous, covered := old.catalog.v2.digests[name]
 		if !covered {
-			if data := old.clips[name]; data != nil {
+			if m, ok := old.fileMeta[name]; ok {
+				previous, covered = m.digest, true
+			} else if data := old.clips[name]; data != nil {
 				previous, covered = sha256.Sum256(data), true
 			}
 		}
@@ -211,6 +231,9 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		}
 	}
 	script := s.observeCompanionStudioScript(dir, &base, obj)
+	if script.err != "" && old.fileSize(companionStateMachineFile) > 0 && base.assets[companionStateMachineFile] == nil {
+		return d.publishCompanionStudioScript(id, old.info.Rev, script)
+	}
 	// The snapshot adopts the disk bytes unless auto-cataloging changed the
 	// JSON: editPack drift-checks exact bytes, so a reformatted pack.json
 	// must not leave the snapshot holding the previous spelling.
@@ -241,8 +264,19 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		}
 	}
 	s.active.Store(snapshot.replace(next))
+	// Observation stamps retain no second copy of clip payloads. Reuse is
+	// conditional on both the safe mtime stamp and bounded byte residency.
+	stamps := make(map[string]companionStudioFile, len(files))
+	for key, file := range files {
+		file.cacheKey = companionByteKey{id: id, rev: next.info.Rev, name: companionClipV2File(key), digest: sha256.Sum256(file.data)}
+		if _, ok := s.resident.get(file.cacheKey); !ok {
+			s.resident.put(file.cacheKey, file.data)
+		}
+		file.data = nil
+		stamps[key] = file
+	}
 	state.mu.Lock()
-	binding.observed = files
+	binding.observed = stamps
 	state.mu.Unlock()
 	d.clearCompanionStudioValidation(id, companionClipsV2DirName+"/")
 	for key := range deleted {
@@ -328,9 +362,14 @@ func (s *CompanionPackStore) readCompanionStudioFiles(dir *os.File, previous map
 			return nil, nil, errors.New("Studio clips exceed the pack byte cap")
 		}
 		if old, ok := previous[key]; ok && old.reusable(info) {
-			files[key] = old
-			file.Close()
-			continue
+			if old.data == nil {
+				old.data, _ = s.resident.get(old.cacheKey)
+			}
+			if old.data != nil {
+				files[key] = old
+				file.Close()
+				continue
+			}
 		}
 		readAt := time.Now()
 		s.fsop("read")
@@ -340,7 +379,7 @@ func (s *CompanionPackStore) readCompanionStudioFiles(dir *os.File, previous map
 			rejected[key] = "clip cannot be read within the 256 KiB cap"
 			continue
 		}
-		files[key] = companionStudioFile{info.Size(), info.ModTime(), data, readAt}
+		files[key] = companionStudioFile{size: info.Size(), modified: info.ModTime(), data: data, read: readAt}
 	}
 	return files, rejected, nil
 }

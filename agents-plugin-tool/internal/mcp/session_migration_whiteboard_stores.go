@@ -766,7 +766,7 @@ func (s *WhiteboardStores) evictAndRemoveDir(dir string) error {
 		slot = new(whiteboardSlot)
 		s.slots[dir] = slot
 	}
-	slot.users++
+	s.takeSlotLocked(slot)
 	if slot.timer != nil {
 		slot.timer.Stop()
 	}
@@ -775,13 +775,7 @@ func (s *WhiteboardStores) evictAndRemoveDir(dir string) error {
 	slot.mu.Lock()
 	closeErr := slot.close()
 	s.mu.Lock()
-	for id := range s.agentRelations[dir] {
-		delete(s.agentBoards[id], dir)
-		if len(s.agentBoards[id]) == 0 {
-			delete(s.agentBoards, id)
-		}
-	}
-	delete(s.agentRelations, dir)
+	s.invalidateDirLocked(dir)
 	onLoad := s.onLoadArchive
 	s.mu.Unlock()
 

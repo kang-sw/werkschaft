@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -230,7 +229,7 @@ func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite
 			if err == nil {
 				// Unpack copies the embedded file verbatim, beyond its JSON token.
 				change.write, change.data = "", nil
-				if !bytes.Equal(p.clips[companionClipV2File(key)], data) {
+				if !p.fileEquals(companionClipV2File(key), data) {
 					change.write, change.data = companionClipV2File(key), data
 				}
 			}
@@ -301,7 +300,11 @@ func (s *CompanionPackStore) observeCompanionStudioTarget(opts wsconfig.Options,
 	if err != nil {
 		return err
 	}
-	base, cat := *old, *old.catalog
+	material, err := old.hydrate(false, func(name string) bool { return name == companionClipV2File(key) })
+	if err != nil {
+		return err
+	}
+	base, cat := *material, *old.catalog
 	base.catalog = &cat
 	cat.v2.digests = map[string][sha256.Size]byte{}
 	for name, digest := range old.catalog.v2.digests {
@@ -309,7 +312,7 @@ func (s *CompanionPackStore) observeCompanionStudioTarget(opts wsconfig.Options,
 	}
 	cat.v2.digests[companionClipV2File(key)] = sha256.Sum256(data)
 	clips := map[string][]byte{}
-	for name, raw := range old.clips {
+	for name, raw := range material.clips {
 		clips[name] = raw
 	}
 	clips[companionClipV2File(key)] = data

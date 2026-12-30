@@ -46,7 +46,7 @@ func TestCompanionClipV2ConvertPreservesBackupAndCatalog(t *testing.T) {
 				t.Fatal(err)
 			}
 			pack := f.pack(t, companionClipTestPack)
-			if pack.info.Rev != result.Pack.Rev || pack.clips[legacy] != nil || pack.clips[companionClipV2File(key)] == nil {
+			if pack.info.Rev != result.Pack.Rev || pack.hasClip(legacy) || !pack.hasClip(companionClipV2File(key)) {
 				t.Fatalf("authoritative snapshot: %+v", pack.info)
 			}
 			obj, err := companionManifestObject(pack)
@@ -91,7 +91,7 @@ func TestCompanionClipV2ConvertPreservesBackupAndCatalog(t *testing.T) {
 			}
 			// Reopening must neither reload the uncatalogued backup nor change revision.
 			reopened := f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack]
-			if reopened.info.Rev != result.Pack.Rev || reopened.clips[legacy] != nil || len(reopened.info.ClipWarnings) != 0 {
+			if reopened.info.Rev != result.Pack.Rev || reopened.hasClip(legacy) || len(reopened.info.ClipWarnings) != 0 {
 				t.Fatalf("reopened: %+v", reopened.info)
 			}
 			seq, _, _ = f.d.companionStudioHub(companionClipTestPack).since(0)
@@ -271,7 +271,7 @@ func TestCompanionClipV2ConvertRefusals(t *testing.T) {
 			companionTestWriteFile(t, f.dir, companionClipV2File("hello"), []byte(companionTestClipV2("hello", `["expr","happy",0.5]`)))
 			companionTestWriteFile(t, f.dir, companionClipV2File("root"), []byte(companionTestClipV2("root", `["blend","hello"]`)))
 			pack := f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack]
-			if pack.clips[companionClipV2File("hello")] == nil {
+			if !pack.hasClip(companionClipV2File("hello")) {
 				t.Fatal("dependency fixture did not load")
 			}
 		}, 409},

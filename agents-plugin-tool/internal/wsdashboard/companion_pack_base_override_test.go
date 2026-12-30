@@ -67,7 +67,7 @@ func TestCompanionBaseMinimalRuntimeAndWarmReads(t *testing.T) {
 	if sm := pack.info.StateMachine; sm == nil || !sm.Inherited || !sm.usable() || sm.Bytes == 0 {
 		t.Fatalf("script=%+v", sm)
 	}
-	if len(pack.clips) != 0 || pack.assets[companionStateMachineFile] != nil ||
+	if len(pack.clips) != 0 || pack.fileSize(companionStateMachineFile) != 0 ||
 		bytes.Contains(pack.manifest, []byte("stateMachine")) || bytes.Contains(pack.manifest, []byte("clips_v2")) {
 		t.Fatal("base leaked into local state")
 	}
@@ -170,8 +170,8 @@ func TestCompanionBaseLocalOverrideAndDependency(t *testing.T) {
 	local := []byte(companionTestClipV2("idle", `["bone","head",0,12,0]`))
 	companionTestWriteFile(t, f.dir, companionClipV2File("idle"), local)
 	pack := f.pack(t, "studio")
-	data, ok := resolveEffectiveClipV2(pack, "idle")
-	if !ok || !bytes.Equal(data, local) || len(pack.clips) != 1 {
+	_, ok := resolveEffectiveClipV2(pack, "idle")
+	if !ok || !pack.fileEquals(companionClipV2File("idle"), local) || len(pack.clips) != 1 {
 		t.Fatal("local override lost")
 	}
 	companionBaseManifest(t, pack.effectiveManifest)
@@ -347,7 +347,7 @@ func TestCompanionBasePreservesLegacyClipCollision(t *testing.T) {
 	companionTestClipV2Put(t, f, "custom", companionTestClipV2("custom", `["blend","coffee_sip"]`))
 	pack := f.d.companionPacks.reload(f.opts()).byID["studio"]
 	deps := pack.catalog.v2.deps[companionClipV2File("custom")]
-	if len(deps) != 2 || !bytes.Equal(pack.clips[companionClipFile("coffee_sip", companionClipKindClip)], legacy) {
+	if len(deps) != 2 || !pack.fileEquals(companionClipFile("coffee_sip", companionClipKindClip), legacy) {
 		t.Fatalf("legacy dependency lost: %v %v", deps, pack.info.ClipWarnings)
 	}
 	if _, ok := resolveEffectiveClipV2(pack, "coffee_sip"); ok {
@@ -375,13 +375,13 @@ func TestCompanionBasePreservesUncataloguedLegacyDependency(t *testing.T) {
 	companionTestWriteFile(t, f.dir, companionClipFile("coffee_sip", companionClipKindClip), legacy)
 	pack := f.pack(t, "studio")
 	deps := pack.catalog.v2.deps[companionClipV2File("custom")]
-	if len(deps) != 2 || !bytes.Equal(pack.clips[companionClipFile("coffee_sip", companionClipKindClip)], legacy) {
+	if len(deps) != 2 || !pack.fileEquals(companionClipFile("coffee_sip", companionClipKindClip), legacy) {
 		t.Fatalf("uncatalogued legacy dependency lost: %v %v", deps, pack.info.ClipWarnings)
 	}
 	// Mutations must keep the same dependency, and disk drift must still refuse.
 	companionTestClipV2Put(t, f, "other", companionTestClipV2("other", `["expr","happy",0.5]`))
 	pack = f.d.companionPacks.reload(f.opts()).byID["studio"]
-	if !bytes.Equal(pack.clips[companionClipFile("coffee_sip", companionClipKindClip)], legacy) {
+	if !pack.fileEquals(companionClipFile("coffee_sip", companionClipKindClip), legacy) {
 		t.Fatal("rebuild lost legacy dependency")
 	}
 	companionTestWriteFile(t, f.dir, companionClipFile("coffee_sip", companionClipKindClip), []byte(companionTestClipJSON("coffee_sip", true, "")))

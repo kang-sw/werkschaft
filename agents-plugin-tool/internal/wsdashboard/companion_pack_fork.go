@@ -86,6 +86,10 @@ func (s *CompanionPackStore) forkCompanionPack(opts wsconfig.Options, id string)
 		// fork through "props"; writeStaged copies the script with the assets.
 		companionEnsureReservedProps(obj)
 	}
+	old, err = old.hydrate(false, func(name string) bool { return strings.Contains(name, "/") })
+	if err != nil {
+		return result, companionClipRefuse(http.StatusConflict, "%s", err)
+	}
 	fork := *old
 	fork.info = old.info
 	fork.info.ID = newID

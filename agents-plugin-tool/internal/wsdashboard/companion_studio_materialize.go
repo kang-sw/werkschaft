@@ -104,7 +104,7 @@ func (d *Daemon) materializeStudioClip(id, key string) (CompanionStudioMateriali
 			}
 			localSlot := companionLocalClipV2Slot(cat.v2, key)
 			file := companionClipV2File(key)
-			if localSlot == "" || pack.clips[file] == nil || cat.v2.deps[file] == nil {
+			if localSlot == "" || !pack.hasClip(file) || cat.v2.deps[file] == nil {
 				return nil, companionClipRefuse(http.StatusConflict, "local clip %q is invalid or missing; repair or remove it first", key)
 			}
 			alreadyLocal = true

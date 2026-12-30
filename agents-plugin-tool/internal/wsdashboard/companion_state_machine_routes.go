@@ -182,14 +182,14 @@ func (d *Daemon) handleCompanionStateMachine(w http.ResponseWriter, r *http.Requ
 		d.handleCompanionStateMachinePut(w, r)
 		return
 	}
-	d.serveCompanionPackData(w, r, companionStateMachineType, true, func(pack *companionPack) ([]byte, bool) {
-		data, ok := companionServedScript(pack)
+	d.serveCompanionPackData(w, r, companionStateMachineType, true, func(pack *companionPack) (companionPackResource, bool) {
+		resource, ok := companionScriptResource(pack)
 		if ok {
 			// Studio keys its smoke report on these bytes: the pack rev also
 			// moves on clip and pack.json saves that leave the script alone.
-			w.Header().Set(companionScriptDigestHeader, companionServedScriptDigest(pack, data))
+			w.Header().Set(companionScriptDigestHeader, companionServedScriptDigest(pack, resource.data))
 		}
-		return data, ok
+		return resource, ok
 	})
 }
 
@@ -205,8 +205,15 @@ func companionServedScript(pack *companionPack) ([]byte, bool) {
 	if pack.info.StateMachine.Inherited && companionInheritsBase(pack) {
 		return companionBase().script, true
 	}
-	data, ok := pack.assets[pack.info.StateMachine.Path]
-	return data, ok
+	resource, ok := companionScriptResource(pack)
+	if !ok {
+		return nil, false
+	}
+	if resource.name == "" {
+		return resource.data, true
+	}
+	data, err := pack.fileBytes(resource.name, false)
+	return data, err == nil
 }
 
 func companionScriptDigest(data []byte) string {
@@ -322,8 +329,7 @@ func (s *CompanionPackStore) putStateMachineGuarded(opts wsconfig.Options, id, r
 			}
 			s.fsop("read")
 			have, _, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, sm.Path, companionStateMachineCap)
-			expected, ok := pack.assets[sm.Path]
-			if !ok || err != nil || validateCompanionStateMachineScript(have) != nil || !bytes.Equal(have, expected) {
+			if err != nil || validateCompanionStateMachineScript(have) != nil || !pack.fileEquals(sm.Path, have) {
 				return nil, false, companionClipRefuse(http.StatusConflict, companionDriftMsg)
 			}
 			return pack, true, nil
@@ -353,6 +359,10 @@ func (s *CompanionPackStore) putStateMachineGuarded(opts wsconfig.Options, id, r
 	}
 	if len(manifest) > companionManifestCap {
 		return nil, false, companionClipRefuse(http.StatusRequestEntityTooLarge, "pack.json would exceed the %s limit", companionByteSize(companionManifestCap))
+	}
+	pack, err = pack.hydrate(false, func(name string) bool { return strings.HasSuffix(name, companionStateMachineExt) })
+	if err != nil {
+		return nil, false, companionClipRefuse(http.StatusConflict, "%s", err)
 	}
 	base := *pack
 	base.assets = companionCloneAssets(pack.assets)
@@ -476,8 +486,8 @@ func (report companionStateMachineReport) current(pack *companionPack) bool {
 	if report.Digest == "" {
 		return report.ETag == pack.info.Rev
 	}
-	data, ok := companionServedScript(pack)
-	return ok && report.Digest == companionScriptDigest(data)
+	resource, ok := companionScriptResource(pack)
+	return ok && report.Digest == companionServedScriptDigest(pack, resource.data)
 }
 
 // handleCompanionStateMachineValidation records the browser Worker's smoke

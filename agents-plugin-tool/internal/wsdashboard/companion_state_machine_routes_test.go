@@ -320,7 +320,7 @@ func TestCompanionStateMachinePutWritesScriptAndManifest(t *testing.T) {
 			}
 			requireCompanionSMEvent(t, f, seq, companionStudioSMUpdated, "put")
 			f.d.companionPacks.reload(f.opts())
-			if !bytes.Equal(f.pack(t, companionClipTestPack).assets[companionStateMachineFile], []byte(edited)) {
+			if !f.pack(t, companionClipTestPack).fileEquals(companionStateMachineFile, []byte(edited)) {
 				t.Fatal("reload does not see the written script")
 			}
 		})
@@ -340,7 +340,7 @@ func TestCompanionStateMachineNotify(t *testing.T) {
 		t.Fatalf("agent script not referenced:\n%s", manifest)
 	}
 	requireCompanionSMEvent(t, f, seq, companionStudioSMUpdated, "agent")
-	if !bytes.Equal(f.pack(t, companionClipTestPack).assets[companionStateMachineFile], []byte(companionSMTestScript)) {
+	if !f.pack(t, companionClipTestPack).fileEquals(companionStateMachineFile, []byte(companionSMTestScript)) {
 		t.Fatal("snapshot did not adopt the script")
 	}
 

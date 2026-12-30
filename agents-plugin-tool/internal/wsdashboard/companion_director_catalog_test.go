@@ -182,8 +182,10 @@ func TestCompanionDirectorCatalogPackAndCache(t *testing.T) {
 	}
 	// Cache hits consume neither physical files nor the clip JSON again.
 	pack := f.pack(t, companionClipTestPack)
-	original := pack.clips[companionClipV2File("wave")]
-	pack.clips[companionClipV2File("wave")] = []byte("bad")
+	original, err := pack.fileBytes(companionClipV2File("wave"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(filepath.Join(f.dir, companionManifestName), filepath.Join(f.dir, "saved.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +199,6 @@ func TestCompanionDirectorCatalogPackAndCache(t *testing.T) {
 	if err := os.Rename(filepath.Join(f.dir, "saved.json"), filepath.Join(f.dir, companionManifestName)); err != nil {
 		t.Fatal(err)
 	}
-	pack.clips[companionClipV2File("wave")] = original
 	companionTestClipV2Put(t, f, "wave", strings.Replace(string(original), `"dur":1`, `"dur":2`, 1))
 	next := f.d.companionDirectorCatalogFor(companionClipTestPack)
 	if next == first || next.Rev == first.Rev || next.Clips[0].DurationMs != 2000 {
