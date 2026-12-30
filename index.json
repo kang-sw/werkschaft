@@ -674,19 +674,6 @@
           "branch": "impl/develop/poem-plow-slam"
         }
       }
-    },
-    "261229-refactor-desktop-hosted-zero-python": {
-      "registered_at": "2026-12-29T14:29:40Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-30T00:00:14Z",
-        "impl": {
-          "branch": "impl/develop/arose-barge-ship"
-        }
-      }
     }
   }
 }
