@@ -646,19 +646,6 @@
     "261228-feat-electron-browser-card-in-card-tab-bar": {
       "registered_at": "2026-12-28T05:39:29Z"
     },
-    "261229-feat-local-outside-preview-parity-and-open-card-confirm": {
-      "registered_at": "2026-12-29T12:11:25Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-30T00:38:10Z",
-        "impl": {
-          "branch": "impl/develop/crane-unify-tasty"
-        }
-      }
-    },
     "261229-feat-mail-extension-panel-and-protocol": {
       "registered_at": "2026-12-29T11:51:40Z"
     },
