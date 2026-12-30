@@ -414,7 +414,11 @@ func TestPipeSedRegexLimits(t *testing.T) {
 			dir := wstestutil.CanonicalTempDir(t)
 			pipeTestFile(t, dir, "data", tc.input)
 			var reasons []string
-			got := pipeSedRun(t, context.Background(), dir, `sed -En '/`+tc.pattern+`/p' data; true`, &pipeTestGuard{}, func(code string) { reasons = append(reasons, code) })
+			// NFA work on the 1 MiB workload needs the supported maximum budget.
+			got, err := Run(context.Background(), Options{Dir: dir, Timeout: MaxTimeout, Script: `sed -En '/` + tc.pattern + `/p' data; true`, Guard: &pipeTestGuard{}, Report: func(code string) { reasons = append(reasons, code) }, Extensions: map[string]ExtensionBuiltin{"sed": sedBuiltin}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got.ExitCode == 0 || !reflect.DeepEqual(reasons, []string{"sed_instruction_limit"}) {
 				t.Fatalf("regex budget escaped: %+v reasons=%v", got, reasons)
 			}
@@ -613,7 +617,8 @@ func TestPipeSedInputBudgetAcrossOperands(t *testing.T) {
 			pipeTestFile(t, dir, "one", half)
 			other := half + strings.Repeat("a", extra)
 			var reasons []string
-			got, err := Run(context.Background(), Options{Dir: dir, Script: `sedsource | sed -n d one -; true`, Guard: &pipeTestGuard{}, Report: func(code string) { reasons = append(reasons, code) }, Extensions: map[string]ExtensionBuiltin{
+			// Two exact-boundary operands need the supported maximum budget to reach the input cap.
+			got, err := Run(context.Background(), Options{Dir: dir, Timeout: MaxTimeout, Script: `sedsource | sed -n d one -; true`, Guard: &pipeTestGuard{}, Report: func(code string) { reasons = append(reasons, code) }, Extensions: map[string]ExtensionBuiltin{
 				"sed": sedBuiltin,
 				"sedsource": func(ctx context.Context, _ VFS, _ io.Reader, out, _ io.Writer, _ Budget, _, _ []string) (int, error) {
 					return 0, textWrite(ctx, out, other)
