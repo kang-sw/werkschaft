@@ -49,7 +49,7 @@ func (s *Server) fsPipeIdentity() (key, root string, err error) {
 func (s *Server) fsPipeEnabled() (bool, error) {
 	key, root, err := s.fsPipeIdentity()
 	if err != nil {
-		return false, errFSPipeConfig
+		return false, err
 	}
 	opts := s.configOptions()
 	opts.RepoRoot, opts.ProjectRoot = root, root

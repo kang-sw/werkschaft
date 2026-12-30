@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -73,7 +74,11 @@ func (s *Server) fsPipeSurfaceRefusal(id json.RawMessage, state *doCallState) *r
 			diagnostics = &state.fsReadDiagnostics
 		}
 		_, root, _ := s.fsPipeIdentity()
-		diagnostics.addPipe(root, "", "config_error")
+		reason := "config_error"
+		if errors.Is(err, errFSReadConfinement) {
+			reason = "identity_error"
+		}
+		diagnostics.addPipe(root, "", reason)
 		resp = toolTextResponse(id, "", err)
 		if state == nil {
 			resp = direct.appendTo(resp, fsResultBudget)

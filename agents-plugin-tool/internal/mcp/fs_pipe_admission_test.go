@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsfs"
@@ -156,5 +157,40 @@ func TestFSPipeAdmissionRouterInnerCeiling(t *testing.T) {
 		if !responseIsError(resp) {
 			t.Fatalf("router inner admission widened with enabled=%v", enabled)
 		}
+	}
+}
+
+func TestFSPipeAdmissionRecordIdentityRefusal(t *testing.T) {
+	for _, failure := range []string{"ws-key", "closed", "handed-off"} {
+		t.Run(failure, func(t *testing.T) {
+			f := newFSPipeIntegrationFixture(t)
+			rec, ok := f.reader.RecordByReplyID(f.s.conversation)
+			if !ok {
+				t.Fatal("fixture record missing")
+			}
+			switch failure {
+			case "ws-key":
+				rec.WSKey = f.leadKey
+			case "closed":
+				rec.ClosedAt = "2026-12-30T00:00:00Z"
+			case "handed-off":
+				rec.HandedOffAt = "2026-12-30T00:00:00Z"
+			}
+			f.reader.Set(rec)
+			args := map[string]any{"script": "cat sample.txt"}
+			for _, inner := range []bool{false, true} {
+				resp := fsPipeIntegrationCall(t, f, inner, args)
+				if !responseIsError(resp) {
+					t.Fatalf("invalid record admitted inner=%v: %s", inner, doResponseText(resp))
+				}
+				assertFSReadConfinementIssue(t, resp, "enforce", f.root, "", "identity_error")
+			}
+			// Identity refusal occurs in static preflight, before line 1.
+			resp := f.do(t, f.siblingKey, `throw new Error("line-one-sentinel"); ws.fs_pipe({script:"cat sample.txt"});`)
+			if !responseIsError(resp) || strings.Contains(doResponseText(resp), "line-one-sentinel") {
+				t.Fatalf("identity refusal did not precede execution: %s", doResponseText(resp))
+			}
+			assertFSReadConfinementIssue(t, resp, "enforce", f.root, "", "identity_error")
+		})
 	}
 }
