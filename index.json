@@ -669,7 +669,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T02:29:20Z"
+        "touched_at": "2026-12-30T02:31:02Z",
+        "impl": {
+          "branch": "impl/develop/tiny-heave-chase"
+        }
       }
     },
     "261230-bug-m23-prepare-mint-and-suite-regressions": {
