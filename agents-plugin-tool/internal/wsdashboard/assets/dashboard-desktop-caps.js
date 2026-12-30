@@ -15,6 +15,8 @@
   // WsDesktopCaps.features()     a copy of its feature list, or null
   // WsDesktopCaps.has(feature)   the feature is available (see above)
   // WsDesktopCaps.forWindow(win) the same API over another window object
+  // Web cards and the folder picker require both a declared capability and
+  // its live preload. Neither feature has a legacy bridge fallback.
   if (typeof window === "undefined" || window.WsDesktopCaps) return;
 
   function desktop(win) { return win.werkschaftDesktop; }
@@ -55,6 +57,16 @@
   function forWindow(win) {
     return {
       present: function () { return !!declared(win); },
+      webcard: function () {
+        if (this.shell() !== "electron" || !this.has("webcard-subframe.v1")) return null;
+        var bridge = win.werkschaftWebcard;
+        return bridge && typeof bridge.admit === "function" && typeof bridge.revoke === "function" ? bridge : null;
+      },
+      folderPicker: function () {
+        if (this.shell() !== "electron" || !this.has("folder-picker.v1")) return null;
+        var picker = win.werkschaftFolderPicker;
+        return picker && typeof picker.pick === "function" ? picker : null;
+      },
       shell: function () { var c = declared(win); return c ? c.shell : ""; },
       apiVersion: function () { var c = declared(win); return c ? c.apiVersion : 0; },
       shellVersion: function () { var c = declared(win); return c && typeof c.shellVersion === "string" ? c.shellVersion : ""; },

@@ -7,12 +7,22 @@
   var PORT = "__WS_DASHBOARD_PORT__";
   if (window.__wsWeb || window.parent === window) return;
   window.__wsWeb = true;
-  var DASH = "http://" + location.hostname + ":" + PORT;
+  // Same-host pages can still talk to legacy wrappers immediately. An
+  // isolated page learns which dashboard framed it only from its parent.
+  var suffix = PORT === "80" ? "" : ":" + PORT;
+  var dashboards = ["http://localhost" + suffix, "http://127.0.0.1" + suffix, "http://[::1]" + suffix];
+  var isolated = /^[0-9a-f]{24}\.localhost$/.test(location.hostname);
+  var DASH = isolated ? "" : "http://" + location.hostname + suffix;
+  if (!isolated && dashboards.indexOf(DASH) < 0) return;
+  var initialized = false;
   // The inbox's caps (wsinbox): a message over one is refused, so every
   // value sent stays within them.
   var RING = 50, LINE_BYTES = 1024, SELECTOR_BYTES = 512, TEXT_BYTES = 1024, DEPTH = 8;
   function here() { return location.pathname + location.search + location.hash; }
-  function post(m) { try { window.parent.postMessage(m, DASH); } catch (_) {} }
+  function post(m) {
+    if (!DASH) return;
+    try { window.parent.postMessage(m, DASH); } catch (_) {}
+  }
 
   // UTF-8 length, and a cut to at most max bytes that never splits a code
   // point (a lone surrogate counts as the 3-byte replacement character it
@@ -210,14 +220,30 @@
 
   window.addEventListener("message", function (e) {
     var m = e.data;
-    if (e.source !== window.parent || e.origin !== DASH || !m || typeof m !== "object" || typeof m.wsWeb !== "string") return;
+    if (e.source !== window.parent || !m || typeof m !== "object" || !Object.hasOwn(m, "wsWeb")) return;
+    if (m.wsWeb === "init") {
+      if (initialized || !Object.hasOwn(m, "origin") || m.origin !== e.origin || dashboards.indexOf(e.origin) < 0) return;
+      if (DASH && e.origin !== DASH) return;
+      initialized = true;
+      DASH = e.origin;
+      // A late wrapper may have missed a same-host page's initial ready.
+      if (isolated || m.late === true) ready();
+      return;
+    }
+    if (!DASH || e.origin !== DASH) return;
     if (m.wsWeb === "pick") {
       if (m.on === true) startPick(); else stopPick();
     } else if (m.wsWeb === "attach") {
       attach();
     }
   });
-  function ready() { post({ wsWeb: "ready", path: here() }); }
+  function ready() {
+    if (!DASH) return;
+    post({ wsWeb: "ready", path: here() });
+    // The host clears the badge on ready, including after a late handshake.
+    sent = errors;
+    if (errors) post({ wsWeb: "errors", count: errors });
+  }
   // A same-document move announces the new address with ready, which the
   // host takes as a new page: it ends pick mode and clears the badge. The
   // page keeps its ring, so pick mode ends here too and the count it still
@@ -230,7 +256,6 @@
     at = here();
     if (picking) stopPick();
     ready();
-    if (errors) post({ wsWeb: "errors", count: errors });
   }
   window.addEventListener("popstate", moved);
   window.addEventListener("hashchange", moved);

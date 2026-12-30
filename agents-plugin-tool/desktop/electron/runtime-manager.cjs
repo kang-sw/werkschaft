@@ -113,6 +113,44 @@ class RuntimeManager extends EventEmitter {
 
   resolvedLocale() { return resolveLocale(this.locale); }
 
+  // All recovery helpers assign through this property, including watch loss,
+  // reload probes and cutovers. Invalidate even a same-origin replacement.
+  get _pinned() { return this._daemonPin; }
+  set _pinned(pin) {
+    this._daemonPin = pin;
+    this._invalidateWebcards();
+  }
+
+  _invalidateWebcards() {
+    this._webcardGeneration = Object.freeze({});
+    this.emit('webcard-reset');
+  }
+
+  // Credential-free, opaque identity, usable only inside main. The UI's pin
+  // must name the actual numeric-loopback daemon rather than a pending target.
+  webcardPin(origin) {
+    const pin = this._pinned;
+    const daemon = pin?.daemon;
+    const port = daemon?.endpoint?.port;
+    if (!Number.isInteger(port) || port < 1 || port > 65535 ||
+        this._connecting || this._applying || this._forceQuitting || this._reloadProbe) return null;
+    const actual = `http://127.0.0.1:${port}`;
+    if (origin !== actual || pin.origin !== actual || daemon.origin !== actual || daemon.url !== `${actual}/`) return null;
+    return this._webcardGeneration;
+  }
+
+  async lookupWebcard(value, proof) {
+    const { pairOf, lookupRegistration } = require('./webcard-subframe.cjs');
+    const pair = pairOf(value);
+    const pin = this._pinned;
+    if (!pair || !proof || this.webcardPin(pin?.origin) !== proof) return null;
+    try {
+      const result = await lookupRegistration(pin.daemon, pair);
+      if (this._pinned !== pin || this.webcardPin(pin.origin) !== proof || typeof result?.active !== 'boolean') return null;
+      return result.active;
+    } catch { return null; }
+  }
+
   t(key, values) { return translate(this.resolvedLocale(), key, values); }
 
   pinned() {
@@ -180,6 +218,7 @@ class RuntimeManager extends EventEmitter {
     // then picks up whatever daemon it left.
     if (this._reloadProbe && !this._reloadProbe.inRecover && !this._applying) this.stopReloadProbe();
     if (this._connecting) return this._connecting;
+    this._invalidateWebcards();
     this._failure = null;
     this._setStartupProgress(null);
     const attempt = (async () => {
@@ -255,6 +294,7 @@ class RuntimeManager extends EventEmitter {
   // pinned by a racing connect is never clobbered); on failure the
   // pin and watch stay exactly as they were.
   async forceQuitAll(options = {}) {
+    this._invalidateWebcards();
     const candidate = options && typeof options === 'object' ? (options.candidate || null) : null;
     const cache = options && typeof options === 'object' ? (options.cache || null) : null;
     const pinAtStart = this._pinned;
@@ -310,19 +350,19 @@ class RuntimeManager extends EventEmitter {
   startWatch() { return recovery.startWatch.call(this); }
   stopWatch() { return recovery.stopWatch.call(this); }
   nudgeWatch() { return recovery.nudgeWatch.call(this); }
-  startReloadProbe(options) { return recovery.startReloadProbe.call(this, options); }
+  startReloadProbe(options) { this._invalidateWebcards(); return recovery.startReloadProbe.call(this, options); }
   stopReloadProbe() { return recovery.stopReloadProbe.call(this); }
   reloadState() { return recovery.reloadState.call(this); }
   async loginLink(currentUrl) { return recovery.loginLink.call(this, currentUrl); }
   async redeemDrag(ticket) { return recovery.redeemDrag.call(this, ticket); }
   async runningSessions() { return recovery.runningSessions.call(this); }
-  async fullStop(options) { return recovery.fullStop.call(this, options); }
+  async fullStop(options) { this._invalidateWebcards(); return recovery.fullStop.call(this, options); }
   _logFullStopOutcome(outcome, meta) { return recovery._logFullStopOutcome.call(this, outcome, meta); }
   async _rescueRemoteLocks(daemon, original, options) { return recovery._rescueRemoteLocks.call(this, daemon, original, options); }
   async _stopDaemon(daemon, options) { return recovery._stopDaemon.call(this, daemon, options); }
   async _probeSuccessorOnce(daemon) { return recovery._probeSuccessorOnce.call(this, daemon); }
   async _pollSuccessor(daemon) { return recovery._pollSuccessor.call(this, daemon); }
-  async _cutoverFullStop(expectedDaemon, lc, callerVersion) { return recovery._cutoverFullStop.call(this, expectedDaemon, lc, callerVersion); }
+  async _cutoverFullStop(expectedDaemon, lc, callerVersion) { this._invalidateWebcards(); return recovery._cutoverFullStop.call(this, expectedDaemon, lc, callerVersion); }
 
   // ---- runtime update ----------------------------------------------------
 
@@ -338,7 +378,7 @@ class RuntimeManager extends EventEmitter {
   pruneRuntimeUpdates() { return updates.pruneRuntimeUpdates.call(this); }
   async _fetchUpdate(binary, target) { return updates._fetchUpdate.call(this, binary, target); }
   _quarantineDir(dir, version, reason) { return updates._quarantineDir.call(this, dir, version, reason); }
-  async applyPending() { return updates.applyPending.call(this); }
+  async applyPending() { this._invalidateWebcards(); return updates.applyPending.call(this); }
   async _postFloorRetainMessage(candidate) { return updates._postFloorRetainMessage.call(this, candidate); }
   async _verify(expected) { return updates._verify.call(this, expected); }
   async _rollback(quarantined) { return updates._rollback.call(this, quarantined); }

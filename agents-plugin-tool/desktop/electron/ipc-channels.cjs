@@ -18,6 +18,9 @@ const DASHBOARD = Object.freeze({
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
   CARD_RELOAD: 'ws:card-reload', // main -> page: no payload
   INIT: 'ws:init', // sendSync -> null | { origin, caps, update: { channel, phase } }
+  FOLDER_PICK: 'ws:folder:pick', // invoke -> { canceled, path? }
+  WEBCARD_ADMIT: 'ws:webcard:admit', // invoke { id, origin } -> boolean
+  WEBCARD_REVOKE: 'ws:webcard:revoke', // invoke { id, origin } -> boolean
   BROWSER: 'ws:browser', // send { op, ...fields }
   BROWSER_STATE: 'ws:browser-state', // main -> page: state
   NOTIFY_CLICK: 'ws:notify-click',

@@ -88,6 +88,15 @@ function frameAllowed(url, dashboard, base = currentLocalBase) {
     destination(url, dashboard, base) === Destination.Dashboard;
 }
 
+// Candidate shape only. A matching origin still needs a live daemon admission.
+function webcardOrigin(url) {
+  const target = parse(url);
+  if (!target || target.protocol !== 'http:' || target.username || target.password) return null;
+  const host = target.hostname;
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(host) && !/^[0-9a-f]{24}\.localhost$/.test(host)) return null;
+  return target.origin;
+}
+
 // The origin string bridges compare `location.origin` with, or null.
 function originOf(url) {
   const parsed = parse(url);
@@ -97,5 +106,5 @@ function originOf(url) {
 
 module.exports = {
   Destination, Popup, CONNECT_VIEW, LOCAL_VIEWS,
-  setLocalBase, localBase, localView, classify, destination, popup, frameAllowed, originOf, parse,
+  setLocalBase, localBase, localView, classify, destination, popup, frameAllowed, webcardOrigin, originOf, parse,
 };

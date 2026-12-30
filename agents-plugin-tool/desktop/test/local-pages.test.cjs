@@ -252,6 +252,10 @@ function preload({ init, top = true, t } = {}) {
 test('the preload channels equal the main side\'s', () => {
   const loaded = preload({ init: null });
   assert.deepEqual({ ...loaded.exported.CHANNELS }, { ...LOCAL_CHANNELS });
+  const dashboard = require('../electron/ipc-channels.cjs').DASHBOARD;
+  for (const key of ['FOLDER_PICK', 'WEBCARD_ADMIT', 'WEBCARD_REVOKE']) {
+    assert.ok(!Object.values(LOCAL_CHANNELS).includes(dashboard[key]));
+  }
 });
 
 test('the preload exposes nothing when main refuses or in a subframe', () => {
