@@ -234,7 +234,9 @@ type Result struct {
 }
 
 type activityState struct {
-	batches    []BatchView
+	batches []BatchView
+	// generating is hosted lead progress, never an accounted tool batch.
+	generating *GeneratingView
 	caption    string
 	permission *Permission
 	// counted holds the finished batches already added to done and failed,
@@ -282,6 +284,7 @@ type State struct {
 	scrub        scrubber
 
 	lead                activityState
+	leadLiveAt          int64
 	turnStartedAt       int64
 	turnOrigin          string
 	turnStartTokens     int64
@@ -526,6 +529,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			st.turnStartTokens, st.hasTurnStartTokens = 0, false
 		}
 		st.lead.done, st.lead.failed, st.lead.permission = 0, 0, nil
+		st.lead.generating = nil
 		st.turnBatches = 0
 		// No adapter starts a turn while a compaction runs, so one still
 		// marked running lost its end (the host failed under it): it stops
@@ -594,6 +598,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		if ev.AgentID != "" {
 			return Result{}, fmt.Errorf("reply is the lead's only; omit agentId")
 		}
+		st.lead.generating = nil
 		if ev.Final {
 			if ev.Text != "" || st.reply != nil {
 				st.flushTools(&res)
@@ -712,6 +717,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 		default:
 			return Result{}, fmt.Errorf("compact phase must be %q, %q, or %q", CompactStart, CompactEnd, CompactFailed)
 		}
+		st.lead.generating = nil
 		res.Changed = true
 	case KindCommands:
 		if ev.AgentID != "" {

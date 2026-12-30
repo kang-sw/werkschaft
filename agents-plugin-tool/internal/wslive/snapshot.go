@@ -364,8 +364,9 @@ type Activity struct {
 	Done    int    `json:"done,omitempty"`
 	Failed  int    `json:"failed,omitempty"`
 	Caption string `json:"caption,omitempty"`
-	// Batches is the newest BatchCap batches, oldest first; an assistant
-	// message still generating is the last entry.
+	// Batches is the newest BatchCap adapter batches, oldest first; an
+	// assistant message still generating is last. Hosted lead progress may
+	// append one synthetic generating entry, retaining all real batches.
 	Batches    []BatchView `json:"batches,omitempty"`
 	Permission *Permission `json:"permission,omitempty"`
 }
