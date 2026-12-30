@@ -171,6 +171,7 @@ function buildBootstrapScript(opts = {}) {
       function reducedMotion() { return true; }
       var boardPending = {};
       var boardSnap = null;
+      var boardRendered = null;
       window.__flushCount = 0;
       function boardFlushViewed() { window.__flushCount++; }
       function wsT(k) { return window.wsT(k); }
@@ -250,6 +251,7 @@ test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail previ
           dotCount: dots.length,
           ask0: dots[0].getAttribute('data-ask'),
           held1: dots[1].getAttribute('data-held'),
+          state1: dots[1].getAttribute('data-state'),
           tier0: dots[0].getAttribute('data-tier'),
           tier1: dots[1].getAttribute('data-tier'),
           tier2: dots[2].getAttribute('data-tier'),
@@ -266,7 +268,9 @@ test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail previ
       assert.equal(info.hasSvg0, true);
       assert.equal(info.dotCount, 6);
       assert.equal(info.ask0, '1');
-      assert.equal(info.held1, '1');
+      // Live reading: no held marker, the dot mirrors its topic's current state.
+      assert.equal(info.held1, null);
+      assert.equal(info.state1, 'implementing');
       assert.equal(info.tier0, '0');
       assert.equal(info.tier1, '1');
       assert.equal(info.tier2, '2');
@@ -409,7 +413,7 @@ test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail previ
       assert.equal(res.firstDuring, res.firstBefore, 'window frozen during >18 scrub');
       assert.equal(res.flushesDuring, 0);
       assert.equal(res.scrubbingAfter, false);
-      assert.equal(res.flushesAfter, 1);
+      assert.equal(res.flushesAfter, 0, 'live reading: scrub release flushes no held update');
       await ctx.close();
     }
 

@@ -172,6 +172,7 @@ function buildBootstrapScript({ free = true, filter = 'open' } = {}) {
       function reducedMotion() { return false; }
       var boardPending = {};
       var boardSnap = null;
+      var boardRendered = null;
       function boardFlushViewed() {}
       function wsT(k) { return window.wsT(k); }
       ${anchorJs}

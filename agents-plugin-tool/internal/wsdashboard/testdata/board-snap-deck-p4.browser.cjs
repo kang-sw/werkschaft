@@ -244,6 +244,7 @@ function buildBootstrapScript(opts = {}) {
   const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAssetSource('wsdashboard', 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
+    'dashboard-board-json.js',
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
     'dashboard-board-staging.js',

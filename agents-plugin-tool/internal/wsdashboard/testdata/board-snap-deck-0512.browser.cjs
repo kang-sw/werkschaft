@@ -228,6 +228,7 @@ function buildBootstrapScript(savedCards) {
   const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAssetSource('wsdashboard', 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
+    'dashboard-board-json.js',
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
     'dashboard-board-staging.js',
@@ -333,18 +334,6 @@ function buildBootstrapScript(savedCards) {
       function apScan() {}
       function tlCount() {}
       function labelEditing() { return false; }
-      // Production lives in dashboard-board-json-apply.js, which this harness does not load.
-      function boardJsonEditorTarget(target) {
-        if (!target) return false;
-        if (inBoard(target)) {
-          var t = target.closest && target.closest('section.topic[data-topic]');
-          return !t || !!boardPending[t.getAttribute('data-topic')];
-        }
-        var p = window.BoardPopupComposer && window.BoardPopupComposer.shared(), el = p && p.getElement();
-        if (el && el.contains(target)) return true;
-        var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
-        return !!(bar && bar.contains(target));
-      }
       function editing() { return false; }
       function bindCapsuleNotes() {}
       function loadClosed() { return Promise.resolve(false); }
