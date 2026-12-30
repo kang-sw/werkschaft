@@ -76,7 +76,7 @@ func TestCompanionStudioUnpackAllPrecedenceAndDefaults(t *testing.T) {
 		t.Fatal("snapshot not refreshed")
 	}
 	for _, key := range result.Unpacked {
-		if pack.clips[companionClipV2File(key)] == nil {
+		if !pack.hasClip(companionClipV2File(key)) {
 			t.Fatalf("unserved unpacked %s", key)
 		}
 	}

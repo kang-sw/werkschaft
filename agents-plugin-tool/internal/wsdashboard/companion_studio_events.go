@@ -150,7 +150,7 @@ func (d *Daemon) companionStudioSaved(id, key, source string) {
 	if pack == nil {
 		return
 	}
-	if clip := pack.clips[companionClipV2File(key)]; clip != nil {
+	if clip, err := pack.fileBytes(companionClipV2File(key), false); err == nil {
 		checked, _ := validateCompanionClipV2(clip, key)
 		d.publishCompanionStudio(companionStudioClipUpdated, companionStudioEvent{PackID: id, Key: key, ETag: pack.info.Rev, Source: source, Clip: clip, Warnings: checked.Warnings})
 	}

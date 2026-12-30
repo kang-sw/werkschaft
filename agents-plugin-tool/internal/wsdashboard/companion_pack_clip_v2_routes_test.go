@@ -134,7 +134,7 @@ func TestCompanionClipV2RoundTripAndLegacyWrites(t *testing.T) {
 	if !bytes.Equal(f.file(t, companionClipV2File("hello")), data) || !bytes.Equal(readV2(), raw) {
 		t.Fatal("legacy writes changed the v2 file or manifest field")
 	}
-	if reopened := f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack]; !bytes.Equal(reopened.clips[companionClipV2File("hello")], data) {
+	if reopened := f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack]; !reopened.fileEquals(companionClipV2File("hello"), data) {
 		t.Fatalf("reload lost v2 clip: %v", reopened.info.ClipWarnings)
 	}
 	if w := f.author(http.MethodDelete, companionTestClipV2Path("hello"), f.rev(t), nil); w.Code != http.StatusOK {

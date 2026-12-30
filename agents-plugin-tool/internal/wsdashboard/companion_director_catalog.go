@@ -98,7 +98,11 @@ func buildCompanionDirectorCatalog(pack *companionPack) *companionDirectorCatalo
 				if !visible(e) {
 					continue
 				}
-				c.Clips = append(c.Clips, companionDirectorClipFromEntry(e, pack.clips[companionClipV2File(e.Key)]))
+				clip, ok := pack.directorClips[e.Key]
+				if !ok {
+					clip = companionDirectorClipFromEntry(e, pack.clips[companionClipV2File(e.Key)])
+				}
+				c.Clips = append(c.Clips, clip)
 			}
 			for _, e := range pack.catalog.actions {
 				if !visible(e) || pack.catalog.v2.owns(e.Key) {

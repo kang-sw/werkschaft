@@ -64,7 +64,12 @@ func (s *CompanionPackStore) editPackWithOptions(opts wsconfig.Options, id, rev 
 		return result, nil
 	}
 
-	// Caps are checked before any file is touched.
+	pack, err = pack.hydrate(false, nil)
+	if err != nil {
+		return result, companionClipRefuse(http.StatusConflict, "%s", err)
+	}
+
+	// Payload hydration precedes rebuild; caps still precede all writes.
 	manifest := pack.manifest
 	if change.manifest != nil {
 		manifest = change.manifest
@@ -490,6 +495,9 @@ func (s *companionSnapshot) replace(pack *companionPack) *companionSnapshot {
 	}
 	for id, p := range s.byID {
 		next.byID[id] = p
+	}
+	if previous := s.byID[pack.info.ID]; previous != nil && previous.fileMeta != nil {
+		pack = previous.publishReplacement(pack)
 	}
 	next.byID[pack.info.ID] = pack
 	return next

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -62,7 +63,7 @@ func companionPackClipProblems(pack *companionPack) []string {
 		return append(problems, "reload pack.json: clip catalog unavailable")
 	}
 	for _, entry := range pack.catalog.entries() {
-		if !entry.loaded || len(pack.clips[entry.File]) == 0 {
+		if !entry.loaded || pack.fileSize(entry.File) == 0 {
 			problems = append(problems, fmt.Sprintf("%s: repair or remove the declared legacy clip; it failed to load", entry.File))
 		}
 		if pack.catalog.v2.owns(entry.Key) {
@@ -77,7 +78,7 @@ func companionPackClipProblems(pack *companionPack) []string {
 		loaded[key] = entry.loaded
 	}
 	for _, key := range sortedCompanionKeys(pack.catalog.v2.declared) {
-		if !loaded[key] || len(pack.clips[companionClipV2File(key)]) == 0 {
+		if !loaded[key] || pack.fileSize(companionClipV2File(key)) == 0 {
 			problems = append(problems, fmt.Sprintf("%s: repair or remove the declared v2 clip and its dependencies; it failed to load", companionClipV2File(key)))
 		}
 	}
@@ -125,7 +126,7 @@ func checkCompanionExport(pack *companionPack) companionExportCheck {
 		block("repair pack.json: invalid object")
 	}
 	_ = obj.field("model", &c.Model.File)
-	c.Model.Bytes = len(pack.assets[c.Model.File])
+	c.Model.Bytes = pack.fileSize(c.Model.File)
 	c.Model.VRMVersion = pack.vrmVersion
 	c.Model.OK = validCompanionVRMFile(c.Model.File) && c.Model.Bytes > 0 && pack.vrmVersion != ""
 	if c.Schema != companionPackVRMSchema {
@@ -164,7 +165,7 @@ func checkCompanionExport(pack *companionPack) companionExportCheck {
 	}
 	if sm := pack.info.StateMachine; sm != nil && !sm.Inherited {
 		c.StateMachine.Present, c.StateMachine.File = true, sm.Path
-		c.StateMachine.Bytes = len(pack.assets[sm.Path])
+		c.StateMachine.Bytes = pack.fileSize(sm.Path)
 		if !sm.usable() {
 			block(sm.Path + ": repair or remove the declared stateMachine; it failed to load")
 		}
@@ -203,12 +204,16 @@ func checkCompanionExport(pack *companionPack) companionExportCheck {
 	// rules, so check those from memory too. Never reparse the VRM model here.
 	for _, name := range pack.files {
 		data := pack.assets[name]
-		if len(data) == 0 {
+		if pack.fileSize(name) == 0 {
 			block(name + ": referenced asset is missing")
 			continue
 		}
 		if validCompanionRaster(name) {
-			if err := companionCheckRaster(name, data); err != nil {
+			if pack.fileMeta != nil {
+				if message := pack.fileMeta[name].rasterError; message != "" {
+					block(name + ": " + message)
+				}
+			} else if err := companionCheckRaster(name, data); err != nil {
 				block(name + ": " + err.Error())
 			}
 		}
@@ -228,11 +233,11 @@ func checkCompanionExport(pack *companionPack) companionExportCheck {
 		block("reduce the number of files before exporting; archive entry limit exceeded")
 	}
 	total := len(pack.manifest)
-	for _, data := range pack.assets {
-		total += len(data)
+	for name := range pack.assets {
+		total += pack.fileSize(name)
 	}
-	for _, data := range pack.clips {
-		total += len(data)
+	for name := range pack.clips {
+		total += pack.fileSize(name)
 	}
 	if total > companionVrmPackCap || total > companionOperationCap-companionMarketplaceCap {
 		block("reduce pack bytes before exporting; archive byte limit exceeded")
@@ -264,6 +269,14 @@ func companionExportVersion(pack *companionPack) string {
 }
 
 func companionExportZIP(pack *companionPack) ([]byte, error) {
+	// Verify every included file afresh, even if a resource GET warmed the LRU.
+	// Build the complete archive before emitting any HTTP status or payload.
+	var err error
+	pack, err = pack.hydrate(true, nil)
+	if err != nil {
+		return nil, err
+	}
+
 	market, err := json.Marshal(map[string]any{
 		"schema": companionMarketplaceSchema, "name": pack.info.Name,
 		"packs": []any{map[string]string{"id": pack.info.ID, "name": pack.info.Name, "version": companionExportVersion(pack), "path": pack.info.ID}},
@@ -342,6 +355,10 @@ func (d *Daemon) handleCompanionExport(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := companionExportZIP(pack)
 	if err != nil {
+		if errors.Is(err, errCompanionByteDrift) {
+			companionByteFailure(w, r)
+			return
+		}
 		companionWriteError(w, http.StatusInternalServerError, "cannot build pack export")
 		return
 	}

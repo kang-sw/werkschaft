@@ -240,7 +240,7 @@ func TestCompanionPackPinnedDirectories(t *testing.T) {
 			}}
 			snapshot := store.snapshot(wsconfig.Options{ConfigHome: home})
 			pack := snapshot.byID["one"]
-			if !swapped || pack == nil || string(pack.manifest) != string(raw) || string(pack.assets["model.vrm"]) != string(syntheticVRM1GLB()) {
+			if !swapped || pack == nil || string(pack.manifest) != string(raw) || !pack.fileEquals("model.vrm", syntheticVRM1GLB()) {
 				t.Fatalf("open directory did not keep its original pack: swapped=%t, pack=%v, errors=%v", swapped, pack, snapshot.errors)
 			}
 		})

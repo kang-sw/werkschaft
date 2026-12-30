@@ -72,7 +72,7 @@ func (d *Daemon) handleCompanionClipV2ConvertV1(w http.ResponseWriter, r *http.R
 					loaded = entry.loaded
 				}
 			}
-			if !loaded || pack.clips[companionClipV2File(key)] == nil {
+			if !loaded || !pack.hasClip(companionClipV2File(key)) {
 				return nil, companionClipRefuse(http.StatusConflict, "the v2 clip is not loaded; repair it before converting")
 			}
 			// No disk access and no event for an already migrated, loaded clip.
@@ -85,7 +85,11 @@ func (d *Daemon) handleCompanionClipV2ConvertV1(w http.ResponseWriter, r *http.R
 		if !found || !entry.loaded {
 			return nil, companionClipRefuse(http.StatusConflict, "the legacy clip is not loaded; repair it before converting")
 		}
-		data, notes, err := convertCompanionClipV1(pack.clips[entry.File], key)
+		rawClip, err := pack.fileBytes(entry.File, false)
+		if err != nil {
+			return nil, companionClipRefuse(http.StatusConflict, "%s", err)
+		}
+		data, notes, err := convertCompanionClipV1(rawClip, key)
 		if err != nil {
 			return nil, companionClipRefuse(http.StatusConflict, "cannot convert legacy clip: %s", err)
 		}

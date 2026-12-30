@@ -105,7 +105,7 @@ func TestCompanionStateMachineLoadDiagnostics(t *testing.T) {
 		}
 	}
 	if sm := snapshot.byID["exact"].info.StateMachine; sm == nil || !sm.usable() || sm.Bytes != companionStateMachineCap ||
-		!bytes.Equal(snapshot.byID["exact"].assets[companionStateMachineFile], exact) {
+		!snapshot.byID["exact"].fileEquals(companionStateMachineFile, exact) {
 		t.Fatalf("64 KiB script: %+v", sm)
 	}
 	missing := snapshot.byID["missing"]

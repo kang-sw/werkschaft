@@ -368,7 +368,9 @@ func (d *Daemon) poll(interval time.Duration) {
 			d.pokeHires()
 		case <-clock.C:
 			d.index.RefreshClock()
-			d.sweepSnapshotCache(time.Now())
+			now := time.Now()
+			d.sweepSnapshotCache(now)
+			d.companionPacks.sweepBytes(now)
 		case <-prune.C:
 			d.pruneSessionsTick(time.Now())
 			d.pruneOpenRouterQuotaCacheTick(time.Now())

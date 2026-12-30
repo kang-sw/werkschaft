@@ -75,7 +75,7 @@ func TestCompanionStickerValidation(t *testing.T) {
 			if !ok || s.SizeM != .08 || s.Layer != "scene" || len(s.Pivot) != 2 || s.Pivot[0] != .5 || s.Pivot[1] != .5 {
 				t.Fatalf("%s", pack.effectiveManifest)
 			}
-			if len(pack.assets["icon.png"]) == 0 {
+			if pack.fileSize("icon.png") == 0 {
 				t.Fatal("asset missing")
 			}
 		} else if len(obj.Stickers) != 0 || len(pack.info.ClipWarnings) == 0 {
@@ -84,7 +84,7 @@ func TestCompanionStickerValidation(t *testing.T) {
 	}
 	for _, assets := range []map[string][]byte{nil, {"icon.png": make([]byte, companionAssetCap+1)}} {
 		pack := stickerTestPack(t, `,"stickers":{"good":{"file":"icon.png"}}`, assets)
-		if len(pack.assets["icon.png"]) != 0 || len(pack.info.ClipWarnings) == 0 {
+		if pack.fileSize("icon.png") != 0 || len(pack.info.ClipWarnings) == 0 {
 			t.Fatal("bad file retained")
 		}
 	}
@@ -148,7 +148,7 @@ func TestCompanionStickerExportAndStudioPreservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(imported.manifest, pack.manifest) || !bytes.Equal(imported.assets["icon.png"], pack.assets["icon.png"]) {
+	if !bytes.Equal(imported.manifest, pack.manifest) || !pack.fileEquals("icon.png", imported.assets["icon.png"]) {
 		t.Fatal("ZIP round trip changed manifest or sticker")
 	}
 }
@@ -194,7 +194,7 @@ func TestCompanionStickerZIPDroppedRasters(t *testing.T) {
 			if _, ok := obj.Stickers["bad"]; ok {
 				t.Fatal("bad sticker retained")
 			}
-			if len(obj.Stickers) != 1 || len(pack.info.ClipWarnings) == 0 || len(pack.assets["bad.png"]) != 0 || len(pack.assets["good.png"]) == 0 || len(pack.assets["model.vrm"]) == 0 {
+			if len(obj.Stickers) != 1 || len(pack.info.ClipWarnings) == 0 || pack.fileSize("bad.png") != 0 || pack.fileSize("good.png") == 0 || pack.fileSize("model.vrm") == 0 {
 				t.Fatalf("incorrect import: %+v", pack.info)
 			}
 		})

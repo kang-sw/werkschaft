@@ -542,7 +542,9 @@ func TestCompanionClipFileOpBudget(t *testing.T) {
 		return n
 	}
 	f.put(t, "wave2", companionTestClipJSON("wave2", false, ""), companionTestEntryJSON("wave2", "clip", "one", false, ""))
-	if n := total(); n > 17 || ops["read"] != 1 || ops["mkdir"] != 1 {
+	// The first edit hydrates each flat asset once: root, pack, file, read.
+	coldAssets := len(before.byID[companionClipTestPack].assets)
+	if n := total(); n > 17+4*coldAssets || ops["read"] != 1+coldAssets || ops["mkdir"] != 1 {
 		t.Fatalf("first save: %d ops %v", n, ops)
 	}
 	clear(ops)
