@@ -423,12 +423,26 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   not prove the full Chromium build `preview-pdf.browser.cjs` needs). Pass
   `PLAYWRIGHT_BROWSERS_PATH` because fixtures isolate `HOME`.
 - **Files on another host:** a partial checkout or `sync_dirs` upload needs
-  `agents-plugin-tool`, `agents-plugin-wsflow`, `scripts`, `ai-docs/manuals`,
-  `ai-docs/assets` and `ai-docs/tickets` (tests compare against approved mockups
-  in both `assets` directories; the allow-list check reads the ticket files). Two `wsdashboard` tests also need `esbuild` in
-  `frontend/node_modules`: `remote_chat_group_sender_browser_test.go` and
+  `agents-plugin-tool`, `agents-plugin-wsflow`, `scripts` (including
+  `scripts/dev.py`), `site`, `ai-docs/manuals`, `ai-docs/assets`,
+  `ai-docs/tickets` and root `THIRD_PARTY_NOTICES.md` (the
+  `./internal/wsdashboard` `TestRemoteChatE2EBrowser` serves `site/remote`;
+  without `site`, `site/remote/index.html` is missing on `wsl-build` and the
+  test times out on `.rc-root`; tests compare against approved mockups in both
+  `assets` directories; the allow-list check reads the ticket files). Two
+  `wsdashboard` tests also need `esbuild` in `frontend/node_modules`:
+  `remote_chat_group_sender_browser_test.go` and
   `companion_scroll_producer_browser_test.go`. A red from a missing file is a
   host condition, not a result.
+- **`sync_excludes` recipe:** exclude
+  `agents-plugin-tool/desktop/node_modules`,
+  `agents-plugin-tool/frontend/node_modules`,
+  `agents-plugin-tool/desktop/dist`, `agents-plugin-tool/desktop/dist-electron`,
+  `agents-plugin-tool/desktop/out` and `agents-plugin-tool/frontend/dist`; also
+  exclude any local `.venv/` under `ai-docs/assets/mockups/` (for example,
+  `ai-docs/assets/mockups/261122/companion-local-cast-v2/mannequin-2/starter/deform-probe/.venv`),
+  because `wslockremote` rejects out-of-tree absolute symlinks during sync
+  transport.
 - **Inventory:** `selected-tests.log` in `WS_SHARD_LOG_DIR` lists the selected
   names, listed tests included.
 - **Skip summary (all test-running lanes):** stderr prints
