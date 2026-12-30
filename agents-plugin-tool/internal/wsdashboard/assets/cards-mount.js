@@ -718,8 +718,9 @@
       return orderOnly ? split(claim(base)) : weave(base);
     },
     settle: function (el, p, orderOnly) {
-      if (orderOnly) settle(el, p.board, fixedNode, new Set(p.pins));
-      else { place(p, fixedNode); persist(); }
+      var fixed = p.fixed ? function (n) { return fixedNode(n) || p.fixed.has(n); } : fixedNode;
+      if (orderOnly) settle(el, p.board, fixed, new Set(p.pins));
+      else { place(p, fixed); persist(); }
     },
     // gallery is the gallery's element (#bgal); docked is the docked units'
     // nodes in pin order; isDocked tells whether a node stands in a pane

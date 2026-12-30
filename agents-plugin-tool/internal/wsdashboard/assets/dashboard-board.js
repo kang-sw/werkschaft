@@ -100,6 +100,9 @@
       live["t:" + k] = n;
       if (n.classList.contains("closed") && boardSeen["t:" + k] !== undefined) pinShift.push(n);
     });
+    if (ovTopic !== null) live["t:" + ovTopic] = ovLive;
+    var view = html.view;
+    if (view && pages.length) boardOrderPages(view, pages, live);
     boardNodes(html, live).forEach(function (n) {
       var k = topicKey(n);
       if (k === null) {
@@ -116,6 +119,11 @@
         return;
       }
       var h = topicSeen(n), key = "t:" + k;
+      if (view && live[key]) boardOrderClose(view, k, live[key], n.classList.contains("closed"), function () {
+        if (!view.holds[k]) return false;
+        boardPending[k] = view.holds[k];
+        return true;
+      });
       if (ovTopic !== null && k === ovTopic) {
         ovSeen = true;
         seen[key] = boardSeen[key];
@@ -125,12 +133,9 @@
         return;
       }
       seen[key] = h;
-      // A topic that closes while the page shows it folds once: the
-      // server folds a closed topic's body and settled rows under the same
-      // keys an open topic uses, so the user's earlier choices for them are
-      // forgotten here, and later toggles are kept again.
+      // Clear saved defaults once, after the last visible open disclosure leaves.
       var newlyClosed = !!(live[key] && n.classList.contains("closed") && !live[key].classList.contains("closed"));
-      if (newlyClosed) { forgetOpen(live[key]); forgetOpen(n); }
+      if (newlyClosed && !view?.folds.has(k)) { forgetOpen(live[key]); forgetOpen(n); }
       if (live[key] && (boardSeen[key] === h || holdEcho(live[key], prevTopics && prevTopics[k], n))) { want.push(live[key]); delete live[key]; }
       else if (live[key] && live[key].hasAttribute("data-wb-virtual") && !window.WsCards.isDocked(live[key]) && typeof virtualStashUpdate === "function" && virtualStashUpdate(live[key], n)) {
         want.push(live[key]); delete live[key];
@@ -160,17 +165,9 @@
     });
     boardSeen = seen;
     Object.keys(boardLone).forEach(function (name) { if (seen["t:" + name]) delete boardLone[name]; });
-    // Closed topics fetched past the cap (closed pages, each nested in the
-    // one before it) stay across swaps in the new control's place, since the
-    // board renders only its capped section again. Closed-topic indices
-    // follow close order, so a topic that newly closes pushes the oldest
-    // capped one past the cap: that one moves to the head of the pages, a
-    // fetched topic the new board shows itself leaves them, and the pages'
-    // own control counts on from what is shown. No topic shows twice, and
-    // none drops out between the capped section and the pages. A board with
-    // no control holds every closed topic, and the pages go. A docked topic
-    // (cards.js) stays in the gallery: in the pages a slot (closed-slot)
-    // stands in its place and counts as it would.
+    // A new close pushes the oldest capped topic to the fetched prefix.
+    // Count docked slots there and promote fetched topics once offscreen.
+    // A visible page stays even if this snapshot no longer has a cursor.
     if (pages.length && more) {
       var shown = {}, shifted = liveClosed.filter(function (n) { return !seen["t:" + topicKey(n)]; });
       var count = shifted.filter(function (n) { return !boardLone[topicKey(n)]; }).length;
@@ -181,6 +178,7 @@
       pages.forEach(function (p) {
         q(".closed-page > section.topic[data-topic], .closed-page > .closed-slot[data-slot]", p).forEach(function (t) {
           var name = t.getAttribute("data-topic") || t.getAttribute("data-slot"), key = "t:" + name;
+          if (view?.paged.has(name)) return;
           if (shown[key]) t.parentNode.removeChild(t);
           else { shown[key] = true; if (!boardLone[name]) count++; }
         });
@@ -206,7 +204,7 @@
       }
       want.splice.apply(want, [want.indexOf(more), own ? 0 : 1].concat(pages));
       if (!own) ins.splice(ins.indexOf(more), 1);
-    }
+    } else if (view?.paged.size) want.push.apply(want, pages);
     // The page's own cards (cards.js) stand among the topics: they are
     // woven into the wanted nodes at their places, and the board settles
     // around them. Stale nodes go first, so the kept ones that stay in
@@ -239,7 +237,13 @@
       list[list.indexOf(g.n)] = g.old;
       ins[ins.indexOf(g.n)] = g.old;
     });
-    changed.forEach(function (c) { if (ins.indexOf(c.n) >= 0) keepTopicHead(c.old, c.n); });
+    changed.forEach(function (c) {
+      if (ins.indexOf(c.n) < 0) return;
+      keepTopicHead(c.old, c.n);
+      if (view?.visible.has(topicKey(c.old))) boardOrderMorph(c, plan, ins);
+    });
+    if (view?.paged.size) plan.board = plan.board.filter(function (n) { return !view.paged.has(topicKey(n)); });
+    if (view) boardOrderFreeze(el, plan, view);
     window.WsCards.settle(el, plan);
     if (typeof boardMotionPrune === "function") boardMotionPrune();
     frameKept(reuse);

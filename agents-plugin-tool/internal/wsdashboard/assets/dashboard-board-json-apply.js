@@ -1,9 +1,8 @@
-  function boardJsonReorder(el, order, membership) {
+  function boardJsonReorder(el, order, membership, view) {
     var cards = window.WsCards;
     var slots = boardJsonModule.boardOrderSlots(el, order, cards.docked(), cards.toolbar());
     if (!slots) {
-      // Browsers without connected moves still use the card framework's
-      // insertBefore placement. Keep every non-topic shell and page root.
+      // Membership changes may not be a permutation. Keep each shell and page root.
       var toolbar = cards.toolbar();
       var rest = Array.from(el.childNodes).filter(function (n) {
         return n !== toolbar && (n.nodeType !== 1 || (!n.hasAttribute("data-card") &&
@@ -28,6 +27,7 @@
         plan.board[planIndex] = placeholder;
       }
     }
+    if (view) boardOrderFreeze(el, plan, view);
     cards.settle(el, plan, !membership);
     anchorRelayout(false);
     return true;
@@ -80,14 +80,14 @@
     q(".closed-page, template[data-history-topic]", el).forEach(function (n) { n.remove(); });
     boardSeen = {}; boardPaged = Object.create(null); boardLone = Object.create(null);
   }
-  function boardJsonPresented(input, previous, order) {
+  function boardJsonPresented(input, previous, order, view) {
     if (!Object.keys(boardPending).length && order === input.order) return input;
     var displayed = Object.create(input);
     displayed.order = order;
     displayed.topics = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(input.topics));
     displayed.hashes = Object.assign(Object.create(null), input.hashes);
     displayed.projections = Object.assign(Object.create(null), input.projections);
-    Object.keys(boardPending).forEach(function (name) {
+    Object.keys(boardPending).concat(Array.from(view?.missing || [])).forEach(function (name) {
       var descriptor = previous?.topics && Object.getOwnPropertyDescriptor(previous.topics, name);
       if (descriptor) Object.defineProperty(displayed.topics, name, descriptor);
       else delete displayed.topics[name];
@@ -106,7 +106,10 @@
       return skip;
     }
     var el = region("board"), previous = boardRendered;
-    var changes = new Set(boardJsonDirty);
+    var changes = new Set(boardJsonDirty), pending = previous?.presentation;
+    pending?.paged.forEach(function (name) { if (input.hashes[name]) changes.add(name); });
+    pending?.missing.forEach(function (name) { changes.add(name); });
+    pending?.folds.forEach(function (name) { changes.add(name); });
     Object.keys(boardPending).forEach(function (name) { changes.add(name); });
     var priorOrder = previous?.order || input.order;
     if (!previous && boardJsonOrderDirty) {
@@ -115,7 +118,7 @@
     if (boardJsonOrderDirty) priorOrder.forEach(function (name) {
       if (!input.hashes[name]) changes.add(name);
     });
-    var reorder = priorOrder.length !== input.order.length || (boardJsonOrderDirty &&
+    var reorder = pending?.reorder || !!pending?.paged.size || priorOrder.length !== input.order.length || (boardJsonOrderDirty &&
       input.order.some(function (name, i) { return name !== priorOrder[i]; }));
     var shell = boardJsonAppliedShell;
     if (previous && !previous.boardJson) {
@@ -135,6 +138,11 @@
     if (!layout && (!previous?.projections || input.forced || input.snapshot)) changes.forEach(function (name) {
       if (!layout && (input.forced || boardJsonSection(name)?.getAttribute("data-th") !== input.hashes[name])) layout = true;
     });
+    var closing = !!pending || Array.from(changes).some(function (name) {
+      return input.projections?.[name]?.closed && !previous?.projections?.[name]?.closed;
+    });
+    if (closing) layout = true;
+    var view = !reset && (closing || reorder || shellChanged) ? boardPresentation() : null;
     var token = layout ? BoardScroll.beginUpdate("board") : null;
     var done = false;
     function finish() {
@@ -191,7 +199,10 @@
       if (reorder || shellChanged) {
         boardSwapGen++;
         pages = el.querySelector(":scope > .closed-page");
-        if (pages) more = frag(input.shellHTML).querySelector("button.closed-more");
+        if (pages) {
+          more = frag(input.shellHTML).querySelector("button.closed-more");
+          if (view) boardOrderPages(view, q(":scope > .closed-page", el));
+        }
       }
       var pageStart;
       var insertAt;
@@ -200,7 +211,7 @@
         var absent = !input.hashes[name];
         if (blocked?.has(name)) boardPending[name] = "failed";
         else if (absent && section && boardJsonEditorHeld(name, section)) boardJsonHold(name, section);
-        if (boardPending[name]) {
+        if (boardPending[name] || (absent && section && view && boardOrderRetain(view, name, section))) {
           if (absent && section) {
             if (order === input.order) order = order.slice();
             order.splice(Math.max(0, priorOrder.indexOf(name)), 0, name);
@@ -233,11 +244,15 @@
         if (mounting) {
           // Parse only this addition. Leave the transport's lazy DOM view cold.
           section = frag(boardJsonCtrl.assembleTopic(name)).firstElementChild;
-          if (insertAt === undefined) insertAt = el.querySelector(":scope > template, :scope > .reply, :scope > .closed-page, :scope > .closed-more");
+          if (insertAt === undefined) {
+            // Even the temporary mount must stay outside the reading block.
+            // A lazy history template can sit between two visible sections.
+            insertAt = el.querySelector(":scope > section.topic[data-topic], :scope > template, :scope > .reply, :scope > .closed-page, :scope > .closed-more");
+          }
           el.insertBefore(section, insertAt);
           added.push(section);
           reorder = true; mutations++; insertedTotal++;
-        } else if (pages) {
+        } else if (pages && !view?.paged.has(name)) {
           var promoted = section === boardJsonPreviewLive() ? window.WsOverview.placeholderNode() : section;
           if (promoted?.closest(".closed-page")) {
             if (el.moveBefore) el.moveBefore(promoted, pages);
@@ -245,6 +260,13 @@
             reorder = true;
           }
           delete boardLone[name]; delete boardPaged[name];
+        }
+        if (!mounting && view) {
+          boardOrderClose(view, name, section, !!input.projections?.[name]?.closed, function () {
+            if (!boardJsonEditorHeld(name, section)) return false;
+            boardJsonHold(name, section);
+            return true;
+          });
         }
         var previewSection = perTopic && boardJsonPreviewTopic(name) === section;
         if (section.hasAttribute("data-wb-virtual")) {
@@ -324,15 +346,22 @@
         q(".closed-slot[data-slot]", pages).forEach(function (slot) {
           if (input.hashes[slot.getAttribute("data-slot")]) slot.remove();
         });
-      } else if (pages) {
+      } else if (pages && !view?.paged.size) {
         q(":scope > .closed-page", el).forEach(function (page) { page.remove(); });
       }
       if ((shellChanged || pages) && !boardJsonModule.patchBoardShell(el, shell, input.shellHTML, boardJsonHydrate,
           function (n) { return wsT("wb.closed.showmore", n); }, pages ? boardLone : undefined)) {
         throw new Error("Unknown board shell root");
       }
-      boardRendered = boardJsonPresented(input, previous, order);
-      if (reorder) boardJsonReorder(el, order, removed || added.length || reset);
+      if (reorder) {
+        var slots = view?.paged.size ? order.filter(function (name) { return !view.paged.has(name); }) : order;
+        boardJsonReorder(el, slots, removed || added.length || reset, view);
+      }
+      boardRendered = boardJsonPresented(input, previous, order, view);
+      if (view) {
+        if (boardRendered === input && (view.watch.size || view.folds.size)) boardRendered = Object.create(input);
+        boardOrderFinish(view, boardRendered);
+      }
       added.forEach(function (section) {
         bandBoard(section); boardJsonHydrate(section); vpBindSec(section);
         window.WsCards.decorate(section);
@@ -404,5 +433,7 @@
   doc.addEventListener("pointerup", boardJsonSelectionChanged, true);
   doc.addEventListener("focusout", boardJsonRetry);
   doc.addEventListener("compositionend", boardJsonRetry);
+  doc.addEventListener("change", boardJsonRetry);
+  doc.addEventListener("input", boardJsonRetry);
   doc.addEventListener("wb:note-change", boardJsonRetry);
   onSessionReset(function () { boardMotionReset(); boardJsonDowngrade(); if (boardJsonModule) boardJsonCreate(); });

@@ -51,6 +51,10 @@ function createWorld(count = 24, options = {}) {
     n.querySelector = s => n.querySelectorAll(s)[0] || null;
     n.focus = () => { document.activeElement = n; };
     n.remove = () => n.parentNode?.removeChild(n);
+    n.replaceChildren = (...children) => {
+      while (n.firstChild) n.removeChild(n.firstChild);
+      for (const child of children) n.appendChild(child);
+    };
     n.replaceWith = other => { const p = n.parentNode; p.insertBefore(other, n); p.removeChild(n); };
     n.replaceChild = (a, b) => { n.insertBefore(a, b); n.removeChild(b); return b; };
     n.moveBefore = (a, b) => n.insertBefore(a, b);
@@ -182,7 +186,7 @@ function createWorld(count = 24, options = {}) {
   c.wbHistory = history;
   vm.runInContext(fn('cards-toolbar.js', 'settle'), c);
   c.WsCards = { toolbar: () => null, isDocked: n => !!n?.closest('.gal-pbody'), docked: () => [], dragging: () => false, decorate() {},
-    weave: want => ({ board: want, pins: [] }), settle: (n, p) => c.settle(n, p.board, () => false),
+    weave: want => ({ board: want, pins: [] }), settle: (n, p) => c.settle(n, p.board, node => !!p.fixed?.has(node)),
   };
   c.anchorInit();
   // Keep frame mounting out of this offline DOM adapter. Height messages and

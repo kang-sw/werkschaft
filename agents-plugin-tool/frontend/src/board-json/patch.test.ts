@@ -1309,10 +1309,13 @@ function transitionFixture() {
   ctx.wbHistory.capture = () => [{ loaded: ["e1"], pending: [], rows: ["e1", "e2", "e3"] }];
   board.moveBefore = board.insertBefore;
   Object.assign(ctx.WsCards, {
-    toolbar: () => null, docked: () => [], weave: (nodes: Node[]) => nodes,
-    settle: (_board: Element, nodes: Node[]) => placements.push(nodes),
+    toolbar: () => null, docked: () => [], weave: (nodes: Node[]) => ({ board: nodes, pins: [] }),
+    settle: (_board: Element, plan: { board: Node[] }) => placements.push(plan.board),
   });
-  vm.runInContext(createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs").readAssetSource("wsdashboard", "dashboard-board-json.js"), ctx);
+  const assets = createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs");
+  for (const name of ["dashboard-board-staging-keep.js", "dashboard-board-json.js"]) {
+    vm.runInContext(assets.readAssetSource("wsdashboard", name), ctx);
+  }
   ctx.boardJsonModule = boardJson;
   ctx.boardJsonComposition = boardJson.createCompositionTracker(doc.doc);
   ctx.boardJsonCreate();
@@ -1496,6 +1499,45 @@ test("a transferred panel keeps the reader's fold on its header, chevron and bod
       assert.equal(shell.querySelector(button)?.getAttribute("aria-expanded"), String(open), button);
     }
     assert.equal(shell.querySelector(":scope > .entry-body")?.hasAttribute("hidden"), !open);
+  }
+});
+
+test("adapter keeps a departing visible topic separate from the latest projection until it returns", () => {
+  const { ctx, receive, initial, section, beta, placements, ctrl } = transitionFixture();
+  const visible = new Map([["alpha", section], ["beta", beta]]);
+  ctx.window.WsBoardAnchor = { captureOrder: () => new Map(visible) };
+  const departure = receive({ topic_order: ["beta"], topic_removes: ["alpha"] });
+  departure.write();
+  assert.deepEqual(ctrl.order(), ["beta"]);
+  assert.equal(departure.input.topics.alpha, undefined);
+  assert.equal(ctx.boardRendered.projections.alpha, initial.projections.alpha);
+  assert.ok(ctx.boardRendered.presentation.missing.has("alpha"));
+  assert.equal(placements[0]![0], section.dom);
+  const back = receive({ topic_order: ["alpha", "beta"], topic_upserts: { alpha: initial.projections.alpha } });
+  back.write();
+  assert.equal(ctx.boardRendered, back.input);
+  assert.equal(ctx.boardRendered.presentation, undefined);
+  assert.equal(ctx.boardJsonStats.fallback, 0);
+});
+
+test("adapter retains visible roots in both placement modes and releases against the latest revision", () => {
+  for (const connectedMove of [false, true]) {
+    const { ctx, receive, section, beta, placements, ctrl } = transitionFixture();
+    const visible = new Map([["alpha", section], ["beta", beta]]);
+    ctx.window.WsBoardAnchor = { captureOrder: () => new Map(visible) };
+    if (!connectedMove) ctx.region("board").moveBefore = undefined;
+    const latest = receive({ topic_order: ["beta", "alpha"] });
+    latest.write();
+    assert.deepEqual(ctrl.order(), ["beta", "alpha"]);
+    assert.equal(placements[0]![0], section.dom);
+    assert.equal(placements[0]![1], beta);
+    assert.equal(ctx.boardRendered.presentation.watch.size, 2);
+    assert.equal(latest.input.presentation, undefined);
+    visible.delete("alpha");
+    ctx.boardJsonPrepare(latest.input.rev, latest.input)();
+    assert.equal(placements[1]![0], beta);
+    assert.equal(placements[1]![1], section.dom);
+    assert.equal(ctx.boardRendered, latest.input);
   }
 });
 

@@ -47,6 +47,70 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     }
     return { top, bot: Math.max(top, bot), left, right: Math.max(left, right) };
   }
+  // Read the real band even when the free canvas is inactive. On a scroll
+  // recheck, only the handful of previously intersecting roots need a probe.
+  function boardOrderVisible(probes) {
+    var visible = new Map(), ov = window.WsOverview;
+    if (ov?.holding()) {
+      var live = ov.previewNode?.();
+      if (live && live.isConnected && topicKey(live) !== null) visible.set(topicKey(live), live);
+      return visible;
+    }
+    var col = $("bcol"), board = region("board"), bands = new Map();
+    var main = col.closest(".dgrid.board") ? doc.scrollingElement || doc.documentElement : col;
+    function test(n) {
+      if (!n || !n.isConnected || n.hidden || n.hasAttribute("data-state-filtered") || n.hasAttribute("data-wb-offwindow")) return;
+      var name = topicKey(n);
+      if (name === null) return;
+      var box = board.contains(n) ? main : n.querySelector(":scope > .gal-pbody");
+      if (!box) return;
+      if (!bands.has(box)) bands.set(box, boardReadingBand(box));
+      var b = bands.get(box);
+      if (b.bot <= b.top || b.right <= b.left) return;
+      var r = n.getBoundingClientRect();
+      if (r.bottom > b.top && r.top < b.bot && r.right > b.left && r.left < b.right &&
+          r.bottom > r.top && r.right > r.left && getComputedStyle(n).visibility !== "hidden") visible.set(name, n);
+    }
+    if (probes) probes.forEach(ref => test(ref.deref()));
+    else {
+      (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(test);
+      window.WsCards.docked().forEach(test);
+    }
+    return visible;
+  }
+  function boardOrderCapture() {
+    var scheduler = window.wsLayoutScheduler, visible;
+    if (window.WsOverview?.holding()) return boardOrderVisible();
+    if (scheduler.phase() === "write") {
+      // A nested write cannot probe geometry. Conservatively pin the mounted
+      // roots until the next read phase rechecks them.
+      visible = new Map();
+      function pin(n) { if (topicKey(n) !== null) visible.set(topicKey(n), n); }
+      (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(pin);
+      window.WsCards.docked().forEach(pin);
+      wsReadPhase(boardOrderCheck);
+      return visible;
+    }
+    if (scheduler.phase()) return boardOrderVisible();
+    function capture() { if (!visible) visible = boardOrderVisible(); }
+    var read = wsReadPhase(capture);
+    scheduler.postWriteRead(capture);
+    scheduler.flush();
+    read.cancel();
+    return visible;
+  }
+  function boardOrderCheck() {
+    var view = boardRendered?.presentation;
+    if (!view?.watch.size || pageHidden()) return;
+    wsReadPhase(function () {
+      if (boardRendered?.presentation !== view || boardFailed || boardDragHeld ||
+          pendingRegions.has("board") || pageHidden()) return;
+      var now = boardOrderVisible(view.watch);
+      if (now.size === view.watch.size && Array.from(now.keys()).every(k => view.watch.has(k))) return;
+      var next = boardLatest;
+      if (next?.html) queueRegionApply({ name: "board", hash: next.hash, html: next.html });
+    }, { owner: "board-order", key: "release" });
+  }
   function boardReadingAsk(n) {
     return n?.closest?.(".card[data-id], .arow[data-id], .ckrow[data-id]:not([data-assumed])");
   }
@@ -394,6 +458,10 @@ function anchorInit() {
     anchorBoardMO?.disconnect(); anchorBoardMO = null; vpDisconnectObservers();
   });
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();
+  for (let event of ["scroll", "ws-board-scroll-idle", "ws-page-visibility", "visibilitychange"]) {
+    doc.addEventListener(event, boardOrderCheck, { passive: true, capture: true });
+    if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener(event, boardOrderCheck, true));
+  }
   doc.addEventListener("ws-board-scroll-idle", boardReadingSave);
   if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener("ws-board-scroll-idle", boardReadingSave));
   // History setup may already publish a default reading card before this
@@ -404,7 +472,7 @@ function anchorInit() {
   window.WsBoardAnchor = {
     restore: bv.restore, disposeGesture: boardGestureDispose, select: anchorSelect, land: freeLandTarget,
     step: anchorStep, owner: anchorOwner, cards: anchorCards, bounded: bv.bounded, free: bv.free, windowInfo: bv.windowInfo,
-    visibleCards: anchorVisibleCards, releaseNode: bv.releaseNode,
+    captureOrder: boardOrderCapture, visibleCards: anchorVisibleCards, releaseNode: bv.releaseNode,
     key: () => bv.selectedKey() || bv.reading()?.key || null,
     settle: o => { anchorSettle(); if (!bv.free() && !o?.skipVirtual) fr({ full: true }); if (typeof boardDialSync === AF) boardDialSync(); },
     reveal: typeof boardRevealSchedule === AF ? boardRevealSchedule : null, scrubbing: () => typeof dialScrubbing !== "undefined" && !!dialScrubbing,

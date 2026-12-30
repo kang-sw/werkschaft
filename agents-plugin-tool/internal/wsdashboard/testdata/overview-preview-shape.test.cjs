@@ -424,7 +424,7 @@ for (const phase of ['agents exit', 'unbind preview', 'preview holds', 'preview 
     assert.ok(overview.previewNode() === topic && topic.parentNode !== board);
     assert.ok(docked.length === 2 && docked.every(el => el.inert));
     Object.assign(ctx, {
-      doc, framed: false, onSessionReset() {}, boardAfterApply: [], boardPending: {}, boardReleaseFrame: null, deferred: null,
+      doc, framed: false, onSessionReset() {}, boardAfterApply: [], boardRendered: null, boardPending: {}, boardReleaseFrame: null, deferred: null,
       q: (selector, box) => box.querySelectorAll(selector), boardDragHeld: null,
       boardQ: selector => board.querySelectorAll(selector), boardBoxes: () => [board],
       anchorUserScroll: 0, anchorCards: () => board.querySelectorAll('section.topic[data-topic]'),

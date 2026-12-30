@@ -316,6 +316,7 @@ test('live visible replacement gets in-place coordinates without dropping latest
   assert.equal(c.boardPending.t3, undefined);
   w.drain();
   const live = w.board.querySelector('[data-topic="t3"]');
+  assert.equal(live, w.nodes[3]);
   assert.equal(live.getAttribute('data-th'), 'replace-visible');
   assert.ok(Number.isFinite(placedTop(w, live)), 'admitted replacement is positioned in place');
   w.advance(281); w.drain(); stable(w, live.querySelector('p'));

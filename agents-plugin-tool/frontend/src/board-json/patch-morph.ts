@@ -31,7 +31,9 @@ export function boardOrderSlots(
   docked: readonly Element[],
   toolbar: Element | null,
 ): Node[] | null {
-  if (!board.moveBefore || !board.isConnected) return null;
+  // Slot identity is independent of the browser's placement primitive.
+  // The card framework chooses a connected move or an offscreen insertion.
+  if (!board.isConnected) return null;
   const slots: Node[] = [];
   const topics = new Map<string, Element>();
   const positions: number[] = [];

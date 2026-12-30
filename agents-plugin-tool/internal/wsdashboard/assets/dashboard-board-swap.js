@@ -70,7 +70,7 @@
     var board = name === "board";
     var forceBoard = board && !!(forced || html?.forced);
     if (board && (boardReturnTimer || forceBoard)) still = true;
-    if (el.getAttribute("data-h") === hash && !(board && (forceBoard || Object.keys(boardPending).length || html && html.boardJson))) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
+    if (el.getAttribute("data-h") === hash && !(board && (forceBoard || boardRendered?.presentation || Object.keys(boardPending).length || html && html.boardJson))) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
     var stageJank = board && typeof WsJank !== "undefined" && WsJank ? WsJank : null;
     var stages = stageJank ? Object.create(null) : null, stagePhase = null, stageTick = 0;
@@ -276,6 +276,7 @@
                 q(".doc-frame", n).forEach(function (f) { f.wbKeep = true; });
                 if (stageJank) stageMark(null);
               });
+              if (html.view) { boardOrderFinish(html.view, html); delete html.view; }
               if (stageJank) stageMark("post");
               // The morph retains unchanged topic nodes, including hydrated closed
               // pages. Their image frames still follow the board's external-file stamp.

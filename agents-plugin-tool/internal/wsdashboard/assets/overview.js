@@ -271,6 +271,7 @@
         teardownPreview(samePreview ? { skipReconcile: true, keepLiveAttr: true } : undefined);
       });
       overviewStep("unmount overlay", unmountOverlay);
+      overviewStep("board order", function () { window.wbPill?.beforeBoardShow?.(); });
     } finally {
       on = false;
       overviewStep("overview attribute", function () { root.removeAttribute("data-overview"); });

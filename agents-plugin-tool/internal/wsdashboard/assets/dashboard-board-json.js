@@ -438,7 +438,8 @@
   }
   // Whole-topic removal must wait for every editor in this section.
   function boardJsonEditorHeld(name, section) {
-    if (boardJsonModule.defaultIsProtected(section, boardJsonComposition.isComposing) ||
+    if (window.WsBoardSelection?.activeIn(section) ||
+        boardJsonModule.defaultIsProtected(section, boardJsonComposition.isComposing) ||
         boardJsonExternalProtection(section) || section.querySelector(".wb-csr-conflict")) return true;
     var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.isOpen() ? popup.currentTarget() : null;

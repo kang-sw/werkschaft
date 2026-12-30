@@ -171,6 +171,7 @@
       return Object.keys(boardPending).length ? null : input;
     }
     if (!input) return input;
+    var view = boardPresentation();
     // Copy descriptors, not values: an untouched topic stays an unparsed lazy
     // getter. Overrides are own data properties, since the copied setter would
     // write through to the canonical input, and carry the shown node's hash.
@@ -202,14 +203,22 @@
       }
       boardPending[k] = holds[k];
     });
+    view.visible.forEach(function (node, k) {
+      if (Object.hasOwn(topics, k) || !boardRendered?.topics?.[k] || !boardOrderRetain(view, k, node)) return;
+      override(k, boardRendered.topics[k]);
+      order.push(k);
+    });
+    view.holds = holds;
     // A partial input records only bytes actually admitted, never held hashes.
     boardRendered = { staged: true, topics: topics, hashes: hashes, order: order, before: input.before, after: input.after };
+    boardRendered.view = view;
     return boardRendered;
   }
   // Navigation is available before the first board event, including on SSR.
   function boardBindNavigation() {
     var pill = window.wbPill || (window.wbPill = {});
     pill.home = boardHome;
+    pill.beforeBoardShow = function () { if (boardRendered?.presentation) boardFlushViewed(); };
     pill.beforeNavigate = boardBeforeNavigate;
   }
   boardBindNavigation();
@@ -345,7 +354,7 @@
   function boardFlushViewed() {
     if (boardReleaseFrame) boardReleaseFrame.cancel();
     boardReleaseFrame = null;
-    if (boardFailed || boardDragHeld || !Object.keys(boardPending).length) return;
+    if (boardFailed || boardDragHeld || (!boardRendered?.presentation && !Object.keys(boardPending).length)) return;
     var next = boardLatest;
     if (next) boardSwapIsolated(next.hash, next.html ?? next.raw, true, true);
   }

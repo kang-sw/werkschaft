@@ -591,7 +591,7 @@ test('P0-3: outboxAcked defers boardFlushViewed until visible and prevents doubl
       topicNotes: () => [],
       wsT: x => x,
       boardOwn: {},
-      boardPending: { t1: "edit" },
+      boardRendered: null, boardPending: { t1: "edit" },
       boardLatest: { hash: 'h1', html: '<div></div>' },
       boardReleaseFrame: 0,
       boardJsonActive: false, pendingRegions: new Map(),
@@ -1239,7 +1239,7 @@ function lazyStageHarness() {
     editing: () => false, boardSeen: {},
     topicSeen: n => n.getAttribute('data-th'), topicKey: n => n.getAttribute('data-topic'),
   });
-  vm.runInContext(['boardStageInput'].map(n => extractFn(boardSrc, n)).join('\n') + extractFn(boardSrc, 'boardNodes'), ctx);
+  vm.runInContext(['boardStageInput', 'boardPresentation'].map(n => extractFn(boardSrc, n)).join('\n') + extractFn(boardSrc, 'boardNodes'), ctx);
   const node = (key, hash) => {
     const n = makeEl('section', { className: 'topic', attrs: { 'data-topic': key, 'data-th': hash } });
     n.cloneNode = () => node(key, hash); return n;
@@ -1457,7 +1457,7 @@ test('full morph of staged unchanged topics reuses live sections without evaluat
   ctx.boardRendered = {topics:{},hashes:{main:'new',docked:'new',cold:'new'}};
   for (const k of canonical.order) ctx.boardSeen['t:'+k]='new';
   Object.assign(ctx,{boardSwapGen:0, frameKeep:()=>null, frameKept() {}, frameGrafts:()=>[], keepTopicHead() {}});
-  vm.runInContext(extractFn(boardSrc,'morphBoard'),ctx);
+  vm.runInContext(['boardOrderClose', 'boardOrderFreeze', 'morphBoard'].map(name => extractFn(boardSrc, name)).join('\n'), ctx);
   const staged = ctx.boardStageInput(canonical);
   const inserted = ctx.morphBoard(board,staged,canonical);
   assert.equal(inserted.length,0); assert.deepEqual(reads,{});
