@@ -691,7 +691,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T16:07:28Z"
+        "touched_at": "2026-12-30T16:09:02Z",
+        "impl": {
+          "branch": "impl/develop/hedge-punk-chop"
+        }
       }
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
