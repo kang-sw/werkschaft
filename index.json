@@ -691,6 +691,9 @@
         }
       }
     },
+    "261230-feat-wb-sidecar-topic-agent-tracking": {
+      "registered_at": "2026-12-30T03:10:51Z"
+    },
     "261230-refactor-llm-compaction-part2-b1-b3": {
       "registered_at": "2026-12-30T01:34:09Z",
       "lease": {
