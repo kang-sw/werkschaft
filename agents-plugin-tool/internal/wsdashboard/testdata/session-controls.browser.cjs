@@ -54,6 +54,19 @@ const WORKFLOW_WRITES = [
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
 
+function browserErrors(page, state) {
+  const errors = [];
+  page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
+  page.on('console', msg => {
+    if (msg.type() !== 'error') return;
+    const url = msg.location().url.split('?')[0];
+    // The desktop rollback probe deliberately serves one pre-router 404.
+    if (state?.preRouterStatus === 404 && url === base + '/s/livesession/pre-router' && /^Failed to load resource: .*\b404\b/.test(msg.text())) return;
+    errors.push([url, msg.text()]);
+  });
+  return errors;
+}
+
 // Both passes drive the same live composer, with real mouse or touch input.
 // The banner takes its state from a fresh agent read after each write.
 async function workflowCase(frame, S, tap, holdMode) {
@@ -158,10 +171,74 @@ async function workflowCase(frame, S, tap, holdMode) {
     };
     const posts = S.posts, boardPosts = S.boardPosts, preRouterPosts = S.preRouterPosts;
     const sidecarPosts = () => posts.filter(item => 'whiteboard_sidecar' in item.body).map(item => item.body);
+    const reads = [], writes = [];
+    const inherited = { key: 'prepare.mode', value: 'shadow', source_scope: 'project' };
+    let entry = inherited;
+    async function prepareCase(scope, surface, tap) {
+      const selector = `[data-surface="${surface}"] [data-control="prepareMode"]`;
+      const control = scope.locator(selector);
+      const gear = '#rail .r-config-gear[data-scope-entry="session"]';
+      const worktree = await control.page().locator(gear + '[data-settings-target="livesession"]').getAttribute('data-settings-worktree');
+      assert.ok(worktree);
+      assert.notEqual(await control.page().locator(gear).first().getAttribute('data-settings-worktree'), worktree, 'first gear belongs to another workspace');
+      const context = { session: 'livesession', worktree };
+      const binding = { scope: 'session', target: 'livesession' };
+      const payload = { ...binding, context, key: 'prepare.mode' };
+      const reset = '[data-prepare-reset]';
+      async function selected(mode, own) {
+        await control.locator(`[data-prepare-mode="${mode}"][aria-checked="true"][aria-disabled="false"]`).waitFor();
+        assert.equal(await control.locator('[role="radio"][aria-checked="true"]').count(), 1);
+        assert.equal(await control.locator('.d-sc-prepare-source').getAttribute('data-overridden'), own ? '1' : '0');
+        assert.equal(await control.locator(reset).isVisible(), own);
+      }
+
+      await selected('shadow', false);
+      assert.deepEqual(reads.splice(0), [{ ...binding, ...context }], surface + ' reads its own session gear');
+      await tap(selector + ' [data-prepare-mode="warn"]');
+      await selected('warn', true);
+      assert.deepEqual(writes.splice(0), [{ path: '/api/config/set', body: { ...payload, value: 'warn' } }]);
+      await control.locator('[role="status"]').waitFor();
+      const layout = await control.evaluate(el => {
+        const panel = el.closest('[data-surface]');
+        const head = el.querySelector('.d-sc-workflow-heading');
+        const bar = el.querySelector('[role="radiogroup"]');
+        const parts = ['.d-sc-name', '.lmenu-q', '.d-sc-prepare-source'].map(sel => head.querySelector(sel).getBoundingClientRect());
+        const buttons = [...bar.querySelectorAll('[role="radio"]')];
+        const rects = buttons.map(b => b.getBoundingClientRect());
+        const box = panel.getBoundingClientRect();
+        return {
+          leftColumn: panel.querySelector('.d-sc-column').contains(el),
+          titleRow: Math.max(...parts.map(r => r.top)) < Math.min(...parts.map(r => r.bottom)),
+          choicesBelow: rects.every((r, i) => r.top >= head.getBoundingClientRect().bottom &&
+            r.top === rects[0].top && r.width > 0 && r.height > 0 && (!i || r.left >= rects[i - 1].right)),
+          modes: buttons.map(b => b.dataset.prepareMode),
+          fits: box.left >= -1 && box.right <= innerWidth + 1 &&
+            [panel, el, head, bar, ...buttons].every(n => n.scrollWidth <= n.clientWidth + 1)
+        };
+      });
+      assert.deepEqual(layout, { leftColumn: true, titleRow: true, choicesBelow: true,
+        modes: ['off', 'shadow', 'warn', 'enforce'], fits: true }, pass + ' ' + surface);
+      if (shots) await control.screenshot({ path: out(`prepare-${surface}-${pass}-ko-dark.png`) });
+      await tap(selector + ' ' + reset);
+      await selected('shadow', false);
+      assert.deepEqual(writes.splice(0), [{ path: '/api/config/reset', body: payload }]);
+      console.log(pass + ' ' + surface + ' prepare.mode layout, session gear, set and reset passed');
+    }
     const serve = async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== base) return route.abort();
       const p = url.pathname, m = req.method();
+      // The shell polls these services even though the page fixture has no providers.
+      if (m === 'GET') {
+        if (p === '/api/locks') return route.fulfill({ json: { hosts: [], active: [], queued: [], history: [] } });
+        if (p === '/api/alerts/history') return route.fulfill({ json: { rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] } });
+        if (p === '/tracker/stores') return route.fulfill({ json: { rev: 1, stores: [] } });
+        if (p === '/api/config/tier-routing') return route.fulfill({ json: { badges: {}, tier_badges: {} } });
+        if (p === '/api/config/snapshot' && ['global', 'project'].includes(url.searchParams.get('scope'))) return route.fulfill({ json: { entries: [] } });
+        if (p.endsWith('/exec/changes')) return route.fulfill({ json: { cursor: 'empty', reset: true, upserts: [], removed: [] } });
+        if (p.endsWith('/user-commands')) return route.fulfill({ json: { commands: [] } });
+        if (/^\/s\/[^/]+\/(exec\/jobs|composer-exec|cron)$/.test(p)) return route.fulfill({ json: { jobs: [], enabled: false } });
+      }
       if (p === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
       if (p === '/support/choices') {
         const choices = JSON.parse(JSON.stringify(CHOICES));
@@ -238,8 +315,16 @@ async function workflowCase(frame, S, tap, holdMode) {
         st.workflow_prefer_subagent_session_override = !!body.workflow_prefer_subagent;
         return route.fulfill({ json: { ok: true, workflow_prefer_subagent: st.workflow_prefer_subagent } });
       }
+      if (m === 'GET' && p === '/api/config/snapshot' && url.searchParams.get('scope') === 'session') {
+        reads.push(Object.fromEntries(url.searchParams));
+        return route.fulfill({ json: { entries: [entry] } });
+      }
       if (m === 'POST' && (p === '/api/config/set' || p === '/api/config/reset')) {
-        throw new Error('unexpected workflow config write: ' + p);
+        const body = req.postDataJSON();
+        assert.equal(body.key, 'prepare.mode', 'unexpected config write');
+        writes.push({ path: p, body });
+        entry = p.endsWith('/set') ? { key: body.key, value: body.value, source_scope: 'session' } : inherited;
+        return route.fulfill({ json: { entry } });
       }
       if (p === APPLY_PATH && m === 'POST') {
         S.applyPosts.push(req.postDataJSON());
@@ -272,7 +357,8 @@ async function workflowCase(frame, S, tap, holdMode) {
     };
     if (pass === 'phone') {
       await context.close();
-      await runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase });
+      await runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase, prepareCase, browserErrors });
+      assert.deepEqual(writes, [], 'no late phone config writes');
       assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES, 'no late phone workflow writes');
       console.log('session controls phone touch QA passed');
       return;
@@ -281,8 +367,7 @@ async function workflowCase(frame, S, tap, holdMode) {
 
     const page = await context.newPage();
     applyDefaultTimeouts(page);
-    const errors = [];
-    page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
+    const errors = browserErrors(page, S);
 
     async function post(pathname, body) {
       const p = pathname;
@@ -440,12 +525,12 @@ async function workflowCase(frame, S, tap, holdMode) {
     }
     const checkedWidths = new Set();
     async function fitsViewport(locator) {
-      const fit = await locator.evaluate(el => {
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
-          r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
-      });
-      assert.ok(fit, String(locator) + ' fits the viewport without horizontal overflow');
+      const box = await locator.evaluate(el => ({
+        ...el.getBoundingClientRect().toJSON(), innerWidth, innerHeight, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth
+      }));
+      assert.ok(box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0 &&
+        box.right <= box.innerWidth + 1 && box.bottom <= box.innerHeight + 1 && box.scrollWidth <= box.clientWidth + 1,
+      String(locator) + ' fits the viewport without horizontal overflow ' + JSON.stringify(box));
     }
     async function checkHelp(pop) {
       assert.equal(await pop.locator('button button, [title], [aria-description]').count(), 0);
@@ -520,6 +605,8 @@ async function workflowCase(frame, S, tap, holdMode) {
       if (!(await page.locator('html').evaluate(el => el.classList.contains('rail-open')))) {
         await page.locator('#railbtn').click();
       }
+      // Fold the other folder so the quick-menu audit keeps its original narrow-screen anchor.
+      if (audit && width === 390) await page.locator('#rail .rws:has(.rs[data-rid="boardsession"]) .wstog').click();
       const row = page.locator('.rail .rs[data-rid="livesession"] .rl');
       await row.waitFor({ state: 'visible' });
       await row.click({ button: 'right' });
@@ -670,6 +757,7 @@ async function workflowCase(frame, S, tap, holdMode) {
       return !!r && r.width <= 600 && r.right <= innerWidth + 1;
     });
     await waitFrames(frame, 2);
+    await prepareCase(frame, 'composer', selector => frame.locator(selector).click());
     await workflowCase(frame, S, selector => frame.locator(selector).click(), async (selector, prior) => {
       const button = frame.locator(selector);
       await button.hover();
@@ -725,6 +813,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     // Open the rail right-click menu and verify the shared live owner mirrors both ways.
     let railPop = await openRail();
     let rail = railPop.locator('[data-surface="rail"]');
+    await prepareCase(page, 'rail', selector => page.locator(selector).click());
     await waitRow(page, 'rail', 'dashboardControl');
     await rail.locator('[data-workflow-mode="wsflow"][aria-pressed="true"]').waitFor();
     await waitChecked(page, 'rail', 'workflowPreferSubagent', true);
@@ -1392,12 +1481,14 @@ async function workflowCase(frame, S, tap, holdMode) {
     }, sentinel);
     assert.deepEqual(posts.slice(postsBeforeDraftClick), [sentinel], 'a draft change posts no live setting');
     const draft = modal.locator('[data-surface="new"]');
+    assert.equal(await draft.locator('[data-control="prepareMode"], [data-prepare-mode], [data-prepare-reset]').count(), 0);
     await checkCurlEscape(draft);
     await page.keyboard.press('Escape');
     await modal.waitFor({ state: 'hidden' });
 
     assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES, 'no late desktop workflow writes');
-    assert.deepEqual(errors, [], 'page errors');
+    assert.deepEqual(writes, [], 'no late desktop config writes');
+    assert.deepEqual(errors, [], 'desktop console and page errors');
     console.log('session controls console browser QA passed');
   } finally {
     await browser.close();

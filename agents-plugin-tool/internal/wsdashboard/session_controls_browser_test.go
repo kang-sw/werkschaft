@@ -77,6 +77,8 @@ func TestSessionControlsBrowser(t *testing.T) {
 	if !ok {
 		t.Fatal("boardsession missing from fixture")
 	}
+	// Give the child a real gear in a separate folder before the selected workspace.
+	boardReg.Project = mkDir(t, filepath.Join(home, "other"))
 	boardReg.Hosted = true
 	boardReg.ParentReplyID = "livesession"
 	if err := WriteRegistration(f.dir, boardReg.Registration); err != nil {
@@ -88,7 +90,7 @@ func TestSessionControlsBrowser(t *testing.T) {
 	wstestutil.Wait(t, "the hosted session controls sessions to be indexed", func() (bool, string) {
 		live, ok1 := f.d.Index().Session("livesession")
 		board, ok2 := f.d.Index().Session("boardsession")
-		return ok1 && ok2 && live.Hosted && board.ParentReplyID == "livesession", ""
+		return ok1 && ok2 && live.Hosted && board.Project == boardReg.Project && board.ParentReplyID == "livesession", ""
 	})
 
 	// Each pass launches its own browser, so each gets its own wait budget.
@@ -104,11 +106,13 @@ func TestSessionControlsBrowser(t *testing.T) {
 				t.Fatalf("session controls console in Chromium: %v", err)
 			}
 			if shots != "" {
-				shot := filepath.Join(shots, "workflow-"+pass+"-ko-dark.png")
-				if info, err := os.Stat(shot); err != nil || info.Size() == 0 {
-					t.Fatalf("missing or empty workflow screenshot %s (stat error %v)", shot, err)
+				for _, name := range []string{"workflow", "prepare-composer", "prepare-rail"} {
+					shot := filepath.Join(shots, name+"-"+pass+"-ko-dark.png")
+					if info, err := os.Stat(shot); err != nil || info.Size() == 0 {
+						t.Fatalf("missing or empty controls screenshot %s (stat error %v)", shot, err)
+					}
+					t.Logf("controls screenshot %s", shot)
 				}
-				t.Logf("workflow controls screenshot %s", shot)
 			}
 		})
 	}
