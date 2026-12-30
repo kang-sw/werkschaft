@@ -656,7 +656,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T11:18:34Z"
+        "touched_at": "2026-12-30T11:19:27Z",
+        "impl": {
+          "branch": "impl/develop/punk-anger-frisk"
+        }
       }
     },
     "261230-feat-session-mode-prepare-knob": {
