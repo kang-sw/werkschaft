@@ -284,6 +284,13 @@ type auditCapture struct {
 // newAuditCapture starts capture for one process; nil when tap or adapter
 // is nil.
 func newAuditCapture(tap *auditTap, harness, source string, adapter auditAdapter, reattaching bool) *auditCapture {
+	return newAuditCaptureWhenReady(tap, harness, source, adapter, reattaching, nil)
+}
+
+// newAuditCaptureWhenReady keeps an unclassified lead's audit messages in the
+// bounded inbox. Its holder reader must remain free to receive the Replay reply
+// that lets ownership classification proceed.
+func newAuditCaptureWhenReady(tap *auditTap, harness, source string, adapter auditAdapter, reattaching bool, ready <-chan struct{}) *auditCapture {
 	if tap == nil || tap.Sink == nil || adapter == nil || !tap.Session.DaemonHosted() {
 		return nil
 	}
@@ -303,10 +310,12 @@ func newAuditCapture(tap *auditTap, harness, source string, adapter auditAdapter
 	}
 	if s, ok := tap.Sink.(wsaudit.SourcedSink); ok {
 		c.sourced = s
-		c.recovery = s.Recover(c.session.ID, source)
-		c.nextSeq = c.recovery.MaxSeq + 1
+		if ready == nil {
+			c.recovery = s.Recover(c.session.ID, source)
+			c.nextSeq = c.recovery.MaxSeq + 1
+		}
 	}
-	go c.run(reattaching)
+	go c.run(reattaching, ready)
 	return c
 }
 
@@ -545,10 +554,33 @@ func (c *auditCapture) close() {
 	c.stopOnce.Do(func() { close(c.stop) })
 }
 
-func (c *auditCapture) run(reattaching bool) {
+func (c *auditCapture) run(reattaching bool, ready <-chan struct{}) {
 	defer close(c.done)
 	if c.pinner != nil {
 		defer c.pinner.UnpinCapture(c.session.ID)
+	}
+	if ready != nil {
+		select {
+		case <-ready:
+		case <-c.stop:
+			// Admission followed immediately by close still drains normally.
+			// Only a lead whose ownership never cleared discards its inbox.
+			select {
+			case <-ready:
+			default:
+				for len(c.in) > 0 {
+					<-c.in
+				}
+				c.overMu.Lock()
+				c.over = overflowControl{}
+				c.overMu.Unlock()
+				return
+			}
+		}
+		if c.sourced != nil {
+			c.recovery = c.sourced.Recover(c.session.ID, c.source)
+			c.nextSeq = c.recovery.MaxSeq + 1
+		}
 	}
 	if reattaching {
 		c.recoverCompactionBaseline()

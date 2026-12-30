@@ -207,7 +207,11 @@ func (p *streamProcess) prepareAudit(spec StartSpec, mapper lineMapper) {
 func (p *streamProcess) startAudit(source string) {
 	if p.auditTap != nil && p.audit == nil {
 		reattaching := p.holder != nil && p.holder.replaying
-		p.audit = newAuditCapture(p.auditTap, p.auditHarness, source, p.auditAdapter, reattaching)
+		var ready <-chan struct{}
+		if reattaching && p.holder.session.Kind == holderKindLead {
+			ready = p.holder.attachReady
+		}
+		p.audit = newAuditCaptureWhenReady(p.auditTap, p.auditHarness, source, p.auditAdapter, reattaching, ready)
 	}
 }
 
