@@ -239,7 +239,7 @@ type holderChild struct {
 	// Only while a shard spawn is pending. Guarded by table.mu when listed.
 	admissionEvents *sync.WaitGroup
 
-	// Worker replay waits for record/descriptor ownership validation. The
+	// Attached replay waits for record/descriptor ownership classification. The
 	// holder's replay reply precedes its events, so Scan can finish while
 	// the event reader waits here with bounded socket backpressure.
 	attachReady chan struct{}
@@ -459,6 +459,9 @@ type auditAttachHost interface {
 // listing, so an attach in between is not missed; capture ignores a repeat
 // of the same connection.
 func (h *holderChild) auditAttach() {
+	if h.session.Kind == holderKindLead && h.attachPending() {
+		return
+	}
 	a, ok := h.host.(auditAttachHost)
 	if !ok || h.proc.audit == nil {
 		return
@@ -470,7 +473,12 @@ func (h *holderChild) auditAttach() {
 
 func (h *holderChild) name() string { return h.base }
 
-func (h *holderChild) write(line []byte) error { return h.host.Input(h.id, line, false) }
+func (h *holderChild) write(line []byte) error {
+	if h.session.Kind == holderKindLead && (h.attachPending() || h.table.isRejected(h.id)) {
+		return wsholder.ErrDetached
+	}
+	return h.host.Input(h.id, line, false)
+}
 
 // HolderCaptureNoter is the optional HolderHost operation that adds a line
 // to a holder's frame capture (ManagerHost; wsholder.Client.CaptureNote).
@@ -505,6 +513,9 @@ func (h *holderChild) noteCapture(text string) error {
 // kill may run on the holder's reader goroutine, which a stop's answer
 // arrives on, so it does not wait.
 func (h *holderChild) kill() {
+	if h.session.Kind == holderKindLead && (h.attachPending() || h.table.isRejected(h.id)) {
+		return
+	}
 	h.mu.Lock()
 	h.killed = true
 	h.mu.Unlock()
@@ -581,6 +592,10 @@ func (p *streamProcess) shardSessionInfo() (id string, host HolderHost, key *wsh
 // never reaches the child, so no exit of its own can follow: the holder is
 // ended at once rather than after a grace nothing can use.
 func (h *holderChild) stop(exited <-chan struct{}) {
+	if h.session.Kind == holderKindLead && (h.attachPending() || h.table.isRejected(h.id)) {
+		h.recordStopError(wsholder.ErrUnknownHolderIncomplete)
+		return
+	}
 	select {
 	case <-exited:
 	default:
@@ -800,10 +815,25 @@ func (t *holderTable) isRejected(id string) bool {
 	return t.rejected[id]
 }
 
-// allowHolderReplay opens a worker's transport only after the runner checked
-// its ownership and reconciled downgrade state. Leads have no worker gate.
+func (h *holderChild) attachPending() bool {
+	if h.attachReady != nil {
+		select {
+		case <-h.attachReady:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// allowHolderReplay opens the transport only after ownership classification.
 func (p *streamProcess) allowHolderReplay() {
 	if h := p.holder; h != nil && h.attachReady != nil {
-		h.attachOnce.Do(func() { close(h.attachReady) })
+		h.attachOnce.Do(func() {
+			close(h.attachReady)
+			if h.session.Kind == holderKindLead {
+				h.auditAttach()
+			}
+		})
 	}
 }

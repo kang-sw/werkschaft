@@ -27,6 +27,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 }
 
 func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	if attach {
+		c.beginLeadRejoin(rec)
+	}
 	if c.companionHold.Load() {
 		return errCompanionHandoffHeld
 	}
@@ -132,12 +135,15 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	if attach {
 		holder.resumeFrom(rec)
+		holder.attachReady = make(chan struct{})
 	} else {
 		// One process per session: whatever holder the record still names
 		// (a stop that failed, a crash) ends before --resume runs again.
 		if err := c.retireHolder(); err != nil {
 			return err
 		}
+		c.leadRejoin = nil
+		c.setStatus(func() { c.leadRejoinBlocked = false })
 		if err := c.ensureLeadKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
@@ -323,13 +329,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 		c.mcpStale = true
 	case attach && rec.MCPToken != "":
 		// The recorded token and hello, as the process was started with.
-		spec.MCPSession = c.r.attachMCP(rec.ReplyID, rec.MCPToken, rec.MCPEnv, rec.workDir(), rec.HostPID, rec.Backend)
-		// A request the process sent before the route was restored may
-		// have cost it its ws tools: check them once the replay is done.
-		if spec.MCPSession != nil && c.r.takeMCPWaitMiss(rec.MCPToken) {
-			fmt.Fprintf(c.r.opts.Log, "agent %s: ws-mcp missed wait before restoration\n", rec.ReplyID)
-			c.rejoinMCPCheck = true
-		}
+		spec.MCPSession = c.captureLeadRejoinMCP(rec)
 	case life.LeadHTTPMCP && !attach:
 		// The lead's ws-mcp goes over the daemon's HTTP route with a new
 		// token. Without a route a Claude lead runs the same server over
@@ -349,7 +349,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			mcpEnv = cmd.Env
 		}
 	}
-	if spec.MCPSession != nil {
+	if attach && spec.MCPSession == nil {
+		// Keep redaction and filtered hello capture even when the saved route
+		// cannot be restored. This session grants no runner authority.
+		spec.MCPSession = c.captureLeadRejoinMCP(rec)
+		c.leadRejoin.restoreMCP = false
+	}
+	if !attach && spec.MCPSession != nil {
 		if !durable {
 			c.bindExternalLeadMCP(spec.MCPSession, rec)
 		} else {
@@ -543,6 +549,9 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	if err != nil {
 		c.r.revokeToken(rec.ReplyID)
+		if attach && spec.Holder.proc != nil {
+			spec.Holder.proc.Detach()
+		}
 		if spawned {
 			c.rollbackHolderStart(spec.Holder)
 		}
@@ -554,7 +563,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 		id, pid, held = hp.HolderInfo()
 	}
 	if !held && !durable {
-		_ = proc.Close()
+		if attach {
+			if ok {
+				hp.Detach()
+			}
+		} else {
+			_ = proc.Close()
+		}
 		c.r.revokeToken(rec.ReplyID)
 		return fmt.Errorf("the %s backend did not start the process under a session holder", rec.Backend)
 	}
@@ -587,7 +602,9 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 		c.stampLaunchPosture(posture, !resumedInstructions || life.ResumeReappliesInstructions)
 	}
 	c.installedWhiteboardGuidance = !attach && guidance
-	c.events = proc.Events()
+	if !attach {
+		c.events = proc.Events()
+	}
 	if durable {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
 		// See startWorker: the daemon's filtered environment is the hosted loop's.
@@ -697,7 +714,15 @@ func (c *conv) retireHolder() error {
 		return wsholder.ErrUnknownHolderIncomplete
 	}
 	inventory := holderInventory(c.r.opts.Holders, id)
-	if inventoryHasHolder(inventory, id) {
+	if c.rec.Lead && !c.leadRetirementReady(id, inventory) {
+		if c.rec.HolderID == "" {
+			return nil // positive mismatch already dropped the association
+		}
+		if inventoryHasHolder(inventory, id) || inventory.Incomplete {
+			return wsholder.ErrUnknownHolderIncomplete
+		}
+		// A complete census proves absence, without issuing Stop.
+	} else if inventoryHasHolder(inventory, id) {
 		if err := stopHolder(c.r.opts.Holders, id); err != nil && !exitAckPending(err) {
 			return fmt.Errorf("the session's previous process could not be ended (holder %s): %w", id, err)
 		}
