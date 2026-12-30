@@ -684,6 +684,9 @@
         }
       }
     },
+    "261231-bug-m27-closing-suite-browser-regressions": {
+      "registered_at": "2026-12-30T15:54:03Z"
+    },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
     }
