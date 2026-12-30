@@ -449,6 +449,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			}
 			rec.MiniOwnerReplyID = lead.MiniOwnerReplyID
 			rec.CompanionRole = lead.CompanionRole
+			rec.CompanionHandoffSource = lead.CompanionHandoffSource
 			rec.CompanionSystemPrompt = lead.CompanionSystemPrompt
 		}
 		if lead.Provider != "" || directWork {

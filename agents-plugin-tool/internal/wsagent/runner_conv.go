@@ -650,6 +650,10 @@ type conv struct {
 	// migration destination until ExecuteSessionMigration finishes copying
 	// stores (agenda, board, attachments) and committing Move retirement.
 	migrationHold atomic.Bool
+	companionHold atomic.Bool
+	companionFold atomic.Pointer[companionHandoffControl]
+	// companionPublished is guarded by r.resumeMu; restart republishes runtime identity.
+	companionPublished bool
 	// rowReads counts lockRowRead passes (the registration lock and file
 	// read); ownerProof is the hosted row identity the last one proved
 	// (lockSummaryWriter), which a RAM-only publish relies on

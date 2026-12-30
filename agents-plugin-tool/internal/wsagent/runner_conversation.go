@@ -307,6 +307,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		worktreeCloseC: make(chan string, 1),
 	}
 	c.restoreIdleNudgeEpochs()
+	c.companionHold.Store(rec.CompanionHandoffHeld || rec.CompanionHandoffSource != "")
 	if rec.topLevelInteractiveLead() {
 		c.boardAdmission = make(chan func())
 		if loaded != nil {
@@ -443,7 +444,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// reconciliation without admitting sessions spawned during the scan.
 		c.compactNote = restartRestoreMarker
 	}
-	if rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
+	if !c.companionHold.Load() && rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
 		if c.sessionRecoveryWired() {
 			if err := c.stageSessionRecovery(nativeRecoveryTriggerPath, nil, false); err != nil {
 				c.lastErr = "stage native recovery: " + err.Error()

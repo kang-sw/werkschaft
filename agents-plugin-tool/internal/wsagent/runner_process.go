@@ -128,6 +128,9 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
+	if c.companionHold.Load() {
+		return errCompanionHandoffHeld
+	}
 	c.workflowModeDurableFresh = false
 	if c.degenerationFenced {
 		return errors.New("degeneration disposal unconfirmed")

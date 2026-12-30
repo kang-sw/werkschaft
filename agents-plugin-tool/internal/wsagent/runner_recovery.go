@@ -404,6 +404,9 @@ func (c *conv) restartIfDue() bool {
 // same backend session: it takes what is held as its first turn, or waits
 // for input like after a turn.
 func (c *conv) restartProcess() error {
+	if c.companionHold.Load() {
+		return errCompanionHandoffHeld
+	}
 	if err := c.r.checkStoredHarness(c.rec.Backend); err != nil {
 		return err
 	}

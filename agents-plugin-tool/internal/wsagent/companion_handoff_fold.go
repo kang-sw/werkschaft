@@ -24,14 +24,15 @@ const companionHandoffTriggerPath = "companion_handoff"
 // lock. Fold runs off the actor and outside that lock. A completed fold changes
 // no conversation; only RecordCut acknowledges a published replacement.
 type CompanionFold struct {
-	r     *Runner
-	rec   Record
-	route migrationSummaryRoute
-	w     CompactionSummaryWiring
-	ring  []wslive.RingRecord
-	audit compactionAuditCapture
-	input wscompact.CheckpointInput
-	carry []wslive.RingRecord
+	r       *Runner
+	rec     Record
+	route   migrationSummaryRoute
+	w       CompactionSummaryWiring
+	ring    []wslive.RingRecord
+	audit   compactionAuditCapture
+	input   wscompact.CheckpointInput
+	carry   []wslive.RingRecord
+	control *companionHandoffControl
 
 	mu         sync.Mutex
 	folded     bool
@@ -125,6 +126,16 @@ func (f *CompanionFold) Fold(ctx context.Context) (checkpoint string, carry []ws
 func (f *CompanionFold) fold(ctx context.Context) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if f.control != nil {
+		if err := f.control.ctx.Err(); err != nil {
+			return "", err
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		stop := context.AfterFunc(f.control.ctx, cancel)
+		defer stop()
+		defer cancel()
 	}
 	if err := ctx.Err(); err != nil {
 		f.log("outcome", "aborted")

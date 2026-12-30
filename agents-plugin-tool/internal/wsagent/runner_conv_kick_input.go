@@ -11,6 +11,9 @@ import (
 )
 
 func (c *conv) kickInput() {
+	if c.companionHold.Load() {
+		return
+	}
 	// Direct automatic callers (quota continuation) obey the same tree
 	// wake latch as canKick: held input waits for a fresh message/mail.
 	// The barrier behind the latch bars the same starts directly, so a

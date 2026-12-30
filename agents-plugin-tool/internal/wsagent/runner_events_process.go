@@ -464,6 +464,7 @@ func (c *conv) settleInterruptedCut() {
 // instead, which lands on the deterministic fallback and respawns with no
 // continuation (interruptRetiredSummary).
 func (c *conv) requestStop(reason string) {
+	c.cancelCompanionHandoff()
 	if c.retiredSummaryPending() {
 		c.cancelPendingWSToolLoss()
 		c.interruptRetiredSummary()
@@ -683,6 +684,7 @@ func (c *conv) stopProcessCaused(reason, label string, summaryCause error) error
 // restore bundle with its input. The check runs here, after finishLine and
 // persistSeq, where the turn state is the loop's own.
 func (c *conv) letGo() {
+	c.cancelCompanionHandoff()
 	c.disarmWrapHoldCancelGrace()
 	// Removal publishes its obligation under this same lock before notifying
 	// the loop. Shutdown must consume it even if that notification is delayed.

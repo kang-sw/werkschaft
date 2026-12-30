@@ -156,6 +156,13 @@ type Record struct {
 	// from the session rail, roster, idle-lead sleep list, and mail
 	// correspondents. Additive top-level member on Record (T0).
 	CompanionRole string `json:"companion_role,omitempty"`
+	// CompanionHandoffHeld keeps a retired companion's input durable until
+	// its replacement is published. The source and target links fence staged
+	// recipients across restart. Older record writers retain these fields.
+	CompanionHandoffHeld     bool                      `json:"companion_handoff_held,omitempty"`
+	CompanionHandoffSource   string                    `json:"companion_handoff_source,omitempty"`
+	CompanionHandoffTarget   string                    `json:"companion_handoff_target,omitempty"`
+	CompanionHandoffAccepted *companionHandoffAccepted `json:"companion_handoff_accepted,omitempty"`
 	// MiniOwnerReplyID is the daemon-owned binding, independent of Parent (T0).
 	MiniOwnerReplyID string `json:"mini_owner_reply_id,omitempty"`
 	// CompanionSystemPrompt is the system instruction text composed for a

@@ -140,7 +140,7 @@ func (r *Runner) CompanionSessions(role string) []Record {
 	}
 	var out []Record
 	for id := range r.parked {
-		if rec, ok := r.closedRecordLocked(id); ok && r.convs[id] == nil && rec.CompanionRole == role && !rec.handedOff() {
+		if rec, ok := r.closedRecordLocked(id); ok && r.convs[id] == nil && rec.CompanionRole == role && !rec.handedOff() && rec.CompanionHandoffTarget == "" {
 			out = append(out, rec)
 		}
 	}
@@ -149,11 +149,18 @@ func (r *Runner) CompanionSessions(role string) []Record {
 		c.mu.Lock()
 		rec, closed := c.rec, c.closed
 		c.mu.Unlock()
-		if closed || rec.CompanionRole != role || rec.ClosedAt != "" || rec.handedOff() {
+		if closed || rec.CompanionRole != role || rec.ClosedAt != "" || rec.handedOff() || rec.CompanionHandoffTarget != "" {
 			continue
 		}
 		out = append(out, rec)
 	}
+	out = slices.DeleteFunc(out, func(rec Record) bool {
+		if rec.CompanionHandoffSource == "" {
+			return false
+		}
+		source, ok := r.recordOf(rec.CompanionHandoffSource)
+		return !ok || source.CompanionHandoffTarget != rec.ReplyID
+	})
 	sort.Slice(out, func(i, j int) bool {
 		if a, b := out[i].CreatedUnixNano, out[j].CreatedUnixNano; a != 0 && b != 0 && a != b {
 			return a > b

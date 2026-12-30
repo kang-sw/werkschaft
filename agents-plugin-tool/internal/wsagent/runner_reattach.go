@@ -132,6 +132,10 @@ func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Lis
 // the holder's whole replay reaches the process; checkReattach follows the
 // scan.
 func (c *conv) reattach() {
+	if c.companionHold.Load() {
+		c.retireCompanionHandoffHolder()
+		return
+	}
 	if err := c.revalidateGrants(); err != nil {
 		if !c.record().Lead {
 			c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), true })
@@ -232,6 +236,10 @@ func (c *conv) reattach() {
 // process while no daemon ran. Until one of the two is known the
 // conversation submits nothing (replaying).
 func (c *conv) checkReattach() {
+	if c.companionHold.Load() {
+		c.retireCompanionHandoffHolder()
+		return
+	}
 	// A disabled harness may still be observed and its history retained, but no
 	// new turn is submitted while the holder's replay settles.
 	// Before the first scan an unlisted holder may be one not attached yet;
