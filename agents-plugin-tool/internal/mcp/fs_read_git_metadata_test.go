@@ -84,6 +84,42 @@ func TestFSReadGitLinkedWorktree(t *testing.T) {
 	}
 }
 
+func TestFSReadGitRelativeLinkedWorktree(t *testing.T) {
+	isolateFSProviderEnv(t)
+	root, _, admin := fsReadGitFixture(t)
+	gitPath := filepath.Join(root, ".git")
+	pointer, err := filepath.Rel(root, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := filepath.Rel(admin, gitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, root, ".git", "gitdir: "+filepath.ToSlash(pointer)+"\n")
+	mustWrite(t, admin, "gitdir", filepath.ToSlash(back)+"\n")
+	for _, mode := range []string{"warn", "enforce"} {
+		t.Run(mode, func(t *testing.T) {
+			for _, tool := range []string{"glob", "grep"} {
+				p, d := fsReadUnitProtection(mode, root, root, ".")
+				var out string
+				var err error
+				if tool == "glob" {
+					out, err = fsGlob(fsLimits{}, p.guard, root, "*.txt", true, 0, 200, false)
+				} else {
+					out, err = fsGrepWithOptions(root, root, "needle", "*.txt", fsGrepOptions{
+						guard: p.guard, mode: "files", respectIgnore: true,
+					})
+				}
+				if err != nil || !strings.Contains(out, "visible.txt") || strings.Contains(out, "excluded.txt") ||
+					strings.Contains(out, "ignored.txt") || d.active {
+					t.Fatalf("%s relative metadata: %q, %v; diagnostics=%s", tool, out, err, d.text(fsResultBudget))
+				}
+			}
+		})
+	}
+}
+
 func TestFSReadGitGrantedBoundary(t *testing.T) {
 	isolateFSProviderEnv(t)
 	base := wstestutil.CanonicalTempDir(t)
@@ -108,7 +144,7 @@ func TestFSReadGitGrantedBoundary(t *testing.T) {
 
 func TestFSReadGitLinkedMetadataGuards(t *testing.T) {
 	isolateFSProviderEnv(t)
-	for _, corruption := range []string{"exclude-symlink", "commondir-symlink", "admin-symlink", "wrong-backlink", "nested-marker", "unverified-handle"} {
+	for _, corruption := range []string{"exclude-symlink", "commondir-symlink", "admin-symlink", "wrong-backlink", "unclean-relative-backlink", "wrong-relative-backlink", "nested-marker", "unverified-handle"} {
 		t.Run(corruption, func(t *testing.T) {
 			root, common, admin := fsReadGitFixture(t)
 			outside := wstestutil.CanonicalTempDir(t)
@@ -138,6 +174,19 @@ func TestFSReadGitLinkedMetadataGuards(t *testing.T) {
 				}
 			case "wrong-backlink":
 				mustWrite(t, admin, "gitdir", filepath.Join(outside, ".git")+"\n")
+			case "unclean-relative-backlink", "wrong-relative-backlink":
+				backTarget := filepath.Join(root, ".git")
+				if corruption == "wrong-relative-backlink" {
+					backTarget = filepath.Join(outside, ".git")
+				}
+				back, err := filepath.Rel(admin, backTarget)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if corruption == "unclean-relative-backlink" {
+					back = "." + string(filepath.Separator) + back
+				}
+				mustWrite(t, admin, "gitdir", filepath.ToSlash(back)+"\n")
 			case "nested-marker":
 				target = filepath.Join(root, "nested")
 				mustWrite(t, target, ".git", "gitdir: "+admin+"\n")

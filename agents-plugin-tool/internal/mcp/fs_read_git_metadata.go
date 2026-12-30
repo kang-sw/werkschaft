@@ -66,7 +66,8 @@ func (o *fsWalkOptions) linkedIgnore(repo, gitPath, pointer, scope string) []fsI
 	common := filepath.Dir(filepath.Dir(admin))
 	backlink, _, ok := o.readGitMetadata(fsReadMetadataResolve(admin, "gitdir"))
 	back := filepath.FromSlash(strings.TrimSpace(string(backlink)))
-	if !ok || filepath.Clean(back) != back || !fsReadSamePath(back, gitPath) {
+	backPath := fsReadMetadataResolve(admin, back)
+	if !ok || filepath.Clean(back) != back || !fsReadSamePath(backPath, gitPath) || !fsReadMetadataPath(backPath) {
 		return nil
 	}
 	data, _, ok := o.readGitMetadata(fsReadMetadataResolve(admin, "commondir"))
