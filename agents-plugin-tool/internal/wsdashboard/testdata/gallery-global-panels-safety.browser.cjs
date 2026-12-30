@@ -260,18 +260,27 @@ async function runSafetyScenarios(env) {
     await waitCount(gDot(page), 0, 'S5b cleared global panels');
     await pinScratchpad(page, 'Swap Roundtrip', 'roundtrip while pending', true);
     await waitCount(sDots(page), 1, 'S5b session scratchpad pinned');
+    const menuButton = page.locator('#bgal .gal-page[data-active] .bcard[data-kind="scratchpad"] button.bc-menu');
+    const promote = page.locator('.lmenu.gal-card-menu [data-act="promote"]');
+    // Deliver the late board scroll even when restoration finished before the click.
+    await menuButton.click();
+    await page.locator('#bcol').dispatchEvent('scroll', { bubbles: false });
+    assert.equal(await promote.isVisible(), true, 'S5b board scroll leaves Gallery Promote open');
+    await page.locator('#bgal .gal-page[data-active]').dispatchEvent('scroll', { bubbles: false });
+    assert.equal(await promote.count(), 0, 'S5b scrolling the active Gallery page dismisses the menu');
+
     addSeen = deferred(); addRelease = deferred();
     holdAdd = true;
-    await page.locator('#bgal .gal-page[data-active] .bcard[data-kind="scratchpad"] button.bc-menu').click();
-    await page.locator('.lmenu.gal-card-menu [data-act="promote"]').click();
+    await menuButton.click();
+    await promote.click();
     await addSeen.promise;
     await swapToSession(tab, page, 'livepeer');
     await swapToSession(tab, page, 'livesession');
     await waitCount(sDots(page), 1, 'S5b rehydrated session scratchpad still docked while pending');
     // Second Promote click on rehydrated card must be ignored while first POST is in flight.
     await sDots(page).first().click();
-    await page.locator('#bgal .gal-page[data-active] .bcard[data-kind="scratchpad"] button.bc-menu').click();
-    await page.locator('.lmenu.gal-card-menu [data-act="promote"]').click();
+    await menuButton.click();
+    await promote.click();
     addRelease.resolve();
     await waitCount(page.locator('#bgal .gal-dot.global[data-kind="scratchpad"]'), 1, 'S5b exactly one global panel created');
     await waitCount(sDots(page), 0, 'S5b rehydrated session card closed when POST resolved');
