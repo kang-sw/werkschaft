@@ -59,6 +59,11 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 		depth int
 		rules []fsIgnoreRule
 	}
+	if fsWalkReach(protection) != nil {
+		if err := protection.CheckPath(root); err != nil {
+			return err
+		}
+	}
 	var rules []fsIgnoreRule
 	if o.respectIgnore {
 		var excluded bool
@@ -79,6 +84,20 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 		current := queue[0]
 		queue = queue[1:]
 		dir := current.path
+		if fsWalkReach(protection) != nil {
+			if err := protection.CheckPath(dir); err != nil {
+				if dir == root || errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+					return err
+				}
+				continue
+			}
+			if dir != root {
+				info, err := os.Lstat(dir)
+				if err != nil || !info.IsDir() {
+					continue // a queued directory may have become a symlink
+				}
+			}
+		}
 		f, err := os.Open(dir)
 		if err != nil {
 			if dir == root {
@@ -97,7 +116,13 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 		openedDir := protection.OpenedPath(f)
 		rules := current.rules
 		if o.respectIgnore {
-			local := o.readIgnore(filepath.Join(dir, ".gitignore"))
+			ignorePath := fsWalkEntryPath(protection, dir, ".gitignore")
+			var local []fsIgnoreRule
+			if fsWalkReach(protection) != nil && openedDir != "" {
+				local = o.readIgnoreRules(ignorePath, openedDir)
+			} else {
+				local = o.readIgnore(ignorePath)
+			}
 			if o.protectionErr != nil {
 				f.Close()
 				return o.protectionErr
@@ -118,7 +143,7 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 			entries, err := f.ReadDir(min(fsWalkBatch, max(1, fsGrepScanEntries-o.entries+1)))
 			sort.Slice(entries, func(a, b int) bool { return entries[a].Name() < entries[b].Name() })
 			for _, e := range entries {
-				p := filepath.Join(dir, e.Name())
+				p := fsWalkEntryPath(protection, dir, e.Name())
 				// Stop diagnostics may name only admitted entries, including links.
 				if protection.DeniesEntry(dir, openedDir, e.Name()) ||
 					(e.Type()&fs.ModeSymlink != 0 && protection.DeniesLink(p)) {
@@ -131,13 +156,18 @@ func fsWalk(root string, protection *fsProtection, visit func(path string, d fs.
 				o.entries++
 				if o.entries > fsGrepScanEntries {
 					f.Close()
-					o.halt("entries", filepath.Join(dir, e.Name()))
+					o.halt("entries", fsWalkEntryPath(protection, dir, e.Name()))
 					return stop()
 				}
 				if e.Name() == ".git" && (e.IsDir() || o.directories) {
 					continue
 				}
-				if o.respectIgnore && fsIgnored(rules, p, e.IsDir()) {
+				ignorePath := p
+				if fsWalkReach(protection) != nil && openedDir != "" {
+					// Match physical scopes without resolving ordinary entries again.
+					ignorePath = filepath.Join(openedDir, e.Name())
+				}
+				if o.respectIgnore && fsIgnored(rules, ignorePath, e.IsDir()) {
 					continue
 				}
 				if e.IsDir() {
@@ -211,7 +241,7 @@ func fsList(lim fsLimits, guard *fsCacheGuard, path, glob string) (string, error
 	var names []string
 	for _, e := range entries {
 		if !matcher.MatchString(e.Name()) || protection.DeniesEntry(path, openedDir, e.Name()) ||
-			(e.Type()&fs.ModeSymlink != 0 && protection.DeniesLink(filepath.Join(path, e.Name()))) {
+			(e.Type()&fs.ModeSymlink != 0 && protection.DeniesLink(fsWalkEntryPath(protection, path, e.Name()))) {
 			continue
 		}
 		name := e.Name()
@@ -306,7 +336,7 @@ func fsListJSON(lim fsLimits, guard *fsCacheGuard, path, glob string) (string, e
 	}
 	for _, e := range entries {
 		if !matcher.MatchString(e.Name()) || protection.DeniesEntry(path, openedDir, e.Name()) ||
-			(e.Type()&fs.ModeSymlink != 0 && protection.DeniesLink(filepath.Join(path, e.Name()))) {
+			(e.Type()&fs.ModeSymlink != 0 && protection.DeniesLink(fsWalkEntryPath(protection, path, e.Name()))) {
 			continue
 		}
 		item := entry{Name: e.Name(), IsDir: e.IsDir(), IsSymlink: e.Type()&fs.ModeSymlink != 0}

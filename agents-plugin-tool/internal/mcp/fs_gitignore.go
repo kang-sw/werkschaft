@@ -360,16 +360,35 @@ func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
 // The returned FileInfo comes from the opened handle (fsCheckOpened), not
 // a path-based Stat.
 func (o *fsWalkOptions) readIgnoreInputMeta(path string, maxBytes int64) ([]byte, os.FileInfo, bool) {
-	if o.checkTime(path) || o.protection.DeniesName(path) {
+	return o.readIgnoreInputProtected(path, maxBytes, o.protection, false)
+}
+
+func (o *fsWalkOptions) readIgnoreInputProtected(path string, maxBytes int64, protection *fsProtection, metadata bool) ([]byte, os.FileInfo, bool) {
+	frontier := path
+	if metadata {
+		frontier = fsWalkReach(o.protection).root
+	}
+	if o.checkTime(frontier) || protection.DeniesName(path) {
 		return nil, nil, false
 	}
 	if o.files >= fsGrepMaxFiles {
-		o.halt("files", path)
+		o.halt("files", frontier)
 		return nil, nil, false
 	}
 	if o.bytes >= fsGrepScanBytes {
-		o.halt("bytes", path)
+		o.halt("bytes", frontier)
 		return nil, nil, false
+	}
+	if fsWalkReach(o.protection) != nil {
+		if err := protection.CheckPath(path); err != nil {
+			if errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+				o.protectionErr = err
+			}
+			return nil, nil, false
+		}
+		if metadata && !fsReadMetadataPath(path) {
+			return nil, nil, false
+		}
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -383,10 +402,10 @@ func (o *fsWalkOptions) readIgnoreInputMeta(path string, maxBytes int64) ([]byte
 	o.files++
 	o.entries++
 	if o.entries > fsGrepScanEntries {
-		o.halt("entries", path)
+		o.halt("entries", frontier)
 		return nil, nil, false
 	}
-	info, err = fsCheckOpened(f, o.protection)
+	info, err = fsCheckOpened(f, protection)
 	if errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
 		o.protectionErr = err
 		return nil, nil, false
@@ -394,11 +413,21 @@ func (o *fsWalkOptions) readIgnoreInputMeta(path string, maxBytes int64) ([]byte
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, nil, false
 	}
+	if metadata {
+		lookup := fsHandlePath
+		if reach := fsWalkReach(o.protection); reach != nil && reach.handlePath != nil {
+			lookup = reach.handlePath
+		}
+		opened, ok := lookup(f)
+		if !ok || !fsReadSamePath(path, opened) || !fsReadMetadataPath(path) {
+			return nil, nil, false
+		}
+	}
 	remaining := fsGrepScanBytes - o.bytes
 	data, readErr := io.ReadAll(io.LimitReader(f, min(maxBytes+1, remaining)))
 	o.bytes += int64(len(data))
 	if o.bytes >= fsGrepScanBytes {
-		o.halt("bytes", path)
+		o.halt("bytes", frontier)
 	}
 	if readErr != nil || int64(len(data)) > maxBytes || info.Size() > int64(len(data)) {
 		return nil, nil, false
@@ -407,48 +436,89 @@ func (o *fsWalkOptions) readIgnoreInputMeta(path string, maxBytes int64) ([]byte
 }
 
 func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
+	discoveryBase, boundary := base, ""
+	reach := fsWalkReach(o.protection)
+	if reach != nil {
+		if err := o.protection.CheckPath(base); err != nil {
+			o.protectionErr = err
+			return nil, false
+		}
+		real, ok := fsReadPhysicalPath(base)
+		if !ok {
+			return nil, false
+		}
+		discoveryBase = real
+		boundary = reach.admittedRoot(real)
+		if boundary == "" || !reach.contains(base) {
+			// Artifacts have no admittedRoot. Bound discovery to the contiguous
+			// admitted artifact subtree without probing its unadmitted parent.
+			boundary = real
+			if reach.contains(base) && reach.contains(real) {
+				for parent := filepath.Dir(boundary); parent != boundary && reach.contains(parent); parent = filepath.Dir(boundary) {
+					boundary = parent
+				}
+			}
+		}
+	}
 	repo := ""
-	for dir := base; ; dir = filepath.Dir(dir) {
+	var marker os.FileInfo
+	for dir := discoveryBase; ; dir = filepath.Dir(dir) {
 		if o.checkTime(dir) {
 			return nil, false
 		}
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			repo = dir
+		gitPath := filepath.Join(dir, ".git")
+		if reach != nil {
+			if err := o.protection.CheckPath(gitPath); err != nil {
+				if errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+					o.protectionErr = err
+				}
+				break
+			}
+		}
+		if info, err := os.Lstat(gitPath); err == nil {
+			repo, marker = dir, info
 			break
 		}
-		if filepath.Dir(dir) == dir {
+		if dir == boundary || filepath.Dir(dir) == dir {
 			break
 		}
 	}
 	if repo == "" {
-		return nil, false
+		if reach == nil {
+			return nil, false
+		}
+		repo = boundary
 	}
 	gitPath := filepath.Join(repo, ".git")
-	info, _ := os.Lstat(gitPath)
 	exclude := ""
-	if info != nil && info.IsDir() {
+	var rules []fsIgnoreRule
+	if marker != nil && marker.IsDir() {
 		exclude = filepath.Join(gitPath, "info", "exclude")
-	} else if info != nil {
+	} else if marker != nil {
 		text := strings.TrimSpace(string(o.readIgnoreInput(gitPath, 1<<20)))
 		if strings.HasPrefix(text, "gitdir:") {
-			gitDir := fsResolvePath(repo, strings.TrimSpace(strings.TrimPrefix(text, "gitdir:")))
-			common := strings.TrimSpace(string(o.readIgnoreInput(filepath.Join(gitDir, "commondir"), 1<<20)))
-			if common != "" {
-				exclude = filepath.Join(fsResolvePath(gitDir, common), "info", "exclude")
+			pointer := strings.TrimSpace(strings.TrimPrefix(text, "gitdir:"))
+			if reach != nil {
+				rules = o.linkedIgnore(repo, gitPath, pointer, repo)
+			} else {
+				gitDir := fsResolvePath(repo, pointer)
+				common := strings.TrimSpace(string(o.readIgnoreInput(filepath.Join(gitDir, "commondir"), 1<<20)))
+				if common != "" {
+					exclude = filepath.Join(fsResolvePath(gitDir, common), "info", "exclude")
+				}
 			}
 		}
 	}
-	var rules []fsIgnoreRule
 	if exclude != "" {
 		rules = o.readIgnoreRules(exclude, repo)
 	}
-	rel, _ := filepath.Rel(repo, base)
+	rel, _ := filepath.Rel(repo, discoveryBase)
 	dir := repo
 	for _, segment := range strings.Split(rel, string(filepath.Separator)) {
-		if dir == base {
+		if dir == discoveryBase {
 			break
 		}
-		rules = append(rules, o.readIgnore(filepath.Join(dir, ".gitignore"))...)
+		rules = append(rules, o.readIgnoreRules(filepath.Join(dir, ".gitignore"), dir)...)
 		dir = filepath.Join(dir, segment)
 		if fsIgnored(rules, dir, true) {
 			return rules, true
