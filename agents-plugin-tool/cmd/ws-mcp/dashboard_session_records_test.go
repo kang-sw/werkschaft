@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"io/fs"
 	"net/http"
@@ -148,6 +149,145 @@ func TestDaemonSessionRecordsEndpointWiring(t *testing.T) {
 	}
 }
 
+// assertRenderCaptureRouting pins the structure that gives every hosted render
+// the daemon captures, without counting how many callbacks exist.
+func assertRenderCaptureRouting(t *testing.T, source string) {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "dashboard_runner.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callTo := func(e ast.Expr, name string) *ast.CallExpr {
+		call, ok := e.(*ast.CallExpr)
+		if !ok {
+			return nil
+		}
+		if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != name {
+			return nil
+		}
+		return call
+	}
+	isRestoreBundle := func(name string) bool {
+		return name == "renderHostedRestoreBundle" || name == "renderWorkerRestoreBundle"
+	}
+	// exposed returns the render wrapped by withPrepareExposure, or nil.
+	exposed := func(e ast.Expr) ast.Expr {
+		call := callTo(e, "withPrepareExposure")
+		if call == nil || len(call.Args) != 2 || types.ExprString(call.Args[1]) != "exposure" {
+			return nil
+		}
+		return call.Args[0]
+	}
+
+	closures := map[string][]*ast.FuncLit{}
+	uses, calls := map[string]int{}, map[string]int{}
+	withExposure := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Ident:
+			uses[n.Name]++
+		case *ast.AssignStmt:
+			for i, lhs := range n.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && i < len(n.Rhs) {
+					if lit, ok := n.Rhs[i].(*ast.FuncLit); ok {
+						closures[id.Name] = append(closures[id.Name], lit)
+					}
+				}
+			}
+		case *ast.CompositeLit:
+			if n.Type != nil && types.ExprString(n.Type) == "mcp.HostedRender" {
+				t.Error("a hosted render is built without the shared capture")
+			}
+		case *ast.CallExpr:
+			id, ok := n.Fun.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			calls[id.Name]++
+			if !isRestoreBundle(id.Name) || len(n.Args) == 0 {
+				return true
+			}
+			render := n.Args[0]
+			if inner := exposed(render); inner != nil {
+				render = inner
+			}
+			if types.ExprString(render) != "restoreRender(backend, key, cause)" {
+				t.Errorf("%s bypasses restoreRender's shared capture: %s", id.Name, types.ExprString(n.Args[0]))
+			}
+		case *ast.KeyValueExpr:
+			key, ok := n.Key.(*ast.Ident)
+			if !ok || !strings.HasSuffix(key.Name, "WithExposure") {
+				return true
+			}
+			withExposure[key.Name] = true
+			lit, ok := n.Value.(*ast.FuncLit)
+			if !ok {
+				t.Errorf("%s is not an inline callback", key.Name)
+				return true
+			}
+			returns := 0
+			ast.Inspect(lit.Body, func(n ast.Node) bool {
+				ret, ok := n.(*ast.ReturnStmt)
+				if !ok {
+					return true
+				}
+				returns++
+				var inner ast.Expr
+				want := "withConversation(render(backends[backend]), key)"
+				if len(ret.Results) == 1 {
+					if call, ok := ret.Results[0].(*ast.CallExpr); ok && len(call.Args) > 0 {
+						inner = exposed(call.Args[0])
+						if isRestoreBundle(types.ExprString(call.Fun)) {
+							want = "restoreRender(backend, key, cause)"
+						}
+					}
+				}
+				if inner == nil || types.ExprString(inner) != want {
+					t.Errorf("%s does not wrap %s with withPrepareExposure", key.Name, want)
+				}
+				return true
+			})
+			if returns == 0 {
+				t.Errorf("%s returns no render", key.Name)
+			}
+		}
+		return true
+	})
+
+	if len(closures["render"]) != 1 || len(closures["restoreRender"]) != 1 {
+		t.Fatal("shared render helpers are not each defined exactly once")
+	}
+	// Every mention of the bundle renderers must be a direct call, so none can
+	// be aliased around the argument check above.
+	for _, name := range []string{"renderHostedRestoreBundle", "renderWorkerRestoreBundle"} {
+		if calls[name] == 0 || uses[name] != calls[name] {
+			t.Errorf("%s: %d uses, %d direct calls", name, uses[name], calls[name])
+		}
+	}
+	contains := func(lit *ast.FuncLit, want string) bool {
+		found := false
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && types.ExprString(call) == want {
+				found = true
+			}
+			return !found
+		})
+		return found
+	}
+	if calls["hostedRender"] != 1 || uses["hostedRender"] != 1 ||
+		!contains(closures["render"][0], "hostedRender(reg, boards, runner)") {
+		t.Error("hostedRender must be called only once, inside the shared render helper")
+	}
+	if !contains(closures["restoreRender"][0], "render(backends[backend])") {
+		t.Error("restoreRender bypasses the shared render capture")
+	}
+	for _, name := range []string{"LeadManualWithExposure", "WorkerRestoreBundleWithExposure", "RestoreBundleWithExposure"} {
+		if !withExposure[name] {
+			t.Errorf("%s callback is missing", name)
+		}
+	}
+}
+
 // Render callbacks run only when a conversation launches. Pin their capture
 // alongside the runtime constructor checks above, without launching harnesses.
 func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
@@ -162,12 +302,7 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 	if !strings.Contains(source, "r.SessionRecords = companion.sessionRecords") {
 		t.Fatal("render lost daemon cache")
 	}
-	if strings.Count(source, "render(backends[") != 8 {
-		t.Fatal("a hosted renderer bypasses the shared capture")
-	}
-	if strings.Count(source, "restoreRender(backend, key, cause)") != 2 {
-		t.Fatal("a restore renderer bypasses restoreRender's shared capture")
-	}
+	assertRenderCaptureRouting(t, source)
 	// The workflow-mode manual callback uses the same render() capture as its
 	// siblings, taking the captured workflow mode through it.
 	if !strings.Contains(source, "LeadManualWithMode: func(backend, dir, key string, mode wsflowmode.ModeID)") {
