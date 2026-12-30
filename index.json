@@ -672,7 +672,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T02:18:47Z"
+        "touched_at": "2026-12-30T02:20:31Z",
+        "impl": {
+          "branch": "impl/develop/vowel-skies-wing"
+        }
       }
     },
     "261230-refactor-llm-compaction-part2-b1-b3": {
