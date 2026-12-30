@@ -51,6 +51,10 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 			t.Error("native fallback must remain in compaction")
 		}
 
+		if row.Key == wsconfig.ItemFSReadConfinement && (row.Section != "execution" || row.Control != "choice" || row.Surface != "hidden" || len(row.Selectors) != 0) {
+			t.Errorf("%s: expected hidden execution choice without selectors: %+v", row.Key, row)
+		}
+
 		keys = append(keys, row.Key)
 		if row.Surface != "" && !validCatalogSurface(row.Surface) {
 			t.Errorf("%s: surface %q is not one of %v", row.Key, row.Surface, catalogSurfaces)
@@ -210,14 +214,14 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 
 // catalogSurfaces lists the values a catalog row's optional surface field may
 // take. An absent surface means the settings panel.
-var catalogSurfaces = []string{"deprecated", "unimplemented", "voice", "extensions", "tier_routing"}
+var catalogSurfaces = []string{"deprecated", "unimplemented", "voice", "extensions", "tier_routing", "hidden"}
 
 func validCatalogSurface(surface string) bool { return slices.Contains(catalogSurfaces, surface) }
 
 func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	t.Parallel()
 
-	if !validCatalogSurface("deprecated") || !validCatalogSurface("unimplemented") || validCatalogSurface("companion-modal") || validCatalogSurface("") || validCatalogSurface("panel") || validCatalogSurface("Deprecated") {
+	if !validCatalogSurface("deprecated") || !validCatalogSurface("unimplemented") || !validCatalogSurface("hidden") || validCatalogSurface("companion-modal") || validCatalogSurface("") || validCatalogSurface("panel") || validCatalogSurface("Deprecated") {
 		t.Fatal("surface validation must accept only catalogSurfaces")
 	}
 	raw, err := os.ReadFile("../wsdashboard/assets/dashboard-settings-catalog.json")
@@ -257,7 +261,13 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	var panelCompanion []string
 	for _, row := range ui {
-		if slices.Contains(deprecatedKeys, row.Key) {
+		if row.Key == wsconfig.ItemFSReadConfinement {
+			if row.Surface != "hidden" {
+				t.Errorf("%s: expected hidden surface, got %q", row.Key, row.Surface)
+			}
+		} else if row.Surface == "hidden" {
+			t.Errorf("%s: unexpected hidden surface", row.Key)
+		} else if slices.Contains(deprecatedKeys, row.Key) {
 			if row.Surface != "deprecated" {
 				t.Errorf("%s is deprecated and must be hidden from the panel, surface %q", row.Key, row.Surface)
 			}
@@ -296,6 +306,9 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	rows := map[string]struct{ Surface string }{}
 	for _, row := range ui {
 		rows[row.Key] = struct{ Surface string }{Surface: row.Surface}
+	}
+	if row, ok := rows[wsconfig.ItemFSReadConfinement]; !ok || row.Surface != "hidden" {
+		t.Fatalf("%s catalog row = %+v, want hidden surface", wsconfig.ItemFSReadConfinement, row)
 	}
 	if row, ok := rows[wsconfig.ItemAgentUserMessagePreRouter]; !ok || row.Surface != "deprecated" {
 		t.Fatalf("%s catalog row = %+v, want deprecated surface", wsconfig.ItemAgentUserMessagePreRouter, row)

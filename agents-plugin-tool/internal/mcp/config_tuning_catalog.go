@@ -345,7 +345,7 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 		Current:        currentWorkflowPreference(resolver, sessionKey, dynamicEntry.Key),
 	})
 
-	for _, declared := range []declaredConfigKey{prepareModeKey, prepareTimeoutSecKey} {
+	for _, declared := range []declaredConfigKey{fsReadConfinementKey, prepareModeKey, prepareTimeoutSecKey} {
 		entry := registryEntryByKey(declared.Key)
 		appendKnob(entry, tuningKnob{
 			ID:          entry.Key,

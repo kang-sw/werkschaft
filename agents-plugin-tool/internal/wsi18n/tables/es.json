@@ -5091,6 +5091,8 @@
   "js.settings.key.exec.native_tool_removal.label": "Reemplazar las herramientas de shell nativas",
   "js.settings.key.fs.native_tool_removal.description": "Activado (predeterminado) sustituye las herramientas de archivos nativas por ws fs.* al próximo inicio de sesiones Claude o Pi alojadas en el panel, solo con una versión verificada del arnés. Codex, AGY y Werk no cambian. Desactivado conserva las herramientas nativas.",
   "js.settings.key.fs.native_tool_removal.label": "Reemplazar las herramientas de archivos nativas",
+  "js.settings.key.fs.read_confinement.description": "Controla las lecturas fs.* de agentes secundarios alojados con autoridad read-only o workdir-write. off (predeterminado) conserva el comportamiento existente; warn permite lecturas fuera del árbol de trabajo y del alcance de lectura permitido con diagnósticos; enforce las rechaza. Los líderes y los agentes secundarios con autoridad completa están exentos. Admite los ámbitos de sesión, proyecto, repositorio y global; el predeterminado es proyecto.",
+  "js.settings.key.fs.read_confinement.label": "Confinamiento de lectura de archivos",
   "js.settings.key.git.merge_size_extensions.description": "Extensiones separadas por espacios que se comprueban en una fusión.",
   "js.settings.key.git.merge_size_extensions.label": "Extensiones de control de fusiones",
   "js.settings.key.git.merge_size_hard_bytes.description": "Avisa al cambiar archivos que alcanzan este número de bytes (81920 = 80 KiB). Cero desactiva el límite.",

@@ -5091,6 +5091,8 @@
   "js.settings.key.exec.native_tool_removal.label": "Remplacer les outils shell natifs",
   "js.settings.key.fs.native_tool_removal.description": "Activé (par défaut) remplace les outils de fichiers natifs par ws fs.* au prochain démarrage des sessions Claude ou Pi hébergées par le tableau de bord, uniquement avec une version vérifiée du harnais. Codex, AGY et Werk restent inchangés. Désactivé conserve les outils natifs.",
   "js.settings.key.fs.native_tool_removal.label": "Remplacer les outils de fichiers natifs",
+  "js.settings.key.fs.read_confinement.description": "Contrôle les lectures fs.* des sous-agents hébergés avec les droits read-only ou workdir-write. off (par défaut) conserve le comportement existant ; warn autorise les lectures hors de l’arbre de travail et du périmètre de lecture autorisé avec des diagnostics ; enforce les refuse. Les responsables et les sous-agents avec les pleins droits sont exemptés. Portées session, projet, dépôt et globale prises en charge ; projet par défaut.",
+  "js.settings.key.fs.read_confinement.label": "Confinement de lecture des fichiers",
   "js.settings.key.git.merge_size_extensions.description": "Extensions séparées par des espaces soumises au contrôle de taille.",
   "js.settings.key.git.merge_size_extensions.label": "Extensions contrôlées à la fusion",
   "js.settings.key.git.merge_size_hard_bytes.description": "Avertit pour tout fichier modifié qui atteint ce nombre d’octets (81920 = 80 KiB). Zéro désactive la limite.",
