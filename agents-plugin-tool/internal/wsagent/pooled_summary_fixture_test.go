@@ -31,6 +31,7 @@ type controlledSummaryPool struct {
 	err                error
 	unsupported        bool
 	restart            bool
+	handoff            bool
 	once               sync.Once
 }
 
@@ -45,10 +46,27 @@ func newRestartSummaryPool() *controlledSummaryPool {
 	p.restart = true
 	return p
 }
+
+// newHandoffSummaryPool opts into the live handoff limits independently of
+// restart replay. Ordinary and restart fixtures keep their existing checks.
+func newHandoffSummaryPool() *controlledSummaryPool {
+	p := newControlledSummaryPool()
+	p.handoff = true
+	return p
+}
 func (p *controlledSummaryPool) SupportsHarness(h string) bool {
 	return !p.unsupported && !p.unsupportedHarness[h]
 }
 func (p *controlledSummaryPool) checkBudgets(ctx context.Context, req EphemeralRequest) error {
+	if p.handoff {
+		dl, ok := ctx.Deadline()
+		remaining := time.Until(dl)
+		if !ok || remaining > 5*time.Minute || remaining < 5*time.Minute/2 || req.Timeout != 0 ||
+			req.ResponseStartTimeout != 30*time.Second || req.InferenceTimeout != 2*time.Minute {
+			return errors.New("live handoff summary must use 30s/2m attempts under a 5m deadline")
+		}
+		return nil
+	}
 	if !p.restart {
 		// The caller applies only the fold-wide budget; it must always admit a
 		// full per-attempt response-start + inference window.

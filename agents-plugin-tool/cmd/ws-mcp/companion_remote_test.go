@@ -291,3 +291,28 @@ func assertClosedCompanionAdmission(t *testing.T, f *companionFixture, store *ws
 		t.Fatal("closed Brain admitted inbound mail")
 	}
 }
+
+// A forced disk projection must not turn the durably held Brain into an
+// ineligible stopped session while its replacement summary is still running.
+func TestCompanionHeldRemoteClassificationAfterRefresh(t *testing.T) {
+	f := newCompanionPooledFixture(t)
+	prev := f.initial(t)
+	f.begin(t, prev)
+	f.daemon.Index().Refresh()
+	if got := f.remote.classify(prev.ReplyID); got != wsremote.AutoWake {
+		t.Fatalf("held predecessor after forced refresh class=%s want=%s", got, wsremote.AutoWake)
+	}
+	store := f.remote.store.Load()
+	req := wsremote.InboundRequest{ClientID: "fixture-phone", ConvID: "chat", EventID: "after-refresh",
+		SessionReplyID: prev.ReplyID, ConvKind: wsremote.DirectMessage, Content: "refresh-window-input"}
+	if _, err := store.AdmitInbound(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	f.assertStopped(t, prev.ReplyID, 1)
+	next := f.finish(t, prev.ReplyID)
+	f.delivered(t, next.ReplyID, "refresh-window-input")
+	if f.remote.classify(prev.ReplyID) == wsremote.AutoWake {
+		t.Fatal("superseded predecessor remains wakeable")
+	}
+	assertRemoteBinding(t, store, next.ReplyID, wsremote.RemoteBound)
+}

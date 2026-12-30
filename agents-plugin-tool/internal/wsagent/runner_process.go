@@ -110,8 +110,8 @@ func (c *conv) startProcess() error {
 
 func (c *conv) startProcessWithRecovery(start *pendingRestartAdmission) error {
 	err := c.startProcessAttempt(start)
-	if err == nil {
-		return nil
+	if err == nil || rotationPending(err) != nil {
+		return err
 	}
 	handled, recoveryErr := c.recoverMissingNativeSession(err)
 	if !handled {
@@ -128,6 +128,9 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
+	if c.companionHold.Load() {
+		return errCompanionHandoffHeld
+	}
 	c.workflowModeDurableFresh = false
 	if c.degenerationFenced {
 		return errors.New("degeneration disposal unconfirmed")
@@ -232,6 +235,13 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	}
 	if rp.Definition.Lead != rec.Lead {
 		return fmt.Errorf("agent profile %q changed its lead setting; refusing to start", rec.Profile)
+	}
+	if pc := rec.PendingCompaction; pc != nil && pc.Recovery != nil && pc.Stage != compactStageCompleted {
+		return c.startSessionRecoveryRotation()
+	}
+	if c.acpRecoveryDeferred {
+		c.queueNativeRecoveryRestore()
+		c.acpRecoveryDeferred = false
 	}
 	if c.r.durableProcess(rec.Backend) && rec.SessionID == "" {
 		session := newReportID()

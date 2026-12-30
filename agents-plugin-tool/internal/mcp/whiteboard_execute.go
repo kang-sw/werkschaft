@@ -340,13 +340,19 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	// (or transfers it atomically to a pending replacement).
 	p.turn = wsagent.NewPersistentTurn(async, p.prepare, func() { boards.releaseExecution(p) })
 	turn := p.turn
+	// Cancellation remains armed while dispatch or the inline waiter owns the
+	// handler. Stop it before the handler's own deferred cancellation runs.
+	stopCallerCancellation := context.AfterFunc(wait, turn.Cancel)
+	defer stopCallerCancellation()
+	dispatchCtx, stopDispatch := mergeDone(wait, turn.BoardSidecarContext())
+	defer stopDispatch()
 	var drain *boardReplaceDrain
 	waitOnly := false
 	if p.replaceExecutor {
 		// One 15s drain budget from this initial reserve attempt
 		// through the runner guard in dispatch; spawn and the
 		// post-admission waiter keep the original wait context.
-		drain = s.newBoardReplaceDrain(wait)
+		drain = s.newBoardReplaceDrain(dispatchCtx)
 		defer drain.stop()
 		w, err := boards.reserveBoardReplacement(p, drain)
 		if err != nil {
@@ -380,7 +386,7 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
 	caller = s.withParentWorkflowMode(caller)
-	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn, drain, waitOnly); err != nil {
+	if err := s.dispatchBoardExecution(dispatchCtx, caller, p, prompt, turn, drain, waitOnly); err != nil {
 		// No child loop owns the reservation on failed admission.
 		turn.Cancel()
 		release()
@@ -398,6 +404,7 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 		return cancelled()
 	}
 	inFlight := func() response {
+		stopCallerCancellation()
 		return toolTextResponse(id, p.result("in_flight").format(p.json), nil)
 	}
 	if async {
@@ -502,7 +509,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	}, p.warning, s.resolveBoardExecutorRoute, func(old wsagent.Record) error {
 		return s.recoverBoardExecutorKey(p.boardKey, lead.BoardSidecarKey, old)
 	}, func(child string) error {
-		if err := ctx.Err(); err != nil {
+		if err := turn.BoardSidecarContext().Err(); err != nil {
 			return err
 		}
 		current, ok := s.boardSidecarLead(p.boardKey)

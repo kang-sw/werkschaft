@@ -476,6 +476,11 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		}()
 	}
 	interim := decision == settlementInterim || (decision == settlementUndecided && status == TurnDone && c.holding && c.rec.Parent != nil)
+	if g := c.boardReplace.Load(); g != nil && g.handoff && c.owned == nil {
+		// The pending board call has no input on this holder. An unsolicited
+		// old-holder boundary must not consume its record or report its result.
+		interim = true
+	}
 	c.mu.Unlock()
 
 	rec := c.record()
@@ -1208,6 +1213,9 @@ func (r *Runner) childSettlementKey(rec Record, mark uint64) string {
 	}
 	if rec.BoardSidecarAdmissionKey != "" && rec.BoardSidecarRequest != "" && rec.isBoardSidecar() {
 		return rec.BoardSidecarAdmissionKey
+	}
+	if rec.BoardSidecarRequest != "" && rec.isBoardSidecar() {
+		return r.childAdmissionKey(rec, "board", rec.BoardSidecarRequest)
 	}
 	// A failed launch or abandoned standalone cut can follow an already
 	// consumed boundary. Never reuse the open turn's witness.

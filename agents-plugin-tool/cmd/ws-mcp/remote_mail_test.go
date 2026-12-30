@@ -902,3 +902,80 @@ func testRemoteMailCutoverWake(t *testing.T, stale bool) {
 		t.Errorf("mesh admission=%+v err=%v", result, err)
 	}
 }
+
+// Block the production Enqueue callback after sidecar preparation but before its
+// final companion recheck. A binding cut or explicit close in that window must
+// produce the typed refusal the bridge uses to receipt and retire the event.
+func TestCompanionHeldRemoteLateCallbackTypedRefusal(t *testing.T) {
+	for _, boundary := range []string{"superseded", "closed"} {
+		t.Run(boundary, func(t *testing.T) {
+			f := newCompanionPooledFixture(t)
+			prev := f.initial(t)
+			f.begin(t, prev)
+			rec, _ := f.agents.CompanionRecord(prev.ReplyID)
+			next, err := f.agents.CreateLead(wsagent.BackendClaude, f.root, wsagent.LeadOptions{
+				CompanionRole: mcp.CompanionRoleWork, CompanionSystemPrompt: rec.CompanionSystemPrompt,
+				CompanionHandoffSource: prev.ReplyID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := f.remote.FenceCompanionEnqueue(prev.ReplyID)
+			var releaseOnce sync.Once
+			unlock := func() { releaseOnce.Do(release) }
+			t.Cleanup(unlock)
+			req := wsremote.InboundRequest{ClientID: "fixture-phone", ConvID: "chat", EventID: "late-callback",
+				SessionReplyID: prev.ReplyID, ConvKind: wsremote.DirectMessage, Content: "late-refused-input"}
+			var admissionErr error
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, admissionErr = f.remote.store.Load().AdmitInbound(context.Background(), req)
+			}()
+			wstestutil.Wait(t, "serialized production Enqueue reached companion fence", func() (bool, string) {
+				f.remote.enqueueMu.Lock()
+				defer f.remote.enqueueMu.Unlock()
+				gate := f.remote.enqueues[prev.ReplyID]
+				return gate != nil && gate.users == 2, fmt.Sprintf("gate=%v", gate != nil)
+			})
+			store := f.remote.store.Load()
+			if len(store.Deliveries()) != 1 || len(store.CompletedDeliveries()) != 0 {
+				t.Fatal("callback did not pause at the prepared boundary")
+			}
+			if boundary == "superseded" {
+				// Exercise the binding/publication half independently: the normal
+				// runner Commit also waits on this fence, preventing this race.
+				publish, err := f.daemon.BeginCompanionBrainRemoteHandoff(prev.ReplyID, next.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.daemon.SetCompanionBrainReplyID(next.ID)
+				publish()
+			} else if _, err := f.agents.CloseConversation(prev.ReplyID); err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+			wstestutil.WaitSignal(t, "late production callback returns", done)
+			var typed *wsremote.Error
+			if !errors.As(admissionErr, &typed) || typed.Code != wsremote.SessionStopped {
+				t.Fatalf("late callback err=%T %v want typed SessionStopped", admissionErr, admissionErr)
+			}
+			for _, id := range []string{prev.ReplyID, next.ID} {
+				queue, err := (wsmailbox.Paths{}).Store().ReplyQueue(id)
+				if err != nil || len(queue) != 0 {
+					t.Fatalf("late callback wrote mailbox %s: %+v err=%v", id, queue, err)
+				}
+				f.remote.mu.Lock()
+				tails := len(f.remote.tails[id])
+				f.remote.mu.Unlock()
+				if tails != 0 {
+					t.Fatalf("refused callback wrote attribution on %s", id)
+				}
+			}
+			if len(store.CompletedDeliveries()) != 0 {
+				t.Fatal("refused callback marked delivered")
+			}
+			f.assertStopped(t, prev.ReplyID, 1)
+		})
+	}
+}

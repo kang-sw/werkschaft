@@ -307,7 +307,9 @@ func (c *conv) handle(ev Event) {
 		if !quiet && ev.Live.Kind == wslive.KindCompact && ev.Live.Phase == wslive.CompactStart {
 			if c.summaryPending != nil {
 				c.cancelSummaryRotation(errSummarySuperseded)
-				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+				if c.summaryPending == nil {
+					c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+				}
 			}
 			// The requested compaction started: its own turn holds kick
 			// until it ends.
@@ -407,7 +409,7 @@ func (c *conv) handle(ev Event) {
 		}
 		c.setStatus(func() { c.lastErr = ev.Fatal.Error() })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, ev.Fatal)
-		c.stopProcess("")
+		c.stopFailedProcess()
 		c.notifyProcessCrash()
 	case ev.TurnStart:
 		c.summaryStart(ev)

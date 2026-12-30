@@ -48,7 +48,7 @@ func (r *Runner) canPark() bool {
 // task) would strand forever. The resident loop settles it once the actual
 // inventory is known, then the child can park normally on a later pass.
 func (r *Runner) recordParkable(rec Record) bool {
-	if rec.CloseAfterReport || rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
+	if rec.CompanionHandoffHeld || rec.CompanionHandoffSource != "" || rec.CloseAfterReport || rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
 		rec.ActivityStartedAt != 0 ||
 		rec.TurnOpen || rec.BoardSidecarRequest != "" || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil || rec.WSToolLoss != nil {
 		return false
@@ -506,35 +506,42 @@ func (r *Runner) unparkIfGen(id string, gen uint64) *conv {
 }
 
 func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
+	c, _ := r.unparkForCompanionHandoff(id, gen, checkGen, false)
+	return c
+}
+
+// A companion handoff rehydrates with its no-start gate already published.
+// Even a failed durable write leaves the resident actor held for a retry.
+func (r *Runner) unparkForCompanionHandoff(id string, gen uint64, checkGen, hold bool) (*conv, error) {
 	for {
 		r.mu.Lock()
 		if c := r.convs[id]; c != nil {
 			r.mu.Unlock()
 			if checkGen {
-				return nil
+				return nil, nil
 			}
-			return c
+			return c, nil
 		}
 		if !r.parked[id] || r.closed[id].CloneIncomplete || (checkGen && r.convGen[id] != gen) {
 			r.mu.Unlock()
-			return nil
+			return nil, nil
 		}
 		if ch := r.unparking[id]; ch != nil {
 			r.mu.Unlock()
 			if checkGen {
-				return nil
+				return nil, nil
 			}
 			<-ch
 			continue
 		}
 		if r.closing {
 			r.mu.Unlock()
-			return nil
+			return nil, nil
 		}
 		select {
 		case <-r.quit:
 			r.mu.Unlock()
-			return nil
+			return nil, nil
 		default:
 		}
 		ch := make(chan struct{})
@@ -566,6 +573,11 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 				_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
 			}
 		}
+		var holdErr error
+		if hold {
+			rec.CompanionHandoffHeld = true
+			holdErr = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
+		}
 		// startConvWithCursor enables syncSlotOnStart so c.loop() reconciles
 		// any broadcast that landed between snapshotting harnessCur above and
 		// inserting c into r.convs BEFORE entering select (before c.do returns
@@ -577,14 +589,14 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		r.mu.Unlock()
 		close(ch)
 		if closed {
-			return nil
+			return nil, nil
 		}
 		if c != nil && c.hasHeldInbox() {
 			// Kick any inbox entry already on disk when rehydrating (e.g., a
 			// dashboard post that landed right before or during parking).
 			c.signalInbox()
 		}
-		return c
+		return c, holdErr
 	}
 }
 
@@ -831,7 +843,7 @@ func (c *conv) parkEligibleLocked() bool {
 		return false
 	}
 	rec := &c.rec
-	if c.migrationHold.Load() || c.boardReplace.Load() != nil || c.pendingSettlement != nil || c.closed || c.parkedOut || c.noPark > 0 || c.releasedCheckout != "" || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
+	if c.companionHold.Load() || c.migrationHold.Load() || c.boardReplace.Load() != nil || c.pendingSettlement != nil || c.closed || c.parkedOut || c.noPark > 0 || c.releasedCheckout != "" || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
 		c.replaying || c.holding || c.compacting || c.compactCommand || c.compactInternalTurn || c.cmpActive ||
 		c.bgTasks != 0 || c.held != 0 || len(c.approvals) != 0 || len(c.steered) != 0 || c.isForeign() {
 		return false

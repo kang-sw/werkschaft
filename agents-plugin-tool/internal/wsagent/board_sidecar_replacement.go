@@ -9,13 +9,16 @@ import (
 // replacement spawns. Published on the predecessor loop under wmu+mu;
 // while held the loop keeps inbox, mail and harness events queued and
 // writers refuse at their write locks, but act-based requests stay live
-// so retirement and close remain usable. Handlers that consume a wake
+// so retirement and close remain usable. Executor handoffs reuse this input
+// fence while keeping holder events live. Handlers that consume a wake
 // while guarded simply requeue it (signalInbox/signalMail): the loop
 // masks those channels while the guard is held, so the requeued token
 // stays queued without spinning, and closing done on release
 // re-enables the channels for it. A handler racing release can only
 // requeue a coalesced real wake, never lose one.
 type boardReplacement struct {
+	// handoff keeps holder events live while input stays reserved.
+	handoff  bool
 	childKey string
 	done     chan struct{}
 }

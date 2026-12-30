@@ -660,6 +660,9 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		closed = c.closed
 		active = !closed && (c.turn || c.cmpActive || c.holding || len(c.approvals) != 0)
 		compacting = !closed && c.cmpActive
+		if control := c.companionFold.Load(); !closed && c.rec.CompanionHandoffHeld && control != nil && control.ctx.Err() == nil {
+			compacting = true
+		}
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev
