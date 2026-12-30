@@ -348,7 +348,8 @@
     if (!verified && !isVisibleTarget(el, bcol)) return false;
     if (el.classList?.contains("file-preview-pane")) return invokeReload(window.WsPreview?.paneFor?.(el), "reload");
     var kind = el.getAttribute?.("data-kind") || "";
-    if (kind !== "preview" && kind !== "web" && kind !== "explorer") return false;
+    if (kind !== "preview" && kind !== "web" && kind !== "explorer" &&
+        !(kind === "preview_outside" && el.hasAttribute?.("data-global-card"))) return false;
     if (el.hasAttribute?.("data-global-card")) {
       var gid = el.getAttribute("data-global-card"), m = gid ? globalMounts[gid] : null;
       if (!m || m.unavail || !m.handle || m.card?.disposed) return false;
