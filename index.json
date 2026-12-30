@@ -675,7 +675,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T17:39:03Z"
+        "touched_at": "2026-12-30T17:40:07Z",
+        "impl": {
+          "branch": "impl/develop/woozy-cargo-eel"
+        }
       }
     },
     "261230-feat-ws-fs-pipe-core-engine-and-mcp-tool": {
