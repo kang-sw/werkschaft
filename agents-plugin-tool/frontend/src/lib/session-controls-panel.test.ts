@@ -967,6 +967,112 @@ for (const [name, over, hold, description] of disabledSidecars) {
   });
 }
 
+const prepareModes = ['off', 'shadow', 'warn', 'enforce'] as const;
+
+test('prepare mode stays out of the new-session draft even with a snapshot', t => {
+  const h = mountPanel(baseState({ prepare: { mode: 'warn', overridden: true } }),
+    { surface: 'new', prepare: () => assert.fail('draft write') });
+  t.after(() => h.panel.destroy());
+  assert.equal(row(h, 'prepareMode'), null);
+  assert.equal(h.root.querySelector('[data-prepare-reset]'), null);
+});
+
+for (const surface of ['composer', 'rail'] as const) {
+  test(surface + ' prepare mode pairs a help and source heading with four radios and the selected description', t => {
+    const picks: string[] = [];
+    const h = mountPanel(baseState(), { surface, prepare: mode => picks.push(mode) });
+    t.after(() => h.panel.destroy());
+    assert.equal(row(h, 'prepareMode'), null);
+    h.panel.update(baseState({ prepare: { mode: 'off', overridden: false } }));
+
+    const modes = h.root.querySelector('.d-sc-column');
+    assert.equal(modes.getAttribute('aria-label'), 'js.controls.modes');
+    const group = row(h, 'prepareMode', modes);
+    const [heading, options, footer, hint] = group.children;
+    const title = heading.querySelector('.d-sc-name');
+    assert.equal(title.textContent, 'js.controls.prepare.title');
+    const tip = heading.querySelector('.lmenu-tip');
+    const help = tip.querySelector('button.lmenu-q');
+    const tooltip = tip.querySelector('[role="tooltip"]');
+    assert.equal(help.textContent, '?');
+    assert.equal(help.getAttribute('aria-describedby'), tooltip.id);
+    assert.equal(tooltip.textContent, 'js.controls.prepare.help');
+    const source = heading.querySelector('.d-sc-prepare-source');
+    assert.equal(source.textContent, 'js.controls.prepare.inherited');
+    assert.equal(options.getAttribute('role'), 'radiogroup');
+    assert.equal(options.getAttribute('aria-label'), title.textContent);
+    const radios = options.querySelectorAll('button[role="radio"]');
+    assert.deepEqual(radios.map((r: any) => r.dataset.prepareMode), prepareModes);
+    const description = footer.querySelector('.d-sc-hint');
+    assert.equal(options.getAttribute('aria-describedby'), description.id);
+    const reset = footer.querySelector('[data-prepare-reset]');
+    assert.equal(reset.textContent, 'js.controls.prepare.reset');
+    assert.equal(reset.hidden, true);
+    reset.click();
+    assert.equal(hint.getAttribute('role'), 'status');
+    assert.equal(hint.textContent, 'js.controls.prepare.hint');
+    assert.equal(hint.hidden, true);
+
+    for (const [index, mode] of prepareModes.entries()) {
+      const radio = radios[index];
+      assert.equal(radio.textContent, 'js.controls.prepare.' + mode);
+      radio.click();
+      if (index) h.panel.update(baseState({ prepare: { mode, overridden: true, changed: true } }));
+      for (const r of radios) {
+        assert.equal(r.getAttribute('aria-checked'), String(r === radio));
+        assert.equal(r.getAttribute('tabindex'), r === radio ? '0' : '-1');
+      }
+      assert.equal(description.textContent, 'js.controls.prepare.' + mode + '_description');
+    }
+    assert.equal(source.textContent, 'js.controls.prepare.overridden');
+    assert.equal(reset.hidden, false);
+    assert.equal(hint.hidden, false);
+    reset.focus();
+    reset.click();
+    assert.deepEqual(picks, ['shadow', 'warn', 'enforce', '']);
+    assert.deepEqual(h.changes, []);
+    h.panel.update(baseState({ prepare: { mode: 'shadow', overridden: false, changed: true } }));
+    assert.equal(source.textContent, 'js.controls.prepare.inherited');
+    assert.equal(reset.hidden, true);
+    assert.equal(h.dom.document.activeElement, radios[1]);
+    h.panel.update(baseState());
+    assert.equal(group.hidden, true);
+  });
+
+  test(surface + ' prepare mode keyboard navigation wraps and preserves focus while pending', t => {
+    const picks: string[] = [];
+    const h = mountPanel(baseState({ prepare: { mode: 'off', overridden: false } }), {
+      surface, prepare: mode => picks.push(mode),
+    });
+    t.after(() => h.panel.destroy());
+    const group = row(h, 'prepareMode');
+    const radio = (mode: string) => group.querySelector('[data-prepare-mode="' + mode + '"]');
+    radio('off').focus();
+    key(radio('off'), 'ArrowRight', { ctrlKey: true });
+    key(radio('off'), 'Tab');
+    assert.deepEqual(picks, []);
+    for (const [press, mode] of [
+      ['ArrowLeft', 'enforce'], ['ArrowRight', 'off'], ['ArrowDown', 'shadow'],
+      ['End', 'enforce'], ['ArrowUp', 'warn'], ['Home', 'off'],
+    ] as const) {
+      key(h.dom.document.activeElement, press);
+      assert.deepEqual(picks.splice(0), [mode]);
+      assert.equal(h.dom.document.activeElement, radio(mode));
+      h.panel.update(baseState({ prepare: { mode, overridden: true } }));
+      assert.equal(radio(mode).getAttribute('aria-checked'), 'true');
+    }
+    h.panel.update(baseState({ prepare: { mode: 'off', overridden: true, pending: true } }));
+    for (const el of group.querySelectorAll('[role="radio"], [data-prepare-reset]')) {
+      assert.equal(el.getAttribute('aria-disabled'), 'true');
+      assert.equal(el.disabled, false);
+      el.click();
+    }
+    key(radio('off'), 'ArrowRight');
+    assert.equal(h.dom.document.activeElement, radio('off'));
+    assert.deepEqual(picks, []);
+  });
+}
+
 const workflowState = (over: Partial<PanelState> = {}) => baseState({
   workflowModeSupported: true, workflowModeEffective: 'vanilla', workflowModeWorkspace: 'wsflow',
   workflowModeSessionOverride: true, workflowPreferSubagentSupported: true,
