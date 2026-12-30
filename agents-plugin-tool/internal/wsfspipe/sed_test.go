@@ -250,25 +250,69 @@ func TestPipeSedVFSBypass7(t *testing.T) {
 	}
 }
 
+type sedCountingReader struct {
+	io.Reader
+	segment, reads, bytes, maxRequest int
+}
+
+func (r *sedCountingReader) Read(p []byte) (int, error) {
+	r.reads++
+	r.maxRequest = max(r.maxRequest, len(p))
+	if r.segment > 0 && len(p) > r.segment {
+		p = p[:r.segment]
+	}
+	n, err := r.Reader.Read(p)
+	r.bytes += n
+	return n, err
+}
+
+type sedCountingFS struct {
+	*textTestFS
+	reader *sedCountingReader
+}
+
+func (v *sedCountingFS) Open(path string) (io.ReadCloser, error) {
+	file, err := v.textTestFS.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	v.reader.Reader = file
+	return struct {
+		io.Reader
+		io.Closer
+	}{v.reader, file}, nil
+}
+
 func TestPipeSedQuitDoesNotConsumeRemainder(t *testing.T) {
-	for _, script := range []string{"q", "1q;$p", "n;q", "s/a/A/;q", "$!q"} {
-		t.Run(script, func(t *testing.T) {
-			src := strings.NewReader("a\nb\nc\n")
-			files := &textTestFS{files: fstest.MapFS{"unused": {Data: []byte("secret")}}}
-			var out bytes.Buffer
-			budget := &textTestBudget{}
-			status, err := sedBuiltin(context.Background(), files, src, &out, io.Discard, budget, []string{"sed", script, "-", "unused"}, nil)
-			wantRead := 2
-			if script == "n;q" {
-				wantRead = 4
+	for _, mode := range []string{"stdin", "file"} {
+		for _, segment := range []int{2, 32 << 10} {
+			for _, tc := range []struct{ script, want string }{
+				{"q", "a\n"}, {"1q;$p", "a\n"}, {"n;q", "a\nb\n"},
+				{"s/a/A/;q", "A\n"}, {"$!q", "a\n"},
+			} {
+				t.Run(fmt.Sprintf("%s/%d/%s", mode, segment, tc.script), func(t *testing.T) {
+					src := &sedCountingReader{Reader: strings.NewReader("a\nb\nc\n"), segment: segment}
+					files := &sedCountingFS{textTestFS: &textTestFS{files: fstest.MapFS{
+						"data":   {Data: []byte("a\nb\nc\n")},
+						"unused": {Data: []byte("secret")},
+					}}, reader: src}
+					operand, wantOpens := "-", 0
+					if mode == "file" {
+						operand, wantOpens = "data", 1
+					}
+					var out bytes.Buffer
+					budget := &textTestBudget{}
+					status, err := sedBuiltin(context.Background(), files, src, &out, io.Discard, budget, []string{"sed", tc.script, operand, "unused"}, nil)
+					wantReads := 1
+					if segment == 2 && (tc.script == "n;q" || tc.script == "$!q") {
+						wantReads = 2 // n consumes another record; an evaluated $ probes EOF lazily.
+					}
+					if status != 0 || err != nil || out.String() != tc.want || src.reads != wantReads || src.maxRequest > 32<<10 || files.opened != wantOpens || files.closed != wantOpens || len(budget.reasons) != 0 {
+						t.Fatalf("q read ahead: status=%d err=%v out=%q reads=%d request=%d opens=%d closes=%d reasons=%v", status, err, out.String(), src.reads, src.maxRequest, files.opened, files.closed, budget.reasons)
+					}
+				})
 			}
-			if script == "$!q" {
-				wantRead = 3
-			} // The evaluated $ alone requires one byte of lookahead.
-			if status != 0 || err != nil || src.Len() != len("a\nb\nc\n")-wantRead || files.opened != 0 || len(budget.reasons) != 0 {
-				t.Fatalf("q read ahead: status=%d err=%v remaining=%d opens=%d reasons=%v", status, err, src.Len(), files.opened, budget.reasons)
-			}
-		})
+		}
 	}
 	// q must neither wait for EOF nor read another byte from an upstream stage.
 	dir := wstestutil.CanonicalTempDir(t)
@@ -283,6 +327,48 @@ func TestPipeSedQuitDoesNotConsumeRemainder(t *testing.T) {
 	}})
 	if err != nil || got.ExitCode != 0 || got.Stdout != "a\n" || got.Stderr != "" {
 		t.Fatalf("q pipeline: %+v %v", got, err)
+	}
+}
+
+func TestPipeSedQuitBufferedReads(t *testing.T) {
+	const lines = 65536
+	input := strings.Repeat(strings.Repeat("a", 63)+"\n", lines+512)
+	for _, mode := range []string{"stdin", "file"} {
+		// Exercise both a record within a chunk and the final record in a chunk.
+		for _, quit := range []int{lines - 1, lines} {
+			t.Run(fmt.Sprintf("%s/%d", mode, quit), func(t *testing.T) {
+				src := &sedCountingReader{Reader: strings.NewReader(input)}
+				files := &sedCountingFS{textTestFS: &textTestFS{files: fstest.MapFS{
+					"data": {Data: []byte(input)}, "unused": {Data: []byte("secret")},
+				}}, reader: src}
+				operand, wantOpens := "-", 0
+				if mode == "file" {
+					operand, wantOpens = "data", 1
+				}
+				var out bytes.Buffer
+				budget := &textTestBudget{}
+				status, err := sedBuiltin(context.Background(), files, src, &out, io.Discard, budget, []string{"sed", "-n", fmt.Sprintf("%dq", quit), operand, "unused"}, nil)
+				wantReads := (quit*64 + (32 << 10) - 1) / (32 << 10)
+				if status != 0 || err != nil || out.Len() != 0 || src.reads != wantReads || src.bytes != wantReads*(32<<10) || src.maxRequest > 32<<10 || files.opened != wantOpens || files.closed != wantOpens || len(budget.reasons) != 0 {
+					t.Fatalf("buffered q: status=%d err=%v output=%d reads=%d want=%d bytes=%d request=%d opens=%d closes=%d reasons=%v", status, err, out.Len(), src.reads, wantReads, src.bytes, src.maxRequest, files.opened, files.closed, budget.reasons)
+				}
+			})
+		}
+	}
+	// Cover the admitted VFS's real file handles and the io.Pipe transport too.
+	for _, mode := range []string{"file", "pipe"} {
+		t.Run("pipeline/"+mode, func(t *testing.T) {
+			dir := wstestutil.CanonicalTempDir(t)
+			pipeTestFile(t, dir, "data", input)
+			script := `sed -n '65536q' data unused`
+			if mode == "pipe" {
+				script = `cat data | sed -n '65536q' - unused`
+			}
+			got := pipeSedRun(t, context.Background(), dir, script, &pipeTestGuard{}, nil)
+			if got.ExitCode != 0 || got.Stdout != "" || got.Stderr != "" {
+				t.Fatalf("buffered q pipeline: %+v", got)
+			}
+		})
 	}
 }
 

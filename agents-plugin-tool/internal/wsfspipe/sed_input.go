@@ -11,8 +11,8 @@ import (
 var errSedOperandEnd = errors.New("sed operand ended")
 
 // EOF lookahead is lazy: only an actually evaluated $ address probes the next
-// byte. Scripts with q never prefetch past a record terminator. Ordinary scripts
-// use buffered reads to avoid a syscall for every byte of a VFS file.
+// byte. All scripts read at most 32 KiB ahead to avoid a syscall per byte.
+// Once q executes, no further reads or operand opens occur.
 type sedInput struct {
 	ctx     context.Context
 	vfs     VFS
@@ -20,12 +20,10 @@ type sedInput struct {
 	budget  Budget
 	paths   []string
 	at      int
-	precise bool
 	meter   textReader
 	reader  *bufio.Reader
 	source  io.Reader
 	file    io.ReadCloser
-	pending error
 	peek    byte
 	hasPeek bool
 	number  int
@@ -68,31 +66,11 @@ func (in *sedInput) byte() (byte, error) {
 				in.source = file
 			}
 			in.meter.src = in.source
-			in.pending = nil
-			if !in.precise {
-				in.reader = bufio.NewReaderSize(&in.meter, 32<<10)
-			}
+			in.reader = bufio.NewReaderSize(&in.meter, 32<<10)
 		}
-		var c byte
-		var err error
-		if in.pending != nil {
-			err = in.pending
-		} else if in.precise {
-			var one [1]byte
-			n, readErr := in.meter.Read(one[:])
-			if n > 0 {
-				in.pending = readErr
-				return one[0], nil
-			}
-			err = readErr
-			if err == nil {
-				continue
-			}
-		} else {
-			c, err = in.reader.ReadByte()
-			if err == nil {
-				return c, nil
-			}
+		c, err := in.reader.ReadByte()
+		if err == nil {
+			return c, nil
 		}
 		if err != io.EOF {
 			if in.ctx.Err() != nil {

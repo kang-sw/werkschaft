@@ -63,11 +63,6 @@ func sedBuiltin(ctx context.Context, vfs VFS, stdin io.Reader, stdout, stderr io
 		args = []string{"-"}
 	}
 	input := sedInput{ctx: ctx, vfs: vfs, stdin: stdin, budget: budget, paths: args, meter: textReader{ctx: ctx, budget: budget}}
-	for _, cmd := range commands {
-		if cmd.op == 'q' {
-			input.precise = true
-		}
-	}
 	run := sedRun{ctx: ctx, budget: budget, input: &input, stdout: stdout, quiet: quiet, commands: commands}
 	run.matcher.run = &run
 	err = run.execute()
