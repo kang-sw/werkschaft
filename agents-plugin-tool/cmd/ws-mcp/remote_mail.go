@@ -26,6 +26,10 @@ type remoteMailbox struct {
 	log    io.Writer
 	ready  atomic.Bool
 	mu     sync.Mutex
+	// Separate per-session enqueue gates never nest inside the binding/store
+	// lock. Refcounts include waiters and retire idle gates immediately.
+	enqueueMu sync.Mutex
+	enqueues  map[string]*companionEnqueueGate
 	// tails correlates exact daemon-authored mail, including body and timestamp.
 	// It is seeded from sidecar recovery and before an unlocked enqueue can wake.
 	tails map[string]map[string]string
@@ -48,6 +52,32 @@ func (m *remoteMailbox) open(dir string, d *wsdashboard.Daemon, runner *wsagent.
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
+			s := m.store.Load()
+			d := m.daemon.Load()
+			// A superseded prepared delivery never follows its binding alias.
+			if s != nil && s.BindingTarget(del.SessionReplyID) != del.SessionReplyID {
+				return false, &wsremote.Error{Code: wsremote.SessionStopped, Detail: "companion session is no longer current"}
+			}
+			companion := d != nil && del.SessionReplyID == d.CompanionBrainReplyID()
+			if !companion && m.runner != nil {
+				if meta, ok := m.runner.SessionMeta(del.SessionReplyID); ok {
+					companion = meta.IsCompanion
+				}
+			}
+			if companion {
+				release := m.FenceCompanionEnqueue(del.SessionReplyID)
+				defer release()
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+				// Preparation released the store lock before this callback.
+				// Recheck after the fence, before attribution or mailbox writes,
+				// without hydrating cold records for unrelated session IDs.
+				if s == nil || s.BindingTarget(del.SessionReplyID) != del.SessionReplyID ||
+					d == nil || !d.CompanionRemoteEligible(del.SessionReplyID) {
+					return false, &wsremote.Error{Code: wsremote.SessionStopped, Detail: "companion session is no longer current"}
+				}
+			}
 			m.remember(del)
 			return paths.Store().AdmitRemote(del.Key, del.SessionReplyID, del.Envelope)
 		},
@@ -68,6 +98,40 @@ func (m *remoteMailbox) open(dir string, d *wsdashboard.Daemon, runner *wsagent.
 	m.store.Store(store)
 	d.SetCompanionRemoteBindings(store)
 	return nil
+}
+
+// companionEnqueueGate serializes only deliveries to one companion ID. Other
+// sessions retain their existing enqueue path.
+type companionEnqueueGate struct {
+	mu    sync.Mutex
+	users int
+}
+
+// FenceCompanionEnqueue is Runner's optional final handoff fence. It must stay
+// independent of remote binding locks and submission callbacks: Commit may
+// hold it while source and target actors persist their durable input.
+func (m *remoteMailbox) FenceCompanionEnqueue(id string) func() {
+	m.enqueueMu.Lock()
+	if m.enqueues == nil {
+		m.enqueues = make(map[string]*companionEnqueueGate)
+	}
+	gate := m.enqueues[id]
+	if gate == nil {
+		gate = &companionEnqueueGate{}
+		m.enqueues[id] = gate
+	}
+	gate.users++
+	m.enqueueMu.Unlock()
+	gate.mu.Lock()
+	return func() {
+		gate.mu.Unlock()
+		m.enqueueMu.Lock()
+		gate.users--
+		if gate.users == 0 {
+			delete(m.enqueues, id)
+		}
+		m.enqueueMu.Unlock()
+	}
 }
 
 func (m *remoteMailbox) classify(id string) wsremote.SessionClass {

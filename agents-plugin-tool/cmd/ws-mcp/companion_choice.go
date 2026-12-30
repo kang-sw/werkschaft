@@ -16,11 +16,12 @@ func (r *companionRuntime) WithCompanionWorkChoice(id string, apply func(save fu
 	r.mu.Lock()
 	current := r.workReplyID
 	closed := r.closedRuntime
+	held := r.workHandoff != nil
 	r.mu.Unlock()
-	if current == "" && !closed {
+	if current == "" && !closed && !held {
 		current, _ = r.reattachWorkLocked(r.liveDaemon())
 	}
-	if closed || current != id {
+	if closed || held || current != id || r.agents != nil && r.agents.IsCompanionHandoffHeld(id) {
 		return wsagent.State{}, wsagent.ErrCompanionChoiceStale
 	}
 	return apply(func(preset string, choice *wsconfig.CompanionModelChoice) error {

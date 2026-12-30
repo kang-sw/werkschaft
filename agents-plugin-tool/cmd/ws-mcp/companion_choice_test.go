@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/mcp"
@@ -171,8 +172,14 @@ func companionChoiceLaunchRuntime(t *testing.T, harness string, backend wsagent.
 	holders := wsholder.New(wsholder.Options{Dir: filepath.Join(dir, "holders")})
 	t.Cleanup(holders.Close)
 	keys := mcp.NewAgentKeyStore()
+	var runtimeRef atomic.Pointer[companionRuntime]
 	runner := wsagent.NewRunner(wsagent.Options{
 		Dir: dir, Config: opts, Backends: regs, Keys: keys, LeadKeys: keys, Log: io.Discard,
+		OnCompanionClose: func(role, replyID, wsKey, reason string) {
+			if rt := runtimeRef.Load(); rt != nil {
+				rt.OnCompanionClose(role, replyID, wsKey, reason)
+			}
+		},
 		Holders: wsagent.ManagerHost{Manager: holders},
 		Trusted: func(*http.Request) (bool, bool) { return true, true },
 		WSMCP: func(string) (wsagent.MCPCommand, error) {
@@ -184,6 +191,7 @@ func companionChoiceLaunchRuntime(t *testing.T, harness string, backend wsagent.
 	runner.Start(nil)
 	rt := newCompanionRuntime(dir, root, runner, nil, nil)
 	rt.configOpts = opts
+	runtimeRef.Store(rt)
 
 	t.Cleanup(rt.Close)
 	return rt, opts
