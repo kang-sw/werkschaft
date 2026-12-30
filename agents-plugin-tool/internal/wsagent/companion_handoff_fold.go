@@ -24,15 +24,17 @@ const companionHandoffTriggerPath = "companion_handoff"
 // lock. Fold runs off the actor and outside that lock. A completed fold changes
 // no conversation; only RecordCut acknowledges a published replacement.
 type CompanionFold struct {
-	r       *Runner
-	rec     Record
-	route   migrationSummaryRoute
-	w       CompactionSummaryWiring
-	ring    []wslive.RingRecord
-	audit   compactionAuditCapture
-	input   wscompact.CheckpointInput
-	carry   []wslive.RingRecord
-	control *companionHandoffControl
+	r             *Runner
+	rec           Record
+	route         migrationSummaryRoute
+	w             CompactionSummaryWiring
+	ring          []wslive.RingRecord
+	audit         compactionAuditCapture
+	bound         rotationAuditBound
+	drainTimedOut bool
+	input         wscompact.CheckpointInput
+	carry         []wslive.RingRecord
+	control       *companionHandoffControl
 
 	mu         sync.Mutex
 	folded     bool
@@ -44,7 +46,8 @@ type CompanionFold struct {
 }
 
 // PrepareCompanionFold captures routing, prior prose, ring and audit evidence
-// once without inference or waking a parked predecessor. The caller must keep
+// once with bounded tool and boundary reads, without inference or waking a
+// parked predecessor. The full audit read belongs to Fold. The caller must keep
 // the stopped predecessor quiescent until publication or abandonment. A nil
 // fold means pooled summaries are disabled or unwired; CompanionHandoffCarry
 // remains the synchronous path in that case.
@@ -59,7 +62,6 @@ func (r *Runner) PrepareCompanionFold(id string) (*CompanionFold, error) {
 	}
 	f := &CompanionFold{r: r, w: w}
 	var tools wscompact.ToolEvidenceSet
-	var drainTimedOut bool
 	captured := false
 	if c := r.resident(id); c != nil {
 		captured = c.do(func() {
@@ -68,10 +70,10 @@ func (r *Runner) PrepareCompanionFold(id string) (*CompanionFold, error) {
 			if !f.route.Enabled {
 				return
 			}
-			var audit compactionAuditCapture
-			audit, drainTimedOut = c.captureRotationEvidence(id)
-			tools = audit.tools
+			f.audit, f.drainTimedOut = c.captureRotationEvidence(id)
+			tools = f.audit.tools
 			f.ring = c.readRingRecords()
+			f.bound = c.captureRotationBound(id)
 		})
 	}
 	if !captured {
@@ -82,25 +84,24 @@ func (r *Runner) PrepareCompanionFold(id string) (*CompanionFold, error) {
 		f.route = c.migrationSummaryRoute(f.rec)
 		if f.route.Enabled {
 			ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
-			tools = r.compactionToolEvidence(ctx, id)
+			f.audit = r.readCompactionAudit(ctx, id, compactionToolEvidenceLimits())
+			tools = f.audit.tools
 			cancel()
 			if page, err := wslive.ReadRingPage(wslive.RingDir(wsdashboard.SessionDir(r.opts.Dir, id)), "", wslive.RingHistoryCap); err == nil {
 				f.ring = page.Records
 			}
+			f.bound = c.captureRotationBound(id)
 		}
 	}
 	if !f.route.Enabled {
 		return nil, nil
 	}
-	// The source is already stopped. Freeze the full bounded audit window
-	// here, off the actor, so Fold never rereads a changing source or store.
-	ctx, cancel := context.WithTimeout(context.Background(), compactionAuditReadTimeout)
-	f.audit = r.compactionRotationAudit(ctx, id)
+	// Keep the prior cut and mechanical checkpoint fixed while the source is
+	// quiescent. This lookup must share the short capture budget: Begin still
+	// holds the runner lifecycle and caller launch locks here.
+	ctx, cancel := context.WithTimeout(context.Background(), compactionCaptureDrainBudget)
+	prior := cloneLeadSummary(r.loadPriorCompactionSummary(ctx, id))
 	cancel()
-	if drainTimedOut {
-		f.audit.tools.Status, f.audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
-	}
-	prior := cloneLeadSummary(r.loadPriorCompactionSummary(context.Background(), id))
 	f.input = companionHandoffInput(f.rec, f.ring, tools, prior, "", r.LiveTokens)
 	f.carry = companionCarryHistory(f.ring, CompanionCarryEntries, CompanionCarryBytes)
 	return f, nil
@@ -143,7 +144,31 @@ func (f *CompanionFold) fold(ctx context.Context) (string, error) {
 	}
 	foldCtx, cancel := context.WithTimeout(ctx, handoffSummaryWallClockBudget)
 	defer cancel()
-	span := flattenRotationAudit(f.audit, wscompact.MaskRing(f.ring, f.r.LiveTokens), f.rec.WSKey)
+	// Only this off-actor phase may read the full audit window. Both the
+	// caller/hold cancellation and total handoff budget cover that I/O.
+	audit := f.audit
+	if f.bound.known {
+		readCtx, cancelRead := context.WithTimeout(foldCtx, compactionAuditReadTimeout)
+		audit = f.r.compactionRotationAudit(readCtx, f.rec.ReplyID)
+		cancelRead()
+		if err := ctx.Err(); err != nil {
+			f.log("outcome", "aborted")
+			return "", err
+		}
+		audit = filterMigrationAudit(audit, f.bound)
+		// A later cut can change CurrentWindow while the fold is queued. Its
+		// events may be gone, but its cut must never replace the frozen link.
+		if audit.window.Compaction == nil && f.audit.window.Compaction != nil && audit.ok {
+			audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "audit-window-incomplete"
+		}
+		audit.window.Compaction = f.audit.window.Compaction
+	}
+	// If the boundary probe failed, retain only the already captured evidence
+	// rather than allowing post-freeze activity into an unbounded-by-seq read.
+	if f.drainTimedOut {
+		audit.tools.Status, audit.tools.Reason = wscompact.EvidencePartial, "capture-drain-timeout"
+	}
+	span := flattenRotationAudit(audit, wscompact.MaskRing(f.ring, f.r.LiveTokens), f.rec.WSKey)
 	prior := &wscompact.LeadSummary{Prose: slices.Clone(f.input.Prose)}
 	in := externalRotationInput{rec: f.rec, span: span, priorSummary: prior, summary: prior}
 	spec := f.route.Spec.acquireSpec()

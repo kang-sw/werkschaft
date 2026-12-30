@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -397,5 +399,253 @@ func TestCompanionPooledAuditAppendRetry(t *testing.T) {
 	mu.Unlock()
 	if n != 2 || len(companionHandoffCuts(f.audit)) != 1 {
 		t.Fatalf("audit retry attempts=%d cuts=%d", n, len(companionHandoffCuts(f.audit)))
+	}
+}
+
+// Only full-window reads block. The real store still applies record/kind/byte
+// limits and observes appends made after Begin's frozen boundary.
+type companionFoldAuditReader struct {
+	AuditWindowReader
+	t        *testing.T
+	entered  chan struct{}
+	release  chan struct{}
+	canceled chan struct{}
+	once     sync.Once
+	readErr  error
+}
+
+func (r *companionFoldAuditReader) CurrentWindow(ctx context.Context, session string, lim wsauditstore.WindowReadLimits) (wsauditstore.CompactionWindow, error) {
+	full := lim.MaxBytes == compactionAuditReadBudget && lim.MaxRecords == 0
+	budget := compactionCaptureDrainBudget
+	if full {
+		budget = compactionAuditReadTimeout
+	}
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > budget {
+		r.t.Errorf("audit read lacks its bounded context: full=%v deadline=%v", full, deadline)
+	}
+	if full {
+		r.once.Do(func() { close(r.entered) })
+		select {
+		case <-ctx.Done():
+			close(r.canceled)
+			return wsauditstore.CompactionWindow{}, ctx.Err()
+		case <-r.release:
+		}
+		if r.readErr != nil {
+			return wsauditstore.CompactionWindow{}, r.readErr
+		}
+	}
+	return r.AuditWindowReader.CurrentWindow(ctx, session, lim)
+}
+
+func (r *companionFoldAuditReader) LatestCompaction(ctx context.Context, session string) (wsaudit.Envelope, bool, error) {
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > compactionCaptureDrainBudget {
+		r.t.Errorf("prior lookup lacks its short capture deadline: %v", deadline)
+	}
+	return r.AuditWindowReader.LatestCompaction(ctx, session)
+}
+
+func companionFoldAuditStore(t *testing.T, f *companionPooledFixture) *wsauditstore.Store {
+	t.Helper()
+	store, err := wsauditstore.Open(wsauditstore.Options{Root: t.TempDir(), SweepInterval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	f.r.mu.Lock()
+	f.r.opts.AuditWindow = store
+	f.r.mu.Unlock()
+	return store
+}
+
+func gateCompanionFoldAudit(t *testing.T, f *companionPooledFixture, store *wsauditstore.Store) *companionFoldAuditReader {
+	t.Helper()
+	r := &companionFoldAuditReader{AuditWindowReader: store, t: t,
+		entered: make(chan struct{}), release: make(chan struct{}), canceled: make(chan struct{})}
+	f.r.mu.Lock()
+	f.r.opts.AuditWindow = r
+	f.r.mu.Unlock()
+	t.Cleanup(func() {
+		select {
+		case <-r.release:
+		default:
+			close(r.release)
+		}
+	})
+	return r
+}
+
+func TestCompanionPooledAuditReadOutsideLifecycleLocks(t *testing.T) {
+	for _, mode := range []string{"caller", "handoff", "session_close", "runner_close"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCompanionPooledFixture(t)
+			store := companionFoldAuditStore(t, f)
+			if err := store.Append(context.Background(), wsaudit.Envelope{
+				V: wsaudit.SchemaVersion, ID: "capture-boundary", Seq: 1, At: time.Now(), Session: f.id,
+				Harness: BackendClaude, Kind: wsaudit.KindAssistantText, Out: "audit capture anchor",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			reader := gateCompanionFoldAudit(t, f, store)
+			var launchMu sync.Mutex // The production caller's launch fence.
+			type beginAnswer struct {
+				fold *CompanionFold
+				err  error
+			}
+			begun := make(chan beginAnswer, 1)
+			beginDone := make(chan struct{})
+			go func() {
+				defer close(beginDone)
+				launchMu.Lock()
+				fold, err := f.r.BeginCompanionHandoff(f.id)
+				launchMu.Unlock()
+				begun <- beginAnswer{fold, err}
+			}()
+			t.Cleanup(func() {
+				select {
+				case <-reader.release:
+				default:
+					close(reader.release)
+				}
+				wstestutil.WaitSignal(t, "Begin goroutine exits", beginDone)
+			})
+			got, returned := wstestutil.WaitSignalOr(t, "Begin returns before full audit read", reader.entered, begun)
+			if !returned {
+				t.Fatal("Begin entered the full-window read while holding lifecycle locks")
+			}
+			if got.err != nil || got.fold == nil {
+				t.Fatalf("Begin=%v, %v", got.fold, got.err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			answer := startCompanionFold(t, got.fold, ctx)
+			t.Cleanup(cancel)
+			wstestutil.WaitSignal(t, "full-window audit read starts in Fold", reader.entered)
+			if !launchMu.TryLock() {
+				t.Fatal("full-window read retained launch lock")
+			}
+			launchMu.Unlock()
+			if !f.r.resumeMu.TryLock() {
+				t.Fatal("full-window read retained runner lifecycle lock")
+			}
+			f.r.resumeMu.Unlock()
+			actorDone := make(chan struct{})
+			go func() { f.c.do(func() {}); close(actorDone) }()
+			t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "actor probe exits", actorDone) })
+			wstestutil.WaitSignal(t, "actor remains responsive during full audit read", actorDone)
+			switch mode {
+			case "caller":
+				cancel()
+			case "handoff":
+				f.r.CancelCompanionHandoff(f.id)
+			case "session_close":
+				if _, err := f.r.CloseConversation(f.id); err != nil {
+					t.Fatal(err)
+				}
+			case "runner_close":
+				f.r.Close()
+			}
+			wstestutil.WaitSignal(t, "cancellation interrupts full audit read", reader.canceled)
+			folded := awaitCompanionFold(t, answer)
+			if !errors.Is(folded.err, context.Canceled) || folded.checkpoint != "" || folded.carry != nil {
+				t.Fatalf("canceled audit fold=%+v", folded)
+			}
+			if err := got.fold.RecordCut(); err == nil || len(companionHandoffCuts(f.audit)) != 0 {
+				t.Fatal("canceled audit read produced a publishable checkpoint or cut")
+			}
+			f.pool.mu.Lock()
+			calls := len(f.pool.requests)
+			f.pool.mu.Unlock()
+			if starts, _, _ := f.b.snapshot(); len(starts) != 1 || calls != 0 {
+				t.Fatalf("canceled audit read launched inference/replacement: pool=%d starts=%d", calls, len(starts))
+			}
+			assertSummaryLog(t, f.log, f.id, "outcome", "aborted")
+		})
+	}
+}
+
+func TestCompanionPooledDeferredAuditPreservesFrozenEvidence(t *testing.T) {
+	for _, mode := range []string{"success", "pool_error", "read_timeout", "changed_window"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCompanionPooledFixture(t)
+			store := companionFoldAuditStore(t, f)
+			live := newLiveSurface(f.r)
+			prior := &wscompact.LeadSummary{Prose: make([]string, len(wscompact.ProseFields()))}
+			prior.Prose[0] = live.text("frozen authored summary")
+			meta, ok := wscompact.EncodeCompactionSummaryMeta(prior)
+			if !ok {
+				t.Fatal("cannot encode fixture summary")
+			}
+			appendAudit := func(id string, seq uint64, kind wsaudit.Kind, body string, metadata map[string]any) {
+				t.Helper()
+				if err := store.Append(context.Background(), wsaudit.Envelope{
+					V: wsaudit.SchemaVersion, ID: id, Seq: seq, At: time.Now(), Session: f.id, Harness: BackendClaude,
+					Kind: kind, Out: body, Meta: metadata,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			appendAudit("frozen-cut", 1, wsaudit.KindCompaction, "frozen prior output", map[string]any{wsaudit.MetaCompactionSummary: meta})
+			appendAudit("frozen-dialog", 2, wsaudit.KindAssistantText, live.text("full window anchor"), nil)
+			appendAudit("frozen-failure", 3, wsaudit.KindToolResult, live.text("frozen failed tool"), map[string]any{"failed": true})
+			mechanical, wantCarry, err := f.r.CompanionHandoffCarry(f.id, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader := gateCompanionFoldAudit(t, f, store)
+			if mode == "read_timeout" {
+				reader.readErr = context.DeadlineExceeded
+			}
+			if mode == "pool_error" || mode == "read_timeout" {
+				f.pool.err = ErrEphemeralPoolClosed
+			}
+			fold := f.begin(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			answer := startCompanionFold(t, fold, ctx)
+			t.Cleanup(cancel)
+			wstestutil.WaitSignal(t, "deferred full audit read enters gate", reader.entered)
+			if mode == "changed_window" {
+				appendAudit("late-cut", 4, wsaudit.KindCompaction, "post-freeze cut output", nil)
+			}
+			appendAudit("late-evidence", 5, wsaudit.KindAssistantText, "post-freeze audit evidence", nil)
+			if err := wslive.AppendRing(carryRing(f.r, f.id), []wslive.RingEntry{{Kind: wslive.RingUser, Text: "post-freeze ring evidence"}}); err != nil {
+				t.Fatal(err)
+			}
+			close(reader.release)
+			req := awaitSummaryRequest(t, f.pool)
+			if strings.Contains(req.Prompt, "post-freeze") || live.leaks(req.Prompt) {
+				t.Fatal("summary prompt leaked post-freeze evidence or a live token")
+			}
+			// Structured prior prose takes precedence over the raw cut output.
+			live.assert(t, "frozen prior summary", req.Prompt, "frozen authored summary")
+			if mode == "success" || mode == "pool_error" {
+				live.assert(t, "fold prompt", req.Prompt, "full window anchor", "frozen failed tool")
+			}
+			close(f.pool.release)
+			got := awaitCompanionFold(t, answer)
+			if got.err != nil || !reflect.DeepEqual(got.carry, wantCarry) {
+				t.Fatalf("deferred result changed carry: %v", got.err)
+			}
+			if (mode == "pool_error" || mode == "read_timeout") && got.checkpoint != mechanical {
+				t.Fatal("deferred read changed mechanical checkpoint bytes")
+			}
+			if strings.Contains(got.checkpoint, "post-freeze") || live.leaks(got.checkpoint) {
+				t.Fatal("checkpoint leaked post-freeze evidence or live token")
+			}
+			dst := stageCompanionHeldTarget(t, f.r, f.id)
+			var cutErr error
+			if err := f.r.CommitCompanionHandoff(context.Background(), f.id, dst.id, nil, func() { cutErr = fold.RecordCut() }); err != nil {
+				t.Fatal(err)
+			}
+			if cutErr != nil {
+				t.Fatal(cutErr)
+			}
+			cuts := companionHandoffCuts(f.audit)
+			if len(cuts) != 1 || cuts[0].Meta["prev_cut_id"] != "frozen-cut" || cuts[0].Out != got.checkpoint {
+				t.Fatalf("frozen cut linkage/checkpoint changed: %+v", cuts)
+			}
+			if _, ok := cuts[0].Meta[wsaudit.MetaCompactionSummary]; !ok {
+				t.Fatal("cut lost structured summary metadata")
+			}
+		})
 	}
 }
