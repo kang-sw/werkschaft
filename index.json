@@ -649,6 +649,9 @@
     "261229-feat-mail-extension-panel-and-protocol": {
       "registered_at": "2026-12-29T11:51:40Z"
     },
+    "261230-bug-m26-closing-suite-regressions-and-wsrsrc-sync": {
+      "registered_at": "2026-12-30T12:54:31Z"
+    },
     "261230-feat-fs-read-confinement-for-subagents": {
       "registered_at": "2026-12-30T10:14:57Z",
       "lease": {
