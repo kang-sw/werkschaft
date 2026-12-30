@@ -119,6 +119,7 @@ func TestHostedPackageSettingWaitsForProcessStart(t *testing.T) {
 	h.idle(id)
 	setHostedPackage(t, "wsflow")
 	h.restart()
+	wait(t, "lead holder ownership", h.runner.rejoined)
 	if h.holder(id) != holder || leadLauncherPlugin(t, h.holders.spawned(holder).Argv) != ws {
 		t.Fatal("reattach changed selection")
 	}
