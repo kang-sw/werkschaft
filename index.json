@@ -663,7 +663,14 @@
       "registered_at": "2026-12-29T11:51:40Z"
     },
     "261230-bug-darwin-bash32-syntax-precheck": {
-      "registered_at": "2026-12-30T01:44:19Z"
+      "registered_at": "2026-12-30T01:44:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-30T02:29:20Z"
+      }
     },
     "261230-bug-m23-prepare-mint-and-suite-regressions": {
       "registered_at": "2026-12-30T02:20:44Z"
