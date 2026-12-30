@@ -466,6 +466,9 @@ func (r *Runner) stop(id string, safeOnly bool) (State, error) {
 		if safeOnly && !r.admitsSafeStop(id, c) {
 			return &requestError{status: http.StatusConflict, msg: "session no longer safe to stop"}
 		}
+		if c.leadRejoinDenied() && c.rec.HolderID != "" {
+			return ErrConversationBusy
+		}
 		c.requestStop("")
 		return nil
 	})

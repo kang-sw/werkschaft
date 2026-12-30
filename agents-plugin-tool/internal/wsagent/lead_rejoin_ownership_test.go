@@ -684,3 +684,93 @@ func TestLeadRejoinAdmissionLateCensusReleasesOnce(t *testing.T) {
 	}
 	ownershipNoKill(t, h, nil)
 }
+
+func TestLeadRejoinStopWaitsForOwnership(t *testing.T) {
+	for _, backend := range ownershipLeadBackends {
+		t.Run(backend, func(t *testing.T) {
+			for _, outcome := range []string{"matched", "legacy", "foreign"} {
+				t.Run(outcome, func(t *testing.T) {
+					h, id, holder := ownershipLead(t, backend)
+					h.runner.Close()
+					h.holders.restart()
+					switch outcome {
+					case "legacy":
+						ownershipChangeDescriptor(t, h, holder, "legacy")
+					case "foreign":
+						ownershipChangeDescriptor(t, h, holder, "ReplyID")
+					}
+					host := &ownershipDelayedHost{HolderHost: h.opts.Holders}
+					host.delayed.Store(true)
+					h.opts.Holders = host
+					scanEntered, releaseScan := h.gateScan()
+					defer releaseScan()
+					scanned, releaseScanned := h.gateScanned()
+					defer releaseScanned()
+					h.start()
+					wait(t, "Stop races delayed ownership scan", scanEntered)
+					h.quiesce(id)
+					c := h.runner.conv(id)
+					var hp holderProcess
+					c.do(func() { hp, _ = c.proc.(holderProcess) })
+					if hp == nil {
+						t.Fatal("Stop did not race an installed unclassified transport")
+					}
+					if _, err := h.runner.Stop(id); !errors.Is(err, ErrConversationBusy) {
+						t.Fatalf("Stop before scan = %v, want ErrConversationBusy", err)
+					}
+					ownershipNoKill(t, h, hp)
+					releaseScan()
+					wait(t, "Stop races incomplete ownership census", scanned)
+					c.do(func() {
+						c.checkReattach()
+						if c.leadRejoin.classified {
+							t.Error("incomplete census classified ownership")
+						}
+					})
+					if _, err := h.runner.Stop(id); !errors.Is(err, ErrConversationBusy) {
+						t.Fatalf("Stop during incomplete census = %v, want ErrConversationBusy", err)
+					}
+					ownershipNoKill(t, h, hp)
+					host.delayed.Store(false)
+					c.do(func() { c.checkReattach() })
+					releaseScanned()
+					wait(t, "ownership classification completed before Stop retry", h.runner.rejoined)
+					wstestutil.Wait(t, "classified replay settled before Stop retry", func() (bool, string) {
+						settled := false
+						c.do(func() { settled = !c.replaying })
+						return settled, "waiting for classified replay"
+					})
+					c.do(func() {
+						want := leadHolderMatched
+						switch outcome {
+						case "legacy":
+							want = leadHolderIncomplete
+						case "foreign":
+							want = leadHolderForeign
+						}
+						if !c.leadRejoin.classified || c.leadRejoin.ownership != want {
+							t.Errorf("ownership = %v, want %v", c.leadRejoin.ownership, want)
+						}
+					})
+					// Classification and replay must not execute either refused Stop.
+					ownershipNoKill(t, h, hp)
+					if _, err := h.runner.Stop(id); err != nil {
+						t.Fatalf("explicit Stop retry after classification: %v", err)
+					}
+					h.quiesce(id)
+					c.do(func() {
+						if c.proc != nil {
+							t.Error("Stop retry retained the conversation process")
+						}
+					})
+					if outcome == "foreign" {
+						h.runner.Close()
+						ownershipNoKill(t, h, hp)
+					} else if h.holders.opCount("stop") == 0 {
+						t.Error("Stop retry did not stop the admitted holder")
+					}
+				})
+			}
+		})
+	}
+}
