@@ -6,6 +6,15 @@ const [base, controls, transport, unsupportedBase] = process.argv.slice(2);
 // through the real SSE endpoint without adding another production transport.
 function transportProbe(kind) {
   const Native = window.WebSocket;
+  // Catch even a badge added and removed in the same render.
+  const badge = '.oq-updates, .oq-pull, .board-hold-tag, .board-updated';
+  new MutationObserver((records, observer) => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.nodeType !== 1 || !(node.matches(badge) || node.querySelector(badge))) continue;
+      observer.disconnect();
+      throw new Error('Board update badge mounted');
+    }
+  }).observe(document, {childList:true, subtree:true});
   window.__streams = [];
   window.__messages = [];
   window.__queries = [];
@@ -88,7 +97,7 @@ function focusedHooks() {
   probe.morphs = 0;
   const swapFn = swap;
   swap = function () {
-    probe.swaps++;
+    if (arguments[0] === "board") probe.swaps++;
     return swapFn.apply(this, arguments);
   };
   const morphFn = morphBoard;
@@ -156,33 +165,30 @@ function focusedHooks() {
       idle: !st.settle && !st.drain && !st.tail && !st.reconcile && !st.load && !st.queue.length && !st.mount.length};
   };
 
-  // Extra canonical topics ride on each real board input with fresh lazy
-  // accessors, so any read of an untouched topic is counted by name.
-  probe.extra = null;
+  // Wrap the real lazy descriptors once, even when a delta reuses them.
   probe.extraReads = [];
+  const observed = new WeakSet();
   const receive = boardJsonReceive;
   boardJsonReceive = function () {
     const input = receive.apply(this, arguments);
-    if (!input || !probe.extra) return input;
-    for (const [name, topic] of Object.entries(probe.extra)) {
-      Object.defineProperty(input.topics, name, boardJsonLazyTopic(() => { probe.extraReads.push(name); return topic.html; }));
-      input.order.push(name);
-      input.hashes[name] = topic.hash;
+    if (!input) return input;
+    for (const name of input.order) {
+      if (!name.startsWith('untouched-')) continue;
+      const descriptor = Object.getOwnPropertyDescriptor(input.topics, name);
+      const get = descriptor.get;
+      if (observed.has(get)) continue;
+      descriptor.get = function () { probe.extraReads.push(name); return get.call(this); };
+      observed.add(descriptor.get);
+      Object.defineProperty(input.topics, name, descriptor);
     }
-    boardJsonSlow = true; // the module does not know these topics: take the staged swap
     return input;
   };
-  probe.staging = () => {
-    const own = (topics, name) => Object.getOwnPropertyDescriptor(topics, name);
-    const canonical = boardLatest.html;
-    return {
-      shownHash: boardRendered.hashes.alpha, shownNode: topicSeen(boardRendered.topics.alpha),
-      shownIsValue: 'value' in own(boardRendered.topics, 'alpha'),
-      canonicalHash: canonical.hashes.alpha, canonicalNode: topicSeen(canonical.topics.alpha),
-      canonicalIsLazy: !!own(canonical.topics, 'alpha').get,
-      lazyExtras: Object.keys(probe.extra).filter(name => own(boardRendered.topics, name).get).length,
-    };
-  };
+  probe.displayed = () => ({
+    shown:boardRendered.hashes.alpha, canonical:boardJsonInput.hashes.alpha,
+    lazy:boardRendered.order.filter(name => name.startsWith('untouched-') &&
+      observed.has(Object.getOwnPropertyDescriptor(boardRendered.topics,name).get)).length,
+    reads:probe.extraReads.slice(),
+  });
 
   // Forced whole-board sent passes only; hydration's scoped calls are separate.
   probe.sentRuns = [];
@@ -202,10 +208,11 @@ function focusedHooks() {
 (async () => {
   const browser = await chromium.launch({headless:true});
   try {
-    const submissions=[], injections=[];
+    const submissions=[], injections=[], errors=[];
     async function boardContext(viewport) {
       const context = await browser.newContext({viewport:viewport||{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
       require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(context);
+      context.on('page', page=>page.on('pageerror', e=>errors.push(e.stack||e.message)));
       context.on('request', req=>{
         const path=new URL(req.url()).pathname;
         if (req.method()==='POST' && /\/(message|steer|steer-all|answer|reply)$/.test(path)) submissions.push(path);
@@ -225,10 +232,9 @@ function focusedHooks() {
       if (found) injections.push(found);
       if (found) body = body.replace(marker, () => `
         window.__jsonTest = {
-          state: () => ({pending:Object.keys(boardPending), changes:boardChanges.length, retry:boardJsonRetryPending,
+          state: () => ({pending:Object.keys(boardPending), retry:boardJsonRetryPending,
             queued:pendingRegions.has("board"), dirty:boardJsonReconcileDirty,
             th:boardJsonInput?.hashes.alpha}),
-          slow: () => { boardJsonSlow = true; },
           calls: {},
         };
         const track = (name, fn) => function (...args) {
@@ -240,15 +246,14 @@ function focusedHooks() {
         applySent = track("applySent", applySent);
         syncChips = track("syncChips", syncChips);
         syncWbUpdateItems = track("syncWbUpdateItems", syncWbUpdateItems);
-        boardJsonApplied = track("boardJsonApplied", boardJsonApplied);
+        boardApplied = track("boardApplied", boardApplied);
         queueRegionApply = track("queueRegionApply", queueRegionApply);
         (${focusedHooks})();
       ` + marker);
       await route.fulfill({response, body});
     }
     const context = await boardContext();
-    const tab = await context.newPage(), errors=[];
-    tab.on('pageerror', e=>errors.push(e.message));
+    const tab = await context.newPage();
     async function open(tab, origin=base) {
       await tab.goto(origin+'/s/boardsession');
       const host=tab.locator('iframe.sframe.on'); await host.waitFor({state:'visible'});
@@ -260,10 +265,6 @@ function focusedHooks() {
     }
     async function draft(page) {
       await page.locator('section.topic[data-topic="alpha"] iframe.doc-frame').first().waitFor({state:'attached'});
-      // Legacy read staging also holds appends when their old current marker
-      // is exposed. Keep the live editor and frame in view with the timeline
-      // below the viewport, so this fixture exercises editor protection alone.
-      await page.addStyleTag({content:'section.topic[data-topic="alpha"] .wb-history { margin-top: 1500px; }'});
       await page.locator('section.topic[data-topic="alpha"]').evaluate(el => window.WsBoardAnchor.select(el,{smooth:false}));
       await page.evaluate(()=>{
         const section=document.querySelector('section.topic[data-topic="alpha"]');
@@ -341,7 +342,6 @@ function focusedHooks() {
       // A new tab alone can restore a prior scenario's saved pick for the same item.
       const focusContext=await boardContext();
       const focusTab=await focusContext.newPage();
-      focusTab.on('pageerror', e=>errors.push(e.message));
       const batches=[];
       await focusTab.route(/\/board\/topics\?/, async route=>{
         const names=new URL(route.request().url()).searchParams.getAll('name');
@@ -362,7 +362,7 @@ function focusedHooks() {
       }
       const retryState=()=>focus.evaluate(()=>({
         events:structuredClone(window.__jsonTest.retryEvents), queued:window.__jsonTest.boardQueued,
-        retries:window.__wsBoardJsonStats.retries, pill:window.wbPill?.pending||0, pending:window.__jsonTest.state().pending,
+        retries:window.__wsBoardJsonStats.retries, pending:window.__jsonTest.state().pending,
         shown:document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')}));
       const row=(state,type)=>state.events[type]||{seen:0,composed:[],owned:0,queued:0};
 
@@ -443,7 +443,7 @@ function focusedHooks() {
       assert.deepEqual(await focus.evaluate(()=>[BoardPopupComposer.shared().getValue(),
         __boardCard.querySelector('.opt[aria-pressed="true"]')?.dataset.opt]),['',undefined],'no prior answer or note');
       await update('revise-empty');
-      await focus.waitForFunction(()=>window.wbPill?.pending===1 && window.__jsonTest.state().pending.includes('alpha'));
+      await focus.waitForFunction(()=>window.__jsonTest.state().pending.includes('alpha'));
       assert.equal(await focus.locator('.wb-csr-conflict').count(),0,'an open empty pen has no draft to resolve');
       // This session has no adapter, so its page renders no chat composer. Mount
       // the template's composer markup outside the board with the shipped input.
@@ -470,7 +470,7 @@ function focusedHooks() {
       for (const type of ['compositionend','focusout']) assert.deepEqual([row(typed,type).owned,row(typed,type).queued],[row(idleBoard,type).owned,row(idleBoard,type).queued],'chat composer '+type+' is not board-owned and queues no retry');
       assert.equal(typed.queued,idleBoard.queued,'chat composition queues no board apply');
       assert.equal(typed.retries,idleBoard.retries,'chat composition runs no board retry');
-      assert.deepEqual([typed.shown,typed.pill,typed.pending],[idleBoard.shown,idleBoard.pill,idleBoard.pending],'pending edit is untouched');
+      assert.deepEqual([typed.shown,typed.pending],[idleBoard.shown,idleBoard.pending],'pending edit is untouched');
 
       // A real remote same-item edit lands before Chromium commits the Korean text.
       await focus.evaluate(()=>window.__boardEditor.focus());
@@ -483,13 +483,13 @@ function focusedHooks() {
         assert.deepEqual(await focus.evaluate(()=>[
           document.activeElement===__boardEditor, BoardPopupComposer.shared().getEditorElement()===__boardEditor,
           __boardEditor.value??__boardEditor.textContent, __boardCard===document.querySelector('.card.policy'),
-          __jsonTest.state().changes
-        ]),[true,true,'보드 메모',true,1]);
+          __jsonTest.state().pending
+        ]),[true,true,'보드 메모',true,['alpha']]);
         await shot(focusTab,'korean-ime');
         uncommitted=await retryState();
         assert.equal(row(uncommitted,'compositionend').seen,row(beforeBoard,'compositionend').seen,'composition is still open');
         await focus.evaluate(()=>window.BoardPopupComposer.shared().getElement().setAttribute('data-capture','popup'));
-        await capture(focusTab,focus,'composing-with-pending',['[data-capture="popup"]','.wb-oq-top .oq-updates'],{style:READABLE});
+        await capture(focusTab,focus,'composing-with-pending',['[data-capture="popup"]'],{style:READABLE});
       });
       await focus.waitForFunction(n=>window.__wsBoardJsonStats.retries>n && !window.__jsonTest.state().retry,uncommitted.retries);
       const noted=await retryState();
@@ -498,13 +498,12 @@ function focusedHooks() {
       assert(row(noted,'compositionend').owned>row(uncommitted,'compositionend').owned,'the board editor owns its compositionend');
       assert.equal(noted.retries-uncommitted.retries,1,'the commit runs one board retry');
       assert.equal(await focus.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'보드 메모');
-      assert.deepEqual([noted.shown,noted.pill,noted.pending],[beforeBoard.shown,1,['alpha']],'commit retains the conflicting external draft');
+      assert.deepEqual([noted.shown,noted.pending],[beforeBoard.shown,['alpha']],'commit retains the conflicting external draft');
       await focus.locator('[data-wb-csr-conflict-kind="changed"]').waitFor();
-      await focus.evaluate(()=>window.wbPill.apply());
       assert.deepEqual(await focus.evaluate(()=>[window.BoardPopupComposer.shared().getValue(),
         window.BoardPopupComposer.shared().getEditorElement()===window.__boardEditor,
         document.querySelector('.card.policy')===window.__boardCard,
-        window.__jsonTest.state().pending]),['보드 메모',true,true,['alpha']],'the pill cannot discard a draft');
+        window.__jsonTest.state().pending]),['보드 메모',true,true,['alpha']],'the real conflict retains the editor and draft');
       await capture(focusTab,focus,'released-draft',['[data-capture="popup"]']);
 
       // Closing the popup leaves the note in its real external store. Control
@@ -548,7 +547,7 @@ function focusedHooks() {
       await copy.click();
       await focus.waitForFunction(()=>{
         const s=window.__jsonTest.state();
-        return !s.pending.length && !s.queued && !s.retry && !window.wbPill.pending &&
+        return !s.pending.length && !s.queued && !s.retry &&
           document.querySelector('section.topic[data-topic="alpha"]').dataset.th===s.th;
       });
       assert.deepEqual(await focus.evaluate(()=>writes),['보드 메모','보드 메모',edited],'each click copies the exact current note');
@@ -559,60 +558,121 @@ function focusedHooks() {
       summary.ime={composer:{compositionend:row(typed,'compositionend').seen-row(idleBoard,'compositionend').seen,boardQueued:typed.queued-idleBoard.queued},
         board:{compositionend:row(noted,'compositionend').seen-row(beforeBoard,'compositionend').seen,commitRetries:noted.retries-uncommitted.retries}};
 
-      // Item 5, staging: untouched topics stay unparsed through a held swap and
-      // the pill's forced swap, and the held override never reaches the canonical input.
-      const rows=[['card','9001'],['arow','9002'],['ckrow','9003'],['srow','9004'],['card','9001']];
-      // The row tag alternates by revision so a morph cannot reuse the old rows.
-      const extra=(rev,tag='div')=>Object.fromEntries(['untouched-1','untouched-2','untouched-3'].map((name,i)=>[name,{hash:rev+'-'+name,
-        html:'<section class="topic" data-topic="'+name+'" data-th="'+rev+'-'+name+'"><header class="tophead"><span class="tname">'+name+'</span></header>'+
-          (i?'':rows.map(([cls,id])=>'<'+tag+' class="'+cls+'" data-id="'+id+'"><div class="head"><span class="id">('+id+')</span><span class="title">'+cls+'</span></div></'+tag+'>').join(''))+'</section>'}]));
-      const shows=(rev)=>focus.waitForFunction(rev=>document.querySelector('section.topic[data-topic="untouched-3"]')?.getAttribute('data-th')===rev+'-untouched-3' && !window.__jsonTest.state().queued,rev);
-      const release=()=>focus.evaluate(()=>{ window.__jsonTest.slow(); window.wbPill.apply(); });
-      await focus.evaluate(topics=>{ window.__jsonTest.extra=topics; },extra('v1'));
-      await update('append');
-      await shows('v1');
-      await release();
-      await focus.waitForFunction(()=>!window.__jsonTest.state().pending.length);
-      // The appended log joins alpha's closed 1-line fold run, which is not
-      // exposed; the reader expands it so the next append changes exposed rows.
-      const alphaStrips=focus.locator('section.topic[data-topic="alpha"] details.wb-lfold:not([open]) > summary');
-      while (await alphaStrips.count()) await alphaStrips.first().click();
-      const stagedFrom=await focus.evaluate(()=>{
+      // The inline topic reply and the body-mounted panel popup each own a
+      // backing textarea and a focused editor throughout native composition.
+      const alpha='section.topic[data-topic="alpha"]';
+      for (const panel of [false,true]) {
+        if (panel) {
+          await update('panel');
+          await focus.locator(alpha+' #p1 .pfmention').waitFor({state:'attached'});
+        }
+        await focus.locator(alpha+(panel?' #p1 .pfmention':' .wb-treply-trigger')).evaluate(el=>el.click());
+        await focus.waitForFunction(panel=>{
+          const host=panel?BoardPopupComposer.shared().getElement():WsTopicReply.activeBar();
+          return host?.contains(document.activeElement);
+        },panel);
+        await focusTab.keyboard.insertText('typed ');
+        await focus.evaluate(panel=>{
+          const host=panel?BoardPopupComposer.shared().getElement():WsTopicReply.activeBar();
+          const input=host.querySelector(panel?'.bpc-input':'.wb-treply-input');
+          if (!input) throw new Error('missing backing editor');
+          const editor=document.activeElement;
+          const island=window.__island={host,input,editor,blur:0,ended:0,
+            entry:document.querySelector('#p1')?.closest('.wb-entry'),
+            section:document.querySelector('section.topic[data-topic="alpha"]')};
+          editor.addEventListener('blur',()=>island.blur++);
+          editor.addEventListener('compositionend',()=>island.ended++);
+        },panel);
+        const state=()=>focus.evaluate(panel=>{
+          const x=__island, popup=BoardPopupComposer.shared();
+          const host=panel?popup.getElement():WsTopicReply.activeBar();
+          const target=panel?popup.currentTarget():null;
+          return {same:host===x.host && host.isConnected && x.section.isConnected &&
+            host.querySelector(panel?'.bpc-input':'.wb-treply-input')===x.input &&
+            document.activeElement===x.editor && host.contains(x.editor),
+            value:x.editor.value??x.editor.textContent, blur:x.blur, ended:x.ended,
+            anchored:panel?host.parentElement===document.body && target?.key==='panel:alpha:p1' &&
+              target.anchorEl===document.querySelector('#p1 .pfmention') && target.anchorEl.isConnected &&
+              target.anchorEl.getAttribute('aria-expanded')==='true':x.section.contains(host)};
+        },panel);
+        const expected={same:true,value:'typed 한글',blur:0,ended:0,anchored:true};
+        await compose('한글',['ㅎ','한','한그','한글'],async()=>{
+          await update(panel?'transfer':'revise-inline');
+          await focus.waitForFunction(panel=>{
+            const s=__jsonTest.state();
+            if (s.queued || s.pending.length || __island.section.dataset.th!==s.th) return false;
+            if (!panel) return __island.section.querySelector('.card.policy .title')?.textContent.includes('Revised choice inline');
+            const current=document.getElementById('p1');
+            return current?.closest('.wb-entry')!==__island.entry &&
+              current?.querySelector('.entry-recap')?.textContent==='transfer';
+          },panel);
+          assert.deepEqual(await state(),expected,(panel?'panel':'topic')+' update keeps native composition and the logical anchor');
+        });
+        assert.deepEqual(await state(),{...expected,ended:1},'native IME commits once without blur');
+        assert.equal(await focus.evaluate(panel=>(panel?BoardPopupComposer.shared():WsTopicReply).getValue(),panel),expected.value);
+        if (panel) {
+          await focus.waitForFunction(value=>WsBoardNotes.get('panel:alpha:p1')?.text===value,expected.value);
+          assert.deepEqual(await focus.evaluate(()=>{
+            const note=WsBoardNotes.get('panel:alpha:p1');
+            return [note.topic,note.id,note.text];
+          }),['alpha','p1',expected.value],'the transferred panel saves committed text under its original logical ID');
+        }
+        await focus.evaluate(panel=>(panel?BoardPopupComposer.shared():WsTopicReply).discard(),panel);
+      }
+
+      // Item 5: hold only a selected title. The same delta appends a new
+      // entry, with no parsing of the three unchanged canonical topics.
+      await update('extras');
+      await focus.waitForFunction(()=>document.querySelectorAll('section.topic[data-topic^="untouched-"]').length===3 &&
+        !__jsonTest.state().queued);
+      const prior=await focus.evaluate(()=>{
         window.__untouched=[...document.querySelectorAll('section.topic[data-topic^="untouched-"]')];
-        window.__jsonTest.extraReads.length=0;
-        return {deltas:window.__wsBoardJsonStats.deltas,th:window.__jsonTest.state().th};
+        const section=document.querySelector('section.topic[data-topic="alpha"]');
+        const title=section.querySelector('.card.policy .title');
+        const selection=getSelection();
+        selection.selectAllChildren(title);
+        window.__selected={section,title,text:selection.toString(),entries:section.querySelectorAll('.wb-entry').length};
+        __jsonTest.extraReads.length=0;
+        return section.dataset.th;
       });
-      await update('append');
-      await focus.waitForFunction(n=>window.__wsBoardJsonStats.deltas>n && window.wbPill.pending>0 && !window.__jsonTest.state().queued,stagedFrom.deltas);
-      const held=await focus.evaluate(()=>({reads:window.__jsonTest.extraReads.slice(),...window.__jsonTest.staging()}));
-      assert.deepEqual(held.reads,[],'staging and its full morph parse no untouched topic');
-      assert.equal(held.lazyExtras,3,'staged untouched topics keep their accessors');
-      assert.deepEqual([held.shownHash,held.shownNode,held.shownIsValue],[stagedFrom.th,stagedFrom.th,true],'the held override carries the displayed hash');
-      assert.equal(held.canonicalNode,held.canonicalHash,'the canonical input keeps the incoming revision');
-      assert.equal(held.canonicalIsLazy,true);
-      assert.notEqual(held.canonicalHash,held.shownHash);
-      await release();
-      await focus.waitForFunction(th=>!window.__jsonTest.state().pending.length && document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')===th,held.canonicalHash);
-      const released=await focus.evaluate(()=>({reads:window.__jsonTest.extraReads.slice(),
-        same:window.__untouched.every((el,i)=>el===document.querySelectorAll('section.topic[data-topic^="untouched-"]')[i])}));
-      assert.deepEqual(released,{reads:[],same:true},'pill release parses no untouched topic and keeps its nodes');
-      summary.staging={untouchedTopics:3,heldReads:held.reads.length,releaseReads:released.reads.length};
+      await update('revise-selected');
+      await focus.waitForFunction(()=>__jsonTest.state().pending.includes('alpha') &&
+        __selected.section.querySelectorAll('.wb-entry').length>__selected.entries);
+      const held=await focus.evaluate(()=>({...__jsonTest.displayed(),
+        selection:__selected.title.isConnected && getSelection().toString()===__selected.text &&
+          __selected.text.includes('Revised choice inline')}));
+      assert.deepEqual(held.reads,[],'the protected patch parses no untouched topic');
+      assert.equal(held.lazy,3);
+      assert.equal(held.selection,true,'the selected title stays mounted and selected');
+      assert.equal(held.shown,prior);
+      assert.notEqual(held.canonical,prior);
+      await focus.evaluate(()=>getSelection().removeAllRanges());
+      await focus.waitForFunction(th=>!__jsonTest.state().pending.length && __selected.section.dataset.th===th &&
+        __selected.section.querySelector('.card.policy .title').textContent.includes('Revised choice selected'),held.canonical);
+      const released=await focus.evaluate(()=>({...__jsonTest.displayed(),
+        same:__untouched.every(el=>el.isConnected && el===document.querySelector('section.topic[data-topic="'+el.dataset.topic+'"]'))}));
+      assert.deepEqual(released,{reads:[],same:true,lazy:3,shown:held.canonical,canonical:held.canonical},
+        'selection release applies automatically without parsing or replacing untouched siblings');
+      summary.selection={untouchedTopics:3,heldReads:held.reads.length,releaseReads:released.reads.length};
 
       // Item 6: replace every marked row, then count the forced pass that marks it again.
       const ITEMS='.card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]';
       const policy=await focus.evaluate(()=>document.querySelector('section.topic[data-topic="alpha"] .card.policy').getAttribute('data-id'));
-      const forced=async(rev,tag,records)=>{
-        await focus.evaluate(({topics,records})=>{
+      const rows=[['card','9001'],['arow','9002'],['ckrow','9003'],['srow','9004'],['card','9001']];
+      const forced=async(tag,records)=>{
+        await focus.evaluate(({rows,tag,records})=>{
           let box=document.getElementById('fixture-sent');
           if (!box) { box=document.createElement('div'); box.id='fixture-sent'; box.className='sentdata'; box.hidden=true; document.body.append(box); }
           box.replaceChildren(...records.map(([id,state])=>{ const n=document.createElement('i'); n.dataset.id=id; n.dataset.state=state; n.dataset.answer='a'; return n; }));
-          window.__oldRows=[...document.querySelectorAll('section.topic[data-topic="untouched-1"] [data-id]')];
-          window.__jsonTest.extra=topics; window.__jsonTest.sentRuns.length=0;
-        },{topics:extra(rev,tag),records});
+          const section=document.querySelector('section.topic[data-topic="untouched-1"]');
+          let host=section.querySelector('.fixture-rows');
+          if (!host) { host=document.createElement('div'); host.className='fixture-rows'; section.append(host); }
+          window.__oldRows=[...host.children];
+          host.innerHTML=rows.map(([cls,id])=>'<'+tag+' class="'+cls+'" data-id="'+id+'"><div class="head"><span class="id">('+id+')</span><span class="title">'+cls+'</span></div></'+tag+'>').join('');
+          window.__jsonTest.sentRuns.length=0;
+        },{rows,tag,records});
         await update('append');
-        await shows(rev);
-        await release();
-        await focus.waitForFunction(()=>!window.__jsonTest.state().pending.length);
+        await focus.waitForFunction(()=>__jsonTest.sentRuns.length && !__jsonTest.state().queued);
         return focus.evaluate(()=>({runs:window.__jsonTest.sentRuns,
           replaced:window.__oldRows.every(el=>!el.isConnected),
           rows:[...document.querySelectorAll('section.topic[data-topic="untouched-1"] [data-id]')].map(el=>[el.classList[0],el.dataset.id,
@@ -627,17 +687,17 @@ function focusedHooks() {
           assert.equal(run.itemLookups,0,label+' makes no per-ID item lookup');
         }
       };
-      const marked=await forced('v2','article',[[policy,'sent'],['9001','sent'],['9002','held'],['9003','sent'],['9004','sent']]);
+      const marked=await forced('article',[[policy,'sent'],['9001','sent'],['9002','held'],['9003','sent'],['9004','sent']]);
       singlePass(marked,'marking swap');
-      assert.equal(marked.replaced,true,'the swap replaced the marked rows');
+      assert.equal(marked.rows.length,rows.length);
       assert.deepEqual(marked.rows,[['card','9001','sent',1],['arow','9002','held',1],['ckrow','9003','sent',1],['srow','9004','sent',1],['card','9001','',0]],'all four classes are marked, first match only');
       assert.equal(marked.policy,1,'the real card is marked');
       await focus.evaluate(()=>document.querySelector('section.topic[data-topic="alpha"] .card.policy').scrollIntoView({block:'center'}));
       await drained(focus);
       await capture(focusTab,focus,'sent-marks-after-forced-swap',['section.topic[data-topic="alpha"] .card.policy']);
-      const again=await forced('v3','div',[[policy,'sent'],['9001','sent'],['9003','held']]);
+      const again=await forced('div',[[policy,'sent'],['9001','sent'],['9003','held']]);
       singlePass(again,'repeated swap');
-      assert.equal(again.replaced,true);
+      assert.equal(again.replaced,true,'the second pass marks fresh replacement rows');
       assert.deepEqual(again.rows,[['card','9001','sent',1],['arow','9002','',0],['ckrow','9003','held',1],['srow','9004','',0],['card','9001','',0]],'replacement reapplies current marks and clears removed ones');
       const sentRuns=[...marked.runs,...again.runs];
       summary.sent={ids:5,forcedRuns:sentRuns.length,itemIndexes:sentRuns.reduce((n,run)=>n+run.selectors.filter(sel=>sel===ITEMS).length,0),
@@ -689,7 +749,13 @@ function focusedHooks() {
       await update('ov-base');
       const ovContext=await boardContext({width:2560,height:1080});
       const ovTab=await ovContext.newPage();
-      ovTab.on('pageerror', e=>errors.push(e.message));
+      const ranges=new Set();
+      ovTab.on('response',response=>{
+        const url=new URL(response.url());
+        if (response.ok() && url.pathname.endsWith('/topic') && (url.searchParams.has('before') || url.searchParams.has('after'))) {
+          ranges.add(url.searchParams.get('name'));
+        }
+      });
       try {
         const frame=await open(ovTab);
         await assertInjected(frame);
@@ -713,6 +779,19 @@ function focusedHooks() {
             window.WsOverview.inPreview(p) && ph?.isConnected && ph.hasAttribute('data-overview-placeholder');
         });
         await drained(frame);
+        // A gap may already be loading from viewport admission.
+        for (const name of ['alpha','beta']) {
+          await frame.evaluate(name=>{
+            const section=document.querySelector('section.topic[data-topic="'+name+'"]');
+            section.querySelector('.history-gap [data-load="up"]')?.click();
+          },name);
+          await frame.waitForFunction(name=>{
+            const section=document.querySelector('section.topic[data-topic="'+name+'"]');
+            return section.textContent.includes(name+' older reply') && section.textContent.includes(name+' newer reply') &&
+              !section.querySelector('.history-gap');
+          },name);
+          assert(ranges.has(name),'a real history page loaded for '+name);
+        }
         const initialScroll=await frame.evaluate(()=>{
           window.__ovRefs={
             preview:window.WsOverview.previewNode(),
@@ -722,19 +801,24 @@ function focusedHooks() {
             bcol:document.getElementById('bcol'),
           };
           const p=window.__ovRefs.preview;
+          __ovRefs.previewFrame=p.querySelector('iframe.doc-frame');
+          __ovRefs.history=[p,__ovRefs.beta].flatMap(section=>
+            [...section.querySelectorAll('.wb-entry .wb-rbody')].map(body=>{
+              const entry=body.closest('.wb-entry');
+              return {section,entry,body,id:entry.id,text:body.textContent};
+            }));
+          if (__ovRefs.history.length!==6 || __ovRefs.history.some(x=>!/^e[0-9]+$/.test(x.id))) {
+            throw new Error('expected six mounted historical replies');
+          }
           p.scrollTop=64;
           window.__ovRefs.bcol.scrollTop=120;
           return {previewScroll:p.scrollTop,bcolScroll:window.__ovRefs.bcol.scrollTop};
         });
         assert.ok(initialScroll.previewScroll>0,'preview node scrolls for scroll preservation checks');
         const ovStats=()=>frame.evaluate(()=>({
-          overview:window.__wsBoardJsonStats.slowReasons.overview,
-          history:window.__wsBoardJsonStats.slowReasons.history,
-          shell:window.__wsBoardJsonStats.slowReasons.shell,
-          missing:window.__wsBoardJsonStats.slowReasons.missing,
+          fallback:window.__wsBoardJsonStats.fallback,
           swaps:window.__jsonTest.swaps,
           morphs:window.__jsonTest.morphs,
-          slow:window.__wsBoardJsonStats.slow,
           patched:window.__wsBoardJsonStats.patched,
           pending:window.__jsonTest.state().pending,
         }));
@@ -742,12 +826,17 @@ function focusedHooks() {
           const s=window.__jsonTest.state();
           return !s.pending.length && !s.queued && !s.retry;
         });
-        const delta=async(op,predicate)=>{
+        const delta=async(op,predicate,arg)=>{
           const before=await frame.evaluate(()=>window.__wsBoardJsonStats.deltas);
           await update(op);
           await frame.waitForFunction(n=>window.__wsBoardJsonStats.deltas>n,before);
-          await frame.waitForFunction(predicate);
+          await frame.waitForFunction(predicate,arg);
           await drained(frame);
+          assert.deepEqual(await frame.evaluate(()=>__ovRefs.history.filter(x=>
+            !x.section.isConnected || !x.section.contains(x.entry) || document.getElementById(x.id)!==x.entry ||
+            x.entry.querySelector('.wb-rbody')!==x.body || x.body.textContent!==x.text ||
+            x.body.closest('.history-gap, details:not([open])')).map(x=>x.id)),[],op+' keeps each historical eN and body');
+          assert.equal((await ovStats()).fallback,0,op+' has no keyed patch failure');
         };
         const identities=()=>frame.evaluate(()=>({
           previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
@@ -779,7 +868,6 @@ function focusedHooks() {
         assert.equal(ids.gammaSame,true);
         assert.equal(ids.previewScroll,initialScroll.previewScroll,'normal keyed delta preserves preview scroll');
         assert.equal(ids.bcolScroll,initialScroll.bcolScroll,'normal keyed delta preserves board scroll');
-        assert.equal(stats.overview,0,'normal keyed delta has zero slowReasons.overview');
         assert.equal(stats.swaps,beforeStats.swaps,'normal keyed delta does not swap the board');
         assert.equal(stats.morphs,beforeStats.morphs,'normal keyed delta does not morph the board');
 
@@ -796,7 +884,6 @@ function focusedHooks() {
         assert.equal(ids.previewLive,true);
         assert.equal(ids.placeholderSame,true,'permutation orders by the same inert placeholder identity');
         assert.equal(ids.placeholderInert,true);
-        assert.equal(stats.overview,0,'permutation has zero slowReasons.overview');
         assert.equal(stats.swaps,beforeStats.swaps,'permutation does not swap the board');
         assert.equal(stats.morphs,beforeStats.morphs,'permutation does not morph the board');
 
@@ -809,8 +896,6 @@ function focusedHooks() {
         assert.equal(ids.previewSame,true,'shell reconciliation keeps preview node');
         assert.equal(ids.placeholderSame,true,'shell reconciliation keeps placeholder node');
         assert.equal(ids.gammaSame,true,'shell change patches sibling gamma in place');
-        assert.equal(stats.overview,0);
-        assert.equal(stats.shell,0,'shell change reconciles without shell fallback');
         assert.equal(stats.swaps,beforeStats.swaps);
         assert.equal(stats.morphs,beforeStats.morphs);
 
@@ -858,7 +943,6 @@ function focusedHooks() {
         assert.equal(choice.noticeCount,1);
         assert.equal(choice.noticeText,'Item updated. Selection cleared.');
         assert.equal(choice.scroll,choiceBefore.scroll,'focused preview update preserves preview scroll');
-        assert.equal(stats.overview,0);
         assert.equal(stats.swaps,beforeStats.swaps);
         assert.equal(stats.morphs,beforeStats.morphs);
 
@@ -920,140 +1004,36 @@ function focusedHooks() {
         assert.equal(released.sameCard,true,'delayed preview edit patches the held card in place');
         assert.notEqual(released.title,heldBefore.title,'delayed preview edit converges after release');
         assert.equal(released.scroll,heldBefore.scroll);
-        assert.equal(stats.overview,0);
         assert.equal(stats.swaps,beforeStats.swaps);
         assert.equal(stats.morphs,beforeStats.morphs);
 
-        // Genuine single-topic history fallback on a non-preview sibling.
-        await frame.evaluate(()=>{
-          window.__ovRefs.beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
-          window.__ovRefs.gamma=document.querySelector('#r-board section.topic[data-topic="gamma"]');
-        });
-        beforeStats=await ovStats();
-        await delta('ov-history-beta',()=>{
-          const beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
-          const tile=document.querySelector('.d-ov-card[data-ov-topic="beta"]');
-          return beta?.textContent.includes('Beta History') && beta.textContent.includes('Beta fallback delta') &&
-            !beta.textContent.includes('Beta history one') && tile?.textContent.includes('Beta History');
-        });
-        await idle();
-        const betaFallback=await frame.evaluate(()=>{
-          const beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
-          return {
-            oldBetaDisconnected:!window.__ovRefs.beta.isConnected,
-            newBeta:beta!==window.__ovRefs.beta && beta?.isConnected && beta.hasAttribute('data-topic'),
-            gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
-            previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
-            placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
-            placeholderConnected:window.__ovRefs.placeholder.isConnected,
-            betaText:beta?.textContent||'',
-          };
-        });
-        stats=await ovStats();
-        assert.equal(betaFallback.oldBetaDisconnected,true,'history fallback replaces only beta section');
-        assert.equal(betaFallback.newBeta,true,'history fallback installs converged beta section');
-        assert.equal(betaFallback.gammaSame,true,'healthy sibling gamma DOM survives single-topic fallback');
-        assert.equal(betaFallback.previewSame,true,'preview DOM survives single-topic fallback');
-        assert.equal(betaFallback.placeholderSame,true,'placeholder identity survives single-topic fallback');
-        assert.equal(betaFallback.placeholderConnected,true);
-        assert(stats.history>beforeStats.history,'history fallback records per-topic reason');
-        assert.equal(stats.overview,0,'per-topic fallback does not use slowReasons.overview');
-        assert.equal(stats.swaps,beforeStats.swaps,'per-topic fallback does not call whole-board swap');
-        assert.equal(stats.morphs,beforeStats.morphs,'per-topic fallback does not morph whole board');
-        await frame.evaluate(()=>{window.__ovRefs.beta2=document.querySelector('#r-board section.topic[data-topic="beta"]');});
-        const betaNextBefore=await ovStats();
-        await delta('ov-beta',()=>{
-          const beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
-          return beta?.textContent.includes('Beta Only') && beta.textContent.includes('Beta only delta');
-        });
-        await idle();
-        const betaNext=await frame.evaluate(()=>({
-          sameBeta:window.__ovRefs.beta2===document.querySelector('#r-board section.topic[data-topic="beta"]'),
-          oldBetaDisconnected:!window.__ovRefs.beta.isConnected,
-          gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
-          previewSame:window.WsOverview.previewNode()===window.__ovRefs.preview,
-          placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
-        }));
-        stats=await ovStats();
-        assert.equal(betaNext.sameBeta,true,'next delta resolves replacement beta anchor, not stale node');
-        assert.equal(betaNext.oldBetaDisconnected,true);
-        assert.equal(betaNext.gammaSame,true);
-        assert.equal(betaNext.previewSame,true);
-        assert.equal(betaNext.placeholderSame,true);
-        assert.equal(stats.history,betaNextBefore.history,'next beta delta stays keyed');
-        assert.equal(stats.overview,0);
-        assert.equal(stats.swaps,betaNextBefore.swaps);
-        assert.equal(stats.morphs,betaNextBefore.morphs);
-
-        // Genuine single-topic history fallback on the previewed topic itself.
-        const alphaFallbackBefore=await frame.evaluate(()=>{
-          const p=window.WsOverview.previewNode();
-          p.scrollTop=64;
-          window.__ovRefs.previewBeforeFallback=p;
-          window.__ovRefs.previewFrame=p.querySelector('iframe.doc-frame');
-          window.__ovRefs.beta=document.querySelector('#r-board section.topic[data-topic="beta"]');
-          window.__ovRefs.gamma=document.querySelector('#r-board section.topic[data-topic="gamma"]');
-          return {scroll:p.scrollTop};
-        });
-        assert.ok(alphaFallbackBefore.scroll>0,'preview scrolls before fallback check');
-        beforeStats=await ovStats();
-        await delta('ov-history-alpha',()=>{
-          const p=window.WsOverview.previewNode();
-          const tile=document.querySelector('.d-ov-card[data-ov-topic="alpha"]');
-          return p?.textContent.includes('Alpha History') && p.textContent.includes('Alpha fallback delta') &&
-            !p.textContent.includes('Alpha history one') && tile?.textContent.includes('Alpha History');
-        });
-        await idle();
-        const alphaFallback=await frame.evaluate(()=>{
-          const p=window.WsOverview.previewNode();
-          return {
-            samePreview:p===window.__ovRefs.previewBeforeFallback && p?.isConnected && p.getAttribute('data-topic')==='alpha',
-            previewFrame:!!window.__ovRefs.previewFrame && p?.querySelector('iframe.doc-frame')===window.__ovRefs.previewFrame,
-            previewLive:p?.hasAttribute('data-overview-live') && window.WsOverview.inPreview(p),
-            placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
-            placeholderConnected:window.__ovRefs.placeholder.isConnected,
-            betaSame:window.__ovRefs.beta===document.querySelector('#r-board section.topic[data-topic="beta"]'),
-            gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
-            scroll:p?.scrollTop,
-          };
-        });
-        stats=await ovStats();
-        assert.equal(alphaFallback.samePreview,true,'preview fallback grafts the live preview node in place');
-        assert.equal(alphaFallback.previewFrame,true,'preview fallback keeps the preview body frame');
-        assert.equal(alphaFallback.previewLive,true);
-        assert.equal(alphaFallback.placeholderSame,true,'preview fallback keeps the same inert placeholder');
-        assert.equal(alphaFallback.placeholderConnected,true);
-        assert.equal(alphaFallback.betaSame,true,'preview fallback keeps sibling beta DOM');
-        assert.equal(alphaFallback.gammaSame,true,'preview fallback keeps sibling gamma DOM');
-        assert.equal(alphaFallback.scroll,alphaFallbackBefore.scroll,'preview fallback restores preview scroll');
-        assert(stats.history>beforeStats.history,'preview history fallback records per-topic reason');
-        assert.equal(stats.overview,0);
-        assert.equal(stats.swaps,beforeStats.swaps,'preview fallback does not call whole-board swap');
-        assert.equal(stats.morphs,beforeStats.morphs,'preview fallback does not morph whole board');
-        await frame.evaluate(()=>{window.__ovRefs.preview2=window.WsOverview.previewNode();});
-        const alphaNextBefore=await ovStats();
-        await delta('ov-alpha',()=>{
-          const p=window.WsOverview.previewNode();
-          return p?.textContent.includes('Alpha Only') && p.textContent.includes('Alpha only delta');
-        });
-        await idle();
-        const alphaNext=await frame.evaluate(()=>({
-          samePreview:window.WsOverview.previewNode()===window.__ovRefs.preview2,
-          placeholderSame:window.WsOverview.placeholderNode()===window.__ovRefs.placeholder,
-          betaSame:window.__ovRefs.beta===document.querySelector('#r-board section.topic[data-topic="beta"]'),
-          gammaSame:window.__ovRefs.gamma===document.querySelector('#r-board section.topic[data-topic="gamma"]'),
-          scroll:window.WsOverview.previewNode()?.scrollTop,
-        }));
-        stats=await ovStats();
-        assert.equal(alphaNext.samePreview,true,'next delta resolves the fallback-updated preview anchor, not a stale node');
-        assert.equal(alphaNext.placeholderSame,true);
-        assert.equal(alphaNext.betaSame,true);
-        assert.equal(alphaNext.gammaSame,true);
-        assert.equal(alphaNext.scroll,alphaFallbackBefore.scroll);
-        assert.equal(stats.history,alphaNextBefore.history,'next preview delta stays keyed');
-        assert.equal(stats.overview,0);
-        assert.equal(stats.swaps,alphaNextBefore.swaps);
-        assert.equal(stats.morphs,alphaNextBefore.morphs);
+        // Later batches slide the server window for each topic. Both admitted
+        // ranges and the original Quick Look frame must survive every delta.
+        for (const [op,name,label,body] of [
+          ['ov-history-beta','beta','Beta History','Beta history delta'],
+          ['ov-beta','beta','Beta Only','Beta only delta'],
+          ['ov-history-alpha','alpha','Alpha History','Alpha history delta'],
+          ['ov-alpha','alpha','Alpha Only','Alpha only delta'],
+        ]) {
+          beforeStats=await ovStats();
+          const scroll=await frame.evaluate(()=>__ovRefs.preview.scrollTop);
+          await delta(op,({name,label,body})=>{
+            const node=name==='alpha'?WsOverview.previewNode():__ovRefs.beta;
+            const tile=document.querySelector('.d-ov-card[data-ov-topic="'+name+'"]');
+            return node?.textContent.includes(label) && node.textContent.includes(body) && tile?.textContent.includes(label);
+          },{name,label,body});
+          await idle();
+          ids=await identities();
+          assert(ids.previewSame && ids.previewLive && ids.placeholderSame && ids.placeholderInert,op+' keeps the live preview and slot');
+          assert(ids.betaSame && ids.gammaSame,op+' keeps sibling sections');
+          assert.equal(ids.previewScroll,scroll,op+' preserves preview scroll');
+          assert(await frame.evaluate(()=>!!__ovRefs.previewFrame && __ovRefs.preview.querySelector('iframe.doc-frame')===__ovRefs.previewFrame),
+            op+' preserves the preview document');
+          stats=await ovStats();
+          assert(stats.patched>beforeStats.patched,op+' patches by key');
+          assert.equal(stats.swaps,beforeStats.swaps);
+          assert.equal(stats.morphs,beforeStats.morphs);
+        }
 
         // Membership addition converges tiles and board while preview survives.
         await frame.evaluate(()=>{
@@ -1088,8 +1068,9 @@ function focusedHooks() {
         assert.equal(added.gammaSame,true,'membership reconciliation keeps sibling gamma DOM');
         assert.equal(added.deltaConnected,true);
         assert(added.tiles.includes('delta'),'Overview tile list converges to new membership: '+added.tiles);
-        assert.equal(stats.overview,0,'membership reconciliation leaves slowReasons.overview at zero');
-        console.log('overview '+JSON.stringify({initialScroll,tiles:added.tiles,history:stats.history,swaps:stats.swaps,morphs:stats.morphs}));
+        assert.equal(stats.swaps,beforeStats.swaps);
+        assert.equal(stats.morphs,beforeStats.morphs);
+        console.log('overview '+JSON.stringify({initialScroll,tiles:added.tiles,loaded:[...ranges],fallback:stats.fallback,swaps:stats.swaps,morphs:stats.morphs}));
       } finally {
         await ovContext.close();
       }
@@ -1108,10 +1089,8 @@ function focusedHooks() {
       return [before,[stats.retries,stats.patched,stats.mutations]];
     });
     assert.deepEqual(idle[0],idle[1],'idle IME/blur/note events perform no board pass');
-    // Two independent deferrals, then a slow/legacy retry, with no new server
-    // message after protection ends. Each cycle must return to a truly idle queue.
-    for (const protection of ['ime', 'field', 'fallback']) {
-      await page.addStyleTag({content:'section.topic[data-topic="alpha"] .wb-history { margin-top:1500px; }'});
+    // Independent protected leaves retry once on release without a new event.
+    for (const protection of ['ime', 'field']) {
       const before = await page.evaluate(kind=>{
         const head=document.querySelector('section.topic[data-topic="alpha"] .tophead');
         const control=document.createElement(kind==='ime'?'button':'input');
@@ -1123,7 +1102,6 @@ function focusedHooks() {
       await page.waitForFunction(()=>window.__jsonTest.state().pending.includes('alpha'));
       assert.equal(await page.locator('.wb-csr-conflict').count(),0,'transient focus and composition are not drafts');
       assert.equal(await page.evaluate(()=>document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')),before);
-      const fallbackBefore=await page.evaluate(()=>window.__jsonTest.calls.boardJsonApplied||0);
       const gated=await page.evaluate(kind=>{
         const queuedBefore=window.__jsonTest.calls.queueRegionApply||0;
         const c=window.__heldControl;
@@ -1133,7 +1111,6 @@ function focusedHooks() {
         document.dispatchEvent(new Event('wb:note-change'));
         const first=window.__jsonTest.state();
         document.dispatchEvent(new Event('wb:note-change'));
-        if(kind==='fallback') window.__jsonTest.slow();
         return [first,window.__jsonTest.state(),(window.__jsonTest.calls.queueRegionApply||0)-queuedBefore];
       }, protection);
       assert.equal(gated[0].retry,true); assert.equal(gated[0].queued,true);
@@ -1144,20 +1121,19 @@ function focusedHooks() {
         return !s.pending.length && !s.retry && !s.queued &&
           document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')===s.th;
       });
-      if(protection==='fallback') assert(await page.evaluate(n=>(window.__jsonTest.calls.boardJsonApplied||0)>n,fallbackBefore),'legacy apply clears retry gate');
-      const stable=await page.evaluate(()=>[window.__wsBoardJsonStats.retries,window.__jsonTest.calls.boardJsonApplied||0]);
+      const stable=await page.evaluate(()=>[window.__wsBoardJsonStats.retries,window.__jsonTest.calls.boardApplied||0]);
       await page.evaluate(()=>{
         for(const name of ['focusout','compositionend','wb:note-change']) document.dispatchEvent(new Event(name));
       });
       assert.deepEqual(await page.evaluate(()=>window.__jsonTest.state().queued),false,'idle events queue nothing');
       await drained(page);
-      assert.deepEqual(await page.evaluate(()=>[window.__wsBoardJsonStats.retries,window.__jsonTest.calls.boardJsonApplied||0]),stable);
+      assert.deepEqual(await page.evaluate(()=>[window.__wsBoardJsonStats.retries,window.__jsonTest.calls.boardApplied||0]),stable);
     }
     await draft(page);
     for(let i=1;i<=3;i++) {
       await update('append');
       await page.waitForFunction(n=>window.__wsBoardJsonStats.deltas>=n && !__jsonTest.state().queued &&
-        __identity.section.querySelectorAll('.wb-entry').length>__identity.entries,i+3);
+        __identity.section.querySelectorAll('.wb-entry').length>__identity.entries,i+2);
       await page.evaluate(()=>{__identity.entries=__identity.section.querySelectorAll('.wb-entry').length;});
       assert.deepEqual(await page.evaluate(()=>{
         const x=window.__identity;
@@ -1224,15 +1200,36 @@ function focusedHooks() {
     await page.evaluate(()=>{window.__mismatchNext=true;window.__streams.at(-1).drop();});
     await page.waitForFunction(n=>window.__wsBoardJsonStats.snapshots>n,snapshots);
 
-    // The protected-editor checks are complete. Release the test draft before
-    // switching to legacy mode, whose whole-topic hold deliberately keeps it.
-    await page.evaluate(()=>{
-      window.BoardPopupComposer.shared().discard();
-      getSelection().removeAllRanges();
-      document.activeElement?.blur();
+    // Neither stray topic patches nor a non-HTML region may switch an
+    // active JSON connection. Exercise the same decoder as the live events.
+    await page.waitForFunction(()=>!__jsonTest.state().queued);
+    assert.deepEqual(await page.evaluate(()=>{
+      const socket=__streams.at(-1);
+      socket.onmessage({data:JSON.stringify({event:'board-topics',data:{}})});
+      socket.onmessage({data:JSON.stringify({event:'region',data:{name:'board',html:null}})});
+      return [__wsBoardJsonStats.downgrades,socket.readyState,__jsonTest.state().queued];
+    }),[0,1,false],'JSON updates, retries and stray legacy events keep JSON active');
+
+    // A genuine source failure sends a full HTML region. Its edit guard must
+    // retain the reply until explicit release, then apply without another event.
+    const reply=page.locator('section.topic[data-topic="alpha"] .wb-treply-trigger');
+    await reply.evaluate(el=>el.click());
+    await page.waitForFunction(()=>WsTopicReply.activeBar()?.contains(document.activeElement));
+    await tab.keyboard.insertText('keep during downgrade');
+    const start=await page.evaluate(()=>{
+      const section=document.querySelector('section.topic[data-topic="alpha"]');
+      window.__legacy={section,editor:document.activeElement,th:section.dataset.th};
+      return __messages.length;
     });
     await update('fail');
-    await page.waitForFunction(()=>window.__wsBoardJsonStats.downgrades>0);
+    await page.waitForFunction(n=>__messages.slice(n).some(m=>m.event==='region' && m.data.name==='board' &&
+      typeof m.data.html==='string') && __jsonTest.state().pending.includes('alpha'),start);
+    assert.deepEqual(await page.evaluate(()=>[__wsBoardJsonStats.downgrades,__legacy.section.isConnected,
+      __legacy.section.dataset.th===__legacy.th,document.activeElement===__legacy.editor,WsTopicReply.getValue()]),
+      [1,true,true,true,'keep during downgrade'],'authoritative downgrade preserves the active edit');
+    await page.evaluate(()=>WsTopicReply.discard());
+    await page.waitForFunction(()=>!__jsonTest.state().pending.length &&
+      document.querySelector('section.topic[data-topic="alpha"]')?.dataset.th!==__legacy.th);
     // Every log lands in a closed 1-line fold run, which is not exposed. The
     // reader expands the runs so the reset rewrites exposed log rows.
     const strips=page.locator('section.topic[data-topic="alpha"] details.wb-lfold:not([open]) > summary');
@@ -1240,14 +1237,15 @@ function focusedHooks() {
     await page.waitForFunction(()=>[...document.querySelectorAll('section.topic[data-topic="alpha"] details.wb-lfold')].every(d=>d.open));
     const resetMessages=await page.evaluate(()=>window.__messages.length);
     await update('reset');
-    await page.waitForFunction(n=>window.__messages.slice(n).some(m=>
-      m.event.startsWith('board-json-') || m.event==='board-topics' || m.event==='region' && m.data.name==='board'),resetMessages);
-    // Legacy mode correctly stages the reset's changed exposed bytes even
-    // after editor cleanup. Acknowledge that snapshot through the public pill.
-    await page.waitForFunction(()=>window.wbPill?.pending>0);
-    assert.equal(await page.evaluate(()=>window.wbPill.pending>0),true,'legacy reset is staged behind the pill');
-    await page.evaluate(()=>window.wbPill.apply());
-    await page.waitForFunction(()=>document.querySelector('.card.policy'));
+    // Reset brings back the open ask and changes the shell. The next
+    // append shares that shell and must be a sticky HTML topic patch.
+    await page.waitForFunction(n=>__messages.slice(n).some(m=>m.event==='region' && m.data.name==='board') &&
+      document.querySelector('.card.policy'),resetMessages);
+    const baseline=await page.evaluate(()=>({start:__messages.length,th:document.querySelector('section.topic[data-topic="alpha"]').dataset.th}));
+    await update('append');
+    await page.waitForFunction(({start,th})=>__messages.slice(start).some(m=>m.event==='board-topics') &&
+      document.querySelector('section.topic[data-topic="alpha"]').dataset.th!==th,baseline);
+    assert.equal(await page.evaluate(()=>__wsBoardJsonStats.downgrades),1,'the connection stays on HTML after recovery');
     await tab.close();
 
     const deletionTab=await context.newPage();
@@ -1297,7 +1295,7 @@ function focusedHooks() {
     });
     await draft(deletion);
     await update('delete');
-    // A keyed deletion must expose the conflict without pill intervention.
+    // A keyed deletion must expose the conflict without user intervention.
     await deletion.locator('[data-wb-csr-conflict-kind="deleted"]').waitFor({state:'attached'}).catch(async error=>{
       console.error('deletion diagnostics',await deletion.evaluate(()=>({
         stats:window.__wsBoardJsonStats, messages:window.__messages.slice(-6),
@@ -1320,7 +1318,10 @@ function focusedHooks() {
     await overviewChecks();
 
     await update('reset');
-    const old=await context.newPage(); await old.addInitScript(()=>localStorage.setItem('ws.boardJson','0'));
+    const old=await context.newPage();
+    await old.addInitScript(origin=>{
+      if (location.origin===origin) localStorage.setItem('ws.boardJson','0');
+    },new URL(base).origin);
     const oldPage=await open(old);
     await oldPage.waitForFunction(()=>window.__messages.some(m=>m.event==='region'&&m.data.name==='panels'));
     await update('append');
@@ -1337,20 +1338,12 @@ function focusedHooks() {
     await legacyChoice.click();
     await update('legacy');
     await unsupported.waitForFunction(()=>window.__messages.some(m=>m.event==='board-topics'||m.event==='region'&&m.data.name==='board'));
-    await unsupported.waitForFunction(()=>{
-      if (document.querySelector('section.topic[data-topic="alpha"] .tname')?.textContent.includes('Alpha ')) return true;
-      return Array.from(document.querySelectorAll('.wb-oq-top .oq-updates')).some(el=>el.getClientRects().length>0);
-    });
-    const release=unsupported.locator('.wb-oq-top .oq-updates');
-    if (await release.isVisible()) await release.click();
     await unsupported.waitForFunction(()=>document.querySelector('section.topic[data-topic="alpha"] .tname')?.textContent.includes('Alpha '));
     await unsupported.waitForFunction(() => {
       const card=document.querySelector('section.topic[data-topic="alpha"] .card.policy');
-      const state=window.wbPill?.pending||0;
       return card?.querySelector('.opt[data-opt="a"]')?.textContent.includes('Legacy X') &&
         card?.querySelector('.opt[data-opt="b"]')?.textContent.trim()==='bB' &&
-        card?.querySelector('.opt[data-opt="a"]')?.getAttribute('aria-pressed')==='false' &&
-        state===0;
+        card?.querySelector('.opt[data-opt="a"]')?.getAttribute('aria-pressed')==='false';
     });
     assert.equal(await unsupported.locator('.wb-csr-conflict').count(),0,'legacy changed choice does not retain a blocking edit guard');
     assert.equal(await unsupported.locator('.wb-csr-choice-notice').count(),1,'legacy changed choice keeps one bounded item-local notice');

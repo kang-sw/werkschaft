@@ -53,34 +53,16 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 				var view wswhiteboard.View
 				if strings.HasPrefix(op, "ov-") {
 					order := []string{"alpha", "beta", "gamma"}
-					removeLog := func(name, text string) {
-						for i := range st.Topics {
-							if st.Topics[i].Name != name {
-								continue
-							}
-							entries := st.Topics[i].Entries
-							out := entries[:0]
-							removed := false
-							for _, entry := range entries {
-								if !removed && strings.Contains(entry.Text, text) {
-									removed = true
-									continue
-								}
-								out = append(out, entry)
-							}
-							st.Topics[i].Entries = out
-							if !removed {
-								t.Errorf("removeLog %s %q: not found", name, text)
-							}
-							return
-						}
-						t.Errorf("removeLog %s: topic missing", name)
-					}
 					switch op {
 					case "ov-base":
 						st = &wswhiteboard.State{}
-						apply(`<wb:topic name="alpha" label="Alpha Base"><wb:log>Alpha history one</wb:log><wb:log>Alpha history two</wb:log><wb:log>Alpha history three</wb:log><wb:log>Alpha history four</wb:log><wb:add class="policy"><wb:title>Alpha choice base</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
-						apply(`<wb:topic name="beta" label="Beta Base"><wb:log>Beta history one</wb:log><wb:log>Beta history two</wb:log></wb:topic>`)
+						// Separate batches put the first replies behind real lazy gaps.
+						for _, name := range []string{"alpha", "beta"} {
+							apply(fmt.Sprintf(`<wb:topic name="%s"><wb:reply>%s older reply</wb:reply></wb:topic>`, name, name))
+							apply(fmt.Sprintf(`<wb:topic name="%s"><wb:reply>%s newer reply</wb:reply></wb:topic>`, name, name))
+						}
+						apply(`<wb:topic name="alpha" label="Alpha Base"><wb:reply>Alpha live reply</wb:reply><wb:add class="policy"><wb:title>Alpha choice base</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
+						apply(`<wb:topic name="beta" label="Beta Base"><wb:reply>Beta live reply</wb:reply></wb:topic>`)
 						apply(`<wb:topic name="gamma" label="Gamma Base"><wb:log>Gamma history one</wb:log><wb:log>Gamma history two</wb:log></wb:topic>`)
 					case "ov-alpha-beta":
 						apply(`<wb:topic name="alpha" label="Alpha Live"><wb:log>Alpha live delta</wb:log></wb:topic>`)
@@ -103,23 +85,28 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 						st.Items[0].Options = []string{fmt.Sprintf("Canonical %d", tick), "B"}
 						st.Items[0].Changed = st.Seq
 					case "ov-history-beta":
-						removeLog("beta", "Beta history one")
-						apply(`<wb:topic name="beta" label="Beta History"><wb:log>Beta fallback delta</wb:log></wb:topic>`)
+						apply(`<wb:topic name="beta" label="Beta History"><wb:log>Beta history delta</wb:log></wb:topic>`)
 					case "ov-history-alpha":
-						removeLog("alpha", "Alpha history one")
-						apply(`<wb:topic name="alpha" label="Alpha History"><wb:log>Alpha fallback delta</wb:log></wb:topic>`)
+						apply(`<wb:topic name="alpha" label="Alpha History"><wb:log>Alpha history delta</wb:log></wb:topic>`)
 					case "ov-add-delta":
 						apply(`<wb:topic name="delta" label="Delta Added"><wb:log>Delta arrived</wb:log></wb:topic>`)
 						order = []string{"gamma", "alpha", "beta", "delta"}
 					default:
 						t.Errorf("unknown overview op %q", op)
 					}
-					st.Seq++
-					for i := range st.Topics {
-						for j := range st.Topics[i].Entries {
-							st.Topics[i].Entries[j].Seq = st.Seq
-						}
+					// A pure order change also needs a new event revision.
+					if op == "ov-permute" {
+						st.Seq++
 					}
+					db, err := wswhiteboard.CreateBoardDB(t.TempDir(), st, wswhiteboard.BoardDBOptions{})
+					if err != nil {
+						t.Errorf("overview history: %v", err)
+						return
+					}
+					t.Cleanup(func() { db.Close() })
+					f.src.mu.Lock()
+					f.src.ranges = map[string]*wswhiteboard.BoardDB{"boardsession": db}
+					f.src.mu.Unlock()
 					view = wswhiteboard.BuildView(st, wswhiteboard.ViewInput{ReplyID: "boardsession", Location: time.UTC, LazyHistory: true, Observe: func(s string) { counts[s]++ }})
 					view.Lang = "en"
 					byName := map[string]wswhiteboard.TopicView{}
@@ -152,6 +139,14 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 						st = &wswhiteboard.State{}
 						xml = `<wb:topic name="alpha" label="Alpha"><wb:add class="policy"><wb:title>Live choice</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add><wb:log>initial</wb:log></wb:topic>`
 					}
+					switch op {
+					case "extras":
+						for i := 1; i <= 3; i++ {
+							apply(fmt.Sprintf(`<wb:topic name="untouched-%d"><wb:log>Static %d</wb:log></wb:topic>`, i, i))
+						}
+					case "panel", "transfer":
+						xml = fmt.Sprintf(`<wb:topic name="alpha"><wb:panel name="report" recap="%s">Report revision %d</wb:panel></wb:topic>`, op, tick)
+					}
 					apply(xml)
 					if revision, ok := strings.CutPrefix(op, "revise-"); ok {
 						st.Items[0].Title = "Revised choice " + revision
@@ -173,15 +168,23 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 					if op == "delete" {
 						st.Items = nil
 					}
-					// This fixture exercises stable live membership; folded/history navigation
-					// has its own independent acceptance suites.
+					// Keep alpha's log batch together in the editor cases.
 					for i := range st.Topics {
+						if st.Topics[i].Name != "alpha" {
+							continue
+						}
 						for j := range st.Topics[i].Entries {
 							st.Topics[i].Entries[j].Seq = st.Seq
 						}
 					}
 					view = wswhiteboard.BuildView(st, wswhiteboard.ViewInput{ReplyID: "boardsession", Location: time.UTC, LazyHistory: true, Observe: func(s string) { counts[s]++ }})
 					view.Lang = "en"
+					for i := range view.Topics {
+						if view.Topics[i].Name == "alpha" {
+							view.Topics[0], view.Topics[i] = view.Topics[i], view.Topics[0]
+							break
+						}
+					}
 					view.Topics[0].Doc = "Stable mounted document"
 					// A log update does not mutate the independently authored document.
 					view.Topics[0].BodyUpdatedAt = "2026-12-01T00:00:00Z"
