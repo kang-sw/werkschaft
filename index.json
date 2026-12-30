@@ -699,7 +699,14 @@
       }
     },
     "261230-refactor-wb-realtime-scroll-stability": {
-      "registered_at": "2026-12-30T01:44:01Z"
+      "registered_at": "2026-12-30T01:44:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-30T03:08:08Z"
+      }
     }
   }
 }
