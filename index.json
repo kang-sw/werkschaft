@@ -655,19 +655,6 @@
     "261230-feat-ws-bash-core-engine-and-mcp-tool": {
       "registered_at": "2026-12-30T08:29:39Z"
     },
-    "261230-feat-ws-fs-pipe-awk-jq-sed-and-release-gates": {
-      "registered_at": "2026-12-30T10:50:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-30T17:40:07Z",
-        "impl": {
-          "branch": "impl/develop/woozy-cargo-eel"
-        }
-      }
-    },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
     }
