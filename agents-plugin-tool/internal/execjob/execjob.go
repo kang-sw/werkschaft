@@ -194,6 +194,10 @@ func Grep(root, key, stream, pattern string, before, after, max int, regex bool)
 func Load(root, key string) (Record, error) { return Store{}.Load(root, key) }
 
 func (st Store) Launch(opts LaunchOptions) (Response, error) {
+	return st.launch(opts, localBash)
+}
+
+func (st Store) launch(opts LaunchOptions, bash *bashGuard) (Response, error) {
 	if strings.TrimSpace(opts.Root) == "" {
 		return Response{}, errors.New("root is required")
 	}
@@ -254,7 +258,9 @@ func (st Store) Launch(opts LaunchOptions) (Response, error) {
 	// PATH and start the daemon's binary under the caller's environment. A
 	// program that PATH lacks fails the start below (cmd.Err) instead.
 	program := func(name string, args ...string) *exec.Cmd {
-		if opts.Environ == nil {
+		// Resolve an explicit Darwin bash against the overlaid PATH even
+		// when the base environment was inherited. Check and run one path.
+		if opts.Environ == nil && !(opts.ShellMode && bash.goos == "darwin" && name == "bash") {
 			return exec.Command(name, args...)
 		}
 		bin, lookErr := wsgit.LookPathEnv(name, env)
@@ -294,6 +300,15 @@ func (st Store) Launch(opts LaunchOptions) (Response, error) {
 	// it.
 	scriptPath := ""
 	scriptArgv := append([]string{cmd.Path}, cmd.Args[1:]...)
+	if opts.ShellMode && cmd.Err == nil && bash.applies(scriptArgv) {
+		if err := bash.check(context.Background(), scriptArgv, realWd, env, nil); err != nil {
+			_ = stdout.Close()
+			_ = stderr.Close()
+			_ = combined.Close()
+			_ = os.RemoveAll(dir)
+			return Response{}, errors.New(st.LiveTokens.Mask("exec.shell: " + err.Error()))
+		}
+	}
 	if windowsScriptIndex(scriptArgv, goruntime.GOOS == "windows") >= 0 {
 		file, err := os.CreateTemp("", "ws-exec-*.sh")
 		if err != nil {

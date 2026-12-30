@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 02d4500aa39c92ae
 sage-review-completeness-reviewed: 02d4500aa39c92ae
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # macOS bash 3.2 Syntax Error Exit-0 Masking Guard
@@ -157,3 +158,12 @@ Implement the Darwin Bash 3.x pre-execution syntax check guard at the shared loc
   - Bypass guarantees (non-Darwin, `remotePayload == true`, non-bash shells, Bash major `>= 4`).
 - Darwin integration test exercising real `/bin/bash` (when major < 4 is present) to confirm that each multi-line `set -e` + `trap '...' EXIT` + syntax-error fixture from Background returns the launch error with exit code 2 and verbatim stderr, that the same fixture run directly under `/bin/bash -c` exits 0 (proving the fixture exercises the masking), and that valid multiline/heredoc and `shopt -s extglob` scripts proceed cleanly.
 - Existing suites (`internal/execjob`, `internal/mcp` hosted/locked/remote-hold tests, `cmd/ws-mcp` composer tests) and `TestWindowsTestStaticGuards` pass without regressions.
+
+### Result (dda8636908) - 2026-12-30
+
+- Hosted and file-backed local Darwin Bash launches now check the approved, resolved shell before job admission. The shared guard caches successful version probes by file identity in 16 slots and isolates syntax checks from caller stdin and `BASH_ENV`. It checks the rewritten read-only payload and uses the overlaid job PATH for explicit legacy Bash even when the base environment is inherited.
+- Syntax failures preserve Bash diagnostics with live tokens masked. A precheck failure abandons a joined race and leaves no holder or job record. Late losers, missing legacy programs and revoked grants retain their existing outcomes. The repair handles empty and quoted-dollar heredoc delimiters and terminates remaining wrapper processes in the probe group on failed waits.
+- Home Mac `GNU bash, version 3.2.57(1)-release (arm64-apple-darwin25)` reproduced all six multiline masking fixtures. Direct execution returned 0. Each guarded launch reported exit 2 with identical stderr and no job. Valid heredoc and extglob commands ran, and a broken `BASH_ENV` did not affect the check.
+- Verification passed on the final code with 679 top-level passes across runs and zero warnings. This covered the full normal `internal/execjob` suite, two focused race runs for Bash and reach revocation, hosted/locked/remote hold and reply tests in `internal/mcp`, composer tests in `cmd/ws-mcp`, `TestWindowsTestStaticGuards`, `TestTestwaitRatchet` and `go test -c` for Linux and Windows amd64 execjob. Six existing fixture skips covered a temp directory outside `/private/var`, unavailable tree and b2sum commands and a shell-only pipeline.
+- T0 internal bugfix, no compatibility ledger row. `/bin/sh` stays uncovered, including the legacy default. Remote payloads, non-Darwin hosts and Bash 4+ skip syntax checks. Direct `shopt` commands are exempt. Indirect parser changes and invalid text after a top-level exit can still cause false rejection. Errors invisible to `bash -n` remain outside the guard.
+- Full independent correctness, fit, test and performance review cleared the repair. Two minor test suggestions remain for forcing simultaneous in-flight cache misses and revoking permission between the version and syntax checks.
