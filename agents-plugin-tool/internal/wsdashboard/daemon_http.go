@@ -137,6 +137,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(railHistoryPath, d.handleRailHistory)
 	mux.HandleFunc("/rail/memos", d.handleMemos)
 	mux.HandleFunc(globalPanelsRoute, d.handleGlobalPanels)
+	mux.HandleFunc(outsidePanelRoute, d.handleOutsidePreviewPanel)
 	mux.HandleFunc("/rail/usage", d.handlePlanUsage)
 	mux.HandleFunc("/rail/usage/telemetry", d.handlePlanUsageTelemetry)
 	mux.HandleFunc("/rail/usage/heatmap", d.handlePlanUsageHeatmap)
