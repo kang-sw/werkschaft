@@ -455,12 +455,19 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   worktree-relative fetch paths, and subsequent syncs reintroduce them,
   contaminating `generate-package-assets.py --check`. Keep shard logs in
   `.ws-shard-logs/` or `.tests/` and exclude them from `sync_dirs`.
-- **`TestFSPDFBrowser` host requirement:** `wsdashboard` browser shard `2/4`
-  needs full Chromium; `wsl-build` provides `chrome-headless-shell` instead,
-  so `TestFSPDFBrowser` fails remotely there. Run shard `2/4` locally on
-  Home Mac, which has full Chromium, for an all-zero-exit closing suite, or run
-  authorized local safe-headless `TestFSPDFBrowser` remediation when triaging
-  remote shard `2/4`.
+- **`TestFSPDFBrowser` and browser shard host placement:** `TestFSPDFBrowser`
+  needs full Chromium; remote Linux build hosts that provide only
+  `chrome-headless-shell` fail `TestFSPDFBrowser`. Do not hardcode a shard
+  number—discover which `wsdashboard` shard contains `TestFSPDFBrowser` for
+  each candidate from that shard's `selected-tests.log` (for example, it
+  shifted from `2/4` to `3/4` at the 663-test inventory). For closing full
+  suites, run the `wsdashboard` and `wswhiteboard` browser shards locally on
+  Home Mac headless Chromium rather than on the remote Linux build host, where
+  remote Chromium suffers `signal: killed` and WSLg timeouts; keep the smaller
+  `ws-mcp`, `mcp`, and `wsagent` browser shards and Linux-compatible `lite` Go
+  shards suitable for the remote Linux build host. Preserve the full Chromium
+  requirement for `TestFSPDFBrowser` (or run authorized local safe-headless
+  `TestFSPDFBrowser` remediation when triaging a remote run that hit it).
 - **Inventory:** `selected-tests.log` in `WS_SHARD_LOG_DIR` lists the selected
   names, listed tests included.
 - **Skip summary (all test-running lanes):** stderr prints

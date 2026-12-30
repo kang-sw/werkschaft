@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f599fd768e28b3f6
 sage-review-completeness-reviewed: f599fd768e28b3f6
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Fix M27 Closing Full-Suite Browser Regressions and Update testing.md Host Guidance
@@ -146,3 +147,81 @@ Run locally on Home Mac from `agents-plugin-tool/` (headless Playwright env per 
    - `go test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$' -count=1`
    - `go test ./internal/wstestutil -run '^TestWindowsTestStaticGuards$' -count=1`
    - `git diff --check` and confirm `scripts/browser-allow-list.txt` is unchanged.
+
+### Result (63f082f76c) - 2026-12-31
+
+Implemented the T0 repair in `cd503aef81`, `6b1b7e8e3f`, `927f7b30e6`, and
+`63f082f76c`. Runtime capture preceded both Gallery and Rail fixes: Gallery
+mounted writable Promote after a completed warm swap, then an unrelated board
+scroll dismissed it 1.9 ms later; Rail retained the supplied label in the POST,
+daemon, and refreshed index while its rail projection lagged the header.
+The menu now exempts only `#bcol` scroll with an opener in `#bgal`; relevant
+scroll and resize dismissal and cleanup remain intact. Rail waits on existing
+label markers. All eight board fixtures have the required JSON/anchor state;
+P3 also supplies the existing region-queue adapter, and P2 asserts the shipped
+live-reading state and zero held-update flush. AgentPopover parks only the
+tree idle callback in its harness, preserving interaction/pin materialization.
+The manual discovers PDF placement from candidate inventories and documents
+local headless dashboard/whiteboard closing shards.
+
+Verification on exact `reviewed_code_head`
+`63f082f76ca855f74db06f9864968d83c9467d35`:
+
+- Seven unlisted browser tests at `-count=5`: **35 PASS, 0 FAIL, 0 SKIP**;
+  each specified test passed exactly five times (525.990 s).
+- Four listed board fixtures at `-count=1`: **1 PASS, 3 FAIL, 0 SKIP**.
+  P1 passed (Node 3/3); 0512 retained Node 6 PASS/5 FAIL, Feel 4 PASS/2 FAIL,
+  and P2 0 PASS/1 FAIL. Zero missing `boardRendered`/`boardJsonSection` or
+  removed held-marker assertion errors. These residuals are not claimed fixed.
+- `TestFrontendSourceContract`, `TestJSTestwaitRatchet`,
+  `TestCommonCodeHasNoHarnessNameBranch`, and `TestWindowsTestStaticGuards`:
+  **4 PASS, 0 FAIL, 0 SKIP**.
+- `node frontend/build.mjs --install && git diff --exit-code`: PASS,
+  111 bundles. Existing focused card-menu Node suite: **5 PASS**, zero skips.
+- `go test -json ./internal/wsdashboard -count=1 -timeout 30m`: PASS,
+  **4885 top-level PASS, 8 SKIP, 0 FAIL**; **11608 PASS** including subtests,
+  1004.852 s. Skips are existing opt-in/export/subprocess fixtures. The initial
+  default ten-minute run expired after 2975 passes; the model-picker wait was
+  clamped to 100 ms near its deadline. Both affected tests passed independently
+  (2/2), followed by the complete passing run with an adequate package deadline.
+- Emitted warnings: **0** across final verification. The string
+  `truncated-warning` occurs only in passing subtest names, not diagnostics.
+- `git diff --check`: PASS. Browser allow-list and useralarms E2E file unchanged;
+  no new wait baselines or raw sleeps; no `.verification.local/` artifacts.
+
+Decision and known limits: the lead clarified on 2026-12-30T16:26:26Z that
+unrelated listed residuals remain outside Decision 2. 0512 retains legacy badge,
+full-reconciliation (6 versus 0), decoration (8 versus 1), and detached-entry
+failures; Feel retains a 16 px canvas mismatch and idle-rAF 4 versus 0; P2
+retains its independent `.gal-pop` page-switch failure. Recovered base excerpts
+support 0512's matching failure names/counts and Feel's idle-rAF value. The
+masked Feel height/P2 popup assertions lack direct unmodified-base reproduction;
+source disjointness, rather than an unverified age claim, supports their accepted
+separation. All four reviewers explicitly recorded this evidence limit.
+
+Pre-review: **full**, lead-approved 2026-12-30T17:14:26Z, over
+`6ed53459e6fe853b617d6c6c2fa237199a1f356d..63f082f76ca855f74db06f9864968d83c9467d35`.
+Four fresh independent read-only `:large` lenses recorded clean receipts on that
+code head: correctness C0/I0/M0, fit C0/I0/M1, test C0/I0/M0, performance C0/I0/M0.
+The Minor notes P3's `pendingRegions` declaration follows bootstrap startup;
+current synchronous boot never reads it, so it remains unchanged. All four
+findings artifacts were inspected; none emitted an escalation line. No repair
+round was needed. Post-review changes are strictly this ticket's result/closure.
+
+Findings artifacts (directory
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/`):
+
+- Correctness: `7ab1d7a7-01-findings.md`.
+- Fit: `b33fff02-01-findings.md`.
+- Test: `3738a106-01-findings.md`.
+- Performance: `d11272b4-01-findings.md`.
+
+Verification artifacts: the ticket-namespaced parent scratch directory
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/presetexitcobwebautomaker/261231-bug-m27-closing-suite-browser-regressions/`
+contains `final-*.jsonl`, their exact `.head` pins,
+`gallery-rail-diagnostic.log`, `gallery-card-menu-node.log`, `board-run2.log`,
+and `board-base.log`. Dogfood surprise: sequential leaves reused `base.log`,
+overwriting board evidence; its full exec output was also evicted. Recovered
+transcript/output excerpts are preserved as `board-base.log`; later leaf and
+final verification logs use area-specific names. Broad browser/race suites and
+unrelated listed repairs were omitted under the bounded verification scope.

@@ -461,7 +461,12 @@
       var next = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (idx + dir + btns.length) % btns.length;
       if (btns[next]) btns[next].focus();
     }
-    function onDismiss() { closeCardMenu(false); }
+    function onDismiss(e) {
+      // Warm swaps restore the board scroll independently of the gallery.
+      // That scroll cannot move a menu opener in the adjacent gallery.
+      if (e.type === "scroll" && e.target.id === "bcol" && opener && opener.closest("#bgal")) return;
+      closeCardMenu(false);
+    }
     var evs = [[doc, "pointerdown", onDocPointer, true], [doc, "keydown", onKey, true], [window, "resize", onDismiss, false], [window, "scroll", onDismiss, true]];
     evs.forEach(function (x) { x[0].addEventListener(x[1], x[2], x[3]); });
     lmenuCleanup = function () {

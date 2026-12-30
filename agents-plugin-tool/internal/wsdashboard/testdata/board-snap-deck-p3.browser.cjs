@@ -218,6 +218,7 @@ function buildBootstrapScript(opts = {}) {
   const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAssetSource('wsdashboard', 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
+    'dashboard-board-json.js',
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
     'dashboard-board-staging.js',
@@ -324,18 +325,6 @@ function buildBootstrapScript(opts = {}) {
         });
       }
       function boardChoiceResets() { return Object.create(null); }
-      // Production lives in dashboard-board-json-apply.js, which this harness does not load.
-      function boardJsonEditorTarget(target) {
-        if (!target) return false;
-        if (inBoard(target)) {
-          var t = target.closest && target.closest('section.topic[data-topic]');
-          return !t || !!boardPending[t.getAttribute('data-topic')];
-        }
-        var p = window.BoardPopupComposer && window.BoardPopupComposer.shared(), el = p && p.getElement();
-        if (el && el.contains(target)) return true;
-        var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
-        return !!(bar && bar.contains(target));
-      }
       function boardKeep() { return { h: { apply: function () {} }, scroller: function () { return $("bcol"); } }; }
       function boardRecordPending() {}
       function boardPendingBadge() {}
@@ -379,6 +368,10 @@ function buildBootstrapScript(opts = {}) {
       indexFrames();
       if (window.WsBoardAnchor) window.WsBoardAnchor.settle();
       window.__testSwapBoard = function (hash, html) { swap("board", hash, html, true); };
+      // Region queue (dashboard-stream-patches.js): a released edit hold reapplies
+      // the latest board input through it.
+      var pendingRegions = new Map();
+      function queueRegionApply(ev) { swap(ev.name, ev.hash, ev.html); }
     })();`,
   ].join('\n');
 }

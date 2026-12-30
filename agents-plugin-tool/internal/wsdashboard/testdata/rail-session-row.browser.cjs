@@ -288,7 +288,9 @@ async function settleNoAutoRename(page, id) {
       // Creating with a provided label also skips auto-rename and renders the label.
       id = await create(page, '모달 라벨');
       await settleNoAutoRename(page, id);
-      await page.locator(row(id)).waitFor();
+      // The streamed rail can paint the reply-id before the label, independently of the header.
+      await page.locator(row(id) + ' .rid.lbl').waitFor();
+      await page.locator('#r-head .snm.lbl').waitFor();
       assert.equal(await page.locator(row(id) + ' .rid').textContent(), '모달 라벨', 'provided label renders in rail');
       assert.equal(await page.locator('#r-head .snm').textContent(), '모달 라벨', 'provided label renders in header');
       // Manual rail rename (.drren) still opens, focuses, saves, and selects full existing label.
@@ -318,6 +320,7 @@ async function settleNoAutoRename(page, id) {
         id = await create(page, '접힌 라벨');
         await settleNoAutoRename(page, id);
         assert.equal(await page.locator(row(id)).isVisible(), false, 'collapsed rail stays closed');
+        await page.locator('#r-head .snm.lbl').waitFor();
         assert.equal(await page.locator('#r-head .snm').textContent(), '접힌 라벨', 'provided label shows in header');
         await page.locator('#r-head .sren').click();
         input = page.locator('#r-head .sinp');
