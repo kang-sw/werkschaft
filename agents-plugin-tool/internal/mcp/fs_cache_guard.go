@@ -75,6 +75,8 @@ type fsGuardRoot struct {
 // IDs only when a path names a session other than the caller's own.
 type fsCacheGuard struct {
 	roots []fsGuardRoot
+	// reach tightens only the four fs read tools; nil preserves legacy checks.
+	reach *fsReadReach
 	// bound reports a resolved session key; own is its reply ID.
 	bound bool
 	own   string
@@ -431,7 +433,10 @@ func (p *fsProtection) CheckPath(path string) error {
 		return err
 	}
 	if p.guard != nil {
-		return p.guard.checkPath(path)
+		if err := p.guard.checkPath(path); err != nil {
+			return err
+		}
+		return p.checkReachPath(path, path != p.requestedPath())
 	}
 	return nil
 }
@@ -444,9 +449,49 @@ func (p *fsProtection) CheckEntry(path string, d fs.DirEntry) error {
 		return err
 	}
 	if p.guard != nil && d.Type()&fs.ModeSymlink != 0 {
-		return p.guard.checkPath(path)
+		if err := p.guard.checkPath(path); err != nil {
+			return err
+		}
+		return p.checkReachPath(path, true)
+	}
+	if p.guard != nil && p.guard.reach != nil {
+		verdict := p.guard.classify(path)
+		if err := fsGuardRefusal(verdict); err != nil {
+			return err
+		}
+		if verdict == fsGuardFile {
+			return errFSCacheProtected
+		}
+		return p.guard.reach.check(path, path, true, true)
 	}
 	return nil
+}
+
+func (p *fsProtection) requestedPath() string {
+	if p.guard != nil && p.guard.reach != nil {
+		return p.guard.reach.requested
+	}
+	return ""
+}
+
+// Only explicit paths and symlinks require physical resolution. Walks already
+// judge regular entries against their verified opened parent in DeniesEntry.
+func (p *fsProtection) checkReachPath(path string, walk bool) error {
+	if p.guard.reach == nil {
+		return nil
+	}
+	real, ok := fsReadPhysicalPath(path)
+	if ok {
+		// Mandatory denials precede confinement even in warn mode, including
+		// raw link/.. spellings the legacy cleaned-path checks cannot see.
+		if err := p.cred.CheckPath(real); err != nil {
+			return err
+		}
+		if err := p.guard.checkPath(real); err != nil {
+			return err
+		}
+	}
+	return p.guard.reach.check(path, real, ok, walk)
 }
 
 // CheckOpened judges an opened handle, including the path the platform
@@ -459,12 +504,36 @@ func (p *fsProtection) CheckOpened(file *os.File, info os.FileInfo) error {
 		return nil
 	}
 	p.opened, p.openedPath = file, ""
-	path, ok := fsHandlePath(file)
-	if !ok {
+	lookup := fsHandlePath
+	reach := p.guard.reach
+	if reach != nil {
+		// Exact-file allowances never admit a directory, even when handle
+		// verification is unavailable and warn mode permits the read.
+		if err := p.guard.checkOpened(file.Name(), info); err != nil {
+			return err
+		}
+	}
+	if reach != nil && reach.handlePath != nil {
+		lookup = reach.handlePath
+	}
+	path, ok := lookup(file)
+	if !ok || reach != nil && !filepath.IsAbs(path) {
+		if reach != nil {
+			return reach.report(file.Name(), "unverified_handle", file.Name() != reach.requested)
+		}
 		return nil
 	}
 	p.openedPath = path
-	return p.guard.checkOpened(path, info)
+	if err := p.guard.checkOpened(path, info); err != nil {
+		return err
+	}
+	if reach != nil {
+		if err := p.cred.CheckPath(path); err != nil {
+			return err
+		}
+		return reach.check(file.Name(), path, filepath.IsAbs(path), file.Name() != reach.requested)
+	}
+	return nil
 }
 
 // OpenedPath is the path CheckOpened resolved for file, or "" when it was
@@ -479,21 +548,38 @@ func (p *fsProtection) OpenedPath(file *os.File) string {
 
 // DeniesName checks a path without touching the filesystem.
 func (p *fsProtection) DeniesName(path string) bool {
-	return p.cred.DeniesName(path) || (p.guard != nil && p.guard.hidesEntry(path))
+	if p.cred.DeniesName(path) || (p.guard != nil && p.guard.hidesEntry(path)) {
+		return true
+	}
+	return p.guard != nil && p.guard.reach != nil && p.guard.reach.check(path, path, true, true) != nil
 }
 
 // DeniesEntry checks directory entry name by the walked directory spelling
 // dir and, when known, the opened directory's own path openedDir, without
 // touching the filesystem.
 func (p *fsProtection) DeniesEntry(dir, openedDir, name string) bool {
-	if p.DeniesName(filepath.Join(dir, name)) {
+	path := filepath.Join(dir, name)
+	if p.cred.DeniesName(path) || p.guard != nil && p.guard.hidesEntry(path) {
 		return true
 	}
-	return p.guard != nil && openedDir != "" && p.guard.hidesEntry(filepath.Join(openedDir, name))
+	if p.guard == nil || openedDir == "" {
+		return p.guard != nil && p.guard.reach != nil && p.guard.reach.check(path, path, true, true) != nil
+	}
+	real := filepath.Join(openedDir, name)
+	if p.guard.hidesEntry(real) || p.guard.reach != nil && p.cred.DeniesName(real) {
+		return true
+	}
+	return p.guard.reach != nil && p.guard.reach.check(path, real, true, true) != nil
 }
 
 // DeniesLink reports whether a listed symlink leads into protected cache or
 // daemon state. Only symlink entries pay for the resolution.
 func (p *fsProtection) DeniesLink(path string) bool {
-	return p.guard != nil && p.guard.checkPath(path) != nil
+	if p.guard == nil {
+		return false
+	}
+	if p.guard.checkPath(path) != nil {
+		return true
+	}
+	return p.checkReachPath(path, true) != nil
 }

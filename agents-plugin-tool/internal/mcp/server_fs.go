@@ -67,28 +67,56 @@ var errFSBinary = errors.New("binary file (a NUL byte in its first 8 KiB); fs.re
 
 // callFS runs the admitted fs.* read tools for a bound session. A ws/do
 // CallBudget on ctx lifts the text reply caps (fsLimits).
-func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any) response {
+func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any, doCall *doCallState) (resp response) {
 	lim := fsLimitsFrom(ctx)
+	raw, _ := args["path"].(string)
+	if (name == "fs.glob" || name == "code.symbols") && raw == "" {
+		raw = "."
+	}
+	var reach *fsReadReach
+	if name == "fs.read" || name == "fs.grep" || name == "fs.list" || name == "fs.glob" {
+		var direct fsReadDiagnostics
+		diagnostics := &direct
+		if doCall != nil {
+			diagnostics = &doCall.fsReadDiagnostics
+		} else {
+			defer func() { resp = direct.appendTo(resp, fsResultBudget) }()
+		}
+		var err error
+		reach, err = s.admitFSRead(raw, diagnostics)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
 	var root string
 	var entry sessionEntry
 	var err error
 	if hosted, ok := s.hostedSessionEntry(); ok && hosted.companionRole == CompanionRoleRigStudio {
 		// The connection binding alone names a Rig Studio pack root.
 		root, entry = hosted.root, hosted
+	} else if reach != nil {
+		root = reach.root
+		// Only the bound key can supply ancillary handler context.
+		entry, _ = s.lookupSession(reach.key)
 	} else {
 		root, entry, err = s.resolveToolRootEntry(args, meta)
 	}
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	raw, _ := args["path"].(string)
-	if (name == "fs.glob" || name == "code.symbols") && raw == "" {
-		raw = "."
-	}
 	if strings.TrimSpace(raw) == "" {
 		return toolTextResponse(id, "", fmt.Errorf("%s: path is required", name))
 	}
 	path := fsResolvePath(root, raw)
+	if reach != nil {
+		// Preserve raw link/.. components until the protection checks and the
+		// kernel have both interpreted them, instead of cleaning an escape away.
+		path = raw
+		if !filepath.IsAbs(path) {
+			path = root + string(filepath.Separator) + raw
+		}
+		reach.requested = path
+	}
 	grepRoot := root
 	if entry.companionRole == CompanionRoleRigStudio {
 		path, err = fsResolveRigStudioPath(root, raw, false)
@@ -103,7 +131,14 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 	if entry.companionRole == CompanionRoleRigStudio {
 		key = s.hostedSessionKey()
 	}
+	if reach != nil {
+		key = reach.key
+	}
 	guard := s.newFSCacheGuard(key)
+	guard.reach = reach
+	if reach != nil {
+		reach.guard = guard
+	}
 	if name == "fs.read" && s.routerExplore {
 		// Exact-file reads only: never a listing, walk or grep.
 		guard.exploreLead = func() string { return s.routerExploreAttachmentLead(key) }
