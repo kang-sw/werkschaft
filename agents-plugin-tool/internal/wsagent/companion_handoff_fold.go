@@ -65,8 +65,9 @@ func (r *Runner) PrepareCompanionFold(id string) (*CompanionFold, error) {
 	captured := false
 	if c := r.resident(id); c != nil {
 		captured = c.do(func() {
-			f.rec = cloneMigrationRecord(c.record())
-			f.route = c.migrationSummaryRoute(f.rec)
+			snapshot := cloneMigrationRecord(c.record())
+			f.rec = snapshot
+			f.route = c.migrationSummaryRoute(snapshot)
 			if !f.route.Enabled {
 				return
 			}
