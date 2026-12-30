@@ -71,6 +71,7 @@
     }
 
     function watchLinks() {
+      harnessGroup.visibility(!destroyed && panel.isConnected && !search?.value.trim());
       if (destroyed || nav.error || !nav.status?.loopback_peer || !panel.isConnected) {
         stopWatchingLinks();
         return;
@@ -83,7 +84,10 @@
     }
 
     function onSearch() {
-      if (search.value.trim()) stopWatchingLinks();
+      if (search.value.trim()) {
+        harnessGroup.visibility(false);
+        stopWatchingLinks();
+      }
     }
 
     function stopWatchingLinks() {
@@ -248,6 +252,7 @@
         };
       },
       closeEditors() {
+        harnessGroup.visibility(false);
         stopWatchingLinks();
         harnessGroup.closeEditors();
         runtimeGroup.closeEditors();
