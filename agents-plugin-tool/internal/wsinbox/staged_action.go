@@ -44,27 +44,34 @@ const (
 	maxStagedQuoteRunes = 500
 )
 
-// RequestLine is the one line that tells the agent what the user asked for.
-// It reports a request, never a result: it is rendered before anyone knows
-// whether the action applied. A kind this binary does not know still gets a
-// line, so its message is never taken for an empty one.
+// RequestLine is the one line that tells the agent what the user did. An
+// explicit rubber-stamp ON or OFF is worded as the user's activation, but the
+// line is rendered before anyone knows whether the action applied, so it is no
+// proof: the Lead still verifies committed ON before acting on its own. Any
+// other action reads as a request. A kind this binary does not know still gets
+// a line, so its message is never taken for an empty one.
 func (a StagedAction) RequestLine() string {
-	what := "staged action " + strconv.Quote(a.Kind)
-	if a.Kind == ActionTopicRubberStamp {
-		what = "rubber-stamp"
-	}
-	if a.On != nil {
-		switch {
-		case *a.On:
+	// Quote escapes line breaks and control characters, the escaper markup.
+	topic := " for whiteboard topic " + strconv.Quote(a.Topic)
+	var text string
+	switch {
+	case a.Kind == ActionTopicRubberStamp && a.On != nil && *a.On:
+		text = "User activated rubber-stamp ON" + topic + " — autonomously proceed with low-risk decisions until turned OFF"
+	case a.Kind == ActionTopicRubberStamp && a.On != nil:
+		text = "User deactivated rubber-stamp OFF" + topic + " — return to manual approval"
+	default:
+		what := "staged action " + strconv.Quote(a.Kind)
+		if a.Kind == ActionTopicRubberStamp {
+			what = "rubber-stamp"
+		}
+		if a.On != nil && *a.On {
 			what += " ON"
-		case a.Kind == ActionTopicRubberStamp:
-			what += " OFF (return to manual approval)"
-		default:
+		} else if a.On != nil {
 			what += " OFF"
 		}
+		text = "User requested " + what + topic
 	}
-	// Quote escapes line breaks and control characters, the escaper markup.
-	return "[" + mentionTextEscaper.Replace("User requested "+what+" for whiteboard topic "+strconv.Quote(a.Topic)) + "]"
+	return "[" + mentionTextEscaper.Replace(text) + "]"
 }
 
 func stagedActionBlock(actions []StagedAction) string {
