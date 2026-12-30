@@ -88,17 +88,3 @@ func (g *fsPipeGuard) HideEntry(dir, openedDir string, entry fs.DirEntry) bool {
 func (g *fsPipeGuard) report(reason string) {
 	g.diagnostics.addPipe(g.root, "", reason)
 }
-
-// Match the engine's extensible stable-code contract, including future command
-// budgets. Never accept unbounded or sensitive interpreter/OS error text.
-func fsPipeReasonCode(reason string) bool {
-	if len(reason) == 0 || len(reason) > 64 {
-		return false
-	}
-	for _, c := range reason {
-		if c != '_' && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
-			return false
-		}
-	}
-	return true
-}

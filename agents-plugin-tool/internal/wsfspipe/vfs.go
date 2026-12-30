@@ -21,11 +21,10 @@ var _ VFS = (*guardedVFS)(nil)
 
 func (v *guardedVFS) Dir() string { return v.dir }
 
-// normalizeWindowsPath accepts shell /c/foo as well as native drive paths.
-// It is platform-independent for tests; callers apply it only on Windows,
-// before absolute-path validation or joining. It never cleans link/.. .
-func normalizeWindowsPath(path string) string {
-	path = strings.ReplaceAll(path, "\\", "/")
+// normalizeWindowsDrivePrefix converts shell /c/foo syntax to C:/foo. It
+// deliberately does not touch separators or path segments, so shell glob
+// backslash escapes and link/.. survive unchanged.
+func normalizeWindowsDrivePrefix(path string) string {
 	if len(path) >= 2 && path[0] == '/' && driveLetter(path[1]) &&
 		(len(path) == 2 || path[2] == '/') {
 		path = strings.ToUpper(path[1:2]) + ":" + path[2:]
@@ -33,20 +32,28 @@ func normalizeWindowsPath(path string) string {
 			path += "/"
 		}
 	}
+	return path
+}
+
+// normalizeWindowsPath accepts shell /c/foo as well as native drive paths.
+// It is platform-independent for tests; callers apply it only on Windows,
+// before absolute-path validation or joining. It never cleans link/.. .
+func normalizeWindowsPath(path string) string {
+	path = strings.ReplaceAll(path, "\\", "/")
+	path = normalizeWindowsDrivePrefix(path)
 	if len(path) >= 2 && driveLetter(path[0]) && path[1] == ':' {
 		path = strings.ToUpper(path[:1]) + path[1:]
 	}
 	return path
 }
 
-// nativeWindowsPath keeps VFS cwd and relative operands in native spelling.
-// Only shell drive syntax needs normalization; do not clean link/.. or change
-// the drive casing of an already-native path.
-func nativeWindowsPath(path string) string {
-	if strings.HasPrefix(path, "/") {
-		path = normalizeWindowsPath(path)
+// NativePath keeps native Windows spelling and converts shell /c/foo syntax
+// only on Windows. It does not clean link/.. or change native drive casing.
+func NativePath(path string) string {
+	if runtime.GOOS != "windows" {
+		return path
 	}
-	return strings.ReplaceAll(path, "/", "\\")
+	return filepath.FromSlash(normalizeWindowsDrivePrefix(path))
 }
 
 func driveLetter(c byte) bool {
@@ -55,7 +62,7 @@ func driveLetter(c byte) bool {
 
 func (v *guardedVFS) absolute(raw string) (string, error) {
 	if runtime.GOOS == "windows" {
-		raw = nativeWindowsPath(raw)
+		raw = NativePath(raw)
 		// Drive-relative paths depend on process drive state and root-relative
 		// paths depend on the host drive. Neither is a command-scoped path.
 		if !filepath.IsAbs(raw) && (filepath.VolumeName(raw) != "" || strings.HasPrefix(raw, "\\")) {

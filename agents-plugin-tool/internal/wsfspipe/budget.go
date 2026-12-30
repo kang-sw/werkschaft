@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -72,9 +71,7 @@ func newInvocationWithWatchdog(parent context.Context, opts Options, watch heapW
 		return nil, errors.New("pipeline guard required")
 	}
 	dir := opts.Dir
-	if runtime.GOOS == "windows" {
-		dir = nativeWindowsPath(dir)
-	}
+	dir = NativePath(dir)
 	// Abs/Join/Clean would erase link/.. before the guard and OS see it.
 	if !filepath.IsAbs(dir) || strings.IndexByte(dir, 0) >= 0 {
 		return nil, errors.New("pipeline cwd must be absolute")
@@ -139,7 +136,7 @@ func (i *invocation) Fail(reason string) {
 	i.cancel()
 	if reason != "" && i.report != nil {
 		// Budget callers supply codes, never errors containing host data.
-		if !reasonCode(reason) {
+		if !ValidReasonCode(reason) {
 			reason = "runtime_refused"
 		}
 		i.callbacks.Lock()
@@ -148,7 +145,10 @@ func (i *invocation) Fail(reason string) {
 	}
 }
 
-func reasonCode(reason string) bool {
+// ValidReasonCode reports whether reason is a bounded, stable diagnostic code.
+// Codes are deliberately ASCII-only so callers never expose arbitrary error
+// text through the structured diagnostic channel.
+func ValidReasonCode(reason string) bool {
 	if len(reason) > 64 || len(reason) == 0 {
 		return false
 	}

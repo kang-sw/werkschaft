@@ -30,12 +30,8 @@ func globField(ctx context.Context, vfs VFS, pat, literal string) ([]string, err
 	}
 	// Windows shell paths are normalized before VFS sees them. Preserve the
 	// pattern's backslash quote escapes rather than treating them as separators.
-	if runtime.GOOS == "windows" && len(pat) >= 2 && pat[0] == '/' && driveLetter(pat[1]) &&
-		(len(pat) == 2 || pat[2] == '/') {
-		pat = strings.ToUpper(pat[1:2]) + ":" + pat[2:]
-		if len(pat) == 2 {
-			pat += "/"
-		}
+	if runtime.GOOS == "windows" {
+		pat = normalizeWindowsDrivePrefix(pat)
 	}
 	parts := strings.Split(pat, "/")
 	if len(parts) > maxGlobDepth {

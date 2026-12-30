@@ -103,7 +103,7 @@ func fsPipeArguments(args map[string]any) (script, cwd string, timeout time.Dura
 }
 
 func fsPipeDirectory(root, cwd string) (string, error) {
-	cwd = fsPipeNativePath(cwd)
+	cwd = wsfspipe.NativePath(cwd)
 	if cwd == "" {
 		cwd = root
 	} else if !filepath.IsAbs(cwd) {
@@ -117,21 +117,4 @@ func fsPipeDirectory(root, cwd string) (string, error) {
 		return "", fmt.Errorf("fs.pipe: cwd must resolve to an absolute directory")
 	}
 	return cwd, nil
-}
-
-// Normalize shell /c/ syntax before filepath.IsAbs at the adapter boundary,
-// including the shared static split-base shape predicate.
-func fsPipeNativePath(path string) string {
-	if runtime.GOOS != "windows" {
-		return path
-	}
-	if len(path) >= 2 && path[0] == '/' &&
-		(path[1] >= 'a' && path[1] <= 'z' || path[1] >= 'A' && path[1] <= 'Z') &&
-		(len(path) == 2 || path[2] == '/') {
-		path = strings.ToUpper(path[1:2]) + ":" + path[2:]
-		if len(path) == 2 {
-			path += "/"
-		}
-	}
-	return filepath.FromSlash(path)
 }

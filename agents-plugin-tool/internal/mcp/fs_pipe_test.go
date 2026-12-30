@@ -334,7 +334,7 @@ func TestFSPipeAdapterWindowsCwd(t *testing.T) {
 	}
 	root := wstestutil.CanonicalTempDir(t)
 	shell := "/" + strings.ToLower(root[:1]) + filepath.ToSlash(root[2:])
-	if got := fsPipeNativePath(shell); !strings.EqualFold(got, root) {
+	if got := wsfspipe.NativePath(shell); !strings.EqualFold(got, root) {
 		t.Fatalf("shell cwd=%q native=%q root=%q", shell, got, root)
 	}
 	if splitBaseShapeFor(wsagent.FSPipeTool, map[string]any{"cwd": shell}).candidate {
