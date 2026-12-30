@@ -24,13 +24,13 @@ func TestComputerUseSnapshotProxyOptions(t *testing.T) {
 }
 
 // TestComputerUseSnapshotNativeAutoHello checks that the native-auto hello
-// built from the record carries the remote bit gated on its bound profile.
+// built from the record preserves the caller-projected effective remote bit.
 func TestComputerUseSnapshotNativeAutoHello(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "dashboard_runner.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var access, profile bool
+	var access, profile, direct bool
 	ast.Inspect(file, func(node ast.Node) bool {
 		kv, ok := node.(*ast.KeyValueExpr)
 		if !ok {
@@ -38,6 +38,13 @@ func TestComputerUseSnapshotNativeAutoHello(t *testing.T) {
 		}
 		if key, ok := kv.Key.(*ast.Ident); !ok || key.Name != "ComputerUseRemoteAccess" {
 			return true
+		}
+		// wsagent supplies the effective launch snapshot for fresh starts and held
+		// rejoins; gating on the desired profile here would revoke held access.
+		if sel, ok := kv.Value.(*ast.SelectorExpr); ok {
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "rec" {
+				direct = sel.Sel.Name == "ComputerUseRemoteAccess"
+			}
 		}
 		ast.Inspect(kv.Value, func(inner ast.Node) bool {
 			if sel, ok := inner.(*ast.SelectorExpr); ok {
@@ -50,7 +57,7 @@ func TestComputerUseSnapshotNativeAutoHello(t *testing.T) {
 		})
 		return false
 	})
-	if !access || !profile {
-		t.Fatalf("native-auto hello remote snapshot reads rec.ComputerUseRemoteAccess=%v rec.ComputerUseRemoteProfile=%v; want both", access, profile)
+	if !direct || !access || profile {
+		t.Fatalf("native-auto hello remote snapshot direct=%v reads rec.ComputerUseRemoteAccess=%v rec.ComputerUseRemoteProfile=%v; want direct effective access without desired profile gating", direct, access, profile)
 	}
 }
