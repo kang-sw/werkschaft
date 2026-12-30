@@ -5107,6 +5107,8 @@
   "js.settings.key.exec.native_tool_removal.label": "Replace native shell tools",
   "js.settings.key.fs.native_tool_removal.description": "On (default) removes native file tools from dashboard-hosted Claude or Pi sessions at their next process start, only on a verified harness version, in favour of ws fs.* tools. Codex, AGY and Werk are unaffected. Off keeps native tools.",
   "js.settings.key.fs.native_tool_removal.label": "Replace native file tools",
+  "js.settings.key.fs.pipe.enabled.description": "Enables read-only text pipelines through fs.pipe. Disabled by default. Supports session, project, and global scopes; defaults to project.",
+  "js.settings.key.fs.pipe.enabled.label": "Read-only text pipelines",
   "js.settings.key.fs.read_confinement.description": "Controls fs.* reads by hosted child agents with read-only or workdir-write authority. off (default) keeps existing behavior; warn allows reads outside the worktree and allowed read reach with diagnostics; enforce refuses them. Leads and full-authority children are exempt. Supports session, project, repository, and global scopes; defaults to project.",
   "js.settings.key.fs.read_confinement.label": "File read confinement",
   "js.settings.key.git.merge_size_extensions.description": "Space-separated extensions checked by the merge size guard.",

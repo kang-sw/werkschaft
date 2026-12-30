@@ -1,4 +1,5 @@
 [
+  {"key": "fs.pipe.enabled", "section": "execution", "control": "toggle", "surface": "hidden", "label": "js.settings.key.fs.pipe.enabled.label", "description": "js.settings.key.fs.pipe.enabled.description", "selectors": []},
   {"key": "fs.read_confinement", "section": "execution", "control": "choice", "surface": "hidden", "label": "js.settings.key.fs.read_confinement.label", "description": "js.settings.key.fs.read_confinement.description", "selectors": []},
   {"key":"codex.app_server_multiplexer","section":"hosted","control":"toggle","label":"js.settings.key.codex.app_server_multiplexer.label","description":"js.settings.key.codex.app_server_multiplexer.description","selectors":[],"subgroup":"hosted-main"},
   {"key":"agent.harness_instructions.*","section":"prompts","control":"harness_instructions","label":"js.settings.key.agent.harness_instructions.label","description":"js.settings.key.agent.harness_instructions.description","selectors":[]},

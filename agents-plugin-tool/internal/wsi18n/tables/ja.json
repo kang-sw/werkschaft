@@ -5107,6 +5107,8 @@
   "js.settings.key.exec.native_tool_removal.label": "ネイティブシェルツールの置き換え",
   "js.settings.key.fs.native_tool_removal.description": "オン（既定）にすると、検証済みバージョンのダッシュボード管理 Claude・Pi セッションで、次のプロセス起動時にネイティブファイルツールを ws fs.* に置き換えます。Codex、AGY、Werk は影響を受けません。オフはネイティブツールを維持します。",
   "js.settings.key.fs.native_tool_removal.label": "ネイティブファイルツールの置き換え",
+  "js.settings.key.fs.pipe.enabled.description": "fs.pipe による読み取り専用テキストパイプラインを有効にします。既定では無効です。セッション、プロジェクト、グローバルの各スコープに対応し、既定はプロジェクトです。",
+  "js.settings.key.fs.pipe.enabled.label": "読み取り専用テキストパイプライン",
   "js.settings.key.fs.read_confinement.description": "read-only または workdir-write 権限を持つホスト型子エージェントの fs.* 読み取りを制御します。off（既定）は従来の動作を維持し、warn はワークツリーと許可された読み取り範囲の外部への読み取りを診断付きで許可し、enforce は拒否します。リードと full 権限の子エージェントは対象外です。セッション、プロジェクト、リポジトリ、グローバルの各スコープに対応し、既定はプロジェクトです。",
   "js.settings.key.fs.read_confinement.label": "ファイル読み取り範囲の制限",
   "js.settings.key.git.merge_size_extensions.description": "検査対象の拡張子を空白で区切って指定します。",

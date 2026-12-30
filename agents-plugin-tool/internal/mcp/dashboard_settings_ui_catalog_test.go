@@ -55,6 +55,10 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 			t.Errorf("%s: expected hidden execution choice without selectors: %+v", row.Key, row)
 		}
 
+		if row.Key == wsconfig.ItemFSPipeEnabled && (row.Section != "execution" || row.Control != "toggle" || row.Surface != "hidden" || len(row.Selectors) != 0) {
+			t.Errorf("%s: expected hidden execution toggle without selectors: %+v", row.Key, row)
+		}
+
 		keys = append(keys, row.Key)
 		if row.Surface != "" && !validCatalogSurface(row.Surface) {
 			t.Errorf("%s: surface %q is not one of %v", row.Key, row.Surface, catalogSurfaces)
@@ -261,7 +265,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	var panelCompanion []string
 	for _, row := range ui {
-		if row.Key == wsconfig.ItemFSReadConfinement {
+		if slices.Contains([]string{wsconfig.ItemFSReadConfinement, wsconfig.ItemFSPipeEnabled}, row.Key) {
 			if row.Surface != "hidden" {
 				t.Errorf("%s: expected hidden surface, got %q", row.Key, row.Surface)
 			}
@@ -307,8 +311,10 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	for _, row := range ui {
 		rows[row.Key] = struct{ Surface string }{Surface: row.Surface}
 	}
-	if row, ok := rows[wsconfig.ItemFSReadConfinement]; !ok || row.Surface != "hidden" {
-		t.Fatalf("%s catalog row = %+v, want hidden surface", wsconfig.ItemFSReadConfinement, row)
+	for _, key := range []string{wsconfig.ItemFSReadConfinement, wsconfig.ItemFSPipeEnabled} {
+		if row, ok := rows[key]; !ok || row.Surface != "hidden" {
+			t.Fatalf("%s catalog row = %+v, want hidden surface", key, row)
+		}
 	}
 	if row, ok := rows[wsconfig.ItemAgentUserMessagePreRouter]; !ok || row.Surface != "deprecated" {
 		t.Fatalf("%s catalog row = %+v, want deprecated surface", wsconfig.ItemAgentUserMessagePreRouter, row)

@@ -261,6 +261,24 @@ var configRegistryEntriesTail = []configKeyEntry{
 		Declared:       &fsReadConfinementKey,
 	},
 	{
+		Key:        wsconfig.ItemFSPipeEnabled,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{{
+			Name:        "scope",
+			Description: "Storage scope. When omitted the write lands in the item's declared default scope (project).",
+			Enum:        allowedScopeEnum(wsconfig.ItemFSPipeEnabled),
+		}},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "true or false. Omit when reset is true.",
+			Enum:        fsPipeEnabledKey.valueEnum(),
+		}},
+		NoAgentVisible: true,
+		ResolverBacked: true,
+		Declared:       &fsPipeEnabledKey,
+	},
+	{
 		Key:        wsconfig.ItemPrepareMode,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",

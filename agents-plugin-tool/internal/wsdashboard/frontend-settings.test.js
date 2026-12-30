@@ -2731,17 +2731,20 @@ async function mountGlobalSettings(section, { level = "off", scene = "off", extr
 
 const settle = async h => { for (let i = 0; i < 4; i++) await h.flush(); };
 
-test("Execution renders visible controls and omits configured fs.read_confinement", async () => {
+test("Execution renders visible controls and omits configured hidden file settings", async () => {
   const configured = (key, type, value, builtin) => ({
     key, type, value, default: builtin, editable: true, selectors: {},
     layers: [{ scope: "builtin", value: builtin }, { scope: "global", value, selected: value }]
   });
   const { content } = await mountGlobalSettings("execution", { extraEntries: [
     configured("code_index.enabled", "boolean", true, false),
-    { ...configured("fs.read_confinement", "enum", "enforce", "off"), enum: ["off", "warn", "enforce"] }
+    { ...configured("fs.read_confinement", "enum", "enforce", "off"), enum: ["off", "warn", "enforce"] },
+    configured("fs.pipe.enabled", "boolean", true, false)
   ] });
   assert.ok(content.querySelector('[data-config-key="code_index.enabled"]'));
-  assert.equal(content.querySelector('[data-config-key="fs.read_confinement"]'), null);
+  for (const key of ["fs.read_confinement", "fs.pipe.enabled"]) {
+    assert.equal(content.querySelector(`[data-config-key="${key}"]`), null);
+  }
 });
 
 test("companion panel cards follow the ctx search term and filter like other settings cards", async () => {
