@@ -2,6 +2,7 @@
 title: "ws/do 공존 읽기 전용 텍스트 파이프라인 도구 (ws/fs.pipe) 아이디어 보관"
 related:
   261230-feat-fs-read-confinement-for-subagents: stage-1 read-confinement layer this idea would plug into
+dropped: 2026-12-30
 ---
 
 # Sandboxed Read-Only Text & File Pipeline Tool (ws/fs.pipe) — Parked Idea
@@ -71,3 +72,8 @@ surface, but four hard constraints remain:
 Revisit this idea only if there is measurable demand from `mcp.code_mode=off`
 sessions, a proven turn/token reduction over `ws/do`, or Windows zero-spawn
 read-only pipeline friction.
+
+
+## Resolution (2026-12-30)
+
+Superseded by actionable 2-part ws/fs.pipe tickets 261230-feat-ws-fs-pipe-core-engine-and-mcp-tool and 261230-feat-ws-fs-pipe-awk-jq-sed-and-release-gates per (10779)=ok and (10780)=a.
