@@ -99,7 +99,8 @@ function wsT(key) { return key; }
   check({path: "index.html", out: true});
   check({path: "/tmp/index.html", out: true});
   check({path: "index.html", root: "/tmp"});
-  check({path: "app/index.html", root: "/work"});
+  check({path: "app/index.html", root: "/work"}, "/work/app/index.html");
+  check({path: "application/index.html", root: "/work"});
   check({path: "/work/app-copy/index.html"});
   check({path: "/tmp/index.html", root: "/work/app"});
   check({path: "site/../../index.html"});
@@ -111,10 +112,17 @@ function wsT(key) { return key; }
   check({path: "/work/app/index.html"}, "/work/app/index.html");
   attrs["data-project"] = "C:\\Work\\App";
   check({path: "index.html", root: "c:/work/app"}, "c:/work/app/index.html");
+  check({path: "App/index.html", root: "c:/work"}, "c:/work/App/index.html");
+  check({path: "Application/index.html", root: "c:/work"});
   check({path: "C:\\Work\\App2\\index.html"});
   check({path: "D:\\Work\\App\\index.html"});
   delete attrs["data-project"];
   check({path: "/tmp/index.html"});
+  preview.disposed = true;
+  check({path: "site/index.html"});
+  preview.disposed = false;
+  preview._previewClosed = true;
+  check({path: "site/index.html"});
 })();
 `)
 }

@@ -205,7 +205,7 @@
     if (!project) return "";
     var prefix = project.replace(/[\\/]+$/, "") + "/";
     var base = d.root ? d.root.replace(/[\\/]+$/, "") + "/" : "";
-    var path = base || p;
+    var path = base + p;
     if (/^[a-z]:[\\/]/i.test(project)) {
       prefix = prefix.replace(/\\/g, "/").toLowerCase();
       path = path.replace(/\\/g, "/").toLowerCase();
