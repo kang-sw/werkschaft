@@ -44,7 +44,7 @@ const permitted = new Set([origin]);
 const cookieRequests = [];
 const ipcResults = [];
 const handlers = new Map();
-let window, wc, runtime, gate, connects = 0, pickerCalls = 0;
+let window, wc, runtime, gate, pickedPath, connects = 0, pickerCalls = 0;
 const nativePicker = process.env.WS_ELECTRON_WEBCARD_NATIVE_PICKER === '1';
 const sf = "document.querySelector('iframe.sframe.on').contentWindow";
 const card = name => sf + '.wsWebcardAcceptance[' + JSON.stringify(name) + ']';
@@ -89,7 +89,7 @@ ipcMain.handle = (channel, handler) => {
   handlers.set(channel, handler);
   return handle(channel, async (event, value) => {
     const result = await handler(event, value);
-    ipcResults.push({ channel, top: event.sender === wc && event.senderFrame === wc.mainFrame, result });
+    ipcResults.push({ channel, top: event.sender === wc && event.senderFrame === wc.mainFrame, value, result });
     return result;
   });
 };
@@ -134,7 +134,10 @@ dialog.showOpenDialog = async (parent, options) => {
   assert.equal(parent, window);
   assert.deepEqual(options, { properties: ['openDirectory'] });
   pickerCalls++;
-  if (!nativePicker) return { canceled: false, filePaths: [fixture.outside] };
+  if (!nativePicker) {
+    pickedPath = fixture.outside;
+    return { canceled: false, filePaths: [pickedPath] };
+  }
   // The sole native chooser gap in deterministic mode. An operator/helper can
   // scope to this fresh PID; no credentials or filesystem paths go to stdout.
   console.log('WEBCARD NATIVE PICKER PID', process.pid);
@@ -144,6 +147,9 @@ dialog.showOpenDialog = async (parent, options) => {
   assert.equal(result.canceled, false, 'select the preselected fixture directory');
   assert.equal(fs.realpathSync.native(result.filePaths[0]).toLowerCase(),
     fs.realpathSync.native(fixture.outside).toLowerCase(), 'only the fixture directory may be selected');
+  // The chooser may spell the directory differently (case, short names); the
+  // mounted card carries the chooser's spelling.
+  pickedPath = result.filePaths[0];
   return result;
 };
 
@@ -160,6 +166,35 @@ async function ready() {
   assert.equal(await js('typeof ' + sf + '.werkschaftWebcard'), 'undefined');
 }
 
+// Runs in the shell document, serialized, so it must stay self-contained. It
+// yields a shell-document point only when the control and its session frame held
+// still across rendered frames and both documents hit-test to them there.
+// Reports flags and geometry only.
+async function controlPoint(e) {
+  const f = document.querySelector('iframe.sframe.on');
+  const ready = () => !!f && f.isConnected && !!e?.isConnected && !e.disabled &&
+    e.ownerDocument === f.contentDocument && e.checkVisibility({ visibilityProperty: true });
+  if (!ready()) return { detail: { ready: false } };
+  e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const geometry = () => [e, f].map(node => {
+    const r = node.getBoundingClientRect();
+    return [r.x, r.y, r.width, r.height];
+  });
+  const before = JSON.stringify(geometry());
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  if (!ready()) return { detail: { ready: false } };
+  const rects = geometry();
+  if (JSON.stringify(rects) !== before) return { detail: { moving: rects } };
+  const [r, o] = rects;
+  const x = r[0] + r[2] / 2, y = r[1] + r[3] / 2;
+  const point = { x: o[0] + (f.clientLeft + x) * (o[2] / f.offsetWidth),
+    y: o[1] + (f.clientTop + y) * (o[3] / f.offsetHeight) };
+  const outer = document.elementFromPoint(point.x, point.y) === f;
+  const hit = e.ownerDocument.elementFromPoint(x, y);
+  const inner = hit === e || e.contains(hit);
+  return r[2] > 0 && r[3] > 0 && outer && inner ? { point } : { detail: { outer, inner, rects } };
+}
+
 // Use trusted Electron input, including the actual folder-button activation.
 // Coordinates are session-local plus its shell iframe offset, scaled for zoom.
 async function click(element) {
@@ -167,18 +202,19 @@ async function click(element) {
   window.focus();
   wc.focus();
   await waitUntil('fixture main window focused', () => window.isFocused() && wc.isFocused());
-  await js(element + '.scrollIntoView({block:"center",inline:"center"})');
   let point;
-  await waitUntil('visible fixture control', async () => {
-    point = await js('(() => { const e = ' + element + ', f = document.querySelector("iframe.sframe.on");' +
-      'if (!e?.checkVisibility()) return null; const r = e.getBoundingClientRect(), o = f.getBoundingClientRect();' +
-      'return {x:o.x+f.clientLeft+r.x+r.width/2,y:o.y+f.clientTop+r.y+r.height/2}; })()');
-    return !!point;
+  await waitUntil('stable, hittable fixture control ' + element, async () => {
+    const state = await js('(' + controlPoint + ')(' + element + ')');
+    point = state.point;
+    return { ok: !!point, detail: JSON.stringify(state.detail) };
   });
+  await js('(() => { window.wsFixtureClicked = false; ' + element + '.addEventListener("click", ' +
+    'event => { window.wsFixtureClicked = event.isTrusted; }, { capture: true, once: true }); })()');
   const zoom = wc.getZoomFactor(), x = Math.round(point.x * zoom), y = Math.round(point.y * zoom);
   wc.sendInputEvent({ type: 'mouseMove', x, y });
   wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
   wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+  await waitUntil('trusted click delivered to ' + element, () => js('window.wsFixtureClicked === true'));
 }
 
 async function remember(name, target) {
@@ -235,6 +271,8 @@ async function unauthorized(pair) {
 
   // A second real WebContents invokes the actual IPC transport from a sandboxed
   // preload, at the pinned origin, proving that origin alone grants no authority.
+  // It must not load the dashboard: that would restore this session's persisted
+  // card and register a second lease that outlives the window.
   const preload = path.join(root, 'unauthorized-preload.cjs');
   fs.writeFileSync(preload, 'const {contextBridge,ipcRenderer}=require("electron");' +
     'contextBridge.exposeInMainWorld("fixtureIPC",{invoke:(name,value)=>ipcRenderer.invoke(name,value)});');
@@ -242,7 +280,9 @@ async function unauthorized(pair) {
     preload, sandbox: true, contextIsolation: true, nodeIntegration: false,
   } });
   try {
-    await rogue.loadURL(dashboard + '?fixture=unauthorized');
+    await rogue.loadURL(origin + '/health');
+    assert.equal(await rogue.webContents.executeJavaScript('location.origin'), origin);
+    assert.equal(new URL(rogue.webContents.getURL()).pathname, '/health');
     for (const channel of [DASHBOARD.WEBCARD_ADMIT, DASHBOARD.WEBCARD_REVOKE, DASHBOARD.FOLDER_PICK]) {
       const result = await rogue.webContents.executeJavaScript('fixtureIPC.invoke(' +
         JSON.stringify(channel) + (channel === DASHBOARD.FOLDER_PICK ? '' : ',' + JSON.stringify(pair)) + ')');
@@ -264,9 +304,15 @@ async function cancelAndClose(name, pair) {
 
   await click(card(name) + '.closeBtn');
   await waitUntil('static close confirmation reopened', () => js(selector + '("dialog.ws-confirm[open]") !== null'));
+  // The gate already refuses while a revoke lookup is pending, so only the
+  // shell's own answer to the card's revoke proves the close finished.
+  const beforeConfirm = ipcResults.length;
   await click(selector + '("dialog.ws-confirm[open] .rdrow button.danger")');
   await waitUntil('confirmed close removed card and revoked admission', async () =>
-    await js(card(name) + '.disposed === true') && !gate.allows(pair.origin + '/index.html'));
+    await js(card(name) + '.disposed === true') && ipcResults.slice(beforeConfirm).some(item =>
+      item.channel === DASHBOARD.WEBCARD_REVOKE && item.top && item.result === true &&
+      item.value?.id === pair.id && item.value?.origin === pair.origin));
+  assert.equal(gate.allows(pair.origin + '/index.html'), false);
   assert.equal(await bridge('admit', pair), false, 'closed exact pair is no longer registered');
   assert.equal(await bridge('revoke', pair), true, 'closed pair explicitly revocable');
   await waitUntil('closed static TCP listener refuses connections', () => new Promise((resolve, reject) => {
@@ -306,8 +352,8 @@ async function run() {
   await click(sf + '.document.querySelector("#board-web-slot .wnew")');
   await waitUntil('native folder control offered', () => js(sf + '.document.querySelector(".wc-folder")?.checkVisibility()'));
   await click(sf + '.document.querySelector(".wc-folder")');
-  await waitUntil('activated picker mounted outside static card', () => js('(() => { const f = ' + sf +
-    '; const c = f.WsCards.list("web").find(c => c.data.path === ' + JSON.stringify(fixture.outside) +
+  await waitUntil('activated picker mounted outside static card', () => !!pickedPath && js('(() => { const f = ' + sf +
+    '; const c = f.WsCards.list("web").find(c => c.data.path === ' + JSON.stringify(pickedPath) +
     '); if (!c) return false; f.wsWebcardAcceptance.outside = c; return true; })()'));
   assert.equal(pickerCalls, 1);
   const outside = await registration('outside', true);
@@ -316,7 +362,7 @@ async function run() {
 
   // A second genuine lease keeps a shared origin admitted on revoke; releasing
   // it cannot revoke the still-mounted card's verified origin.
-  const second = await post('/s/livesession/web', { path: fixture.outside, card_instance_id: 'fixture_shared' });
+  const second = await post('/s/livesession/web', { path: pickedPath, card_instance_id: 'fixture_shared' });
   assert.equal(second.status, 200);
   assert.equal(second.body.id, outside.id);
   assert.equal(second.body.origin, outside.origin);
