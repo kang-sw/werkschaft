@@ -84,6 +84,26 @@ function gaps(host) {
     ['data-after', 'data-before', 'data-count'].map(key => +gap.getAttribute(key)));
 }
 
+test('an adjacent topic page keeps its leading fold across a board-wide ID jump', async () => {
+  const { history, mount, reads, answer, settle } = world();
+  const saved = history.capture(mount(10, rowHtml(9), false).board);
+  const { board, host } = mount(49);
+  host.querySelector('.history-gap').setAttribute('data-count', '10');
+  history.restore(board, saved);
+  await settle();
+  assert.equal(reads[0].query, 'name=t&before=49&limit=50&stubs=1');
+  await answer(0, 6, 10, {rows_html:
+    '<div class="timeline-row" data-row="e6" data-count="3"><details class="system-run" data-stub="1" ' +
+    'data-key="system:e6" data-first="e6" data-last="e8" data-entries="e6 e7 e8">' +
+    '<summary><span class="lbl"></span></summary></details></div>' + rowHtml(9) + rowHtml(10)});
+  assert.equal(reads.length, 1);
+  assert.deepEqual(gaps(host), [[0, 6, 5]]);
+  const seam = host.querySelector('.history-gap').nextElementSibling;
+  assert.equal(seam.getAttribute('data-row'), 'e6');
+  assert.equal(seam.firstElementChild.getAttribute('data-entries'), 'e6 e7 e8');
+  assert.deepEqual([...history.capture(board)[0].order], ['e6', 'e9', 'e10', 'e49']);
+});
+
 test('cold and saved restores seek one distant reply without admitting either side', async () => {
   for (const anchor of [1000, 1000000]) for (const snapshot of [false, true]) {
     const { h, history, mount, reads, answer, settle } = world();

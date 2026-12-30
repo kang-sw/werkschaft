@@ -167,9 +167,12 @@
       else first = seq;
     }
     plan.first = older ? first || plan.target : res.first_seq;
-    // A normal adjacent remount retains its full page (including a fold
-    // cut at the scan ceiling). Never extend it across an unviewed run.
-    if (!plan.sparse && plan.target + 1 === before && (!older || first && first <= plan.oldest)) {
+    // Only a read from the gap itself proves adjacency. Other topics can
+    // consume IDs between its last rendered event and the live tail.
+    // Keep the full page, including a fold cut at the scan ceiling, only
+    // when no unviewed run separates the remembered entries.
+    if (!plan.sparse && plan.before === before && !newer && ids[ids.length - 1] === 'e' + plan.target &&
+        (!older || first && first <= plan.oldest)) {
       plan.first = res.first_seq;
       return null;
     }
