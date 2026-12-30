@@ -1,5 +1,10 @@
 ---
 title: "M26 마감 풀 스위트 재현성 실패 4건(C1–C4) 수정 및 wsrsrc 원격 동기화 매뉴얼 보완"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: e25f2e1cab179b37
+sage-review-completeness-reviewed: e25f2e1cab179b37
+promoted: 2026-12-30
 ---
 
 # Fix M26 Closing Full-Suite Regressions (C1–C4) and wsrsrc Remote Sync Recipe
@@ -12,16 +17,16 @@ During the M26 immediate-sweep closing full-suite verification on exact commit `
 2. **M26-C2 (`cmd/ws-mcp`):** `TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot` (`agents-plugin-tool/cmd/ws-mcp/companion_runtime_test.go`) fails with `ensureWorkSession: companion is disabled`. Commit `8db2317448235ac76e137990d6fe1aeb1dc54ef4` added a legitimate daemon-RAM disabled admission guard (`ensureBrainLocked`), exposing that this older test constructs `StartDaemon` without `Config` (`LoadCompanion`), leaving daemon RAM at default `LevelOff` instead of matching the shared fixture's `Config.LoadCompanion` callback.
 3. **M26-C3 (`internal/wsagent` — real concurrency bug):** `TestConvRecStaticGuard` fails on `sessionRecoveryOf(c.rec)` at two actor helper sites in `agents-plugin-tool/internal/wsagent/compaction.go` (`clearDroppedPendingCompaction` and `clearRetiredSummaryHandoff`), both introduced in `0145efe4fc343992ec09003c5e516eb7a54b2f80`. Because `sessionRecoveryOf` takes `Record` by value, passing live `c.rec` without `c.mu` copies concurrently writable fields (`Sends`, `LastActiveAt` written under `c.mu` by `Send` in `runner_operations.go`).
 4. **M26-C4 (`internal/wsagent`):** `TestDoCallbacksPassNoRecordFieldAsCallArgument` fails on `f.route = c.migrationSummaryRoute(f.rec)` in `agents-plugin-tool/internal/wsagent/companion_handoff_fold.go` (introduced in `78a19d8f894e71cb05c4dd02bd8a86472d3fbba7`). Here `f` is `*CompanionFold` (not `*conv`) and `f.rec` holds an already-frozen deep clone from `cloneMigrationRecord(c.record())`, so the older syntactic `.rec` argument scanner (`conv_do_scan_test.go`) reports a syntactic match on a safe snapshot.
-5. **M26-M1 (`ai-docs/manuals/testing.md`):** The declared `wsl-build` remote `sync_dirs` recipe omits `".github/workflows"`, causing 33 `internal/wsrsrc` workflow/packaging contract tests (which read five files under `.github/workflows/`: `ws-mcp-ci.yml`, `ws-mcp-release.yml`, `ws-canary.yml`, `werkschaft-tauri-build.yml`, `ws-mcp-browser-ci.yml`) to fail as host-invalid missing-file errors on fresh remote checkouts.
+5. **M26-M1 (`ai-docs/manuals/testing.md`):** The declared `wsl-build` remote `sync_dirs` recipe omits `".github/workflows"`, causing 33 `internal/wsrsrc` workflow/packaging contract tests (which currently read six files under `.github/workflows/`: `ws-mcp-ci.yml`, `ws-mcp-release.yml`, `ws-canary.yml`, `werkschaft-tauri-build.yml`, `ws-mcp-browser-ci.yml`, and `pages.yml`; see `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go#L2794-L2800,#L2885-L2900`) to fail as host-invalid missing-file errors on fresh remote checkouts.
 
-All four code/test sites are unchanged between `da2cc1eb0343` and current `develop` HEAD (`ce2affd64b4c1100a844525409bd1cf15a64e8e0`). Because the combined repair spans five files across three Go packages plus one manual and includes a real shared-state synchronization fix (M26-C3), `AGENTS.md` Delegation Gate requires a ticket and `ticket-worker-elevated` rather than an unticketed lead delegate.
+All four code/test sites are unchanged between `da2cc1eb0343` and draft source baseline `ce2affd64b4c1100a844525409bd1cf15a64e8e0`. Because the combined repair spans four Go files across three Go packages plus one manual, five files total and includes a real shared-state synchronization fix (M26-C3), `AGENTS.md` Delegation Gate requires a ticket and `ticket-worker-elevated` rather than an unticketed lead delegate.
 
 ## Decisions
 
 All five repairs are bounded, in-envelope immediate-sweep bug fixes and semantics-preserving manual updates settled autonomously under `pref.low-risk-autonomy-ci-soak-and-sweeps` (Owner 2026-12-16 11:57 KST), `## Review -> ### Immediate sweep` bounded repair authority, and `AGENTS.md` Approval Protocol (Auto-proceed: bug fixes, tests, semantics-preserving doc updates):
 
 1. **Compatibility Tier: T0 (transparent).** Internal synchronization, test-fixture/measurement, and test-manual fixes only; zero changes to MCP tools/arguments, `/mcp` hello, durable stores, tracker events, or config/rsrc manifests. No release-compatibility ledger row is required.
-2. **M26-C1 (`server_web_research_test.go` only):** Switch `TestWebResearchCachedCodeModeProjectionAndLiveConfig` to measure `projectionFileIO()` (defined in `agents-plugin-tool/internal/mcp/code_mode_catalog_test.go`) instead of raw process-global `wsstate` file I/O totals, and remove the unused `wsstate` import.
+2. **M26-C1 (`server_web_research_test.go` only):** Switch `TestWebResearchCachedCodeModeProjectionAndLiveConfig` to measure `projectionFileIO()` (defined in `agents-plugin-tool/internal/mcp/code_mode_catalog_test.go`) instead of raw process-global `wsstate` file I/O totals, and retain the `wsstate` import, which remains used by `TestWebResearchIneligibleBackendDoesNoConfigIO` at `agents-plugin-tool/internal/mcp/server_web_research_test.go#L315-L327`.
    - **Rejected:** Removing file I/O counting in `agents-plugin-tool/internal/wsdirwatch/watch_file_darwin.go` (hides real Darwin kqueue `Fstatat` I/O and breaks `watch_file_darwin_test.go`) or relaxing the zero-I/O assertion (would mask real synchronous cold reads from `wsconfig`/`ram_snapshot`).
    - **Verification guardrail:** Must verify on macOS under **both** default `TMPDIR` (where unmodified baseline reported `11`) and canonical `/private/var` `TMPDIR` (where unmodified baseline reported `12`). If default `TMPDIR` still shows any non-zero delta after switching to `projectionFileIO()`, inspect the remaining growing `file_io_site:` keys and resolve them before completing rather than masking them.
 3. **M26-C2 (`companion_runtime_test.go` only):** Populate `Config` on the `StartDaemon` options in `TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot` with `&wsdashboard.ConfigBackend{ LoadCompanion: func() (wsdashboard.CompanionConfig, error) { return wsdashboard.CompanionConfig{Enabled: true, Director: "agent"}, nil } }`, matching the shared daemon fixture in the same file.
@@ -30,16 +35,21 @@ All five repairs are bounded, in-envelope immediate-sweep bug fixes and semantic
    - **Rejected:** Adding allowlist entries to `conv_rec_guard_test.go` (unsafe: live `c.rec` is genuinely read concurrently with `Send`'s `c.mu`-protected writes).
 5. **M26-C4 (`companion_handoff_fold.go` only):** Bind the cloned snapshot to a local variable (`snapshot := cloneMigrationRecord(c.record())`), assign `f.rec = snapshot`, and pass `snapshot` into `c.migrationSummaryRoute(snapshot)` so no `.rec` selector is passed directly as a call argument inside the `do` callback.
    - **Rejected:** Rewriting `conv_do_scan_test.go` to add type-aware exceptions or allowlists (unnecessary broadening of the repair surface; the local binding preserves exact behavior and keeps both static guards strictly enforced).
-6. **M26-M1 (`ai-docs/manuals/testing.md` only):** Add `".github/workflows"` (not `.github/actions`, which does not exist and is not read) to the documented remote `wsl-build` `sync_dirs` recipe for full/rest remote suites so `internal/wsrsrc` workflow contract tests have all five required workflow files.
+6. **M26-M1 (`ai-docs/manuals/testing.md` only):** Add `".github/workflows"` (not `.github/actions`, which does not exist and is not read) to the documented remote `wsl-build` `sync_dirs` recipe for full/rest remote suites so `internal/wsrsrc` workflow contract tests have all six workflow inputs.
+
+- **(10581) [technical] Retain the C1 `wsstate` import (auto-confirmed from grounding, 2026-12-30):** `TestWebResearchIneligibleBackendDoesNoConfigIO` still calls `wsstate.FileIOCounters()` at `agents-plugin-tool/internal/mcp/server_web_research_test.go#L322-L326`. This corrects the draft's claim that the import becomes unused after Decision 2; the projection measurement change and all other repair contracts stand.
+  - **Rejected:** Removing the still-used import, which would leave unresolved `wsstate` references in that test.
 
 ## Constraints
 
-- **Implementation Conventions (binding manuals to read before editing):**
-  - `agents-plugin-tool/` -> `ai-docs/manuals/shipped-surface-boundary.md`, `ai-docs/manuals/performance.md`, `ai-docs/manuals/testing.md`
-  - `agents-plugin-tool/internal/` -> `ai-docs/manuals/release-compatibility.md`
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- **Implementation dispatch:** Use `ticket-worker-elevated` under `AGENTS.md` Delegation Gate because this repair touches five files and includes M26-C3 shared-state synchronization; the lead explicitly confirmed this route for promotion.
 - **Do NOT modify static guard rules or production disable admission:** Keep `agents-plugin-tool/internal/wsagent/conv_rec_guard_test.go`, `agents-plugin-tool/internal/wsagent/conv_do_scan_test.go`, `agents-plugin-tool/cmd/ws-mcp/companion_runtime.go`, and `agents-plugin-tool/internal/wsdirwatch/watch_file_darwin.go` untouched.
 - **Harness-name guard (`rule.wsagent-harness-name-guard`):** Because `agents-plugin-tool/internal/wsagent/` is modified, `go test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'` MUST pass before reporting done.
-- **Unified test wait criteria (`rule.unified-test-wait-criteria`):** No new raw sleeps, timers, deadline loops, or ratchet baselines; run `TestWindowsTestStaticGuards` across touched test packages.
+- **Unified test wait criteria (`rule.unified-test-wait-criteria`):** No new raw sleeps, timers, deadline loops, or ratchet baselines; run `TestWindowsTestStaticGuards` in `./internal/wstestutil`, which scans all test files under `internal/` and `cmd/` (`agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206-L222`; `ai-docs/manuals/testing.md#L185-L189`).
 - **Execution hygiene (`policy.exec-locked-discipline`, `policy.worker-race-test-scope`):** Run narrow targeted `-run '^...'` checks on unlocked `ws/exec.shell`; run wider package tests or targeted `-race` via non-exclusive `ws/exec.locked` (never `exclusive: true`, never unfiltered mega-package `-race`).
 - **Out of scope:** Do not rework pooled-handoff lifecycle/publication semantics, do not refactor `wsdirwatch` Darwin event delivery, and do not bundle unrelated `followups_backlog` items.
 
@@ -49,6 +59,30 @@ All five repairs are bounded, in-envelope immediate-sweep bug fixes and semantic
 - Shared companion daemon fixture in `agents-plugin-tool/cmd/ws-mcp/companion_runtime_test.go` (`Config.LoadCompanion` returning enabled `CompanionConfig`).
 - Safe mutex-copied `sessionRecoveryOf(c.record())` usage in `agents-plugin-tool/internal/wsagent/native_session_recovery.go` and `agents-plugin-tool/internal/wsagent/pooled_recovery.go`.
 
+## Prior Decisions
+
+- ebb373dc9e (2026-12-30, commit): "Pure 1-file docs update on ai-docs/manuals/testing.md; will push alongside M25-C1 code repair." — bearing: supports
+- fb0dedb9d0 (2026-12-30, commit): "Keep the bounded tool evidence, ring, prior cut and prior prose frozen during preparation; cap the remaining prior lookup at the short capture deadline." — bearing: constrains
+- 261230-refactor-llm-compaction-part2-b1-b3 (2026-12-30, commit 0145efe4fc): "Reuse existing rotation and audit boundaries rather than starting inference on the actor or constructing fallback evidence during ACP teardown." — bearing: constrains
+- 8931400cd7 (2026-12-27, commit): "prepare.mode is memoized per session against the config generation because resolving it on every cached catalog projection did file I/O on a path that must stay in memory." — bearing: supports
+- 80860f602d (2026-11-29, commit): "fix(companion): align Brain workspace, prompt, and peeks with plain-folder roots" — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names four Go files and ai-docs/manuals/testing.md, five files total. |
+| scope.surface | cross-module | agents-plugin-tool/internal/mcp/server_web_research_test.go#L182-L214; agents-plugin-tool/cmd/ws-mcp/companion_runtime_test.go#L561-L568; agents-plugin-tool/internal/wsagent/compaction.go#L288-L293; agents-plugin-tool/internal/wsagent/companion_handoff_fold.go#L66-L70. |
+| scope.new_public_symbol | no | Decisions 2-6 modify existing function bodies and the remote sync recipe; no new exported symbol. |
+| scope.new_type_contract | no | Decisions 2-6 preserve Record, CompanionFold, DaemonOptions and ConfigBackend shapes; agents-plugin-tool/internal/wsagent/companion_handoff_fold.go#L26-L46. |
+| scope.test_surface | existing | Existing server_web_research_test.go, companion_runtime_test.go, conv_rec_guard_test.go, conv_do_scan_test.go, companion_handoff_fold_test.go, pooled_recovery_test.go and internal/wsrsrc contract tests. |
+| complexity.reuse_points | confirmed | projectionFileIO at agents-plugin-tool/internal/mcp/code_mode_catalog_test.go#L611-L622; mutex-protected record at agents-plugin-tool/internal/wsagent/runner_conv_state.go#L302-L312; sessionRecoveryOf at agents-plugin-tool/internal/wsagent/pooled_recovery.go#L92-L97. |
+| complexity.side_effect_risk | moderate | M26-C3 changes how actor cleanup copies shared Record state; preserve short-circuit order and recovery retention at agents-plugin-tool/internal/wsagent/compaction.go#L288-L293,#L771-L778. |
+| risk.correctness | moderate | sessionRecoveryOf takes Record by value; c.record locks c.mu before copying; agents-plugin-tool/internal/wsagent/pooled_recovery.go#L92-L97; runner_conv_state.go#L302-L312. |
+| risk.fit | low | Decisions 2-6 specify existing helper reuse, an existing enabled fixture, a local snapshot binding and one documented sync directory; no new component or lifecycle policy. |
+| risk.test | moderate | M26-C1 is Darwin-specific, M26-C3 needs targeted race coverage and M26-M1 requires complete remote inputs; Phase 1 Verification; ai-docs/manuals/testing.md#L185-L189,#L423-L434. |
+| risk.security_or_contract | low | Decision 1 keeps T0 and all wire/store contracts; Decisions 2-5 preserve production disable admission and both static guard rules. |
+
 ## Phases
 
 ### Phase 1: Fix M26-C1 through M26-C4 and update wsrsrc remote sync manual
@@ -56,7 +90,7 @@ All five repairs are bounded, in-envelope immediate-sweep bug fixes and semantic
 Apply all five bounded fixes cleanly on a single branch (grouped in clean logical commits if helpful, or one cohesive commit covering the sweep repair):
 
 1. **M26-C1 (`agents-plugin-tool/internal/mcp/server_web_research_test.go`):**
-   - Update `TestWebResearchCachedCodeModeProjectionAndLiveConfig` to use `projectionFileIO()` before and after the cached projection loop and remove the unused `wsstate` import.
+   - Update `TestWebResearchCachedCodeModeProjectionAndLiveConfig` to use `projectionFileIO()` before and after the cached projection loop and retain the `wsstate` import, which remains used by `TestWebResearchIneligibleBackendDoesNoConfigIO` at `agents-plugin-tool/internal/mcp/server_web_research_test.go#L315-L327`.
 2. **M26-C2 (`agents-plugin-tool/cmd/ws-mcp/companion_runtime_test.go`):**
    - Add `Config: &wsdashboard.ConfigBackend{ LoadCompanion: func() (wsdashboard.CompanionConfig, error) { return wsdashboard.CompanionConfig{Enabled: true, Director: "agent"}, nil } }` to the `StartDaemon` options in `TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot`.
 3. **M26-C3 (`agents-plugin-tool/internal/wsagent/compaction.go`):**
@@ -79,7 +113,8 @@ Run from `agents-plugin-tool/` (preserving real `GOCACHE`/`GOMODCACHE`, `env -u 
    - `go test ./cmd/ws-mcp -run '^TestCompanion.*$' -count=1`
 3. **M26-C3 & M26-C4 (static guards + targeted `-race` + harness-name guard):**
    - `go test ./internal/wsagent -run '^(TestConvRecStaticGuard|TestDoCallbacksPassNoRecordFieldAsCallArgument|TestCommonCodeHasNoHarnessNameBranch)$' -count=1`
-   - Targeted `-race` (in non-exclusive local `exec.locked`): `go test -race ./internal/wsagent -run '^(TestCompaction.*|TestCompanionHandoff.*|Test.*PendingCompaction.*|Test.*SummaryHandoff.*)$' -count=1`
+   - The selected `TestCompanionPooled...` and `TestPooledRecovery...` names are defined in `agents-plugin-tool/internal/wsagent/companion_handoff_fold_test.go#L126-L566`, `pooled_recovery_test.go#L71-L188`, and `acp_pooled_recovery_test.go#L65-L200`.
+   - Targeted `-race` (in non-exclusive local `exec.locked`): `go test -race ./internal/wsagent -run '^(TestCompaction.*|TestCompanionHandoff.*|TestCompanionPooled.*|TestPooledRecovery.*|Test.*PendingCompaction.*|Test.*SummaryHandoff.*)$' -count=1`
 4. **M26-M1 (`internal/wsrsrc` + Windows static guards):**
-   - Verify `go test ./internal/wsrsrc -count=1` passes cleanly (and confirm on `wsl-build` with `".github/workflows"` included in `sync_dirs` if remote lane is reachable, or verify locally + verify the documented `sync_dirs` covers all five workflow files read by `ci_contract_test.go` / `ci_browser_contract_test.go` / `packaging_contract_test.go` / `notices_packaging_contract_test.go`).
-   - Run `TestWindowsTestStaticGuards` across touched Go test packages (`./internal/mcp`, `./cmd/ws-mcp`, `./internal/wsagent`).
+   - Verify `go test ./internal/wsrsrc -count=1` passes cleanly (and confirm on `wsl-build` with `".github/workflows"` included in `sync_dirs` if remote lane is reachable, or verify locally + verify the documented `sync_dirs` covers all six workflow files read by `ci_contract_test.go` / `ci_browser_contract_test.go` / `packaging_contract_test.go` / `notices_packaging_contract_test.go`).
+   - Run `go test ./internal/wstestutil -run '^TestWindowsTestStaticGuards$' -count=1`; this guard scans the touched `internal/mcp`, `cmd/ws-mcp`, and `internal/wsagent` test files from its owning package.
