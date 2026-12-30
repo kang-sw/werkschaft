@@ -650,7 +650,14 @@
       "registered_at": "2026-12-29T11:51:40Z"
     },
     "261230-feat-claude-thinking-live-feedback": {
-      "registered_at": "2026-12-30T03:10:10Z"
+      "registered_at": "2026-12-30T03:10:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-30T04:44:41Z"
+      }
     },
     "261230-feat-harness-cli-one-click-install": {
       "registered_at": "2026-12-30T01:26:21Z",
