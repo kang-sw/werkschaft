@@ -683,6 +683,9 @@
           "branch": "impl/develop/sniff-tusk-smock"
         }
       }
+    },
+    "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
+      "registered_at": "2026-12-30T15:40:22Z"
     }
   }
 }
