@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsostelemetry"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -67,13 +68,22 @@ func TestDaemonResidencyMeasurement(t *testing.T) {
 			}
 		}
 		read()
-		residencyBoardSample(t, stores, src, "warm")
+		warm := residencyBoardSample(t, stores, src, "warm", whiteboardIdleSlotCap)
+		if warm["whiteboard_evictions"] < count-whiteboardIdleSlotCap || warm["whiteboard_reopens"] == 0 {
+			t.Fatalf("warm workload did not exercise capacity eviction and reopen: %v", warm)
+		}
 		residencyExpireBoards(stores)
-		residencyBoardSample(t, stores, src, "idle_30m_plus_tick")
+		idle := residencyBoardSample(t, stores, src, "idle_30m_plus_tick", 0)
+		if idle["whiteboard_evictions"]-warm["whiteboard_evictions"] != whiteboardIdleSlotCap || idle["whiteboard_reopens"] != warm["whiteboard_reopens"] {
+			t.Fatalf("idle close accounting: warm=%v idle=%v", warm, idle)
+		}
 		start = time.Now()
 		read()
 		t.Logf("action=cold_read_boards boards=%d latency=%s", count, time.Since(start))
-		residencyBoardSample(t, stores, src, "reopened")
+		reopened := residencyBoardSample(t, stores, src, "reopened", whiteboardIdleSlotCap)
+		if reopened["whiteboard_reopens"]-idle["whiteboard_reopens"] != count || reopened["whiteboard_evictions"]-idle["whiteboard_evictions"] != count-whiteboardIdleSlotCap {
+			t.Fatalf("cold read accounting: idle=%v reopened=%v", idle, reopened)
+		}
 	})
 	t.Run("unchanged_ticket_recovery", func(t *testing.T) {
 		f := newNudgeFixture(t)
@@ -88,6 +98,7 @@ func TestDaemonResidencyMeasurement(t *testing.T) {
 		future := nudgeNow.Add(24 * time.Hour)
 		boards := map[nudgeTarget]time.Time{f.target: future}
 		presence := map[nudgeTarget]nudgePresence{f.target: present}
+		src := NewDashboardSessionSource(f.n.stores)
 		for pass := range 3 {
 			residencyExpireBoards(f.n.stores)
 			start := time.Now()
@@ -95,10 +106,11 @@ func TestDaemonResidencyMeasurement(t *testing.T) {
 			for target := range refresh {
 				_, presence[target] = f.n.processBoard(target, nudgeNow)
 			}
-			f.n.stores.mu.Lock()
-			open := len(f.n.stores.slots)
-			f.n.stores.mu.Unlock()
-			t.Logf("action=unchanged_ticket_recovery pass=%d refreshes=%d open=%d latency=%s", pass+1, len(refresh), open, time.Since(start))
+			counters := src.Counters()
+			t.Logf("action=unchanged_ticket_recovery pass=%d refreshes=%d open=%d latency=%s counters=%v", pass+1, len(refresh), counters["whiteboard_open"], time.Since(start), counters)
+			if len(refresh) != 0 || counters["whiteboard_open"] != 0 || counters["whiteboard_full"] != 0 || counters["whiteboard_evictions"] != 1 || counters["whiteboard_reopens"] != 0 {
+				t.Fatalf("unchanged ticket board reopened: refreshes=%d counters=%v", len(refresh), counters)
+			}
 		}
 	})
 }
@@ -120,8 +132,14 @@ func residencyExpireBoards(stores *WhiteboardStores) {
 	}
 }
 
-func residencyBoardSample(t *testing.T, stores *WhiteboardStores, src *DashboardSessionSource, phase string) {
+func residencyBoardSample(t *testing.T, stores *WhiteboardStores, src *DashboardSessionSource, phase string, wantOpen int64) map[string]int64 {
 	t.Helper()
+	wstestutil.Wait(t, "board capacity trim settled before sampling", func() (bool, string) {
+		stores.mu.Lock()
+		defer stores.mu.Unlock()
+		return !stores.trimming && stores.idleLRU.Len() <= whiteboardIdleSlotCap,
+			fmt.Sprintf("trimming=%v idle=%d", stores.trimming, stores.idleLRU.Len())
+	})
 	stores.mu.Lock()
 	slots := make([]*whiteboardSlot, 0, len(stores.slots))
 	for _, slot := range stores.slots {
@@ -137,9 +155,14 @@ func residencyBoardSample(t *testing.T, stores *WhiteboardStores, src *Dashboard
 		rawBytes += len(slot.rawBoard)
 		slot.mu.Unlock()
 	}
-	t.Logf("phase=%s base_open=%d raw_cache_bytes=%d counters=%v", phase, open, rawBytes, src.Counters())
+	counters := src.Counters()
+	if counters["whiteboard_open"] != wantOpen || counters["whiteboard_full"] != wantOpen || int64(open) != wantOpen {
+		t.Fatalf("phase=%s expected open/full=%d actual_open=%d counters=%v", phase, wantOpen, open, counters)
+	}
+	t.Logf("phase=%s base_open=%d raw_cache_bytes=%d counters=%v", phase, open, rawBytes, counters)
 	residencyProcessSample(t, phase)
 	runtime.KeepAlive(stores)
+	return counters
 }
 
 func residencyProcessSample(t *testing.T, phase string) {

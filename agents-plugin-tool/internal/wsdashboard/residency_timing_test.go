@@ -33,6 +33,8 @@ func TestDaemonResidencyMeasurement(t *testing.T) {
 		}
 	}
 	d := &Daemon{config: &ConfigBackend{Options: wsconfig.Options{ConfigHome: home}}}
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	d.companionPacks.resident.now = func() time.Time { return now }
 	var reads, readBytes atomic.Int64
 	d.companionPacks.open = func(parent companionPackFile, name string, directory bool) (companionPackFile, error) {
 		file, err := openCompanionPackEntry(parent, name, directory)
@@ -48,7 +50,12 @@ func TestDaemonResidencyMeasurement(t *testing.T) {
 		t.Fatalf("fixture scan: packs=%d errors=%v", len(snapshot.packs), snapshot.errors)
 	}
 	t.Logf("action=scan packs=%d model_binary_bytes=%d latency=%s disk_read_calls=%d disk_read_bytes=%d", packs, modelBytes, time.Since(start), reads.Load(), readBytes.Load())
-	residencyCompanionSample(t, d, "after_scan")
+	payloadBytes := snapshot.byID["residency-00"].fileSize("model.vrm")
+	sample := func(phase string, entries, bytes int, evictions uint64) {
+		t.Helper()
+		residencyCompanionSample(t, d, phase, entries, bytes, evictions, reads.Load(), readBytes.Load())
+	}
+	sample("after_scan", 0, 0, 0)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+companionPacksRoute+"/{id}/assets/{file...}", d.handleCompanionAsset)
 	get := func(phase string) {
@@ -70,14 +77,15 @@ func TestDaemonResidencyMeasurement(t *testing.T) {
 		t.Logf("action=asset_get phase=%s packs=%d response_bytes=%d latency=%s disk_read_calls=%d disk_read_bytes=%d", phase, packs, total, time.Since(start), reads.Load()-beforeReads, readBytes.Load()-beforeBytes)
 	}
 	get("warm_up")
-	residencyCompanionSample(t, d, "warm")
-	// The baseline retains immutable asset slices and has no idle clock or
-	// maintenance path. This seam is intentionally explicit so the after leaf
-	// can backdate byte-cache access and call the existing daemon tick once.
-	t.Log("action=idle_tick injected_idle=5m1s idle_hook_available=false")
-	residencyCompanionSample(t, d, "idle_5m_plus_tick_unavailable")
+	sample("warm", packs-1, (packs-1)*payloadBytes, 1)
+	now = now.Add(5*time.Minute + time.Second)
+	start = time.Now()
+	// Exercise the same byte trim invoked by the existing daemon tick.
+	d.companionPacks.sweepBytes(now)
+	t.Logf("action=idle_tick injected_idle=5m1s latency=%s", time.Since(start))
+	sample("idle_5m_plus_tick", 0, 0, packs)
 	get("after_idle")
-	residencyCompanionSample(t, d, "after_idle_get")
+	sample("after_idle_get", packs-1, (packs-1)*payloadBytes, packs+1)
 	runtime.KeepAlive(d)
 }
 
@@ -93,20 +101,28 @@ func (f *residencyCountedPackFile) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func residencyCompanionSample(t *testing.T, d *Daemon, phase string) {
+func residencyCompanionSample(t *testing.T, d *Daemon, phase string, wantEntries, wantBytes int, wantEvictions uint64, reads, readBytes int64) {
 	t.Helper()
-	entries, bytes := 0, 0
+	resident := &d.companionPacks.resident
+	resident.mu.Lock()
+	entries, bytes, evictions := len(resident.files), resident.bytes, resident.evictions
+	resident.mu.Unlock()
 	for _, pack := range d.companionPacks.active.Load().byID {
 		for _, data := range pack.assets {
-			entries++
-			bytes += len(data)
+			if len(data) != 0 {
+				t.Fatal("active snapshot retained a local payload")
+			}
 		}
 		for _, data := range pack.clips {
-			entries++
-			bytes += len(data)
+			if len(data) != 0 {
+				t.Fatal("active snapshot retained a local payload")
+			}
 		}
 	}
-	t.Logf("phase=%s resident_file_entries=%d resident_file_bytes=%d evictions=0 eviction_counter_available=false", phase, entries, bytes)
+	if entries != wantEntries || bytes != wantBytes || evictions != wantEvictions {
+		t.Fatalf("phase=%s resident entries/bytes/evictions=%d/%d/%d want=%d/%d/%d", phase, entries, bytes, evictions, wantEntries, wantBytes, wantEvictions)
+	}
+	t.Logf("phase=%s resident_file_entries=%d resident_file_bytes=%d evictions=%d disk_read_calls_total=%d disk_read_bytes_total=%d", phase, entries, bytes, evictions, reads, readBytes)
 	residencyProcessSample(t, phase)
 	runtime.KeepAlive(d)
 }
