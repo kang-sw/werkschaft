@@ -27,10 +27,11 @@
     });
     // Cold binding owns its scrollers synchronously. A restored segment or
     // scheduler insertion first needs a laid-out column in the rolling read.
-    var snap = fresh.length && kit.snapshot ? kit.snapshot() : null;
+    var paused = pagePaused();
+    var snap = fresh.length && !paused && kit.snapshot ? kit.snapshot() : null;
     var visibleFresh = fresh.filter(function (h) {
       var live = h.querySelector('.history-live');
-      h._wbMeasureLive = !!(h._wbCachedHeightPending || window.wsLayoutScheduler.phase() ||
+      h._wbMeasureLive = !!(paused || h._wbCachedHeightPending || window.wsLayoutScheduler.phase() ||
         live && live.checkVisibility && !live.checkVisibility({ contentVisibilityAuto: true }));
       return !h._wbMeasureLive && topicVisible(h, snap);
     });
@@ -255,7 +256,15 @@
   }
   function flushPausedSlices() {
     if (pagePaused()) return;
-    resumeHistories.forEach(function (h) { resume(h); });
+    resumeHistories.forEach(function (h) {
+      var rec = rollingHosts.get(h);
+      if (rec && rec.pendingUnfold) {
+        var record = rec.pendingUnfold;
+        rec.pendingUnfold = null;
+        if (!rec.restored && h.isConnected && unfolded.get(topicKeyOf(h)) === record) restoreUnfolded(h);
+      }
+      resume(h);
+    });
     if (resumeActions.length) resume();
     var list = pausedSlices.splice(0);
     list.forEach(function (item) { if (item.epoch === historyEpoch) scheduleSlice(item.fn, { label: item.label }); });

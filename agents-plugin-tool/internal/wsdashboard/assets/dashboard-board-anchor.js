@@ -13,7 +13,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       if (p.hidden || (p.hasAttribute && (p.hasAttribute("data-state-filtered") || p.hasAttribute("data-max") || p.hasAttribute("data-wb-offwindow") || (p.hasAttribute("inert") && !(p.hasAttribute("data-overview-placeholder") && (!card || p === card)))))) return false;
       if (p !== n && p.tagName === "DETAILS" && !p.open && !(n.closest?.("summary") && p.contains(n.closest("summary")))) return false;
       if (typeof getComputedStyle === "function") {
-        var cs = pr ? pr.style(p) : getComputedStyle(p);
+        var cs = pr ? pr.style(p) : window.getComputedStyle(p);
         if (cs.display === "none" || cs.visibility === "hidden" || (card && p !== card && /^(sticky|fixed|absolute)$/.test(cs.position))) return false;
       }
     }
@@ -58,7 +58,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     }
     var col = $("bcol"), board = region("board"), bands = new Map();
     var main = col.closest(".dgrid.board") ? doc.scrollingElement || doc.documentElement : col;
-    function test(n) {
+    function inspectTopic(n) {
       if (!n || !n.isConnected || n.hidden || n.hasAttribute("data-state-filtered") || n.hasAttribute("data-wb-offwindow")) return;
       var name = topicKey(n);
       if (name === null) return;
@@ -69,47 +69,50 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       if (b.bot <= b.top || b.right <= b.left) return;
       var r = n.getBoundingClientRect();
       if (r.bottom > b.top && r.top < b.bot && r.right > b.left && r.left < b.right &&
-          r.bottom > r.top && r.right > r.left && getComputedStyle(n).visibility !== "hidden") visible.set(name, n);
+          r.bottom > r.top && r.right > r.left && window.getComputedStyle(n).visibility !== "hidden") visible.set(name, n);
     }
-    if (probes) probes.forEach(ref => test(ref.deref()));
+    if (probes) probes.forEach(ref => inspectTopic(ref.deref()));
     else {
-      (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(test);
-      window.WsCards.docked().forEach(test);
+      (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(inspectTopic);
+      window.WsCards.docked().forEach(inspectTopic);
     }
     return visible;
   }
   function boardOrderCapture() {
     var scheduler = window.wsLayoutScheduler, visible;
     if (window.WsOverview?.holding()) return boardOrderVisible();
-    if (scheduler.phase() === "write") {
-      // A nested write cannot probe geometry. Conservatively pin the mounted
-      // roots until the next read phase rechecks them.
-      visible = new Map();
-      function pin(n) { if (topicKey(n) !== null) visible.set(topicKey(n), n); }
-      (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(pin);
-      window.WsCards.docked().forEach(pin);
-      wsReadPhase(boardOrderCheck);
-      return visible;
-    }
-    if (scheduler.phase()) return boardOrderVisible();
-    function capture() { if (!visible) visible = boardOrderVisible(); }
-    var read = wsReadPhase(capture);
-    scheduler.postWriteRead(capture);
-    scheduler.flush();
-    read.cancel();
+    if (!scheduler.phase()) {
+      function capture() { visible = boardOrderVisible(); }
+      boardFlushCapture(wsReadPhase(capture), () => !!visible);
+      if (visible) return visible;
+    } else if (scheduler.phase() !== "write") return boardOrderVisible();
+    // A nested write or sustained read backlog cannot probe geometry.
+    // Pin mounted roots until a later read can recheck their actual overlap.
+    visible = new Map();
+    function pin(n) { if (topicKey(n) !== null) visible.set(topicKey(n), n); }
+    (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(pin);
+    window.WsCards.docked().forEach(pin);
+    wsReadPhase(boardOrderCheck, { owner: "board-order", key: "recheck" });
     return visible;
   }
   function boardOrderCheck() {
     var view = boardRendered?.presentation;
     if (!view?.watch.size || pageHidden()) return;
-    wsReadPhase(function () {
-      if (boardRendered?.presentation !== view || boardFailed || boardDragHeld ||
-          pendingRegions.has("board") || pageHidden()) return;
+    var job = { owner: "board-order", key: "release" };
+    function current() {
+      return boardRendered?.presentation === view && !boardFailed && !boardDragHeld &&
+        !pendingRegions.has("board") && !pageHidden();
+    }
+    wsReadPhase(function measure() {
+      if (!current()) return;
       var now = boardOrderVisible(view.watch);
       if (now.size === view.watch.size && Array.from(now.keys()).every(k => view.watch.has(k))) return;
-      var next = boardLatest;
-      if (next?.html) queueRegionApply({ name: "board", hash: next.hash, html: next.html });
-    }, { owner: "board-order", key: "release" });
+      wsWritePhase(function release() {
+        if (!current()) return;
+        var next = boardLatest;
+        if (next?.html) queueRegionApply({ name: "board", hash: next.hash, html: next.html });
+      }, job);
+    }, job);
   }
   function boardReadingAsk(n) {
     return n?.closest?.(".card[data-id], .arow[data-id], .ckrow[data-id]:not([data-assumed])");
@@ -458,6 +461,7 @@ function anchorInit() {
     anchorBoardMO?.disconnect(); anchorBoardMO = null; vpDisconnectObservers();
   });
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();
+  if (typeof sessionScoped === AF) sessionScoped(() => window.wsLayoutScheduler.cancelOwner("board-order"));
   for (let event of ["scroll", "ws-board-scroll-idle", "ws-page-visibility", "visibilitychange"]) {
     doc.addEventListener(event, boardOrderCheck, { passive: true, capture: true });
     if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener(event, boardOrderCheck, true));

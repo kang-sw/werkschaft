@@ -164,6 +164,39 @@ for (const home of [false, true]) test((home ? 'Home' : 'topic jump') + ' skips 
   assert.ok(w.writes.length <= 1 && w.writes.every(write => write.why === 'jump'), JSON.stringify(w.writes));
 });
 
+test('order capture retries a spent read pass once and leaves no stale probe', () => {
+  const w = world(), { c } = w;
+  const visible = c.boardOrderVisible, phases = [];
+  let now = 0;
+  c.performance.now = () => now;
+  c.boardOrderVisible = probes => {
+    phases.push(c.wsLayoutScheduler.phase());
+    return visible(probes);
+  };
+  c.wsReadPhase(() => { now += 100; });
+  assert.ok(c.WsBoardAnchor.captureOrder().has('t3'));
+  w.drain();
+  assert.deepEqual(phases, ['read']);
+});
+
+test('order release coalesces in the write phase and yields to a newer board input', () => {
+  const { c } = frozenPair(false);
+  const phases = [];
+  c.boardOrderVisible = () => {
+    phases.push(c.wsLayoutScheduler.phase());
+    return new Map();
+  };
+  c.queueRegionApply = () => phases.push(c.wsLayoutScheduler.phase());
+  c.boardOrderCheck();
+  c.boardOrderCheck();
+  c.wsLayoutScheduler.flush();
+  assert.deepEqual(phases, ['read', 'write']);
+  c.wsWritePhase(() => c.pendingRegions.set('board', {}));
+  c.boardOrderCheck();
+  c.wsLayoutScheduler.flush();
+  assert.deepEqual(phases, ['read', 'write', 'read']);
+});
+
 function leave(w) {
   w.fire('wheel', { deltaY: 800 });
   w.native(3500);

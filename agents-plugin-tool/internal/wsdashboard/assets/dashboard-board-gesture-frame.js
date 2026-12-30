@@ -316,23 +316,6 @@ function restoreNode(el, offset) {
   return select(el, { why: "geometry", jumpOffset: isNum(offset) ? Math.max(-Math.max(0, height - 120), offset) : undefined });
 }
 
-// A synchronous region barrier needs the old layout before it returns.
-// If earlier reads exhaust the budget, the trailing read is still before
-// this mutation. A nested write must reuse the enclosing transaction.
-function beforeMutation(capture) {
-  var scheduler = window.wsLayoutScheduler;
-  if (scheduler.phase()) {
-    if (scheduler.phase() !== "write") capture();
-    return;
-  }
-  var job = { ...frameJob(), key: "capture" }, captured = false;
-  function once() { if (!captured) { captured = true; capture(); } }
-  var read = wsReadPhase(once, job);
-  scheduler.postWriteRead(once, job);
-  scheduler.flush();
-  read.cancel();
-}
-
 var viewport = {
   bind, keep, land, owns: el => !!col && el === col, active: navigating, applying: () => applying,
   dispose() { gen++; vpDisconnectObservers(); unlisten(); col = null; phase = DETACHED; clearRuntime(); },
@@ -352,10 +335,14 @@ var viewport = {
     }
     var token = { id: ++intent, gen, epoch, reason: reason || "update", done: false };
     if (++depth === 1 && col && !isDead(true) && !pageHidden()) {
-      if (reason === "board" || reason === "keep") beforeMutation(capture);
-      else if (window.wsLayoutScheduler.phase() !== "write") capture();
+      var stage = window.wsLayoutScheduler.phase(), captured = false;
+      // A nested write shares its enclosing transaction's capture.
+      if (!stage && (reason === "board" || reason === "keep")) {
+        boardFlushCapture(wsReadPhase(capture, { ...frameJob(), key: "capture" }), () => captured);
+      } else if (stage !== "write") capture();
     }
     function capture() {
+      captured = true;
       if (token.gen !== gen || token.epoch !== epoch || !depth) return;
       if (reason === "board" && window.wbHistory?.keep && region("board")) {
         // Share the history owner's transaction, including nested HTML
@@ -389,7 +376,7 @@ var viewport = {
     }
     if (token.epoch !== epoch) return;
     if (depth > 0 && --depth === 0) {
-      closeExtraKeeps(true);
+      for (var keep of takeExtraKeeps()) keep.apply();
       remeasure = true; dirty |= GEOMETRY;
       if (!inFlush) runFrame();
     }
@@ -425,9 +412,12 @@ var viewport = {
 var scroll = Object.assign({}, viewport, {
   readingOwner,
   captureReading(scroller) {
-    var anchor = null;
-    if (!pageHidden()) beforeMutation(() => { anchor = boardReadingCapture(scroller); });
-    return anchor;
+    var stage = window.wsLayoutScheduler.phase(), anchor;
+    if (pageHidden() || stage === "write") return null;
+    if (stage) return boardReadingCapture(scroller);
+    function capture() { anchor = boardReadingCapture(scroller); }
+    boardFlushCapture(wsReadPhase(capture, { ...frameJob(), key: "reading" }), () => anchor !== undefined);
+    return anchor || null;
   },
   readingDelta: (anchor, scroller) => boardReadingDelta(anchor, scroller),
   restoreReading(n, offset) {

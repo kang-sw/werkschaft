@@ -141,7 +141,7 @@ function world(spec, opt = {}) {
   const g = {
     console, Map, Set, WeakMap, WeakSet, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
     window: { sessionStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
-      WsGallery: G, WsCards: { toolbar: () => bar }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
+      WsGallery: G, WsCards: { toolbar: () => bar, docked: () => [] }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
     doc: { body: new El('body'), elementsFromPoint: () => [], documentElement: html, scrollingElement: html, activeElement: null, createElement: t => new El(t), addEventListener() {} },
     region: n => n === 'board' ? board : null, $: id => id === 'bcol' ? bcol : null,
     q: (s, box) => {
@@ -180,7 +180,7 @@ function world(spec, opt = {}) {
       c.boardApplied();
     },
   };
-  Object.assign(g.window, { requestAnimationFrame: g.requestAnimationFrame, cancelAnimationFrame: g.cancelAnimationFrame });
+  Object.assign(g.window, { getComputedStyle: g.getComputedStyle, requestAnimationFrame: g.requestAnimationFrame, cancelAnimationFrame: g.cancelAnimationFrame });
   c = vm.createContext(g);
   c.root = root;
   vm.runInContext(shipped + '\nboardBindNavigation();', c);

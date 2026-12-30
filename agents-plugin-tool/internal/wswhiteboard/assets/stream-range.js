@@ -226,31 +226,40 @@
         lp.writePhase(function () {
           if (!live()) { cancel(); return; }
           var check = insert();
-          lp.postWriteRead(function () {
-            if (!active() || h.isConnected === false) { lp.writePhase(cancel, job); return; }
-            var hold = pageSettle(held);
-            // A sought gap counted to zero asks its one-row probe once the
-            // page has settled (rangeCheck); the page's flight waits on it.
-            function finish() {
-              if (!active() || h.isConnected === false) { cancel(); return; }
+          pageAfterWrite(job, held, {
+            current: function () { return active() && h.isConnected !== false; },
+            cancel: cancel,
+            finish: function (hold) {
               if (flight) flight.cancelApply = null;
+              // A sought gap counted to zero waits for its one-row probe.
               try { if (hold) hold(); }
               finally { resolve(check ? rangeCheck(h, gap, up, name, explicit, flight) : added); }
             }
-            lp.writePhase(function () {
-              // The board's writers run their own measured frame
-              // (dashboard-board-gesture.js), never inside a scheduler
-              // phase: its settle runs as soon as this flush returns.
-              if (held && held.board) Promise.resolve().then(finish);
-              else finish();
-            }, job);
-          }, job);
+          });
         }, job);
       }, job);
     });
     if (flight) flight.force = function () { forceFlush(lp, function () { return ran; }); };
     if (forced) forceFlush(lp, function () { return ran; });
     return promise;
+  }
+  // Page insertions, unfolded restores and off-tail edits all measure the
+  // same keep after the edit. A host can retire before either phase runs.
+  function pageAfterWrite(job, held, task) {
+    var lp = window.wsLayoutScheduler;
+    lp.postWriteRead(function measure() {
+      if (!task.current()) { lp.writePhase(task.cancel, job); return; }
+      var hold = pageSettle(held);
+      function finish() {
+        if (!task.current()) { task.cancel(); return; }
+        task.finish(hold);
+      }
+      lp.writePhase(function () {
+        // The free board closes its own measured frame outside this flush.
+        if (held.board) Promise.resolve().then(finish);
+        else finish();
+      }, job);
+    }, job);
   }
   // forceFlush settles queued page steps for input without frames (a
   // webview may withhold them): it flushes now and, while an earlier read

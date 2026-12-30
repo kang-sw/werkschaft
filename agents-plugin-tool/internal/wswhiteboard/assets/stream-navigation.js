@@ -239,11 +239,23 @@
     // An explicit segment/swap restore in this turn has richer state. Only
     // fall back to the ID set if the topic reappeared without a snapshot.
     function current() {
-      return rollingHosts.get(h) === rec && !rec.restored && h.isConnected && record.board === rangeBoard();
+      return rollingHosts.get(h) === rec && !rec.restored && h.isConnected &&
+        topicKeyOf(h) === key && record.board === rangeBoard();
+    }
+    // Park only the host's membership marker. An explicit click can force
+    // its own action while hidden without flushing this automatic restore.
+    if (pagePaused()) {
+      rec.pendingUnfold = record;
+      resumeHistories.add(h);
+      return;
     }
     var job = { owner: h._wbRollingOwner, key: 'restore-unfolded' };
     window.wsReadPhase(function () {
       if (!current() || !h.querySelector('.history-gap')) return;
+      if (pagePaused()) {
+        window.wsWritePhase(function () { if (current()) restoreUnfolded(h); }, job);
+        return;
+      }
       var saved = { key: key, board: record.board };
       rec.unfold = {};
       historyWrite(h, rec.unfold, job, current, function () {

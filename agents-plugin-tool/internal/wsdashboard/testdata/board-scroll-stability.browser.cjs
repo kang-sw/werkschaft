@@ -74,6 +74,7 @@ function bootstrap() {
     // History residency is outside this board ownership fixture.
     var rollingHosts = new Map();
     function trackRolling() {} function restoreUnfolded() {} function rollingSweep() {}
+    function pagePaused() { return false; }
     function queueRolling() {} function releasePending() {}
     var topicVisible = function () { return true; }, fillLater = function () {};
     var fill = function () {}, progressBatch = function () {}, arm = function () {};

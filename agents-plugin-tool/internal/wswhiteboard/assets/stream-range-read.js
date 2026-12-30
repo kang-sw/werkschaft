@@ -386,20 +386,15 @@
     lp.writePhase(function () {
       if (!current()) { cancel(); return; }
       try { edit(); } catch (err) { cancel(); throw err; }
-      lp.postWriteRead(function () {
-        if (!current()) { lp.writePhase(cancel, job); return; }
-        var hold = pageSettle(held);
-        function finish() {
-          if (!current()) { cancel(); return; }
+      pageAfterWrite(job, held, {
+        current: current,
+        cancel: cancel,
+        finish: function (hold) {
           flight.held = null;
           if (hold) hold();
           if (done) done();
         }
-        lp.writePhase(function () {
-          if (held.board) Promise.resolve().then(finish);
-          else finish();
-        }, job);
-      }, job);
+      });
     }, job);
   }
   // A keyed tail patch has no markup for older live entries. Consult the
@@ -478,10 +473,10 @@
     lp.readPhase(function () {
       state.queued = false;
       if (!current()) return;
-      var ids = new Set(), newest = 0;
+      var targets = new Map(), newest = 0;
       visible(function (_, id) {
-        if (ids.size >= RANGE_PAGE || state.deferred.has(id) && !state.retry) return;
-        ids.add(id);
+        if (targets.size >= RANGE_PAGE || state.deferred.has(id) && !state.retry) return;
+        targets.set(id, null);
         newest = Math.max(newest, +id.slice(1));
       });
       state.retry = false;
@@ -496,10 +491,13 @@
           if (!current()) return;
           // Resolve live identities after the read. No row travels with
           // the transport, and an entry may have rolled out in the interim.
-          var targets = new Map();
-          visible(function (entry, id, row) { if (ids.has(id)) targets.set(id, { entry: entry, row: row }); });
-          if (!targets.size) { state.flight = null; return; }
-          var progress;
+          var found = false, progress;
+          visible(function (entry, id, row) {
+            if (!targets.has(id)) return;
+            targets.set(id, { entry: entry, row: row });
+            found = true;
+          });
+          if (!found) { state.flight = null; return; }
           historyWrite(h, flight, job, current, function () {
             progress = apply(targets, res.rows_html);
           }, function () {
