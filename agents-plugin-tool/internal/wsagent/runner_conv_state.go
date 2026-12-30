@@ -720,6 +720,9 @@ func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd, ramOnly bool) 
 	}
 	if !quiet && ev.Kind == wslive.KindTurnStart {
 		c.summaryTurnEpoch++
+		if p := c.summaryPending; p != nil && p.executor {
+			c.cancelSummaryRotation(errSummarySuperseded)
+		}
 	}
 	if c.stageAgyNativeReplay(ev, quiet) {
 		return

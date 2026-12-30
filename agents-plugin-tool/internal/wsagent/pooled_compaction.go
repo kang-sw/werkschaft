@@ -241,11 +241,13 @@ func (r *Runner) bindActiveSummarySlot(spec *AcquireSpec) {
 // loop. Callers attach their ordinary post-rotation work on the loop; public API
 // methods wait for done only after c.do returns.
 type pendingRotation struct {
-	done   chan struct{}
-	cancel context.CancelCauseFunc
-	err    error
-	after  []func(error) error
-	abort  []func()
+	done     chan struct{}
+	cancel   context.CancelCauseFunc
+	err      error
+	after    []func(error) error
+	abort    []func()
+	before   func() error
+	executor bool
 	// retired marks a compaction rotation whose holder already retired; only
 	// conversation close or daemon quit may still abort it.
 	retired bool
@@ -306,12 +308,18 @@ func (p *pendingRotation) abortRotation() {
 
 func (c *conv) cancelSummaryRotation(cause ...error) {
 	if p := c.summaryPending; p != nil {
-		c.summaryPending = nil
 		reason := context.Canceled
 		if len(cause) > 0 {
 			reason = cause[0]
 		}
 		p.cancel(reason)
+		// Executor EOF/epoch supersession ends inference but retains its
+		// prepared mechanical checkpoint and continuation. Explicit stops
+		// still remove it and run abort cleanup. Toggles always abort.
+		if p.executor && errors.Is(reason, errSummarySuperseded) {
+			return
+		}
+		c.summaryPending = nil
 		p.abortRotation()
 	}
 }
@@ -556,7 +564,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		in.spanCapture = &sc
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired, workflowModeTarget: req.workflowModeTarget}
+	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired, workflowModeTarget: req.workflowModeTarget, executor: req.target != nil && req.target.sidecar != nil}
 	proc, turnEpoch := c.proc, c.summaryTurnEpoch
 	c.summaryPending = p
 	c.stopCompactWatchdog()
@@ -631,7 +639,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if restart {
 				defer c.publishCompaction(false)
 			}
-			stopping := (p.retired || restart) && !c.closedMirror.Load() && r.stopping.Load()
+			stopping := (p.retired || restart || p.executor) && !c.closedMirror.Load() && r.stopping.Load()
 			select {
 			case <-c.r.quit:
 				stopping = true
@@ -658,7 +666,8 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if restart && (c.restartCanceled(ctx) || c.restartSourceChanged(source)) {
 				superseded = true
 			}
-			if c.closedMirror.Load() || c.quitting || superseded && !p.retired {
+			executorAbort := p.executor && ctx.Err() != nil && !errors.Is(context.Cause(ctx), errSummarySuperseded)
+			if c.closedMirror.Load() || c.quitting || executorAbort || superseded && !p.retired && !p.executor {
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
@@ -672,7 +681,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				}
 				return
 			}
-			if accepted && summary != nil {
+			if accepted && summary != nil && !(p.executor && superseded) {
 				in.summary = summary
 				in.summaryPass, in.omitted = result.Pass, nil
 			} else {
@@ -686,6 +695,14 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				}
 			}
 			log("outcome", outcome)
+			if p.before != nil {
+				if err := p.before(); err != nil {
+					c.compactCommand = false
+					c.holdFailedCompaction()
+					p.finish(err, true)
+					return
+				}
+			}
 			rotated, err := c.finishExternalSessionRotation(req, trigger, in)
 			if err == nil && !rotated {
 				err = errors.New("session rotation did not complete")

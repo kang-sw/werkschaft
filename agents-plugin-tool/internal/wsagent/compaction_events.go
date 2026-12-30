@@ -202,8 +202,10 @@ func (c *conv) compactEvent(ev wslive.Event) {
 	}
 	if c.summaryPending != nil {
 		c.cancelSummaryRotation(errSummarySuperseded)
-		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
-		c.compactOrigin = ""
+		if c.summaryPending == nil {
+			c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+			c.compactOrigin = ""
+		}
 	}
 	completed := false
 	defer func() { c.publishCompaction(completed) }()

@@ -99,12 +99,18 @@ func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt strin
 
 func (c *conv) continueBoardSidecar(caller AgentCaller, rec Record, prompt string, turn *OwnedTurn) error {
 	p := turn.persistent
+	c.mu.Lock()
+	pageBefore := c.pageInputs
+	c.mu.Unlock()
 	target, err := c.r.boardSidecarTarget(caller, rec, p.resolve)
 	if err != nil {
 		return err
 	}
 	if p.exhausted != nil {
 		return c.r.boardSidecarExhaustedAction(rec, target)
+	}
+	if target != nil && c.pooledSummaryEnabled(&compactRequest{target: target}) {
+		return c.handoffBoardSidecar(caller, rec, target, prompt, turn, pageBefore)
 	}
 	if target != nil {
 		err = c.rotateBoardSidecar(rec, target)
@@ -141,9 +147,10 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	// Codex and Pi report -1 when the task count is unknown. As in
 	// idleNow, only a positive count represents known background work.
 	if c.boardReplace.Load() != nil || c.owned != nil || c.expiring || c.turn || c.bgTasks > 0 || c.holding || c.ownsLiveExec() ||
-		c.rec.TurnOpen || c.rec.BoardSidecarRequest != "" || c.held != 0 ||
+		c.rec.TurnOpen || c.rec.BoardSidecarRequest != "" && c.rec.BoardSidecarRequest != p.request || c.held != 0 ||
 		c.sends > max(c.settled.mark, c.voided) || len(c.rec.Mail)+len(c.rec.Reports)+len(c.rec.Queued) != 0 ||
-		(sender != "" && c.spawnPending) || !owner.persistent.bound.CompareAndSwap(false, true) {
+		(sender != "" && c.spawnPending) || p.admissionPageInputs != nil && c.pageInputs != *p.admissionPageInputs ||
+		!owner.persistent.bound.CompareAndSwap(false, true) {
 		c.mu.Unlock()
 		return conflict("whiteboard executor is busy")
 	}
@@ -188,6 +195,7 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	p.warning = nil
 	p.interruption = nil
 	p.exhausted, p.validate, p.resolve, p.recoverKey = nil, nil, nil, nil
+	p.admissionPageInputs = nil
 	owner.bind(func() {
 		c.r.grantWorkLater(func() {
 			c.do(func() { c.cancelPersistent(owner) })
@@ -204,6 +212,10 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 // Recheck ownership on the loop. A delayed cancellation must never interrupt
 // another call or withdraw unrelated messages from the inbox.
 func (c *conv) cancelPersistent(owner *OwnedTurn) {
+	if p := owner.persistent.pending; p != nil && c.summaryPending == p {
+		c.cancelSummaryRotation(errSummaryInterrupted)
+		return
+	}
 	if c.owned != owner || c.closedMirror.Load() || c.pendingSettlement != nil {
 		return
 	}
@@ -238,6 +250,10 @@ func (c *conv) interruptPersistent(owner *OwnedTurn, level uint32) {
 // settlement always runs to its own result. A predecessor that has not
 // started its turn yet takes the ordinary withdraw path.
 func (c *conv) forceInterruptPersistent(owner *OwnedTurn) {
+	if owner.persistent.pending != nil {
+		c.cancelPersistent(owner)
+		return
+	}
 	if c.owned != owner || c.closedMirror.Load() || c.pendingSettlement != nil {
 		return
 	}

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 )
@@ -57,15 +58,19 @@ type boardInterruptAction func(level uint32)
 // persistentTurn belongs to the conversation loop. Keep the prepared result
 // and delivery progress across checkpoint retries without touching Record.
 type persistentTurn struct {
-	bound        atomic.Bool
-	request      string
-	warning      *BoardSidecarWarning
-	asJSON       bool
-	interruption func() string
-	resolve      func(func(string) (string, error)) error
-	recoverKey   func(Record) error
-	validate     func(string) error
-	exhausted    *Record
+	context             context.Context
+	cancelContext       context.CancelFunc
+	pending             *pendingRotation
+	admissionPageInputs *uint64
+	bound               atomic.Bool
+	request             string
+	warning             *BoardSidecarWarning
+	asJSON              bool
+	interruption        func() string
+	resolve             func(func(string) (string, error)) error
+	recoverKey          func(Record) error
+	validate            func(string) error
+	exhausted           *Record
 	// prompt is the literal owned dispatch kept in memory until delivery or
 	// withdrawal. The inbox holds only an inert notice, so raw intent bodies
 	// never enter composer parsing or survive for replay.
@@ -104,7 +109,8 @@ func NewOwnedTurn(async bool) *OwnedTurn {
 // Both callbacks run on the child loop and must not wait on that loop.
 func NewPersistentTurn(async bool, prepare func(TurnResult) TurnResult, settled func()) *OwnedTurn {
 	t := NewOwnedTurn(async)
-	t.persistent = &persistentTurn{prepare: prepare, settled: settled}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.persistent = &persistentTurn{context: ctx, cancelContext: cancel, prepare: prepare, settled: settled}
 	return t
 }
 
@@ -117,6 +123,10 @@ func (t *OwnedTurn) ConfigureBoardSidecar(request string, asJSON bool, interrupt
 	p.interruption = interruption
 	p.resolve, p.recoverKey, p.validate = resolve, recoverKey, validate
 }
+
+// BoardSidecarContext spans admission, predecessor drain and detached execution.
+// Handler return does not cancel it; Cancel and board interrupt do.
+func (t *OwnedTurn) BoardSidecarContext() context.Context { return t.persistent.context }
 
 func (t *OwnedTurn) isPersistent() bool { return t != nil && t.persistent != nil }
 
@@ -157,6 +167,9 @@ func (t *OwnedTurn) Cancel() {
 	// A detached turn can still be cancelled before settlement. An inline
 	// result stays in done; the cancelled caller drops it.
 	t.state.Swap(ownedCancelled)
+	if t.isPersistent() && t.persistent.cancelContext != nil {
+		t.persistent.cancelContext()
+	}
 	t.runCancel()
 }
 
@@ -180,6 +193,9 @@ func (t *OwnedTurn) InterruptBoardSidecar(force bool) {
 		return
 	}
 	p := t.persistent
+	if p.cancelContext != nil {
+		p.cancelContext()
+	}
 	level := boardInterruptLevelSoft
 	if force {
 		level = boardInterruptLevelForce

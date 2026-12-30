@@ -377,7 +377,8 @@ type conv struct {
 	boardAdmission chan func()
 	boardRoute     atomic.Pointer[boardRoute]
 	// boardReplace guards an idle board sidecar predecessor against new
-	// work while its replacement spawns (board_sidecar_replacement.go).
+	// work while its replacement spawns or a route handoff summarizes
+	// (board_sidecar_replacement.go).
 	// Unlike boardRoute it never blocks act, so retirement and close stay
 	// usable while the guard is held.
 	boardReplace   atomic.Pointer[boardReplacement]
@@ -1276,7 +1277,10 @@ func (c *conv) loop() {
 		if g := c.boardReplace.Load(); g != nil {
 			// Guarded predecessor: keep signals queued until done.
 			replaceDone = g.done
-			inboxC, mailC, events = nil, nil, nil
+			inboxC, mailC = nil, nil
+			if !g.handoff {
+				events = nil
+			}
 			idleC, idleNudgeC = nil, nil
 		}
 		if c.pendingSettlement != nil {

@@ -28,7 +28,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	// attempt, then let the normal exit settlement below run.
 	c.resetPiEffortForNewTurn()
 	c.escalationProcessEnded()
-	c.cancelSummaryRotation()
+	c.cancelSummaryRotation(errSummarySuperseded)
 	if c.turn && c.compactCommand {
 		// EOF can truncate a replay in the middle of the command turn.
 		if c.replayAbort != nil {
@@ -870,6 +870,9 @@ func (c *conv) checkInterrupt() {
 		if !c.wrapHold {
 			return
 		}
+	} else if p != nil && p.executor {
+		c.cancelSummaryRotation(errSummaryInterrupted)
+		c.publishCompaction(false)
 	} else if p != nil {
 		c.summaryPending = nil
 		p.cancel(errSummaryInterrupted)
@@ -908,6 +911,10 @@ func (c *conv) checkInterrupt() {
 // failure leads to is the caller's: the page's interrupt stops the process,
 // a forced worktree release only reports it. It runs in the loop.
 func (c *conv) cancelTurn() (bool, error) {
+	if p := c.summaryPending; p != nil && p.executor {
+		c.cancelSummaryRotation(errSummaryInterrupted)
+		return true, nil
+	}
 	// A second interrupt explicitly retires even a probed holder.
 	if c.wrapHold && c.interruptAsked {
 		c.disarmWrapHoldCancelGrace()

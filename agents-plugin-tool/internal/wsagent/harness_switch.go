@@ -34,6 +34,7 @@ var (
 
 type harnessTarget struct {
 	commitChoice func() error
+	beforeLaunch func() error
 	profile      string
 	backend      string
 	model        string
