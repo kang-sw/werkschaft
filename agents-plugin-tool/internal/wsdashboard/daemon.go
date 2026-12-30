@@ -849,7 +849,7 @@ type Daemon struct {
 	// updates is the harness remote update check cache (updates_cache.go);
 	// its zero value is ready and Close shuts it down.
 	updates updatesCache
-	// harnessOps serializes harness-scoped stop and update work per
+	// harnessOps serializes harness-scoped stop, update and install work per
 	// harness (updates_routes.go); its zero value is ready.
 	harnessOps harnessOpGate
 	// harnessUpdatePlatform and harnessUpdateRun are per-daemon test seams
@@ -857,6 +857,10 @@ type Daemon struct {
 	// wsharnessupdate.Run.
 	harnessUpdatePlatform string
 	harnessUpdateRun      func(ctx context.Context, name, binaryPath string, preflight func() error) wsharnessupdate.Result
+	// harnessInstalls owns daemon-wide install admission and retained attempts.
+	// harnessInstallRun is a test seam set before serving; nil uses RunInstall.
+	harnessInstalls   harnessInstallManager
+	harnessInstallRun func(context.Context, string, func(string)) string
 	// pprof serves the pprof routes (pprofHandler).
 	pprof bool
 	// buildTime is the build time /health reports; zero is unknown.

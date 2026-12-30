@@ -99,6 +99,7 @@ function pruneStale(entries) {
   keep.add("mini-frame-bridge-classic.mjs");
   keep.add("command-modal-classic.mjs");
   keep.add("harness-binary-picker-classic.mjs");
+  keep.add("harness-install-classic.mjs");
   keep.add("files-sort-group-classic.mjs");
   keep.add("card-open-classic.mjs");
   keep.add("hud-exec-badges-classic.mjs");
@@ -243,7 +244,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "onboarding-intro-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "http-auth-modal-classic.mjs", "http-auth-requests-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "card-open-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "onboarding-intro-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "http-auth-modal-classic.mjs", "http-auth-requests-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "card-open-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "harness-install-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -374,6 +375,15 @@ const harnessBinaryPickerOptions = {
   entryPoints: { "harness-binary-picker-classic": path.join(srcDir, "harness-binary-picker.ts") },
   format: "iife",
   globalName: "window.WsHarnessBinaryPicker",
+};
+
+// Shared by Home onboarding and the Settings account panel.
+const harnessInstallOptions = {
+  ...options,
+  entryPoints: { "harness-install-classic": path.join(srcDir, "harness-install.ts") },
+  format: "iife",
+  globalName: "WsHarnessInstall",
+  footer: { js: "window.WsHarnessInstall = WsHarnessInstall;" },
 };
 
 // The Agent Tree HUD reads background exec badge grouping, timing, and DOM
@@ -615,6 +625,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(miniFrameBridgeOptions)).watch();
     await (await esbuild.context(commandModalOptions)).watch();
     await harnessBinaryPicker.watch();
+    await (await esbuild.context(harnessInstallOptions)).watch();
     await (await esbuild.context(filesSortGroupOptions)).watch();
     await (await esbuild.context(cardOpenOptions)).watch();
     await (await esbuild.context(hudExecBadgesOptions)).watch();
@@ -660,6 +671,7 @@ if (args.has("--watch")) {
     miniFrameBridgeOptions,
     commandModalOptions,
     harnessBinaryPickerOptions,
+    harnessInstallOptions,
     filesSortGroupOptions,
     cardOpenOptions,
     hudExecBadgesOptions,

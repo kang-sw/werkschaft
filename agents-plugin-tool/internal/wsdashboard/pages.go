@@ -263,6 +263,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-compaction-widget.js",
 	"workflow-mode-ui-classic.mjs",
 	"dashboard-onboarding-tiers.js",
+	"harness-install-classic.mjs",
 	"dashboard-onboarding-harness.js",
 	"dashboard-onboarding-workflow.js",
 	"dashboard-vrm-discovery.js",
@@ -459,6 +460,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-compact-themes.css",
 	"dashboard-compact-delivery.css",
 	"dashboard-compaction-widget.css",
+	"dashboard-harness-install.css",
 	"dashboard-onboarding.css",
 	"dashboard-onboarding-hub.css",
 	"dashboard-onboarding-release-notes.css",
@@ -912,7 +914,7 @@ func embeddedDashboardAsset(name string) ([]byte, error) {
 	}
 	// Logical dashboard sources include this generated fragment as well as
 	// static files. Direct source readers must use the same embedded bytes.
-	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == workflowModeBannerModule || name == workflowModeUIModule || name == onboardingIntroModule || name == convMotionCoreModule || name == convDateSeparatorModule || name == sessionControlsModule || name == httpAuthModalModule || name == httpAuthRequestsModelModule {
+	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == workflowModeBannerModule || name == workflowModeUIModule || name == harnessInstallModule || name == onboardingIntroModule || name == convMotionCoreModule || name == convDateSeparatorModule || name == sessionControlsModule || name == httpAuthModalModule || name == httpAuthRequestsModelModule {
 		raw, err := generatedAssetFrom(nil, name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
@@ -955,6 +957,7 @@ const overviewAgentsModule = "overview-agents-classic.mjs"
 // harnessBinaryPickerModule exposes the typed CLI binary picker helpers
 // (window.WsHarnessBinaryPicker) ahead of the classic Account picker fragment.
 const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
+const harnessInstallModule = "harness-install-classic.mjs"
 
 // filesSortGroupModule exposes pure sorting and date grouping to classic Files scripts.
 const filesSortGroupModule = "files-sort-group-classic.mjs"
@@ -999,7 +1002,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != cardOpenModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != workflowModeBannerModule && name != workflowModeUIModule && name != onboardingIntroModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != httpAuthModalModule && name != httpAuthRequestsModelModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessInstallModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != cardOpenModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != workflowModeBannerModule && name != workflowModeUIModule && name != onboardingIntroModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != httpAuthModalModule && name != httpAuthRequestsModelModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -1305,7 +1308,7 @@ window.WsRecoveryDump = { run: function () {
 			LegacyNoticeFile:        settingsLegacyNoticeName,
 			HarnessInstructionsFile: settingsHarnessInstructionsName,
 			ExtChatFile:             extChatName,
-			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-sections.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-adapters.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-settings-about.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css") + "\n" + get("dashboard-http-auth-modal.css") + "\n" + get("dashboard-settings-http-auth.css")),
+			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-sections.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-harness-install.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-adapters.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-settings-about.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css") + "\n" + get("dashboard-http-auth-modal.css") + "\n" + get("dashboard-settings-http-auth.css")),
 			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{workflowModeUIModule: string(workflowModeUIJS), bundleBadgeModule: string(badgeJS), tierPinsModule: string(tierPinsJS), modelPickerModule: string(modelPickerJS), httpAuthModalModule: string(httpAuthModalJS), httpAuthRequestsModelModule: string(httpAuthModelJS), harnessBinaryPickerModule: harnessBinaryPickerScript, "dashboard-settings-extras.js": optional("dashboard-settings-extras.js")}, dashboardSettingsScriptFiles, "\n;\n")),
 			SettingsCatalog:         template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:          template.JS(overviewJoined),

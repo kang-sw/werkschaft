@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 4b758990c26aecd8
 sage-review-completeness-reviewed: 4b758990c26aecd8
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Harness CLI One-Click Install Modal and Remote Login Boundary
@@ -122,3 +123,15 @@ With `(10544)`–`(10547)` and `(10561)`–`(10565)` settled on 2026-12-30, this
    - Frontend tests: remote sign-in for each of the three harnesses, Codex device-code display, fallback to the manual hint on an older daemon's `404`, the not-detected and `missing_override` recovery views, and an unchanged `261206` picker.
    - Frontend build & fast quantitative gates (`node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `scripts/generate-package-assets.py --check`, `internal/frontendcontract`, targeted Go/browser tests).
    - Visual verification: side-by-side capture comparison of the implemented Pattern B modal and Home/Settings card states against `ai-docs/assets/mockups/261229/harness-cli-install/index.html` (local + remote viewer modes).
+
+### Result (c9885a6871) - 2026-12-30
+
+Home and Settings > Account now offer a shared Pattern B dialog for the official Claude, Codex and Antigravity installers. A local viewer confirms the host command before starting it. A daemon-wide reservation and the existing per-harness gate cover execution through rescan and cache refresh. Closing the dialog keeps the job running. Reopening or reloading recovers the in-memory attempt and its sanitized 64 KiB log tail. Older daemons retain manual installation guidance. Settings can render without the optional installer module.
+
+Authenticated remote Home exposes the harness chapter and six account actions only. Its responses project provider and sign-in data without local paths, overrides, slots or install logs. Remote starts require an installed CLI and force copy-only sign-in, Codex device auth and Unix Claude browser suppression. As accepted in (10561), Windows Claude may still launch its own browser. The shipped Settings picker and local Home model controls remain available. Compatibility is T0 against `v0.57.1`, Scenario Sheet row 153.
+
+- Verified the complete installer package on Linux (164 passes including subtests), targeted Linux installer race checks (115), focused macOS installer tests and Windows amd64 test compilation. Offline stubs exercise the actual Unix command wrapper and child cleanup. No live vendor installs or native Windows runs.
+- Verified 268 targeted dashboard race checks, 93 related tests, 62 locale checks, `TestWindowsTestStaticGuards` and `TestTestwaitRatchet`. No new wait exceptions. Offline opener probes used Claude 2.1.358 with PATH and BROWSER shims, then `BROWSER=/usr/bin/false`, and Codex 0.180.0 device auth against a loopback fixture. The suppressed runs emitted sign-in information without opening a browser.
+- Built 111 frontend bundles. Package asset parity, 213 frontend contract checks and `npm run --prefix frontend verify` passed (11,842 tests plus three runner-gated Chromium checks passed separately). The existing gallery-scenery and remote-chat bundles triggered two size notices. Remote jobs emitted one OpenSSH transport warning each.
+- All three headless browser tests passed for the installer, picker and onboarding. Side-by-side comparisons of confirmation, running, Home, background, Settings and remote captures against the approved Pattern B reference matched the intended layout. The first comparison caught a duplicate active status badge and changing card height. The corrected card grid remains stable on background re-entry.
+- Round 1 raised two Important findings. `d9b9e05088` keeps the Unix group leader unreaped until cleanup and preserves the installer's status independently of pipe draining. `c9885a6871` guards the optional Settings bundle. Both have regression tests. All four independent large reviewers recorded clean receipts for `8e2b2174de405c6bc1346fb57e2e2e5f99b046ff..c9885a687191b3b0b9b9ddbae5081b7c0344bb12` after the second round.

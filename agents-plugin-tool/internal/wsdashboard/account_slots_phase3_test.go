@@ -34,15 +34,33 @@ func TestPhase3HarnessAuthRoutesAccessControlAndNoStore(t *testing.T) {
 	d.planUsage = newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
 	t.Cleanup(func() { d.planUsage.close(context.Background()) })
 	t.Cleanup(d.harnessAuth.stop)
+	// Installed metadata and a resolver that always fails keep every admitted
+	// request offline: this access test must never run a vendor CLI.
+	d.harnesses = HarnessTraitSet{
+		"claude": {Binary: &HarnessBinaryTraits{Status: func() HarnessBinaryStatus {
+			return HarnessBinaryStatus{BinaryPath: "/fixture/claude", BinarySource: "path"}
+		}}},
+		"codex": {Binary: &HarnessBinaryTraits{Status: func() HarnessBinaryStatus {
+			return HarnessBinaryStatus{BinaryPath: "/fixture/codex", BinarySource: "path"}
+		}}},
+	}
+	d.harnessAuthCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+		return "", nil, errors.New("offline auth fixture")
+	}
 
 	localPeer := authRequest(http.MethodGet, "/", "").RemoteAddr
 	lanPeer := net.JoinHostPort(net.IPv4(192, 0, 2, 8).String(), "8888")
-	routes := []struct{ method, path string }{
-		{http.MethodGet, "harness-auth/status"},
-		{http.MethodPost, "harness-auth/start"},
-		{http.MethodPost, "harness-auth/complete"},
-		{http.MethodPost, "harness-auth/cancel"},
-		{http.MethodPost, "harness-auth/reverify"},
+	routes := []struct {
+		method, path, body string
+		status             int
+		code               string
+	}{
+		{http.MethodGet, "harness-auth/status", "", http.StatusOK, ""},
+		{http.MethodPost, "harness-binary/rescan", "{}", http.StatusOK, ""},
+		{http.MethodPost, "harness-auth/start", `{"harness":"claude","copy_only":false}`, http.StatusServiceUnavailable, "cli_unavailable"},
+		{http.MethodPost, "harness-auth/complete", `{"attempt":"inactive","input":"unused"}`, http.StatusConflict, "sign_in_changed"},
+		{http.MethodPost, "harness-auth/cancel", `{"attempt":"inactive"}`, http.StatusConflict, "sign_in_changed"},
+		{http.MethodPost, "harness-auth/reverify", `{"harness":"codex"}`, http.StatusServiceUnavailable, "cli_unavailable"},
 	}
 	for _, route := range routes {
 		t.Run(route.path, func(t *testing.T) {
@@ -52,23 +70,33 @@ func TestPhase3HarnessAuthRoutesAccessControlAndNoStore(t *testing.T) {
 				{peer: lanPeer, host: "localhost:43210", cookie: lanToken},
 				{peer: localPeer, host: "dashboard.example", cookie: lanToken},
 			} {
-				if w := serve(d, v, route.method, path, "{}"); w.Code != http.StatusNotFound {
-					t.Fatalf("LAN %s = %d, want 404", route.path, w.Code)
+				w := serve(d, v, route.method, path, route.body)
+				if w.Code != route.status || (route.code != "" && !strings.Contains(w.Body.String(), `"error":"`+route.code+`"`)) {
+					t.Fatalf("LAN %s = %d %s, want %d %s", route.path, w.Code, w.Body.String(), route.status, route.code)
+				}
+				if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+					t.Fatalf("LAN %s Cache-Control = %q", route.path, cc)
+				}
+				v.cookie = ""
+				if w := serve(d, v, route.method, path, route.body); w.Code != http.StatusUnauthorized {
+					t.Fatalf("unauthenticated %s = %d", route.path, w.Code)
 				}
 			}
-			req := authRequest(route.method, path, "{}")
+			req := authRequest(route.method, path, route.body)
 			req.Header.Set("Authorization", "Bearer "+d.endpoint.Token)
 			req.Header.Set("Origin", "http://"+req.Host)
 			if w := authServe(d, req); w.Code != http.StatusUnauthorized {
 				t.Fatalf("endpoint bearer admitted on %s: %d", route.path, w.Code)
 			}
-			if route.method == http.MethodPost {
-				req := authRequest(route.method, path, "{}")
-				req.AddCookie(authCookie(t, d))
-				req.Header.Set("Origin", "https://evil.example")
-				if w := authServe(d, req); w.Code != http.StatusForbidden {
-					t.Fatalf("cross-origin admitted on %s: %d", route.path, w.Code)
-				}
+			req = authRequest(route.method, path, route.body)
+			req.AddCookie(authCookie(t, d))
+			req.Header.Set("Origin", "https://evil.example")
+			if w := authServe(d, req); w.Code != http.StatusForbidden {
+				t.Fatalf("cross-origin admitted on %s: %d", route.path, w.Code)
+			}
+			req.Header.Set("Origin", "http://"+req.Host)
+			if w := authServe(d, agentCurl(req)); w.Code != http.StatusForbidden {
+				t.Fatalf("agent admitted on %s: %d", route.path, w.Code)
 			}
 		})
 	}
