@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: acb9ab8256aa99d1
 sage-review-design-reviewed: acb9ab8256aa99d1
 promoted: 2026-12-30
+completed: 2026-12-31
 ---
 
 # Sandboxed Read-Only Text & File Pipeline Tool (ws/fs.pipe) Part 2 — awk, jq, Read-Only sed, and Release Gates
@@ -21,6 +22,7 @@ The Go 1.23.12 PoC spike (Owner `(10718)=a`, `(10726)=a`, panel `p810`) validate
 
 ## Decisions
 
+- **Compatibility — T0 transparent against `v0.57.1` (row #158).** Interpreter registration uses the existing opt-in `fs.pipe.enabled` gate, which defaults to `false`. No new tool, argument, config field or persistent data format is introduced.
 - **(10738)=a — Pragmatic stock-interpreter budget contract (no upstream forks):** Use stock `goawk@v1.34.0` and `gojq@v0.12.17` without upstream forks; enforce bounded input/output/open-file/context-cancellation/heap-watchdog budgets through Part 1's shared hook and explicitly document that stock `goawk`/`gojq` do not expose per-VM step/memory quotas. *Rejected:* forking `goawk`/`gojq` for per-VM allocation/step instrumentation.
 - **(10768)=a — Complete the 19-builtin PoC target set (`awk`, `jq`, custom read-only `sed`):** Add `awk`, `jq`, and custom cancellable read-only `sed` (rejecting `rwtodd/Go.Sed`) via Part 1's extension hook; keep tool description concise and defer playbook prompt rewrites until after dogfooding. *Rejected:* omitting `awk`/`jq`; adopting `rwtodd/Go.Sed`.
 - **(10776)=ok — Shared cross-engine resource limits & Part 1 -> Part 2 extension-hook contract:** Shared with Part 1: Part 2 `awk`/`jq`/`sed` must plug into Part 1's `ExtensionBuiltin(ctx, vfs, stdin, stdout, stderr, budget, argv, env)` contract so virtual read-only FS, `fsProtection`, open-file cap (`64`), input (`16 MiB`) / output (`64 KiB`) caps, sanitized env, deadline cancellation, and heap watchdog apply identically across all 19 builtins. *Rejected:* ad-hoc per-builtin wiring. Clarified by Owner (10797)=a: add explicit argv and sanitized env alongside the original shared service inputs.
@@ -112,3 +114,33 @@ All extensions use (10795)/(10796): before-execution validation/admission failur
   - End-to-end mixed pipelines (`find | xargs grep | awk | sort | uniq -c`, `cat *.json | jq | sed -n`) exercising Stage 1 read confinement and `fsProtection` end-to-end.
   - License/notice metadata plus both generated outputs (`generate-third-party-notices.py --check` parity) and combined Part 1 + Part 2 cross-target `ws-mcp` binary size deltas against equivalent pre-Part-1 builds.
   - Visible sed/jq cap failures, legitimate over-cap input rejection and bounded deduplication/counts for repeated denied AWK file getline; the shared throw/result/diagnostic mapping follows (10795)/(10796).
+
+### Result (cc756c363f) - 2026-12-31
+
+Part 1 landed at `0895855572fc` before this phase. The earlier evidence describes the design snapshot. Part 2 registers three interpreter extensions on the same admitted MCP and Code Mode path as the 16 core commands. Both entry points keep default-off discovery, launch restrictions, mandatory protection, hosted-child reach, keyed diagnostic aggregation and the admission/runtime distinction. The engine and adapter share Windows drive handling and stable reason-code validation. Compatibility row #158 records T0 against `v0.57.1`.
+
+- Stock GoAWK v1.34.0 receives sanitized environment pairs and the virtual filesystem, with execution and writes disabled and raw LF output. File `getline` can observe -1 and report one bounded occurrence summary before a guard denial fails the pipeline. The command-local guard hides protected paths from diagnostic text. Stock GoAWK normalizes some relative file operands before the VFS sees them. The VFS checks the effective path and the opened handle.
+- Stock gojq v0.12.17 has no module, environment or input-function loaders. Host timezone operations are refused, including `strptime`. Input and output are bounded. Neither stock VM offers its own step or allocation quota. Both rely on cooperative cancellation and the shared resource limits and process-wide heap watchdog.
+- The read-only sed subset checks context and rejects side effects, hold space and unsupported control flow. A record or pattern may occupy up to 4 MiB excluding its framing LF. Command visits and substitution matches share a 100,000-instruction limit across operands. Regex programs and matcher work are also bounded. Valid over-cap data fails visibly. The jq decoder also rejects streams exceeding 16 MiB.
+- The notice importer added goawk v1.34.0, gojq v0.12.17 and timefmt-go v0.1.6, keeping mvdan.cc/sh/v3 v3.12.0 and all previous metadata. The Dashboard gzip expands to the checked-in Markdown.
+
+#### Verification
+
+- Go 1.23.12 on Linux ran `go test -race -short -count=1` with `^Test(Pipe|GrepWholeLineOverridesWord)` in `./internal/wsfspipe` (161 passed) and `^Test(FSPipe|FSReadDiagnostic)` in `./internal/mcp` (62 passed, Windows-only cwd test skipped). Mixed pipelines covered all three interpreters, admission throws, runtime values, protected and unverified handles, denied AWK reads, cap failures, cancellation and multi-call response pressure. Three workload fixtures select the supported maximum invocation timeout so race instrumentation can reach the same cap assertions. Production deadlines are unchanged.
+- Native Windows/amd64 Go 1.26.2 with CGO off passed 63 targeted tests including cwd, drive spelling, extension and VFS cases at `5b4b5cf4eae5`. The archive commit and generated package assets were verified. The two later repairs touched only platform-independent jq and sed code and tests, so the lead waived a second native run. Raw JSON capture preserved Unicode test names after a host shell decoding failure.
+- `TestWindowsTestStaticGuards`, `TestTestwaitRatchet`, `TestCommonCodeHasNoHarnessNameBranch` and six launch/configuration tests passed. `CGO_ENABLED=0 go vet ./...` passed on Linux/amd64, Darwin/arm64 and Windows/amd64. Direct engine imports exclude `os/exec`. Upstream interpreters contain transitive process support, disabled on this path. The binary has no Go.Sed dependency.
+- Both package-assets and third-party-notices generators passed `--check`, with 47 Python tests and four Dashboard and packaging Go tests passing. `git diff --check` passed. The checks emitted no compiler or test warnings. There were 135 infrastructure warnings across the runs, including 113 ignored archive metadata entries and 22 SSH key-exchange warnings.
+- Full review covered correctness, fit, tests and performance over `0895855572fc..5b4b5cf4eae5`. Two Important findings were repaired. `173cda476f` lets a successful jq `halt` stop input iteration and continue the shell, preserving sanitized nonzero failures. `cc756c363f` uses metered 32 KiB buffers for sed `q`. A 4 MiB counting fixture verifies 128 reads and no access to later operands. Fresh correctness and performance reviews cleared `5b4b5cf4eae5..cc756c363f38` with no remaining Critical or Important findings.
+
+#### Combined release size (10802)
+
+The comparison uses exact pre-Part-1 `c8576799dcdab310053824ddf31d8f6f38f73cba` and candidate `cc756c363f38fc96de344805c3def35ce49413fa`, checked Git archives, identical frontend bundles and regenerated package assets. Each build used Go 1.23.12, `CGO_ENABLED=0`, `-trimpath`, `-s -w`, version `0.57.2-dev` and the matching 12-character source commit. Sizes are stripped binary bytes before distribution stamping. All six combined deltas are below 2,621,440 bytes (2.5 MiB).
+
+| Target | Baseline bytes | Candidate bytes | Added bytes | Added MiB |
+|---|---:|---:|---:|---:|
+| darwin/amd64 | 139241872 | 141733728 | 2491856 | 2.376 |
+| darwin/arm64 | 134265378 | 136673506 | 2408128 | 2.297 |
+| linux/amd64 | 137150616 | 139583640 | 2433024 | 2.320 |
+| linux/arm64 | 131268760 | 133496984 | 2228224 | 2.125 |
+| windows/amd64 | 139133440 | 141626880 | 2493440 | 2.378 |
+| windows/arm64 | 132251136 | 134592000 | 2340864 | 2.232 |
