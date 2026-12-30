@@ -128,7 +128,7 @@ func (a *AgentKeyStore) mintPlaybookChild(root, parentKey, role, cwd string) (st
 			credentialParent = parentKey
 		}
 	}
-	key, err := a.store.mintSessionCwdWithPrepare(root, toolRole(credential.Scope), credentialParent, parentKey, "", "", cwd, nil, role, false)
+	key, err := a.store.mintSessionCwdWithPrepare(root, toolRole(credential.Scope), credentialParent, parentKey, "", "", cwd, nil, role, true)
 	return key, credential, err
 }
 
@@ -204,7 +204,7 @@ func (a *AgentKeyStore) mintLead(root, cwd string, clone bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return a.store.mintSessionCwdWithPrepare(canonical, roleLead, "", "", "", "", cwd, nil, "", clone)
+	return a.store.mintSessionCwdWithPrepare(canonical, roleLead, "", "", "", "", cwd, nil, "", !clone)
 }
 
 // Ensure keeps key usable for root: an existing record (in sessions.db, or

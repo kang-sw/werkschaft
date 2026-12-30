@@ -144,8 +144,8 @@
   }
 
   var OPAQUE = {};
-  ("zip gz tgz bz2 xz zst 7z rar tar jar war pdf doc docx xls xlsx ppt pptx odt ods odp exe dll so dylib a o obj bin dat db sqlite class pyc wasm iso dmg img deb rpm msi apk " +
-    "ttf otf woff woff2 eot mp3 wav flac aac m4a mov avi mkv wmv psd heic tif tiff").split(" ").forEach(function (x) { OPAQUE[x] = true; });
+  ("zip gz tgz bz2 xz zst 7z rar tar jar war doc docx xls xlsx ppt pptx odt ods odp exe dll so dylib a o obj bin dat db sqlite class pyc wasm iso dmg img deb rpm msi apk " +
+    "ttf otf woff woff2 eot avi mkv wmv psd heic tif tiff").split(" ").forEach(function (x) { OPAQUE[x] = true; });
   function takes(path) { return !OPAQUE[ext(path)]; }
 
   var ICON = { image: "image", video: "film", audio: "file", pdf: "file-text", frame: "file-code", markdown: "file-text", diff: "file-diff", text: "file-text", none: "file" };
@@ -177,7 +177,8 @@
     if (!postFn) return;
     var epoch = epochOf(card);
     var d = card.data, at = d.out ? place(d.path) : { root: d.root || "", path: d.path };
-    postFn(attachmentURL.test(d.path) ? "open" : "fs/act", attachmentURL.test(d.path) ? { target: d.path } : { path: at.path, action: "open", root: at.root }, function (ok, v) {
+    var attachment = !d.out && attachmentURL.test(d.path);
+    postFn(attachment ? "open" : "fs/act", attachment ? { target: d.path } : { path: at.path, action: "open", root: at.root }, function (ok, v) {
       var toastFn = card._global ? (card.toast || hooks.toast) : hooks.toast;
       if (epochOk(card, epoch) && toastFn) toastFn(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
     });
@@ -617,7 +618,7 @@
   }
   function ask(d, card) {
     var r = card ? ridFor(card) : rid();
-    if (attachmentURL.test(d.path)) {
+    if (!d.out && attachmentURL.test(d.path)) {
       return fetch(d.path, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
         if (!r.ok) return r;
         if (!/\.txt$/.test(d.path)) return { ok: true, json: function () { return Promise.resolve({kind: "image", src: d.path}); } };
@@ -635,6 +636,7 @@
   function load(card, reload) {
     regionTeardown(card, "retarget");
     if (!isActive(card)) return;
+    card._previewAbs = "";
     resetEditState(card);
     var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;
     if (reload) trackReloading(card);

@@ -41,7 +41,7 @@ async function open(path, answer, options) {
   }
   card = await open('empty.go', { kind: 'text' });
   check('omitted empty source stays empty', find(card.body, 'PRE').textContent, '');
-  check('PDF links stay opaque; only server pdf answers opt in', [window.WsPreview.takes('doc.pdf'), window.WsPreview.takes('/outside/DOC.PDF')], [false, false]);
+  check('PDF and server-supported media links are previewable; unsupported binaries stay opaque', ['doc.pdf', '/outside/DOC.PDF', 'clip.mp4', 'clip.webm', 'clip.ogv', 'clip.mov', 'clip.m4v', 'sound.mp3', 'sound.wav', 'sound.ogg', 'sound.oga', 'sound.flac', 'sound.m4a', 'sound.aac', '/outside/SOUND.OPUS', 'bundle.zip', 'bundle.tar', 'bundle.7z', 'font.ttf', 'font.otf', 'font.woff2', 'report.docx', 'sheet.xlsx', 'slides.pptx'].map(path => window.WsPreview.takes(path)), [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false]);
   var pdf = { kind: 'pdf', src: '/s/rid1/fs/raw?path=doc.pdf' };
   card = await open('doc.pdf', pdf);
   var box = card.body.children[0], frame = find(box, 'IFRAME'), link = find(box, 'A');

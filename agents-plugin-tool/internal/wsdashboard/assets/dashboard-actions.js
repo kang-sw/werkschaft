@@ -561,6 +561,13 @@
     // slot, and one on a localhost page a web card; their menu is on the
     // right click and on the keyboard activation (a click event with no
     // detail).
+    // An owner Markdown link has only a scoped file-tab URL. Never turn
+    // its suffix into a session path or send its grant to a file action.
+    if (a.getAttribute("data-wl") === "file" && !a.hasAttribute("data-rel") && !a.hasAttribute("data-abs") &&
+        root.hasAttribute("data-sysopen") && /^\/s\/[a-z0-9]+\/fs\/ofile\/[^/]+\/.+/.test(a.getAttribute("href") || "")) {
+      window.open(a.href, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (e.detail !== 0 && webLink(a)) { window.WsWeb.open({ url: a.href }); return; }
     if (e.detail !== 0 && typeof runLinkProbe === "function" && runLinkProbe(a, function (dirLoc) {
       if (dirLoc) {

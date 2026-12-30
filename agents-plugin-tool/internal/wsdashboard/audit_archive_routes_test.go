@@ -78,6 +78,23 @@ func auditArchiveFixture(t *testing.T, n int, corrupt bool) (*wsauditstore.Store
 	return s, path
 }
 
+// The first RAW decode may open one resident segment. A warm query must
+// reuse it, and neither query may inspect or decode an archive.
+func assertAuditRawQueryIO(t *testing.T, before, after map[string]int64, first bool) {
+	t.Helper()
+	opens := after["file_io_open_file"] - before["file_io_open_file"]
+	var archiveReads int64
+	for site, n := range after {
+		if strings.HasPrefix(site, "file_io_site:wsauditstore/counted_readers.go:") {
+			archiveReads += n - before[site]
+		}
+	}
+	t.Logf("first=%t opens=%d archive reads=%d", first, opens, archiveReads)
+	if opens > 1 || (!first && opens != 0) || archiveReads != 0 {
+		t.Fatal("unexpected RAW query I/O")
+	}
+}
+
 func TestAuditSearchRawDefaultNeverOpensThousandsOfArchives(t *testing.T) {
 	s, path := auditArchiveFixture(t, 2000, true)
 	for _, cold := range []bool{false, true} {
@@ -96,20 +113,19 @@ func TestAuditSearchRawDefaultNeverOpensThousandsOfArchives(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		before := wsstate.FileIOCounters()
-		ans := auditJSON[auditSearchAnswer](t, auditDaemon(s), "/s/sess/audit/search?q=needle", 200)
-		if len(ans.Hits) != 3 || ans.ArchivedOmitted != 2000 || ans.IncludeArchived {
-			t.Fatal(ans)
-		}
-		after := wsstate.FileIOCounters()
-		// Invalid gzip files make any attempted decompression fail. Loaded RAW
-		// search also borrows its existing handle rather than opening a file.
-		if !cold && after["file_io_open_file"] != before["file_io_open_file"] {
-			t.Fatal("default search opened a cold file")
-		}
-		for _, key := range []string{"file_io_write", "file_io_create_temp", "file_io_mkdir", "file_io_rename"} {
-			if after[key] != before[key] {
-				t.Fatalf("search wrote %s", key)
+		d := auditDaemon(s)
+		for query := 0; query < 2; query++ {
+			before := wsstate.FileIOCounters()
+			ans := auditJSON[auditSearchAnswer](t, d, "/s/sess/audit/search?q=needle", 200)
+			if len(ans.Hits) != 3 || ans.ArchivedOmitted != 2000 || ans.IncludeArchived {
+				t.Fatal(ans)
+			}
+			after := wsstate.FileIOCounters()
+			assertAuditRawQueryIO(t, before, after, query == 0)
+			for _, key := range []string{"file_io_write", "file_io_create_temp", "file_io_mkdir", "file_io_rename"} {
+				if after[key] != before[key] {
+					t.Fatalf("search wrote %s", key)
+				}
 			}
 		}
 	}
@@ -267,7 +283,7 @@ func TestAuditSearchReportsUnknownHistory(t *testing.T) {
 func TestAuditEventsArchiveFlagLiveTail(t *testing.T) {
 	s, _ := auditArchiveFixture(t, 1, false)
 	d := auditDaemon(s)
-	for _, flag := range []string{"0", "false"} {
+	for query, flag := range []string{"0", "false"} {
 		before := wsstate.FileIOCounters()
 		p := auditJSON[pageOut](t, d, "/s/sess/audit/events?after=e4&include_archived="+flag, 200)
 		sameIDs(t, "live tail", p.ids(), []string{"e5", "e6"})
@@ -276,11 +292,7 @@ func TestAuditEventsArchiveFlagLiveTail(t *testing.T) {
 				t.Fatal(p)
 			}
 		}
-		// A resident RAW tail needs no cold handle or gzip inspection.
-		after := wsstate.FileIOCounters()
-		if after["file_io_open_file"] != before["file_io_open_file"] {
-			t.Fatal("live tail opened a cold file")
-		}
+		assertAuditRawQueryIO(t, before, wsstate.FileIOCounters(), query == 0)
 	}
 	for _, flag := range []string{"", "&include_archived=1", "&include_archived=true"} {
 		p := auditJSON[pageOut](t, d, "/s/sess/audit/events?before=e4"+flag, 200)

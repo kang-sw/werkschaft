@@ -19,7 +19,7 @@ type prepareMintIdentity struct {
 }
 
 func (s *Server) mintConfirmedSessionCwd(root string, scope toolRole, parent, cwd, profile string) (string, error) {
-	return s.sessions.mintSessionCwdWithPrepare(root, scope, parent, "", "", "", cwd, s, profile, false)
+	return s.sessions.mintSessionCwdWithPrepare(root, scope, parent, "", "", "", cwd, s, profile, true)
 }
 
 // confirmPrepareClaim resolves confirmation before the claim's key/DB locks.
@@ -47,9 +47,6 @@ func (store *sessionStore) confirmPrepareClaim(key string, payload []byte, polic
 	if source != nil {
 		env = source.environ()
 		evaluator.version = source.version
-		evaluator.sessionHarness = source.playbookHarness()
-		evaluator.descriptor = source.connectionDescriptor()
-		evaluator.workflowModeSpec = source.workflowMode()
 		evaluator.routerExplore = source.routerExplore
 		pending.exempt = pending.exempt || source.routerExplore
 		evaluator.renderWorkerForwards = source.renderWorkerForwards
@@ -67,9 +64,16 @@ func (store *sessionStore) confirmPrepareClaim(key string, payload []byte, polic
 	}
 	filtered = append(filtered, wsagent.EnvAgentSessionKey+"="+key)
 	evaluator.env = newProcEnv(filtered)
+	// A fresh key can inherit a session override, so ordinary mints must
+	// resolve the mode once before consulting any connection metadata.
 	configured := evaluator.prepareMode(key)
 	if configured != PrepareModeEnforce {
 		return false, nil
+	}
+	if source != nil {
+		evaluator.sessionHarness = source.playbookHarness()
+		evaluator.descriptor = source.connectionDescriptor()
+		evaluator.workflowModeSpec = source.workflowMode()
 	}
 	snapshot := evaluator.livePrepareEligibilitySnapshot(key, pending.entry, true)
 	mode, _ := evaluator.effectivePrepareModeFor(snapshot, configured)
