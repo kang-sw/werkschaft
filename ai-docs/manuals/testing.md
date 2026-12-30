@@ -425,7 +425,8 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
 - **Files on another host:** a partial checkout or `sync_dirs` upload needs
   `agents-plugin-tool`, `agents-plugin-wsflow`, `scripts` (including
   `scripts/dev.py`), `site`, `ai-docs/manuals`, `ai-docs/assets`,
-  `ai-docs/tickets` and root `THIRD_PARTY_NOTICES.md` (the
+  `ai-docs/ref`, `ai-docs/tickets`, root `AGENTS.md`,
+  `ai-docs/WORKFLOW.md` and root `THIRD_PARTY_NOTICES.md` (the
   `./internal/wsdashboard` `TestRemoteChatE2EBrowser` serves `site/remote`;
   without `site`, `site/remote/index.html` is missing on `wsl-build` and the
   test times out on `.rc-root`; tests compare against approved mockups in both
@@ -443,6 +444,19 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   `ai-docs/assets/mockups/261122/companion-local-cast-v2/mannequin-2/starter/deform-probe/.venv`),
   because `wslockremote` rejects out-of-tree absolute symlinks during sync
   transport.
+- **Runner logs / `fetch_dest` placement:** never place runner logs or
+  `fetch_dest` outputs under
+  `agents-plugin-tool/internal/wspackage/generated/` (or any
+  tracked/generated tree): `ws/exec.locked` `fetch_dest` nests
+  worktree-relative fetch paths, and subsequent syncs reintroduce them,
+  contaminating `generate-package-assets.py --check`. Keep shard logs in
+  `.ws-shard-logs/` or `.tests/` and exclude them from `sync_dirs`.
+- **`TestFSPDFBrowser` host requirement:** `wsdashboard` browser shard `2/4`
+  needs full Chromium; `wsl-build` provides `chrome-headless-shell` instead,
+  so `TestFSPDFBrowser` fails remotely there. Run shard `2/4` locally on
+  Home Mac, which has full Chromium, for an all-zero-exit closing suite, or run
+  authorized local safe-headless `TestFSPDFBrowser` remediation when triaging
+  remote shard `2/4`.
 - **Inventory:** `selected-tests.log` in `WS_SHARD_LOG_DIR` lists the selected
   names, listed tests included.
 - **Skip summary (all test-running lanes):** stderr prints
