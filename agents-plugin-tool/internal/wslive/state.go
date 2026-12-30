@@ -113,6 +113,12 @@ type Event struct {
 	// to ActiveMs, and the row carries Agent.EndUnknown. The event flag is a
 	// daemon-internal runtime input, never accepted from the wire.
 	EndUnknown bool `json:"-"`
+	// LeadGeneratingSet replaces (or clears when nil) hosted lead progress.
+	// Only KindAgent with an empty AgentID consumes these internal fields;
+	// pulses update liveness alone and never reopen a generating block.
+	LeadGeneratingSet bool            `json:"-"`
+	LeadGenerating    *GeneratingView `json:"-"`
+	LeadLiveAt        int64           `json:"-"`
 	// ActiveMs excludes the open segment. Hosted rows carry its start
 	// independently of TurnStartedAt. Hosted events overwrite all four
 	// millisecond timing fields, including zero.
