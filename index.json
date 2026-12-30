@@ -662,19 +662,6 @@
         }
       }
     },
-    "261230-feat-wb-sidecar-topic-agent-tracking": {
-      "registered_at": "2026-12-30T03:10:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-30T04:32:51Z",
-        "impl": {
-          "branch": "impl/develop/amply-front-wired"
-        }
-      }
-    },
     "261230-refactor-llm-compaction-part2-b1-b3": {
       "registered_at": "2026-12-30T01:34:09Z",
       "lease": {
