@@ -150,6 +150,32 @@
     console.warn('History range refused', topic && topic.getAttribute('data-topic'),
       'after=' + rangeCursor(gap, 'data-after'), 'before=' + rangeCursor(gap, 'data-before'), reason);
   }
+  // Keep the contiguous run ending at the requested member. Only a
+  // returned foreign event breaks a run: board IDs can skip other topics
+  // and the raw scan also covers hidden records.
+  function restoreCut(list, after, before, plan, res) {
+    var ids = list.flatMap(function (row) {
+      var entries = rowEntryIDs(row);
+      return entries.length ? entries : [row.getAttribute('data-row') || ''];
+    });
+    var newer = 0, older = 0, first;
+    for (var i = ids.length - 1; i >= 0; i--) {
+      var seq = +ids[i].slice(1);
+      if (!(seq > after && seq < before)) continue;
+      if (seq > plan.target) newer++;
+      else if (older || !plan.members.has(ids[i])) older++;
+      else first = seq;
+    }
+    plan.first = older ? first || plan.target : res.first_seq;
+    // A normal adjacent remount retains its full page (including a fold
+    // cut at the scan ceiling). Never extend it across an unviewed run.
+    if (!plan.sparse && plan.target + 1 === before && (!older || first && first <= plan.oldest)) {
+      plan.first = res.first_seq;
+      return null;
+    }
+    plan.sparse = true;
+    return { first: plan.first, older: older, newer: newer };
+  }
   function rangeApply(h, gap, up, name, state, res, explicit, forced, flight) {
     var root = document.documentElement, live = root.getAttribute('data-board-incarnation');
     if (!gap.isConnected || gap.closest('.wb-history') !== h || !lazy(gap) || rangeIdentity(gap) !== state) return;
@@ -161,7 +187,15 @@
         res.first_seq <= 0 || res.first_seq > res.last_seq || (up ? res.first_seq >= before : res.last_seq <= after))) return;
     var tpl = document.createElement('template');
     tpl.innerHTML = res.rows_html;
-    var result = rangeRows(h, Array.from(tpl.content.children), after, before), rows = result.rows;
+    var list = Array.from(tpl.content.children), plan = flight && flight.budget.restore, cut;
+    // A queued click can use the legacy tail page as its first admission.
+    if (plan && !(plan.legacy && flight.intent)) {
+      if (!Number.isSafeInteger(res.first_seq) || !Number.isSafeInteger(res.last_seq) ||
+          res.first_seq <= 0 || res.first_seq > res.last_seq || res.last_seq >= plan.before ||
+          !plan.legacy && res.first_seq > plan.target || res.last_seq < plan.target) return;
+      cut = restoreCut(list, after, before, plan, res);
+    }
+    var result = rangeRows(h, list, cut ? Math.max(after, cut.first - 1) : after, cut ? plan.target + 1 : before), rows = result.rows;
     if (!rows) {
       rangeWarn(h, gap, result.reason);
       if (explicit) {
@@ -185,7 +219,21 @@
     }
     function insert() {
       currentPageEntries(rows, flight && flight.entries);
-      var check = pageInsert(h, gap, up, res, rows, added, flight && flight.budget.saved);
+      var check;
+      if (cut) {
+        if (rows.length) {
+          // Raw remaining only bounds the older renderable count. Split
+          // estimates use the same probe-on-exhaustion rule as a seek.
+          var left = +gap.getAttribute('data-count') - added;
+          var unknown = res.remaining > 0 && res.first_seq > after + 1 &&
+            (left > cut.older + cut.newer || gap.hasAttribute('data-wb-sought'));
+          if (plan.before < before) cut.newer = Math.max(unknown ? 1 : 0, left - cut.older - (unknown ? res.remaining : 0));
+          if (unknown) cut.older = Math.max(1, cut.older, left - cut.newer);
+          flight.tail = splitRange(gap, plan.target, rows, cut);
+          restoreDisclosures(h, flight.budget.saved);
+          admitted(h);
+        }
+      } else check = pageInsert(h, gap, up, res, rows, added, flight && flight.budget.saved);
       if (flight) {
         flight.applied = true;
         flight.spent = !gap.isConnected;
@@ -497,7 +545,14 @@
     return { rows: rows, first: res.first_seq, up: up, down: down, newer: newer, older: up ? Math.max(more.older ? 1 : 0, left - newer) : 0 };
   }
   function seekSplit(h, gap, seq, cut) {
-    var parent = gap.parentElement, above = gap.previousElementSibling, below = gap.nextElementSibling, rows = cut.rows, kept = kit.keep(h);
+    var kept = kit.keep(h);
+    splitRange(gap, seq, cut.rows, cut);
+    admitted(h);
+    kept.apply();
+  }
+  // DOM writes only. A restore already owns a scheduled page keep.
+  function splitRange(gap, seq, rows, cut) {
+    var parent = gap.parentElement, above = gap.previousElementSibling, below = gap.nextElementSibling;
     var tail = cut.newer > 0 ? cut.older > 0 ? shell(gap) : gap : null;
     rows.forEach(function (row) { ownRangeRow(row, gap); parent.insertBefore(row, below); });
     rangeRefused.delete(gap);
@@ -525,8 +580,7 @@
       if (rangeMerge(gap, above, rows[0], false)) rows[0] = above;
     }
     if (!tail) rangeMerge(gap, rows[rows.length - 1], below, true);
-    admitted(h);
-    kept.apply();
+    return tail;
   }
   // A standalone row can still move after keep/pin. Measure absolute
   // targets so the last settle of a shared scroller wins in one flush.

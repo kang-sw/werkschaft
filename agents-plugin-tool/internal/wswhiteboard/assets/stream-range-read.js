@@ -218,13 +218,13 @@
       if (!endFlight(h, gap, flight)) return;
       var same = board === rangeBoard(), detached = !attached() && !flight.spent;
       var live = !cancelled && same && !detached && h.isConnected !== false;
-      if (settle) settle(live, flight.more, flight.applied);
       var intent = flight.intent;
+      if (settle) settle(live, flight.more, flight.applied, intent);
       if (same && detached) {
         if (!intent && explicit && !flight.applied && budget.left) intent = { up: up, budget: budget };
         if (intent) deferHandoff(flight.transport, board, key, after, before, intent);
       } else if (live && intent && gap.isConnected && lazy(gap)) {
-        replayClick(h, gap, intent);
+        replayClick(h, intent.up && flight.tail || gap, intent);
       } else if (live && explicit && h._wbHistoryFilling) {
         // A click may have owned the gap when the initial fill reached it.
         resume(h);
@@ -235,7 +235,8 @@
       before = rangeCursor(gap, 'data-before');
       flight.applied = false;
       var images = imageStamp, state = rangeIdentity(gap);
-      var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + before : '&after=' + after) + '&limit=' + limit + '&stubs=1';
+      var cursor = budget.restore ? budget.restore.before : before;
+      var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + cursor : '&after=' + after) + '&limit=' + limit + '&stubs=1';
       function read(retry) {
         budget.left--;
         flight.entries = rollingHosts.get(h)?.refresh?.done;
@@ -280,23 +281,23 @@
      - the bottom-window fill measures the served rows first, then rechecks
        the visible window after each advancing before= page (rangeFill).
        Any remaining gap stays available for the next click;
-     - a restore asks before= pages clamped to [RANGE_PAGE, 200], only
-       while advancing toward a previously admitted event (rangeRestore);
+     - a restore asks before= pages clamped to [RANGE_PAGE, 200], at
+       the newest missing event in each run (rangeRestore);
      - deferred closed topics ask tail= sections (tailNames), never kept in
        the host history cache, which holds whole-topic answers only;
      - an earlier panel version asks its own body by entry= (entryLoad).
      A failed or 404 answer leaves the lazy node as it was: no flow falls
      back to a whole-topic read. Restored range rows, like ▲ rows, are not
      auto-folded. */
-  function rangeAuto(h, gap, limit, after, saved) {
-    var budget = { left: after ? 1 : RANGE_ASKS, saved: saved };
+  function rangeAuto(h, gap, limit, after, saved, restore) {
+    var budget = { left: after ? 1 : RANGE_ASKS, saved: saved, restore: restore };
     if (!after && h._wbRangeAuto) {
       if (h._wbRangeSettled !== rangeBinding(h)) return false;
       budget.left = h._wbRangeLeft;
     }
-    if (!budget.left || rangeBusy.has(gap) || !rangePage(h, gap, true, limit, function (live, more, applied) {
+    if (!budget.left || rangeBusy.has(gap) || !rangePage(h, gap, true, limit, function (live, more, applied, intent) {
       h._wbRangeLeft = live && more ? budget.left : 0;
-      if (after && after(live, applied)) return;
+      if (after && after(live, applied, intent)) return;
       h._wbFillPending = false;
       clearPlaceholder(h, !live);
       h._wbHistoryFilling = live;
@@ -321,7 +322,8 @@
     h.querySelectorAll('.timeline-row').forEach(function (row) {
       rowEntryIDs(row).forEach(function (id) { present.add(id); });
     });
-    rememberSnapshot(h, saved).forEach(function (id) {
+    var members = rememberSnapshot(h, saved);
+    members.forEach(function (id) {
       if (/^e[1-9][0-9]*$/.test(id) && !present.has(id)) missing.push(+id.slice(1));
     });
     missing.sort(function (a, b) { return a - b; });
@@ -338,13 +340,15 @@
       }
       units.push(seq);
     });
-    return units;
+    // Units size the request. Keep every member for cuts through a stub.
+    return { missing: missing, units: units, members: members };
   }
   function rangeRestore(root, saved) {
     var h = bounded() && histories(root || document).find(function (n) { return n.getAttribute('data-history') === saved.key; });
     if (!h) return false;
     var list = Array.from(h.querySelectorAll('.history-live > .history-gap[data-lazy]'));
-    var missing = missingRange(h, saved), binding = rangeBinding(h);
+    var work = missingRange(h, saved), missing = work.missing, binding = rangeBinding(h);
+    var legacy = !saved.board, sparse = false;
     // A pending keyed patch may have pruned members before capture. Allow
     // that count to size the first page only, never to drive a retry.
     var extra = Math.max(0, (saved.entryCount || 0) - (saved.entries || []).length);
@@ -354,12 +358,30 @@
         var gap = list[list.length - 1], before = rangeCursor(gap, 'data-before'), after = rangeCursor(gap, 'data-after');
         if (!gap.isConnected || !lazy(gap) || after < 0 || before <= after) { list.pop(); continue; }
         while (missing.length && missing[missing.length - 1] >= before) missing.pop();
-        if (!extra && (!missing.length || missing[missing.length - 1] <= after)) { list.pop(); continue; }
-        var limit = Math.min(200, Math.max(RANGE_PAGE, missing.length + extra));
+        var target = missing[missing.length - 1];
+        if (!extra && !(target > after)) { list.pop(); continue; }
+        while (work.units.length && work.units[work.units.length - 1] >= before) work.units.pop();
+        var limit = Math.min(200, Math.max(RANGE_PAGE, work.units.length + extra));
+        // Nearby IDs fit even if every board event belongs to this topic.
+        // Preserve the tail cursor for those pages and the initial legacy
+        // snapshot read. Never walk down from a distant tail to a target.
+        var plan = target > after ? {
+          legacy: legacy, before: legacy || before - target <= RANGE_PAGE ? before : target + 1,
+          target: target, members: work.members, oldest: missing[0], sparse: sparse
+        } : null;
         extra = 0;
-        return rangeAuto(h, gap, limit, function (live, applied) {
+        legacy = false;
+        return rangeAuto(h, gap, limit, function (live, applied, intent) {
           var current = live && binding === rangeBinding(h);
-          if (current && applied && (!gap.isConnected || rangeCursor(gap, 'data-before') < before) && next()) return true;
+          if (current && applied && !(intent && plan && plan.legacy)) {
+            // After the optional legacy tail read each validated page
+            // consumes at least its target, including a hidden record.
+            if (plan) {
+              sparse = plan.sparse;
+              while (missing.length && missing[missing.length - 1] >= plan.first) missing.pop();
+            }
+            if (next()) return true;
+          }
           clear();
           // A canonical patch can overtake a page without replacing its
           // host. Replan once from the new binding, ignoring the old bytes.
@@ -368,7 +390,7 @@
             rangeRestore(h, saved);
             if (unfilled.get(saved.key) === saved) return true;
           }
-        }, saved);
+        }, saved, plan);
       }
       return false;
     }

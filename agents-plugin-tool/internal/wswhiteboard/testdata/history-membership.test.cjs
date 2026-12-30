@@ -3,7 +3,7 @@ const { test, assert, createHarness, defaultStreamBundle, topicHtml, makeRowsRan
 
 function world() {
   const h = createHarness(defaultStreamBundle().replace('window.wbHistory = {',
-    'window.evictRow = makeSpacer; window.loadRange = rangeLoad; window.wbHistory = {'));
+    'window.evictRow = makeSpacer; window.loadRange = rangeLoad; window.unfolded = unfolded; window.wbHistory = {'));
   const history = h.window.wbHistory, reads = [];
   h.document.documentElement.setAttribute('data-board-incarnation', 'one');
   h.window.wbHistoryRange = query => new Promise(resolve => reads.push({ query, resolve }));
@@ -24,7 +24,8 @@ function world() {
     }
   }
   async function answer(index, from, to, fields = {}) {
-    reads[index].resolve({topic: 't', incarnation: 'one', rows_html: makeRowsRange(from, to),
+    const rows = makeRowsRange(from, to).replace(/data-entry="e(\d+)">/g, '$&<span class="entry-text">reply $1</span>');
+    reads[index].resolve({topic: 't', incarnation: 'one', rows_html: rows,
       first_seq: from, last_seq: to, remaining: from - 1, ...fields});
     await settle();
   }
@@ -78,23 +79,123 @@ test('offscreen eviction and cache disposal preserve unfolded IDs across multipl
     Array.from({ length: 252 }, (_, i) => 'e' + (i + 1)));
 });
 
-test('a returning topic restores through hidden scans, stops at membership, and resets with the session', async () => {
+function gaps(host) {
+  return Array.from(host.querySelectorAll('.history-gap[data-lazy]'), gap =>
+    ['data-after', 'data-before', 'data-count'].map(key => +gap.getAttribute(key)));
+}
+
+test('cold and saved restores seek one distant reply without admitting either side', async () => {
+  for (const anchor of [1000, 1000000]) for (const snapshot of [false, true]) {
+    const { h, history, mount, reads, answer, settle } = world();
+    const old = mount(10, '', false);
+    await settle();
+    const saved = snapshot && history.capture(old.board);
+    h.mount('');
+    history.sweep();
+    const fresh = mount(anchor);
+    if (snapshot) history.restore(fresh.board, saved);
+    await settle();
+    assert.deepEqual(reads.map(r => r.query), ['name=t&before=11&limit=50&stubs=1']);
+    await answer(0, 1, 10);
+    assert.equal(reads.length, 1);
+    assert.deepEqual(gaps(fresh.host), [[0, 10, 9], [10, anchor, anchor - 11]]);
+    assert.deepEqual(Array.from(fresh.host.querySelectorAll('.wb-entry'), n => n.id), ['e10', 'e' + anchor]);
+    assert.equal(fresh.host.querySelector('.entry-text').textContent, 'reply 10');
+    assert.deepEqual([...h.window.unfolded.get('t').ids], ['e10', 'e' + anchor]);
+    assert.deepEqual([...history.capture(fresh.board)[0].order], ['e10', 'e' + anchor]);
+  }
+});
+
+test('sparse runs leave intervening replies loadable in order even within one page', async () => {
   const { h, history, mount, reads, answer, settle } = world();
-  const old = mount(40, rowHtml(10), false);
+  const saved = history.capture(mount(40, rowHtml(9) + rowHtml(10) + rowHtml(39), false).board);
+  const fresh = mount(1000);
+  history.restore(fresh.board, saved);
+  await settle();
+  assert.equal(reads[0].query, 'name=t&before=41&limit=50&stubs=1');
+  await answer(0, 1, 40);
+  assert.equal(reads[1].query, 'name=t&before=39&limit=50&stubs=1');
+  await answer(1, 1, 38);
+  assert.equal(reads.length, 2);
+  assert.deepEqual(gaps(fresh.host), [[0, 9, 8], [10, 39, 28], [40, 1000, 959]]);
+  const ids = () => Array.from(fresh.host.querySelectorAll('.wb-entry'), n => n.id);
+  assert.deepEqual(ids(), ['e9', 'e10', 'e39', 'e40', 'e1000']);
+  assert.deepEqual([...h.window.unfolded.get('t').ids].sort(), ids().sort());
+  const middle = fresh.host.querySelectorAll('.history-gap')[1];
+  assert.equal(middle.getAttribute('data-gap-dir'), 'both');
+  assert.ok(h.window.loadRange(fresh.host, middle, 'down'));
+  assert.equal(reads[2].query, 'name=t&after=10&limit=50&stubs=1');
+  await answer(2, 11, 60, {remaining: 940});
+  assert.deepEqual(gaps(fresh.host), [[0, 9, 8], [40, 1000, 959]]);
+  assert.deepEqual(ids(), Array.from({length: 32}, (_, i) => 'e' + (9 + i)).concat('e1000'));
+});
+
+test('a distant run spans multiple pages without extending past either end', async () => {
+  const { history, mount, reads, answer, settle } = world();
+  const saved = history.capture(mount(260, makeRowsRange(10, 259), false).board);
+  const { board, host } = mount(10000);
+  history.restore(board, saved);
+  await settle();
+  assert.equal(reads[0].query, 'name=t&before=261&limit=200&stubs=1');
+  await answer(0, 61, 260);
+  assert.equal(reads[1].query, 'name=t&before=61&limit=51&stubs=1');
+  await answer(1, 10, 60);
+  assert.equal(reads.length, 2);
+  assert.deepEqual(gaps(host), [[0, 10, 9], [260, 10000, 9739]]);
+  assert.deepEqual(Array.from(host.querySelectorAll('.entry-text'), n => n.textContent),
+    Array.from({length: 251}, (_, i) => 'reply ' + (i + 10)));
+});
+
+test('a sparse stub keeps the remembered members and clips the expansion segment', async () => {
+  const { history, mount, reads, answer, settle } = world();
+  const saved = history.capture(mount(90, rowHtml(10), false).board);
+  const { board, host } = mount(1000);
+  host.querySelector('.history-gap').setAttribute('data-count', '5');
+  history.restore(board, saved);
+  await settle();
+  assert.equal(reads[0].query, 'name=t&before=91&limit=50&stubs=1');
+  await answer(0, 3, 90, {remaining: 0, rows_html:
+    '<div class="timeline-row" data-row="e3" data-count="3"><details class="system-run" data-stub="1" ' +
+    'data-key="system:e3" data-first="e3" data-last="e90" data-entries="e3 e10 e90">' +
+    '<summary><span class="lbl"></span></summary></details></div>'});
+  const stub = host.querySelector('details.system-run');
+  assert.equal(stub.getAttribute('data-entries'), 'e10 e90');
+  assert.equal(stub.getAttribute('data-segments'), 'e10:e90');
+  assert.deepEqual(gaps(host), [[0, 10, 1], [90, 1000, 2]]);
+  assert.equal(reads.length, 1);
+});
+
+test('an upward click queued during a sparse restore pages from the original tail', async () => {
+  const { h, history, mount, reads, answer, settle } = world();
+  const saved = history.capture(mount(10, '', false).board);
+  const { board, host } = mount(1000);
+  history.restore(board, saved);
+  await settle();
+  assert.ok(h.window.loadRange(host, host.querySelector('.history-gap'), 'up'));
+  await answer(0, 1, 10);
+  assert.equal(reads[1].query, 'name=t&before=1000&limit=50&stubs=1');
+  await answer(1, 950, 999);
+  assert.equal(reads.length, 2);
+  assert.deepEqual(gaps(host), [[0, 10, 9], [10, 950, 939]]);
+});
+
+test('a hidden raw target cannot strand earlier membership or survive a session reset', async () => {
+  const { h, history, mount, reads, answer, settle } = world();
+  const old = mount(400, rowHtml(10), false);
   await settle();
   const saved = history.capture(old.board);
   h.mount('');
   history.sweep();
-  const fresh = mount(100);
+  const fresh = mount(1000);
   await settle();
-  assert.equal(reads[0].query, 'name=t&before=100&limit=50&stubs=1');
-  await answer(0, 51, 99, {rows_html: ''});
-  assert.equal(reads[1].query, 'name=t&before=51&limit=50&stubs=1');
-  await answer(1, 10, 50);
+  assert.equal(reads[0].query, 'name=t&before=401&limit=50&stubs=1');
+  await answer(0, 351, 400, {rows_html: ''});
+  assert.equal(reads[1].query, 'name=t&before=11&limit=50&stubs=1');
+  await answer(1, 1, 10);
   assert.equal(reads.length, 2);
-  assert.equal(fresh.host.querySelector('.history-gap').getAttribute('data-before'), '10');
+  assert.deepEqual([...history.capture(fresh.board)[0].order], ['e10', 'e1000']);
   history.reset();
-  const other = mount(150);
+  const other = mount(1500);
   history.restore(other.board, saved);
   await settle();
   assert.equal(reads.length, 2);
@@ -111,7 +212,8 @@ test('a stale or stalled range cannot continue restoring or change the new board
     if (stale === 'projection') fresh.section.setAttribute('data-th', 'updated');
     if (stale === 'detach') h.mount('');
     if (stale === 'reset') history.reset();
-    await answer(0, 451, 500, stale === 'cursor' ? {first_seq: 501, last_seq: 501} : {});
+    assert.equal(reads[0].query, 'name=t&before=2&limit=50&stubs=1');
+    await answer(0, 1, 1, stale === 'cursor' ? {first_seq: 2, last_seq: 2, remaining: 1} : {});
     assert.equal(reads.length, 1, stale);
     assert.equal(fresh.host.querySelectorAll('.wb-entry').length, 1, stale);
   }
@@ -239,7 +341,8 @@ test('a canonical patch overtaking restoration reissues the missing range on its
   assert.equal(host.querySelectorAll('.wb-entry').length, 1);
   assert.equal(reads[1].query, reads[0].query);
   await answer(1, 10, 19);
-  assert.equal(host.querySelectorAll('.wb-entry').length, 11);
+  assert.deepEqual(Array.from(host.querySelectorAll('.wb-entry'), n => n.id), ['e10', 'e20']);
+  assert.deepEqual(gaps(host), [[0, 10, 9], [10, 20, 9]]);
   assert.equal(reads.length, 2);
 });
 
