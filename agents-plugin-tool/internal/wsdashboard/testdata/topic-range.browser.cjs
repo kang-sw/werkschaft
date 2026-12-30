@@ -3,6 +3,7 @@
 // seam-cut system folds, hold the reader's row, replay replaced gaps, and end
 // with exactly the eager rows.
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, updates, theme, layout] = process.argv.slice(2);
 const TOPIC = 'range', SEL = `section.topic[data-topic="${TOPIC}"]`;
@@ -46,6 +47,7 @@ function snapshot({ html, sel }) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce' });
     await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
     const tab = await context.newPage(), errors = [], requests = [];
+    applyDefaultTimeouts(tab);
     tab.on('pageerror', e => errors.push(e.message));
     let hold = null;
     function holdNext() {
@@ -76,7 +78,7 @@ function snapshot({ html, sel }) {
     await tab.addInitScript(sel => {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(sel + ' .history-live > .timeline-row:last-child { min-height: 1000px }' +
-        sel + ' .timeline-row:has(#e140) { min-height: 1000px }');
+        sel + ' .timeline-row[data-row="e101"] { min-height: 1000px }');
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     }, SEL);
     await tab.goto(base + '/s/boardsession');
@@ -90,24 +92,18 @@ function snapshot({ html, sel }) {
     assert.equal(await page.evaluate(() => { const c = document.getElementById('bcol'); return c.hasAttribute('data-board-free') && window.WsBoardScroll.owns(c); }), layout === 'live', 'scroller owner');
     const state = () => page.evaluate(snapshot, { sel: SEL });
     const gaps = async () => (await state()).filter(n => n.gap);
-    const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const idle = () => page.waitForFunction(() => {
+      const b = window.WsBoardScroll;
+      return !Object.values(wsLayoutScheduler.pending()).some(Boolean) &&
+        (!b.free() || b.ready() && !b.active() && !b.keeping() && !b.scrolling()) &&
+        !wbHistory.keeping(document.scrollingElement);
+    });
     await page.waitForFunction(sel => {
       const h = document.querySelector(sel + ' .wb-history');
       return h && h._wbHistoryBound && !h._wbHistoryFilling && !h._wbHistoryPending.length;
     }, SEL);
-    await frames();
+    await idle();
     assert.deepEqual(requests.map(r => r.query), [], 'opening the board reads no topic history');
-    // Every log now folds into a 1-line run, so the fixture topic fits the
-    // viewport; give the scroller room below so an insert above the reader
-    // can be compensated (the anchor checks below need scroll travel). A
-    // sheet, not inline style: the live update below replaces the section;
-    // padding, not margin: a trailing margin adds no scroll overflow.
-    await page.evaluate(sel => {
-      const s = document.createElement('style');
-      s.textContent = `${sel}{padding-bottom:3000px}`;
-      document.head.appendChild(s);
-    }, SEL);
-    await frames();
     const initial = await gaps();
     assert.deepEqual(initial.map(g => [g.lazy, g.after, g.before]), [[true, '0', '141'], [true, '141', '181']], 'leading and middle lazy gaps');
     const leadCount = +initial[0].count;
@@ -121,29 +117,36 @@ function snapshot({ html, sel }) {
     const gapButton = (i, dir) => page.locator(`${SEL} .history-live > .history-gap`).nth(i).locator(`[data-load="${dir}"]`);
     const settled = () => page.waitForFunction(sel => !document.querySelector(sel + ' .history-gap[data-loading]'), SEL);
     const entryIds = () => page.evaluate(sel => [...document.querySelectorAll(sel + ' .history-live .wb-entry[data-entry]')].map(e => e.getAttribute('data-entry')), SEL);
-    // First row the reader sees in the board scroller, and its viewport offset.
-    const anchor = () => page.evaluate(sel => {
-      const live = document.querySelector(sel + ' .history-live');
-      let top = 0, bottom = innerHeight;
-      for (let p = live.parentElement; p; p = p.parentElement) {
-        if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) {
-          const r = p.getBoundingClientRect(); top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom); break;
-        }
-      }
-      const row = [...live.children].find(n => {
-        const r = n.getBoundingClientRect();
-        return n.matches('.timeline-row') && r.height > 0 && r.bottom > top + 1 && r.top < bottom - 1;
+    // Measure the actual viewport independently of the production capture.
+    // The first visible fold can gain a header when its page seam merges.
+    const anchor = async () => {
+      await idle();
+      return page.evaluate(sel => {
+        const col = document.getElementById('bcol'), box = col.getBoundingClientRect();
+        const bar = document.querySelector('.board-toolbar-face').getBoundingClientRect();
+        const reply = document.querySelector('#r-board > .reply')?.getBoundingClientRect();
+        const top = Math.max(0, box.top + col.clientTop, bar.bottom);
+        const bottom = Math.min(innerHeight, box.top + col.clientTop + col.clientHeight, reply?.height ? reply.top : Infinity);
+        const mid = (top + bottom) / 2;
+        const row = [...document.querySelector(sel + ' .history-live').children].find(n => {
+          const r = n.getBoundingClientRect();
+          return n.matches('.timeline-row') && r.top <= mid && r.bottom > mid;
+        });
+        if (!row || bottom <= top) throw Error('no history row at center ' + mid);
+        window.__rangeAnchor = row;
+        return { row: row.dataset.row, top: row.getBoundingClientRect().top, mid,
+          doc: document.scrollingElement.scrollTop + '/' + col.scrollTop };
+      }, SEL);
+    };
+    const anchorNow = async () => {
+      await settled(); await idle();
+      return page.evaluate(() => {
+        const row = window.__rangeAnchor;
+        if (!row.isConnected) throw Error('center row detached');
+        return { top: row.getBoundingClientRect().top,
+          doc: document.scrollingElement.scrollTop + '/' + document.getElementById('bcol').scrollTop };
       });
-      // The node itself: a seam merge may re-key the row it survives as.
-      window.__rangeAnchor = row;
-      window.__rangeRows = [...live.children].map(n => [n, n.getAttribute('data-row') || n.className, n.getBoundingClientRect().top]);
-      return row && { row: row.getAttribute('data-row'), top: row.getBoundingClientRect().top, doc: document.scrollingElement.scrollTop + '/' + document.getElementById('bcol').scrollTop };
-    }, SEL);
-    const anchorNow = () => page.evaluate(() => {
-      const n = window.__rangeAnchor;
-      return { top: n && n.isConnected ? n.getBoundingClientRect().top : null, doc: document.scrollingElement.scrollTop + '/' + document.getElementById('bcol').scrollTop,
-        rows: window.__rangeRows.filter(r => r[0].isConnected).slice(0, 8).map(r => r[1] + ':' + (r[0].getBoundingClientRect().top - r[2]).toFixed(1)).join(' ') };
-    });
+    };
 
     // 1. A live update replacing the topic while a page is in flight: the
     //    detached answer is discarded, then a fresh query fills its live gap.
@@ -161,7 +164,7 @@ function snapshot({ html, sel }) {
       const g = document.querySelector(sel + ' .history-gap');
       return g && g.getAttribute('data-before') === '91' && !g.hasAttribute('data-loading');
     }, SEL);
-    await frames();
+    await idle();
     let now = await gaps();
     assert.equal(requests.length, 2, 'detached explicit page re-issues one fresh request');
     assert.equal(requests[1].query, rec.query, 'equivalent live gap uses its current cursors');
@@ -181,7 +184,7 @@ function snapshot({ html, sel }) {
     assert.equal(rec.body.incarnation, liveIncarnation, 'range answers carry the live incarnation');
     await page.evaluate(() => document.documentElement.setAttribute('data-board-incarnation', 'replaced-board'));
     h.release();
-    await settled(); await frames();
+    await settled(); await idle();
     now = await gaps();
     assert.deepEqual(now.map(g => [g.lazy, g.after, g.before, g.count]), handed.map(g => [true, g.after, g.before, g.count]), 'other incarnation leaves gaps intact');
     await page.evaluate(v => document.documentElement.setAttribute('data-board-incarnation', v), liveIncarnation);
@@ -195,10 +198,8 @@ function snapshot({ html, sel }) {
       const start = requests.length;
       await gapButton(0, 'up').click();
       rec = await h.arrived;
-      await frames();
       const a0 = await anchor();
       h.release();
-      await settled(); await frames(); await frames();
       const a1 = await anchorNow();
       const pages = requests.slice(start);
       assert(pages.length >= 1 && pages.length <= 4, 'bounded pages per click');
@@ -220,7 +221,7 @@ function snapshot({ html, sel }) {
         count -= ids.entries.length;
         before = body.first_seq;
       }
-      assert(a0 && a1.top !== null && Math.abs(a1.top - a0.top) <= 1, `anchor ${a0 && a0.row} moved ${a0 && a1.top - a0.top}px (scroll ${a0 && a0.doc} -> ${a1.doc}; rows ${a1.rows})`);
+      assert(Math.abs(a1.top - a0.top) <= 1, `center ${a0.row} at ${a0.mid} moved ${a1.top - a0.top}px (scroll ${a0.doc} -> ${a1.doc})`);
       const all = await entryIds();
       assert.equal(new Set(all).size, all.length, 'no duplicate entries');
       const lead = (await gaps()).find(g => g.after === '0');
@@ -239,16 +240,21 @@ function snapshot({ html, sel }) {
 
     // 4. Down on the middle gap: after=<data-after>, rows past it dropped.
     h = holdNext();
+    // Keep the gap above the center so a real tail row spans the line.
+    await gapButton(0, 'down').evaluate(button => {
+      const col = document.getElementById('bcol');
+      const s = col.hasAttribute('data-board-free') ? col : document.scrollingElement;
+      s.scrollTop += button.getBoundingClientRect().top - innerHeight / 3;
+    });
+    await idle();
     await gapButton(0, 'down').click();
     rec = await h.arrived;
-    await frames();
     const m0 = await anchor();
     h.release();
-    await settled(); await frames(); await frames();
     assert.equal(rec.query, `name=${TOPIC}&after=141&limit=50&stubs=1`, 'down asks after the gap cursor only');
     assert.equal(rec.params, 'after,limit,name,stubs');
     const m1 = await anchorNow();
-    assert(m0 && m1.top !== null && Math.abs(m1.top - m0.top) <= 1, `middle anchor ${m0 && m0.row} moved ${m0 && m1.top - m0.top}px (scroll ${m0 && m0.doc} -> ${m1.doc}; rows ${m1.rows})`);
+    assert(Math.abs(m1.top - m0.top) <= 1, `middle center ${m0.row} at ${m0.mid} moved ${m1.top - m0.top}px (scroll ${m0.doc} -> ${m1.doc})`);
     assert.deepEqual(await gaps(), [], 'every gap is gone');
 
     // 5. The walked DOM is the eager topic, folds merged across page seams.

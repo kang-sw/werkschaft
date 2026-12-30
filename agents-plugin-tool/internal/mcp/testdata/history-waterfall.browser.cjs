@@ -35,11 +35,17 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       const fetch = window.fetch;
       window.fetch = function (url, init) {
         if (typeof url === 'string' && /^\/s\/[^/]+\/topic\?.*&before=/.test(url)) {
-          const name = new URL(url, location.href).searchParams.get('name');
+          const query = new URL(url, location.href).searchParams;
+          const name = query.get('name');
           const host = document.querySelector('.wb-history[data-history="' + CSS.escape(name) + '"]');
           if (host?._wbRollingOwner) {
             const headers = new Headers(init?.headers);
             headers.set('X-Test-History', host._wbRollingOwner);
+            // A neighbor can lose its entire history host while the read is in flight.
+            if (name === 'panels' && !query.has('stubs') && !query.has('fold')) {
+              const id = 'e' + (Number(query.get('before')) - 1);
+              headers.set('X-Test-Panel-Target', id + '/' + host.querySelectorAll('#' + id).length);
+            }
             init = { ...init, headers };
           }
         }
@@ -57,6 +63,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       const u = new URL(r.url());
       r._rec = {path: u.pathname, query: u.search.slice(1), kind: u.pathname.replace(/^\/s\/[^/]+\//, ''), rid: u.pathname.split('/')[2], start: Date.now()};
       r._rec.owner = r.headers()['x-test-history'];
+      r._rec.panelTarget = r.headers()['x-test-panel-target'];
       log.push(r._rec);
     });
     const finish = async (r, failed) => {
@@ -480,7 +487,12 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       const target = r.body.last_seq;
       assert(!refreshed.has(target), 'no repeated refresh: ' + r.query);
       refreshed.add(target);
-      assert.equal(await panels.locator('#e' + target).count(), 1, 'mounted panel target');
+      assert.equal(r.panelTarget, 'e' + target + '/1', 'single mounted panel target at dispatch');
+      const settled = await panels.evaluate((section, id) => ({
+        collapsed: section.hasAttribute('data-wb-virtual') && !section.querySelector('.wb-history'),
+        count: section.querySelectorAll('#' + id).length
+      }), 'e' + target);
+      assert.equal(settled.count, settled.collapsed ? 0 : 1, 'panel target after restore');
     }
     const restoreCounts = await counts();
     zero(restoreCounts, 'restore');

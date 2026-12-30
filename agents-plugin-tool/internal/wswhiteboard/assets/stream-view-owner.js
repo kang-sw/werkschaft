@@ -27,8 +27,10 @@
       if (win.wsLayoutScheduler && /read/.test(win.wsLayoutScheduler.phase())) win.wsWritePhase(suppressAnchor, { owner: o, key: 'anchor' });
       else suppressAnchor();
       function clock() { return win.performance ? win.performance.now() : Date.now(); }
-      function intent() {
+      var pressed = false;
+      function intent(e) {
         if (o.dead) return;
+        pressed = !!e && (e.type === 'pointerdown' || e.type === 'touchstart' || e.key === ' ' || e.key === 'Spacebar');
         o.state = 'user-scrolling'; o.until = clock() + 200; o.settle = null;
         if (o.transaction) o.transaction.cancel();
         if (o.pin) o.pin.end();
@@ -36,9 +38,20 @@
         if (s && s.follow) { scroller.scrollTo({ top: scroller.scrollTop, left: scroller.scrollLeft, behavior: 'instant' }); s.cancel(); }
       }
       ['wheel', 'touchstart', 'touchmove', 'pointerdown'].forEach(function (type) { target.addEventListener(type, intent, { passive: true, capture: true }); });
+      // A gap click completes the press that cancelled the previous keep.
+      // Let even a fast response capture afresh unless a scroll, drag or
+      // other input intervened. Subsequent input cancels the new keep.
+      function gapClick(e) {
+        if (!pressed) return;
+        pressed = false;
+        if (o.state !== 'user-scrolling' || !readingOwner(scroller)) return;
+        var gap = e.target.closest && e.target.closest('.history-gap');
+        if (gap && gap.closest('.gal-pbody, #bcol') === (main ? doc.getElementById('bcol') : scroller)) o.state = 'idle';
+      }
+      if (main || scroller.classList.contains('gal-pbody')) target.addEventListener('click', gapClick, true);
       function keyIntent(e) {
         if (!main && e.target && !scroller.contains(e.target) && doc.activeElement && !scroller.contains(doc.activeElement)) return;
-        if (/^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key)) intent();
+        if (/^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key)) intent(e);
       }
       win.addEventListener('keydown', keyIntent, true);
       function scrolled() {
@@ -46,7 +59,7 @@
         var s = sessions.get(scroller);
         if (s && s.follow) return; // Native initial smooth navigation is not input.
         var now = clock();
-        if (o.state === 'user-scrolling' && !o.transaction && !o.pin && now < o.until) { o.until = now + 200; return; }
+        if (o.state === 'user-scrolling' && !o.transaction && !o.pin && now < o.until) { pressed = false; o.until = now + 200; return; }
         var top = scroller.scrollTop;
         if (Math.abs(top - o.wrote) <= 1) return;
         intent();
@@ -64,6 +77,7 @@
         if (o.transaction) o.transaction.cancel();
         if (o.pin) o.pin.end();
         ['wheel', 'touchstart', 'touchmove', 'pointerdown'].forEach(function (type) { target.removeEventListener(type, intent, true); });
+        target.removeEventListener('click', gapClick, true);
         target.removeEventListener('scroll', scrolled);
         win.removeEventListener('keydown', keyIntent, true);
         if (scroller.wbViewOwner === o) delete scroller.wbViewOwner;

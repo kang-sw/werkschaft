@@ -318,6 +318,32 @@ test('a growing mounted page settles keep, pin and row hold through scheduler ph
   done();`);
 });
 
+test('only the completed gap press releases document input suppression', () => {
+  const source = fs.readFileSync(path.join(wb, 'view_kit_test.go'), 'utf8').split('const viewKitPrelude = `')[1].split('`')[0];
+  const view = readAssetSource('wswhiteboard', 'stream-view.js');
+  require('node:vm').runInNewContext(source + view + `
+    win.WsBoardScroll = { owns: () => false, readingOwner: s => s === html };
+    const kit = viewKit(win), owner = kit.owner(html);
+    const gap = { closest: selector => selector === '.history-gap' ? gap : bcol };
+    const press = type => winFire(type, { type, target: gap });
+    press('pointerdown');
+    assert.equal(owner.ready(), false);
+    press('click');
+    assert.equal(owner.ready(), true);
+    for (const event of ['wheel', 'touchmove', 'scroll', 'keydown']) {
+      press('pointerdown');
+      winFire(event, { type: event, target: gap, key: 'PageDown' });
+      press('click');
+      advance(199);
+      assert.equal(owner.ready(), false, event);
+      advance(1);
+      assert.equal(owner.ready(), true, event);
+    }
+    owner.off();
+    assert.equal(winOn.click.length, 0);
+  `, { assert });
+});
+
 test('a growing dashboard page runs one board frame or one split document keep', () => {
   runCase('phased-board-settle', `(async function(){` + phasePrelude + `
   var [h,g]=setup(0,10,9);await drain();

@@ -1,5 +1,6 @@
 // Real daemon routes/assets; selected independently by TestTopicRangeGapBrowser.
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, updates, finding] = process.argv.slice(2);
 const SEL = 'section.topic[data-topic="range"]';
@@ -9,7 +10,7 @@ const SEL = 'section.topic[data-topic="range"]';
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce' });
     const tab = await context.newPage(), errors = [], requests = [];
-    tab.setDefaultTimeout(15000);
+    applyDefaultTimeouts(tab);
     tab.on('pageerror', e => errors.push(e.message));
     let hold = null;
     function holdNext() {

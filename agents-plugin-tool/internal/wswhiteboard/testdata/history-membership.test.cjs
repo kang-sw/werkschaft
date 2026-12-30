@@ -31,6 +31,26 @@ function world() {
   return { h, history, mount, reads, answer, settle };
 }
 
+test('only rows kept after a window measurement are restored on remount', async () => {
+  const { h, history, settle, reads } = world();
+  const html = topicHtml('t', { anchor: 5, anchorH: 1200, gapRows: makeRowsRange(1, 4, 600), gapCount: 4 });
+  const old = h.mount(html);
+  history.init(old);
+  await settle();
+  h.ctx.fire(old.querySelector('.wb-history'), 'click', { target: old.querySelector('[data-load="up"]') });
+  await settle();
+  const ids = root => Array.from(root.querySelectorAll('.wb-entry'), n => n.id);
+  assert.deepEqual(ids(old), ['e3', 'e4', 'e5']);
+  h.mount('');
+  history.releasePending(old);
+  const fresh = h.mount(html);
+  history.init(fresh);
+  await settle();
+  assert.deepEqual(ids(fresh), ['e3', 'e4', 'e5']);
+  assert.equal(fresh.querySelector('.history-gap').getAttribute('data-count'), '2');
+  assert.equal(reads.length, 0);
+});
+
 test('offscreen eviction and cache disposal preserve unfolded IDs across multiple pages', async () => {
   const { h, history, mount, reads, answer, settle } = world();
   const old = mount(251, makeRowsRange(1, 250), false);
