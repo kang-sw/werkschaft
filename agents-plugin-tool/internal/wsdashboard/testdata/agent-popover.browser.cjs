@@ -10,6 +10,27 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.AGPOP_BASE, shots = process.env.AGPOP_SHOTS;
 const rows = JSON.parse(process.env.AGPOP_ROWS);
 
+// holdTreeIdle runs in every frame before the page's scripts. It parks the
+// idle callback of treeIdle (dashboard-session-swap.js, the only one with a
+// 2000ms timeout) so the lazy stub cannot materialize behind an assertion:
+// until release, only the popover (opened or pinned) brings the list in.
+// release hands the parked callbacks back to the browser and stops parking.
+const holdTreeIdle = () => {
+  if (!window.requestIdleCallback) return;
+  const native = window.requestIdleCallback.bind(window), parked = [];
+  let holding = true;
+  window.requestIdleCallback = (fn, opts) => {
+    if (holding && opts && opts.timeout === 2000) return parked.push([fn, opts]);
+    return native(fn, opts);
+  };
+  window.wsTestTreeIdle = {
+    parked: () => parked.length,
+    release: () => { holding = false; parked.splice(0).forEach(([fn, opts]) => native(fn, opts)); }
+  };
+};
+const releaseTreeIdle = (frame) => frame.evaluate(() => window.wsTestTreeIdle.release());
+const lazyState = (frame) => frame.evaluate(() => [!!document.querySelector('#r-tree > .ag-source[data-lazy-tree]'), !!document.querySelector('#r-tree .agp-hd')]);
+
 async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true }) {
   if (!ctx) {
     ctx = await b.newContext({ viewport: { width, height }, colorScheme: scheme, locale: 'ko-KR' });
@@ -22,6 +43,7 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true 
   const tab = await ctx.newPage(), errors = [];
   applyDefaultTimeouts(tab);
   tab.on('pageerror', e => errors.push(e.message));
+  await tab.addInitScript(holdTreeIdle);
   await tab.goto(base + '/s/livesession');
   const frame = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
   await frame.locator('#sbadge:not([hidden])').waitFor();
@@ -29,9 +51,12 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true 
   // First paint serves the agents region as its lazy stub (frame_window.go
   // lazyTree): the island reads its .ag-source, the list comes on open (a
   // pinned island opens at once, so it materializes the list on load).
-  if (stub) assert.deepEqual(await frame.evaluate(() => [!!document.querySelector('#r-tree > .ag-source[data-lazy-tree]'), !!document.querySelector('#r-tree .agp-hd')]), [true, false], 'the first paint serves the lazy agents stub');
+  if (stub) assert.deepEqual(await lazyState(frame), [true, false], 'the first paint serves the lazy agents stub');
   await frame.waitForFunction(() => !!window.WsRailClose && document.querySelector('#agisland[data-mode]:not([data-mode="loading"])'));
-  if (!stub) await frame.locator('#agpop .agp-hd').waitFor();
+  if (!stub) {
+    await frame.locator('#agpop .agp-hd').waitFor(); // the pin, not the idle pass
+    await releaseTreeIdle(frame);
+  }
   return { ctx, tab, frame, errors };
 }
 // open is the full view's state; island and convo are the island's visible
@@ -208,10 +233,14 @@ const assertObservationGlass = async (frame, scheme) => {
       await assertModeGlass(frame, scheme, 'loading');
       await assertModeGlass(frame, scheme, 'idle');
       await assertObservationGlass(frame, scheme);
+      // The idle pass has come due and is parked, so the list is still out.
+      await frame.waitForFunction(() => window.wsTestTreeIdle.parked() > 0);
+      assert.deepEqual(await lazyState(frame), [true, false], 'the stub lasts until the popover or the idle pass');
       // Clicking the compact background opens the full popover. The left edge
       // at mid height: the (2,2) corner lies outside the island's rounded clip.
       await frame.click('#agcompact', { position: { x: 3, y: 20 } });
       await frame.locator('#agpop .agp-hd').waitFor(); // the first open brings the list in
+      await releaseTreeIdle(frame);
       await assertGlass(frame, scheme, 'expanded');
       await assertReadability(frame, scheme);
       assert.equal((await state(frame)).open, true);
@@ -419,6 +448,9 @@ const assertObservationGlass = async (frame, scheme) => {
       const { ctx, tab, frame, errors } = await open(b, { width: 1440 });
       const draft = 'keep this draft while the adapter goes away';
       await frame.locator('#ctext + .wsc-editor').fill(draft);
+      // A lazy tree draws no stream update until it is due, and the badge reads
+      // the tree: let the idle pass run before pushing one.
+      await releaseTreeIdle(frame);
       assert.equal((await fetch(process.env.AGPOP_UPDATES + '?state=zero')).status, 204);
       await frame.waitForFunction(() => document.querySelector('#sbadge .slabel').textContent === '0');
       await frame.locator('#ibadge:not([hidden])').waitFor();
