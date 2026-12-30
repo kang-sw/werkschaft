@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -71,6 +72,11 @@ func unansweredNative(t *testing.T, role string) (*conv, *unansweredTransport) {
 	}
 	p := &unansweredTransport{queuedMailProc: base, holder: &unansweredHolder{}}
 	c.proc = p
+	if c.rec.Lead {
+		if err := c.update(func(rec *Record) { rec.HostPID = 1 }); err != nil {
+			t.Fatal(err)
+		}
+	}
 	c.r.opts.Config = wsconfig.Options{RepoRoot: c.rec.Root, CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	c.r.opts.LeadKeys = &fakeLeadKeys{}
 	c.r.opts.Keys = &fakeKeys{}
@@ -131,6 +137,15 @@ func unansweredReopen(t *testing.T, prev *conv, stage string) (*conv, *queuedMai
 		c.reattach()
 		if c.proc == nil || !c.replaying {
 			t.Fatalf("no reattach at %s: %s / %s", stage, c.lastError(), c.rejoinErr)
+		}
+		if rec.Lead {
+			meta, err := json.Marshal(holderSession{Kind: holderKindLead, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.classifyLeadRejoin(rec.HolderID, wsholder.Info{ID: rec.HolderID, Session: meta, Child: &wsholder.ChildStatus{PID: rec.HostPID}}) || c.leadRejoin.ownership != leadHolderMatched {
+				t.Fatal("fixture lead holder did not pass ownership classification")
+			}
 		}
 		if stage == compactStageRunning {
 			c.replayCompactionSeq(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}, rec.PendingCompaction.AfterSeq+1)

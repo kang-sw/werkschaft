@@ -781,7 +781,9 @@ type conv struct {
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool
 	// Backend-filtered hello environment captured at attach, before token restore.
-	workerMCPEnv []string
+	workerMCPEnv      []string
+	leadRejoin        *leadRejoinAdmission // loop-owned attach classification and hello
+	leadRejoinBlocked bool                 // under mu; pending or rejected ownership denies live exec
 	// workerRejoined marks that checkReattach already ran the once-per-attached-process
 	// worker rejoin setup (restoreToken, restoreWorkerMCP, events wiring, allowHolderReplay)
 	// so a Holders.Status retry only re-issues Status without voiding the restored MCP token.
@@ -1303,7 +1305,10 @@ func (c *conv) loop() {
 			inboxC, mailC, events, mailDebounceC = nil, nil, nil, nil
 			scannedC = releaseScan
 		}
+		proofReady := c.leadNativeAutoRejoinReady()
 		select {
+		case <-proofReady:
+			c.verifyLeadNativeAutoRejoin()
 		case <-scannedC:
 			// Settle retries below. An incomplete inventory then waits for
 			// heartbeat instead of spinning on the closed scan channel.

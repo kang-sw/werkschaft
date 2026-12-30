@@ -132,6 +132,7 @@ func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Lis
 // the holder's whole replay reaches the process; checkReattach follows the
 // scan.
 func (c *conv) reattach() {
+	c.beginLeadRejoin(c.record())
 	if c.companionHold.Load() {
 		c.retireCompanionHandoffHolder()
 		return
@@ -240,6 +241,19 @@ func (c *conv) checkReattach() {
 		c.retireCompanionHandoffHolder()
 		return
 	}
+	if a := c.leadRejoin; a != nil && !a.classified && c.proc == nil && c.r.holderScanDone(a.record.HolderID) {
+		id := a.record.HolderID
+		inventory := holderInventory(c.r.opts.Holders, id)
+		for _, info := range inventory.Holders {
+			if info.ID == id && info.Attached {
+				c.classifyLeadRejoin(id, info)
+				return
+			}
+		}
+		if !inventory.Incomplete && !inventoryHasHolder(inventory, id) {
+			c.processGone()
+		}
+	}
 	// A disabled harness may still be observed and its history retained, but no
 	// new turn is submitted while the holder's replay settles.
 	// Before the first scan an unlisted holder may be one not attached yet;
@@ -266,6 +280,10 @@ func (c *conv) checkReattach() {
 		return
 	}
 	id, _, _ := hp.HolderInfo()
+	if a := c.leadRejoin; a != nil && !a.classified && id != a.record.HolderID {
+		c.classifyLeadRejoin(id, wsholder.Info{ID: id})
+		return
+	}
 	listed, attached := false, false
 	_, split := c.r.opts.Holders.(startupHolderHost)
 	inventory := holderInventory(c.r.opts.Holders, id)
@@ -274,6 +292,9 @@ func (c *conv) checkReattach() {
 			listed, attached = true, info.Attached
 			if !attached {
 				continue
+			}
+			if c.rec.Lead && !c.classifyLeadRejoin(id, info) {
+				return
 			}
 			if c.rec.BoardSidecarEnabled && c.record().topLevelInteractiveLead() {
 				var meta holderSession

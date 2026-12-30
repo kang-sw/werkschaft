@@ -150,6 +150,10 @@ type Options struct {
 	// allowlist renders for the pinned mode instead of resolving again.
 	// When set it takes precedence; nil keeps the legacy callback.
 	LeadNativeAutoAllowedToolsWithMode func(backend, root, wsKey string, rec Record, mode wsflowmode.ModeID) ([]string, error)
+	// LeadNativeAutoHostsReady closes after the launch resolver's exec,
+	// user-command and cron hosts have settled, including unavailable hosts.
+	// Rejoined leads stay manual until then. Nil means already settled.
+	LeadNativeAutoHostsReady <-chan struct{}
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(backend, dir, key string) (LeadStartState, error)

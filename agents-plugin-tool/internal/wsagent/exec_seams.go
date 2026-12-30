@@ -133,6 +133,9 @@ func (r *Runner) ExecImmediate(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if c.leadRejoinDenied() {
+		return false, &execDenial{message: "lead holder ownership is not admitted"}
+	}
 	return c.execImmediate(), nil
 }
 
@@ -157,8 +160,11 @@ func (r *Runner) LockExecAuthority(id string) (func(), error) {
 // record and the selection cache a permission write refreshes.
 func (c *conv) execImmediate() bool {
 	c.mu.Lock()
-	rec, active, process := c.rec, c.activeMode, c.proc != nil
+	rec, active, process, blocked := c.rec, c.activeMode, c.proc != nil, c.leadRejoinBlocked
 	c.mu.Unlock()
+	if blocked {
+		return false
+	}
 	if !rec.Lead || rec.agyBypass() || c.effectiveApprovalStrategy() == ApprovalStrategyNativeAuto {
 		return true
 	}
@@ -183,6 +189,9 @@ func (r *Runner) ApproveExec(ctx context.Context, id string, call ExecApproval) 
 	if err != nil {
 		return 0, err
 	}
+	if c.leadRejoinDenied() {
+		return 0, &execDenial{message: "lead holder ownership is not admitted"}
+	}
 	if c.execImmediate() {
 		return ExecGrantPosture, nil
 	}
@@ -199,6 +208,10 @@ func (r *Runner) ApproveExec(ctx context.Context, id string, call ExecApproval) 
 	if !c.do(func() {
 		if c.closedMirror.Load() {
 			refusal = endedError(c.record())
+			return
+		}
+		if c.leadRejoinDenied() {
+			refusal = &execDenial{message: "lead holder ownership is not admitted"}
 			return
 		}
 		if c.execImmediate() {

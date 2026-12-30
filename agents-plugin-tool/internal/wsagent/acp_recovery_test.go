@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -508,7 +506,7 @@ func TestACPDeadWorkerRecoveryPublishesOnceAcrossDaemonRestart(t *testing.T) {
 	}
 }
 
-func TestACPDeadSessionRejoinKillBeforeCensusRecoversAcceptedInput(t *testing.T) {
+func TestACPDeadSessionRejoinFatalWaitsForOwnershipRecoversAcceptedInput(t *testing.T) {
 	h, f := deadACPFixture(t)
 	id, old := startDeadACPLead(t, h, f)
 	finishDeadACPTurn(t, h, id, old, 0)
@@ -518,49 +516,33 @@ func TestACPDeadSessionRejoinKillBeforeCensusRecoversAcceptedInput(t *testing.T)
 	h.runner.Close()
 	h.holders.restart()
 	h.holders.out(old, acpFailureLine(prompt, -32602, "Session not found: "+old))
-	var once sync.Once
-	var fired atomic.Bool
-	t.Cleanup(func() {
-		t.Logf("checkReattach List hook fired=%v holder stops=%d", fired.Load(), h.holders.opCount("stop"))
-		if !fired.Load() {
-			t.Fatal("checkReattach never reached the forced census ordering")
-		}
-	})
 	h.holders.mu.Lock()
 	// Stop removes the old holder from the fake's map. Retain it to check
 	// that recovery never writes another prompt to the committed session.
 	oldHolder := h.holders.holders[old]
-	oldHolder.holdFrom = uint64(len(oldHolder.ring))
-	h.holders.scanHook = func() {
-		h.holders.mu.Lock()
-		h.holders.listHook = func() {
-			var pcs [32]uintptr
-			frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
-			for {
-				frame, more := frames.Next()
-				if strings.HasSuffix(frame.Function, ".(*conv).checkReattach") {
-					// Reproduce holdersScanned -> c.do -> checkReattach: hold
-					// the loop in its census while the live Fatal kills h1.
-					once.Do(func() {
-						fired.Store(true)
-						h.holders.releaseHeld(old)
-						wstestutil.Wait(t, "rejoined holder kill before census", func() (bool, string) {
-							stops := h.holders.opCount("stop")
-							return stops >= 1, fmt.Sprintf("holder stops=%d", stops)
-						})
-					})
-					return
-				}
-				if !more {
-					return
-				}
-			}
-		}
-		h.holders.mu.Unlock()
-	}
 	h.holders.mu.Unlock()
+	entered, release := h.gateScan()
+	defer release()
 	h.startAt("http://127.0.0.1:1")
+	wait(t, "ownership census blocked", entered)
+	h.quiesce(id)
+	// Race the retained fatal replay against the census. The reader may enter
+	// before ownership admission, but it must not stop the surviving holder.
+	deliveryEntered, deliveryDone := ownershipDeliverBeforeScan(h, old)
+	defer func() { release(); wait(t, "fatal replay reader joined", deliveryDone) }()
+	wait(t, "fatal replay reader entered", deliveryEntered)
+	h.quiesce(id)
+	c := h.runner.conv(id)
+	if !c.leadRejoinDenied() || h.holders.opCount("stop") != 0 {
+		t.Fatal("fatal replay stopped the holder before ownership admission")
+	}
+	// Let real ownership classification admit the reader, then real ACP fatal
+	// processing must stop the old holder and recover its accepted input once.
+	release()
 	fresh := waitDeadACPReplacement(t, h, id, old)
+	if h.holders.opCount("launch") != 2 || h.holders.opCount("stop "+old) != 1 {
+		t.Fatalf("recovery did not replace the old holder exactly once: %v", h.holders.opList())
+	}
 	prompts := h.holders.acpInputs(fresh, "session/prompt")
 	if len(prompts) != 1 {
 		t.Fatalf("fresh holder prompts=%d, want exactly 1", len(prompts))

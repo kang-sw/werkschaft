@@ -21,6 +21,9 @@ func (f archiveScanHolders) Stop(id string) error {
 	f.mu.Lock()
 	h := f.holders[id]
 	unknown := h == nil || !h.known
+	if unknown {
+		f.ops = append(f.ops, "stop "+id)
+	}
 	f.mu.Unlock()
 	if unknown {
 		return wsholder.ErrUnknownHolder
@@ -56,10 +59,13 @@ func TestArchivedLeadRetainsHolderFenceThroughFirstScanStopFailure(t *testing.T)
 	if _, err := h.runner.SetHidden(id, true); !isConflict(err) {
 		t.Fatalf("hide during scan = %v, want retryable conflict", err)
 	}
-	// An existing Stop control must not turn pre-scan ErrUnknownHolder into
-	// evidence the restored process is gone either.
-	if _, err := h.runner.Stop(id); err != nil {
-		t.Fatal(err)
+	// Stop must refuse before ownership admission without asking the holder
+	// manager to stop an unscanned process or discarding its retained fence.
+	if _, err := h.runner.Stop(id); !errors.Is(err, ErrConversationBusy) {
+		t.Fatalf("pre-scan Stop = %v, want ErrConversationBusy", err)
+	}
+	if got := h.holders.opCount("stop "); got != 0 {
+		t.Fatalf("pre-scan holder Stops = %d, want 0: %v", got, h.holders.opList())
 	}
 	if got := h.record(id).HolderID; got != holder {
 		t.Fatalf("pre-scan Stop forgot holder: %q", got)

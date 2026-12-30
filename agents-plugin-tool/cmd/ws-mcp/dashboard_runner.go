@@ -39,6 +39,7 @@ type companionRunnerHooks struct {
 	squadContext          func(string) (wsdashboard.SquadView, bool)
 	remote                *remoteMailbox
 	nativeAutoOptions     func(wsdashboard.ProxyHello) mcp.ServerOptions
+	nativeAutoHostsReady  <-chan struct{}
 	onTurnEnd             func(role, replyID, wsKey, status, errText string)
 	onActivity            func(role, replyID, wsKey string)
 	onFilesWritten        func(role, replyID, wsKey string)
@@ -194,6 +195,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
 			return renderWorkerToolCatalog(withConversation(render(backends[backend]), key), dir, key, allowedTools, permission, workerForwards)
 		},
+		LeadNativeAutoHostsReady: companion.nativeAutoHostsReady,
 		LeadNativeAutoAllowedToolsWithMode: func(backend, root, key string, rec wsagent.Record, mode wsflowmode.ModeID) ([]string, error) {
 			env, err := hostedRenderEnv(root)
 			if err != nil {
@@ -205,8 +207,8 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 				WorkflowMode:           mode,
 				DashboardControlAccess: rec.DashboardControlAccess,
 				ComputerUseAccess:      rec.ComputerUseAccess, ExtChatAccess: rec.ExtChatAccess,
-				// The remote bit only counts with a bound profile (fail closed).
-				ComputerUseRemoteAccess: rec.ComputerUseRemoteAccess && rec.ComputerUseRemoteProfile != "",
+				// The caller supplies the effective launch bit, including reattach.
+				ComputerUseRemoteAccess: rec.ComputerUseRemoteAccess,
 				FileWrites:              &wsfs.FileWriteSession{Root: rec.Root, Cwd: root, Authority: wsfs.AuthorityWorkdirWrite},
 			}
 			for _, kv := range env {

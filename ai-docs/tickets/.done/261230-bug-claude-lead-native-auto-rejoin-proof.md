@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: eeff6b30b838461a
 sage-review-completeness-reviewed: eeff6b30b838461a
 promoted: 2026-12-30
+completed: 2026-12-31
 ---
 
 # Persist and Restore Holder-Bound Native-Auto Proof for Reattached Claude Leads
@@ -122,3 +123,20 @@ Commands below are implementation acceptance requirements, not test runs claimed
 - MCP regression anchors: `go test -count=1 -run '^Test(NativeAutoAllowedToolsMatchAuthorizedInventory|NativeAutoIndirectExecRefusedBeforeExecution|NativeAutoExecModelApprovalTracksTrustedLiveStrategy|NativeAutoExecReadersAndStopThroughEnvelopes|PrepareListingNativeAutoDirect|PrepareEligibilityNativeAutoAndEnvelopes)$' ./internal/mcp`. Extend the inventory test with enforced prepare projection when testing fingerprint inputs; the current prepare tests alone do not call the launch allowlist generator.
 - Resolver wiring: `go test -count=1 -run '^Test(NativeAutoDashboardRunnerWiring|NativeAutoProxyOptionsReadLiveTrustedCallback)$' ./cmd/ws-mcp` grounds the existing callback seam; add all new real startup/readiness integration selectors there, including disabled-host completion, and add the new all-backend lead admission tests to the wsagent touched-test selector.
 - Non-race package verification (`go test ./internal/wsagent` and touched `./internal/mcp` tests), Windows static guard (`go test -count=1 -run '^TestWindowsTestStaticGuards$' ./internal/wstestutil`), and Windows compile check (`GOOS=windows go test -c -o <temporary-output>/wsagent.test.exe ./internal/wsagent`).
+
+### Result (267ea06a49) - 2026-12-31
+
+- Fresh native-auto launches of hosted Claude leads persist a versioned allowlist and protection-policy fingerprint bound to the holder at both reset writes. The Claude adapter now reports the actual spawn before handshake. Changes to desired access alone leave the effective launch snapshot intact.
+- All four hosted lead backends with holders defer replay and MCP admission until census classification. On a positive identity conflict the runner revokes the token and detaches without stopping the holder. Leads with incomplete legacy descriptors remain attached without native-auto proof. Separate rejection state protects released and foreign leads during explicit dead-holder cleanup while retaining ordinary cleanup for closed local sessions.
+- Verified, eligible Claude leads recheck their effective launch policy once after proxy host binding settles. Pending, missing, stale, mismatched or unresolvable evidence keeps protected exec in Manual without a readiness wait. Worker-only escalation behavior is unchanged.
+- Compatibility is T0 against v0.57.2 (`d39976a33668`), recorded in ledger row 156. One optional JSON member was added without a schema bump. Tests pin the released codec behavior through downgrade, relaunch and re-upgrade, including the old writer retaining an unknown attestation but clearing the paired holder proof.
+- Review repairs make Stop return the retryable `ErrConversationBusy` during pending ownership. A caller can retry after admission. The existing bounded audit consumer waits for admission while the legacy RPC reader remains free to return the replay reply. Rejection discards queued audit events.
+
+Verification at `267ea06a49` passed all 14 checks with zero test failures in the final runs. Counts below distinguish top-level tests from subtests.
+
+- Targeted `-race` runs passed 153 tests and 429 subtests for wsagent approvals, ownership, recovery and codecs, plus 76 tests and 42 subtests for audit, Stop, archive and related recovery. The five-run rejoin stress check passed 95 tests and 840 subtests.
+- Both regular and race runs passed 7 tests and 13 subtests each for MCP inventory and exec, and 3 tests and 3 subtests each for ws-mcp wiring and real publication. Five repeated publication runs passed all 15 subtests with zero leaked direct children.
+- The harness-name guard, both actor guards, Windows static guard, wait ratchet and Windows ARM64 test build passed. No harness guard allowlist or wait ratchet entries were added.
+- The first Linux package run at this head timed out after 15 minutes without identifying a failing test. A checksum-verified rerun on unchanged sources with timeout diagnostics and a 20-minute limit passed in 386.892 seconds with 4,570 tests, 6,999 subtests and 7 opt-in or helper skips. The timeout did not recur and its cause remains unknown. The final matrix had eight warnings, comprising seven compaction fixture messages and one SSH transport warning.
+
+All four independent large reviewers recorded clean receipts for `8779f7871d..267ea06a49`. Round 2 checked the repairs since `26330e6225` and found no remaining Critical or Important issues. Optional follow-ups cover an empty-ID guard in `rejectLead`, redundant MCP updates before restoration and the timing of the reader-entry signal in `ownershipDeliverBeforeScan`.

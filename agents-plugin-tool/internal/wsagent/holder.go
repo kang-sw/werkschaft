@@ -139,6 +139,9 @@ type holderTable struct {
 	mu       sync.Mutex
 	procs    map[string]*holderChild
 	rejected map[string]bool
+	// A retained dead binding fences orphan sweeps but still needs retirement.
+	// Only foreign or released leads deny that explicit stop as well.
+	rejectedLeads map[string]bool
 }
 
 func (t *holderTable) add(id string, h *holderChild) {
@@ -239,9 +242,10 @@ type holderChild struct {
 	// Only while a shard spawn is pending. Guarded by table.mu when listed.
 	admissionEvents *sync.WaitGroup
 
-	// Worker replay waits for record/descriptor ownership validation. The
-	// holder's replay reply precedes its events, so Scan can finish while
-	// the event reader waits here with bounded socket backpressure.
+	// Attached replay waits for record/descriptor ownership classification. The
+	// holder's replay reply precedes ring events, so Scan can finish while
+	// the event reader waits here with bounded socket backpressure. Audit and
+	// control messages can precede that reply and must never wait here.
 	attachReady chan struct{}
 	attachOnce  sync.Once
 
@@ -470,7 +474,12 @@ func (h *holderChild) auditAttach() {
 
 func (h *holderChild) name() string { return h.base }
 
-func (h *holderChild) write(line []byte) error { return h.host.Input(h.id, line, false) }
+func (h *holderChild) write(line []byte) error {
+	if h.session.Kind == holderKindLead && (h.attachPending() || h.table.isRejected(h.id)) {
+		return wsholder.ErrDetached
+	}
+	return h.host.Input(h.id, line, false)
+}
 
 // HolderCaptureNoter is the optional HolderHost operation that adds a line
 // to a holder's frame capture (ManagerHost; wsholder.Client.CaptureNote).
@@ -505,6 +514,9 @@ func (h *holderChild) noteCapture(text string) error {
 // kill may run on the holder's reader goroutine, which a stop's answer
 // arrives on, so it does not wait.
 func (h *holderChild) kill() {
+	if h.session.Kind == holderKindLead && (h.attachPending() || h.table.isRejected(h.id)) {
+		return
+	}
 	h.mu.Lock()
 	h.killed = true
 	h.mu.Unlock()
@@ -581,6 +593,10 @@ func (p *streamProcess) shardSessionInfo() (id string, host HolderHost, key *wsh
 // never reaches the child, so no exit of its own can follow: the holder is
 // ended at once rather than after a grace nothing can use.
 func (h *holderChild) stop(exited <-chan struct{}) {
+	if h.session.Kind == holderKindLead && (h.attachPending() || h.table.isRejected(h.id)) {
+		h.recordStopError(wsholder.ErrUnknownHolderIncomplete)
+		return
+	}
 	select {
 	case <-exited:
 	default:
@@ -607,6 +623,21 @@ func (h *holderChild) release() { h.table.remove(h.id, h) }
 // see the target reached, end the replay and deliver ReplayDone ahead of
 // the record it covers. seen takes h.mu and never runs under feedMu.
 func (h *holderChild) event(ev wsholder.Event) {
+	if h.attachReady != nil && h.session.Kind == holderKindLead {
+		switch ev.Event {
+		case wsholder.EventAudit, wsholder.EventAuditFence, wsholder.EventAuditAttached, wsholder.EventAuditDetached:
+			// Legacy readers deliver audit messages before reading the Replay
+			// reply. Gate their bounded consumer, never this callback.
+			if a := h.proc.audit; a != nil {
+				a.holderEvent(ev)
+			}
+			return
+		case "output", "gap", "exit":
+			// Only ring records wait for ownership and advance replay.
+		default:
+			return
+		}
+	}
 	if h.attachReady != nil {
 		select {
 		case <-h.attachReady:
@@ -800,10 +831,43 @@ func (t *holderTable) isRejected(id string) bool {
 	return t.rejected[id]
 }
 
-// allowHolderReplay opens a worker's transport only after the runner checked
-// its ownership and reconciled downgrade state. Leads have no worker gate.
+func (t *holderTable) rejectLead(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.rejected == nil {
+		t.rejected = map[string]bool{}
+	}
+	if t.rejectedLeads == nil {
+		t.rejectedLeads = map[string]bool{}
+	}
+	t.rejected[id], t.rejectedLeads[id] = true, true
+}
+
+func (t *holderTable) isLeadRejected(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.rejectedLeads[id]
+}
+
+func (h *holderChild) attachPending() bool {
+	if h.attachReady != nil {
+		select {
+		case <-h.attachReady:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// allowHolderReplay opens the transport only after ownership classification.
 func (p *streamProcess) allowHolderReplay() {
 	if h := p.holder; h != nil && h.attachReady != nil {
-		h.attachOnce.Do(func() { close(h.attachReady) })
+		h.attachOnce.Do(func() {
+			close(h.attachReady)
+			if h.session.Kind == holderKindLead {
+				h.auditAttach()
+			}
+		})
 	}
 }

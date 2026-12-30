@@ -243,6 +243,13 @@ func (c *conv) persistHolderlessClosure(rec Record) error {
 // is kept. Either way the closure is then persisted. It returns the record
 // as written and whether the write succeeded.
 func (c *conv) stopDeadHolder(proc Process, hp holderProcess, rec Record) (Record, bool) {
+	if released, ok := c.releaseUnadmittedLead(rec, hp); ok {
+		err := c.r.persistAgentRecord(c.dir, released)
+		if err != nil {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: close unadmitted binding: %v\n", rec.ReplyID, err)
+		}
+		return released, err == nil
+	}
 	_ = proc.Close()
 	if err := hp.StopError(); err != nil && !exitAckPending(err) {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: end released holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
@@ -263,6 +270,9 @@ func (c *conv) stopDeadHolder(proc Process, hp holderProcess, rec Record) (Recor
 // complete holder scan an unknown holder is no proof that it is gone, so it
 // is kept.
 func (c *conv) stopUnattachedDeadHolder(rec Record) Record {
+	if released, ok := c.releaseUnadmittedLead(rec, nil); ok {
+		return released
+	}
 	hosts := c.r.opts.Holders
 	if hosts == nil {
 		return rec
@@ -593,12 +603,20 @@ func (r *Runner) deadHolderRecords() []Record {
 func (r *Runner) finalizeDeadHolders(records []Record, listed []wsholder.Info) {
 	r.deadClosureMu.Lock()
 	defer r.deadClosureMu.Unlock()
-	present := make(map[string]bool, len(listed))
+	present := make(map[string]wsholder.Info, len(listed))
 	for _, info := range listed {
-		present[info.ID] = true
+		present[info.ID] = info
 	}
 	for _, rec := range records {
-		if present[rec.HolderID] {
+		info, found := present[rec.HolderID]
+		if found && rec.Lead {
+			if ownership, _ := classifyLeadHolder(rec, rec.HolderID, info); ownership == leadHolderForeign {
+				r.holders.rejectLead(rec.HolderID)
+			}
+		}
+		// Retained dead bindings are rejected only from the orphan sweep.
+		// Foreign or released leads must also be left out of explicit retirement.
+		if found && !r.holders.isLeadRejected(rec.HolderID) {
 			if err := r.opts.Holders.Stop(rec.HolderID); err != nil && !exitAckPending(err) && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 				fmt.Fprintf(r.opts.Log, "agent %s: end closed conversation's holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 				continue

@@ -83,6 +83,7 @@ func (rec Record) codexWorkerTurnID() string {
 func (rec *Record) resetHolder(id string, pid int) {
 	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 	rec.HolderNativeAutoID = ""
+	rec.HolderNativeAutoAttestation = ""
 	rec.TurnPromptSeq = 0
 	rec.WorkerTurn = nil
 	rec.clearHolderIdle()

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -520,6 +521,9 @@ func (c *conv) stopFailedProcess() {
 // stopProcessCaused is stopProcessLabelled with the cause that ends a pending
 // compaction summary.
 func (c *conv) stopProcessCaused(reason, label string, summaryCause error) error {
+	if c.leadRejoinDenied() && c.rec.HolderID != "" {
+		return wsholder.ErrUnknownHolderIncomplete
+	}
 	// Superseded Core recycling also records idle_timeout, but must
 	// revoke the old bearer and resume on a fresh host. Only the idle
 	// timer may park or defer a stop for an admitted tools/call.
