@@ -498,7 +498,7 @@ return root;
 win.window = win;
 const shellCtx = {window: win, URL, URLSearchParams, location: url, history: {state: null, replaceState() {}}};
 vm.runInNewContext(readAsset("shell.js"), shellCtx);
-const entries = makeEntries();
+const entries = opts.entries ?? makeEntries();
 const ctx = {
 window: win,
 document: doc,
@@ -644,6 +644,21 @@ h.content.querySelectorAll(".subgroup-block").map(n => n.dataset.subgroup),
 );
 // Obsolete section === "profiles" branch is removed from dashboard-settings-extras.js
 assert.doesNotMatch(readAsset("dashboard-settings-extras.js"), /section === "profiles"/);
+});
+test("search excludes configured fs.read_confinement while indexing other execution settings", async () => {
+const entries = makeEntries();
+const hidden = entries.find(entry => entry.key === "fs.read_confinement");
+assert.ok(hidden);
+Object.assign(hidden, {
+type: "enum", enum: ["off", "warn", "enforce"], default: "off", value: "enforce",
+layers: [{scope: "builtin", status: "set", value: "off"}, {scope: "global", status: "set", selected: "enforce", value: "enforce"}]
+});
+const h = await mountSettings({entries});
+h.typeSearch("code_index.enabled");
+assert.ok(h.content.querySelector("[data-search-hit-key='code_index.enabled']"));
+h.typeSearch(hidden.key);
+assert.equal(h.content.querySelectorAll(".search-hit").length, 0);
+assert.ok(h.content.querySelector(".search-empty"));
 });
 test("cross-section search groups results in nav order, highlights matches, excludes deprecated keys, and gates voice/extensions by visibility", async () => {
 const h = await mountSettings({withVoice: false, withExtensions: true});

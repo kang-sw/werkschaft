@@ -2604,7 +2604,11 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
 
 // mountCompanionLevel boots the real settings bundle (rows, nav, agents,
 // companion sub-pages) on the fake DOM at a given dashboard.companion_level.
-async function mountCompanionLevel(level, section = "companion", scene = "off") {
+function mountCompanionLevel(level, section = "companion", scene = "off") {
+  return mountGlobalSettings(section, { level, scene });
+}
+
+async function mountGlobalSettings(section, { level = "off", scene = "off", extraEntries = [] } = {}) {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const flush = () => new Promise(resolve => setImmediate(resolve));
   const { doc, win, FakeEvent } = createFakeDOM();
@@ -2690,7 +2694,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
       const url = String(reqUrl);
       fetches.push(url);
       if (url.startsWith("/api/config/snapshot")) {
-        return { ok: true, status: 200, json: async () => ({ scope: "global", target: "", context: { worktree: "", session: "" }, entries: Object.keys(values).map(makeEntry) }) };
+        return { ok: true, status: 200, json: async () => ({ scope: "global", target: "", context: { worktree: "", session: "" }, entries: Object.keys(values).map(makeEntry).concat(extraEntries) }) };
       }
       if (url === "/api/config/set") {
         const body = JSON.parse(opts.body);
@@ -2720,6 +2724,19 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
 }
 
 const settle = async h => { for (let i = 0; i < 4; i++) await h.flush(); };
+
+test("Execution renders visible controls and omits configured fs.read_confinement", async () => {
+  const configured = (key, type, value, builtin) => ({
+    key, type, value, default: builtin, editable: true, selectors: {},
+    layers: [{ scope: "builtin", value: builtin }, { scope: "global", value, selected: value }]
+  });
+  const { content } = await mountGlobalSettings("execution", { extraEntries: [
+    configured("code_index.enabled", "boolean", true, false),
+    { ...configured("fs.read_confinement", "enum", "enforce", "off"), enum: ["off", "warn", "enforce"] }
+  ] });
+  assert.ok(content.querySelector('[data-config-key="code_index.enabled"]'));
+  assert.equal(content.querySelector('[data-config-key="fs.read_confinement"]'), null);
+});
 
 test("companion panel cards follow the ctx search term and filter like other settings cards", async () => {
   const h = await mountCompanionLevel("messenger");
