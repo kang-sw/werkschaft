@@ -119,11 +119,23 @@
         o.wrote = to;
       };
     }
+    function armPin(o, p) {
+      if (o.pin) o.pin.end();
+      p.end = function () {
+        if (p.done) return;
+        p.done = true; pins.delete(p);
+        if (p.reading) win.wsLayoutScheduler.cancelOwner(p);
+        if (o.pin === p) o.pin = null;
+        if (p.ro) p.ro.disconnect();
+        win.clearTimeout(p.cap);
+      };
+      o.pin = p; pins.add(p);
+      p.cap = win.setTimeout(p.end, PIN_MS);
+    }
     function pin(ref) {
       var scroller = scrollerOf(ref);
       if (boardOwner(scroller) || readingOwner(scroller)) return { done: true, apply: function () {}, measure: function () { return null; }, end: function () {} };
       var o = owner(scroller), top = layoutTop(ref, scroller) - scrollerTop(scroller);
-      if (o.pin) o.pin.end();
       var p = { done: false, ro: null, cap: 0 };
       p.apply = function () {
         if (p.done) return;
@@ -140,15 +152,7 @@
         if (!ref.isConnected) { p.end(); return null; }
         return settleWrite(o, scroller, layoutTop(ref, scroller) - scrollerTop(scroller) - top);
       };
-      p.end = function () {
-        if (p.done) return;
-        p.done = true; pins.delete(p);
-        if (o.pin === p) o.pin = null;
-        if (p.ro) p.ro.disconnect();
-        win.clearTimeout(p.cap);
-      };
-      o.pin = p; pins.add(p);
-      p.cap = win.setTimeout(p.end, PIN_MS);
+      armPin(o, p);
       if (win.ResizeObserver) {
         p.ro = new win.ResizeObserver(p.apply);
         var content = scroller === docScroller() ? [doc.body] : Array.prototype.slice.call(scroller.children);
@@ -192,6 +196,7 @@
       var t = o.transaction;
       if (!t) {
         o.settle = null;
+        if (o.pin && o.pin.reading) o.pin.end();
         var generation = board && board.generation();
         var anchor = board && board.captureReading(scroller);
         var ref = board ? null : typeof opt.offset === 'number' ? node : !free ? reading(scroller) : scope && reading(scroller, scope);
@@ -201,7 +206,7 @@
         t = o.transaction = { depth: 0, done: false };
         t.cancel = function () { t.done = true; o.transaction = null; sessions.delete(scroller); };
         function current() {
-          return o.ready() && scroller.isConnected !== false &&
+          return o.ready() && scroller.isConnected !== false && (!opt.readingVisible || opt.readingVisible()) &&
             board === readingOwner(scroller) && generation === board.generation();
         }
         // Synchronous mutations share the same capture through the last
@@ -227,8 +232,31 @@
             if (o.settle !== marker || !current()) return;
             o.settle = null;
             write();
+            if (opt.readingVisible && win.ResizeObserver) watchReading();
             if (opt.onEnd) opt.onEnd('settled');
           };
+        }
+        // History admission and ask bars can resize the board after the
+        // first correction. Keep its original center until the next capture,
+        // input, jump or pin expiry. Observe only the growing content boxes.
+        function watchReading() {
+          var p = { reading: true }, job = { owner: p, key: 'reading' };
+          armPin(o, p);
+          p.ro = new win.ResizeObserver(function () {
+            if (!p.done) win.wsReadPhase(measure, job);
+          });
+          if (scroller === docScroller()) p.ro.observe(doc.getElementById('bcol'));
+          else {
+            var stream = scroller.querySelector(':scope > .topic-stream');
+            var asks = scroller.querySelector(':scope > .wb-asks');
+            if (stream) p.ro.observe(stream);
+            if (asks) p.ro.observe(asks);
+          }
+          function measure() {
+            if (p.done || !current()) { p.end(); return; }
+            var write = settleWrite(o, scroller, board.readingDelta(anchor, scroller));
+            win.wsWritePhase(function () { if (!p.done && current()) write(); }, job);
+          }
         }
         t.measure = function () {
           if (t.done || --t.depth > 0) return null;

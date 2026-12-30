@@ -347,7 +347,7 @@ var viewport = {
       if (reason === "board" && window.wbHistory?.keep && region("board")) {
         // Share the history owner's transaction, including nested HTML
         // grafts. A docked topic is outside the board's order index.
-        var keep = s => extraKeeps.push(window.wbHistory.keep(s, { scroller: s }));
+        var keep = s => extraKeeps.push(window.wbHistory.keep(s, { scroller: s, readingVisible: () => !pageHidden() }));
         if (documentBoard()) keep(doc.scrollingElement || doc.documentElement);
         for (var topic of window.WsCards?.docked?.() || []) {
           var pane = topic?.querySelector(":scope > .gal-pbody");
