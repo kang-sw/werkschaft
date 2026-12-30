@@ -20,26 +20,27 @@ Current shell-launch audit (`origin/develop` / `4d7437a75d16`) established:
   - Rejected: Running `bash -n` unconditionally on Linux/Windows or Bash 4+/5+ (unnecessary per-command spawn overhead where the Bash 3.2 exit-0 bug does not occur).
   - Rejected: Changing the default shell away from `bash` or requiring users to install Homebrew Bash (breaks expected shell environment and adds external setup prerequisites).
 
-## Open Decision Queue
-
-Last ID: (10583)
-
-- (10581) [open] [technical] Shared precheck seam & cached Bash version probe
-  - Place a single shared helper (e.g., `precheckDarwinBash32` in `agents-plugin-tool/internal/execjob/`) at BOTH local shell launch seams — (1) `Hosted.launchForPlatform` (`hosted_launch.go`) after `!remotePayload` classification and local executable resolution (before approval/holder spawn), covering modern `exec.shell`, read-only shell, local `exec.locked cmd`, `exec.locked mode: hold`, composer, and hosted legacy explicit `shell: bash`, AND (2) `execjob.Store.Launch` (`execjob.go`) after local shell resolution and before `cmd.Start` for legacy file-backed explicit `shell: bash` — over duplicating guards across `server_exec_hosted.go`, `server_exec_locked.go`, and `composer_exec.go`.
+- **(10581) [confirmed 2026-12-30] Shared precheck seam & cached Bash version probe:** Place a single shared helper (e.g., `precheckDarwinBash32` in `agents-plugin-tool/internal/execjob/`) at BOTH local shell launch seams — (1) `Hosted.launchForPlatform` (`hosted_launch.go`) after `!remotePayload` classification and local executable resolution (before approval/holder spawn), covering modern `exec.shell`, read-only shell, local `exec.locked cmd`, `exec.locked mode: hold`, composer, and hosted legacy explicit `shell: bash`, AND (2) `execjob.Store.Launch` (`execjob.go`) after local shell resolution and before `cmd.Start` for legacy file-backed explicit `shell: bash` — over duplicating guards across `server_exec_hosted.go`, `server_exec_locked.go`, and `composer_exec.go`.
   - Resolve `bash` from the job/session `PATH` (never hardcode `/bin/bash`). Probe `[resolvedBash, "--version"]` once per resolved executable path plus file stat identity (mtime/size/inode where available) with a ~500 ms timeout and cache the parsed major version behind a concurrency-safe cache (`sync.Map`/mutex). Return a clear launch error if version probing fails rather than masking it. Skip the guard whenever `runtime.GOOS != "darwin"`, `remotePayload == true`, the resolved executable is not bash (`zsh`, `sh`, `/bin/sh`), or parsed major version `>= 4` (e.g., Homebrew Bash 5).
   - Reason: Avoids per-command version-probe spawns (`performance.md`), honors user/job `PATH` overrides (Homebrew Bash 5 skips automatically), covers every local Darwin bash entry point consistently, and strictly isolates remote profile payloads.
+  - Rejected: Duplicating the guard separately across `server_exec_hosted.go`, `server_exec_locked.go`, and `composer_exec.go` instead of using the two shared local launch seams.
+  - Rejected: Probing Bash's version for every command or hardcoding `/bin/bash` instead of caching by resolved executable identity and honoring the job/session `PATH`.
+  - Rejected: Applying the precheck to remote payloads, non-Darwin hosts, non-Bash shells, or Bash major versions `>= 4`.
 
-- (10582) [open] [technical] Pre-spawn syntax failure contract & conservative `shopt` scanner
-  - For Bash `< 4` on Darwin, run `[resolvedBash, "--noprofile", "--norc", "-n", "-c", cmd]` (falling back to `[resolvedBash, "--noprofile", "--norc", "-n"]` with exact `cmd` on stdin when `len(cmd)` exceeds an argv-size threshold) with closed, noninteractive stdin (never inheriting caller `stdin` or `stdin_open`), preserving multiline scripts and heredocs verbatim without requoting. On non-zero exit, abort before holder spawn and return a launch error preserving the numeric exit code and verbatim stderr:
+- **(10582) [confirmed 2026-12-30] Pre-spawn syntax failure contract & conservative `shopt` scanner:** For Bash `< 4` on Darwin, run `[resolvedBash, "--noprofile", "--norc", "-n", "-c", cmd]` (falling back to `[resolvedBash, "--noprofile", "--norc", "-n"]` with exact `cmd` on stdin when `len(cmd)` exceeds an argv-size threshold) with closed, noninteractive stdin (never inheriting caller `stdin` or `stdin_open`), preserving multiline scripts and heredocs verbatim without requoting. On non-zero exit, abort before holder spawn and return a launch error preserving the numeric exit code and verbatim stderr:
     ```text
     exec.shell: bash -n failed (exit <code>): <verbatim stderr>
     ```
     over spawning a holder process or synthesizing a completed job row.
   - Detect command-position `shopt` using a small, conservative shell-aware scanner in `internal/execjob/` that skips comments, single/double quotes, backslash escapes, and heredoc bodies, matching `shopt` only as a command word after command separators/operators and valid `VAR=value` assignment prefixes (and conservatively exempting/skipping the precheck when tokenization is uncertain), over naive `strings.Contains(cmd, "shopt")` or adding a new third-party shell parser dependency (`mvdan.cc/sh/v3`).
   - Reason: Delivers immediate actionable diagnostics on the existing `toolTextResponse` error path with zero MCP schema/wire changes (T0), avoids false exemptions from comments/strings/heredocs while preventing false rejections on `shopt -s extglob`, and avoids expanding `go.mod`.
+  - Rejected: Spawning a holder process or synthesizing a completed job row before reporting a `bash -n` failure.
+  - Rejected: Using naive `strings.Contains(cmd, "shopt")` matching or adding a third-party full shell parser dependency instead of the conservative scanner.
+  - Rejected: Inheriting caller `stdin` or `stdin_open`, requoting the payload, or dropping the oversized-script stdin fallback.
 
-- (10583) [open] [announced] Ticket placement and T0 compatibility posture
-  - Track as standalone bug ticket `ai-docs/tickets/todo/261230-bug-darwin-bash32-syntax-precheck.md` (T0 transparent internal launch refusal; no MCP schema, wire field, or durable store change and no compatibility-ledger row required), promoted locally to `ready/` on Office PC before Home Mac implementation handoff per standing workflow split.
+- **(10583) [confirmed 2026-12-30] Ticket placement and T0 compatibility posture:** Track as standalone bug ticket `ai-docs/tickets/todo/261230-bug-darwin-bash32-syntax-precheck.md` (T0 transparent internal launch refusal; no MCP schema, wire field, or durable store change and no compatibility-ledger row required), promoted locally to `ready/` on Office PC before Home Mac implementation handoff per standing workflow split.
+  - Rejected: Treating this internal launch refusal as a schema, wire, durable-store, or T3 compatibility change, or requiring a compatibility-ledger row.
+  - Rejected: Combining the ticket with source implementation or a different platform's syntax-precheck scope instead of keeping the announced standalone handoff.
 
 ## Constraints
 
