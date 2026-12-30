@@ -15,6 +15,7 @@
       if (!h._wbRangeAuto) h._wbRangeSettled = null;
       h._wbHistoryPending = [];
       trackRolling(h);
+      restoreUnfolded(h);
       // Kept before any load can exhaust and remove the last gap, so a fold
       // always has a shell to return rows into.
       gaps(h).forEach(syncGapAttrs);
@@ -367,6 +368,7 @@
     ['data-cursor', 'data-from', 'data-to', 'data-count'].forEach(function (attr) {
       if (row.hasAttribute(attr)) record.attrs[attr] = row.getAttribute(attr);
     });
+    rememberEntries(h, entries);
     rowRecords.set(token, record);
     var sp = spPlace(row.parentElement, row, row.previousElementSibling, row.nextElementSibling, [token], batch);
     row.remove();
@@ -475,6 +477,7 @@
     resetRolling();
     releasePending(document);
     historyEpoch++;
+    unfolded.clear();
     heldRows.clear();
     Array.from(sliceHandles).forEach(cancelSlice);
     sliceHandles.clear();

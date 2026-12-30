@@ -213,6 +213,45 @@
     });
     return changed;
   }
+  // A virtual topic can lose both its segment and every cached row. Keep
+  // only admitted event IDs across that loss, scoped to the board session.
+  var unfolded = new Map();
+  function rememberEntries(h, ids) {
+    if (!bounded()) return;
+    var key = topicKeyOf(h), board = rangeBoard(), record = unfolded.get(key);
+    if (!key) return;
+    if (!record || record.board !== board) {
+      record = { board: board, ids: new Set() };
+      unfolded.set(key, record);
+    }
+    ids.forEach(function (id) { if (/^e[1-9][0-9]*$/.test(id)) record.ids.add(id); });
+    return record.ids;
+  }
+  function rememberSnapshot(h, saved) {
+    var ids = (saved.entries || []).concat(saved.loaded || []);
+    (saved.evicted || []).forEach(function (row) { ids.push.apply(ids, row.entries || [row.key]); });
+    return saved.board ? rememberEntries(h, ids) : new Set(ids);
+  }
+  function restoreUnfolded(h) {
+    if (!bounded()) return;
+    var key = topicKeyOf(h), record = unfolded.get(key), rec = rollingHosts.get(h);
+    if (!record || !record.ids.size || record.board !== rangeBoard()) return;
+    // An explicit segment/swap restore in this turn has richer state. Only
+    // fall back to the ID set if the topic reappeared without a snapshot.
+    function current() {
+      return rollingHosts.get(h) === rec && !rec.restored && h.isConnected && record.board === rangeBoard();
+    }
+    var job = { owner: h._wbRollingOwner, key: 'restore-unfolded' };
+    window.wsReadPhase(function () {
+      if (!current() || !h.querySelector('.history-gap')) return;
+      var saved = { key: key, board: record.board };
+      rec.unfold = {};
+      historyWrite(h, rec.unfold, job, current, function () {
+        if (restoreRows(h, saved)) admitted(h);
+        if (h.querySelector('.history-gap[data-lazy]')) rangeRestore(h, saved);
+      });
+    }, job);
+  }
   function capture(root) {
     return histories(root).map(function (h) {
       var key = topicKeyOf(h), live = h.querySelector && h.querySelector('.history-live');
@@ -221,12 +260,12 @@
       if (reserved > 0) recordLastHeight(h, Math.max(reserved, lastHeights.get(key) || 0));
       else if (!pendingLazy && h._wbHistoryHeight > 0) recordLastHeight(h, h._wbHistoryHeight);
       var seen = kit.seen(h.closest('.topic') || h), rows = Array.from(h.querySelectorAll('.timeline-row'));
-      return carried({ key: h.getAttribute('data-history'), shown: !!(seen && seen.visible),
+      var saved = carried({ key: h.getAttribute('data-history'), shown: !!(seen && seen.visible),
         panels: panelState ? panelState.capture(h) : [],
         rows: rows.map(function (n) { return n.getAttribute('data-row'); }),
         order: rowKeys(h),
         evicted: spacerRecords(h).map(function (r) {
-          return { key: r.key, cache: r.cache, height: r.height, loaded: r.loaded };
+          return { key: r.key, cache: r.cache, height: r.height, loaded: r.loaded, entries: r.entries.slice() };
         }),
         // A deferred board patch can keep a focused fold's shell after
         // pruning its members. Its row still counts the admitted entries.
@@ -239,6 +278,11 @@
           return { row: p.row && p.row.getAttribute('data-row'), next: next && next.getAttribute('data-row'), before: edge && edge.getAttribute('data-row'), direction: p.direction, height: p.height, loaded: !!p.loaded };
         }),
         folds: Array.from(h.querySelectorAll('details[data-key], details.system-run, div.entry-panel[data-key]'), foldState) }, h);
+      if (bounded()) {
+        saved.board = rangeBoard();
+        rememberSnapshot(h, saved);
+      }
+      return saved;
     });
   }
   // Restore membership before a host's DOM morph, without binding, mounting
@@ -246,7 +290,7 @@
   function prepare(root, snapshot) {
     (snapshot || []).forEach(function (saved) {
       var h = histories(root).find(function (n) { return n.getAttribute('data-history') === saved.key; });
-      if (h) restoreRows(h, saved);
+      if (h && (!saved.board || saved.board === rangeBoard())) restoreRows(h, saved);
     });
   }
   function restoreRows(h, saved) {
@@ -263,10 +307,13 @@
       var record = evicted.get(row.getAttribute('data-row'));
       if (record) { makeSpacer(h, row, record.height, record, batch); changed = true; }
     });
+    // Durable membership can reopen inert payloads, but must never
+    // materialize a live spacer just because its events are remembered.
+    var members = bounded() && rememberSnapshot(h, saved);
     gaps(h).forEach(function (gap) {
       Array.from(payload(gap).children).forEach(function (row) {
         var record = evicted.get(row.getAttribute('data-row'));
-        if (!record && !wanted.has(row.getAttribute('data-row')) && !rowEntryIDs(row).some(function (id) { return entries.has(id); })) return;
+        if (!record && !wanted.has(row.getAttribute('data-row')) && !rowEntryIDs(row).some(function (id) { return entries.has(id) || members && members.has(id); })) return;
         split(gap, row);
         take(gap, 'down'); changed = true;
         if (record) makeSpacer(h, row, record.height, record, batch);
@@ -278,20 +325,31 @@
     // One linear pass: each missing row goes before the first present row
     // (or range) whose captured position follows its own.
     var live = h.querySelector('.history-gap[data-lazy]') && h.querySelector('.history-live');
-    if (live) {
+    if (live && evicted.size) {
+      var covered = members && new Set(evictedEntries(h));
       var at = new Map(), present = new Set(), kids = [], missing = [];
       (saved.order || []).forEach(function (k, i) { at.set(k, i); });
       rollingRows(h).forEach(function (n) {
         var first = -1, keys = isSpacer(n) ? spState(n).t.map(function (t) { var r = rowRecords.get(t); return r && r.key; }) : [n.getAttribute('data-row')];
+        if (covered && !isSpacer(n)) rowEntryIDs(n).forEach(function (id) { covered.add(id); });
         keys.forEach(function (k) { if (k == null) return; present.add(k); if (first < 0 && at.has(k)) first = at.get(k); });
         kids.push({ node: n, at: first });
       });
       evicted.forEach(function (savedRow, key) {
         var record = rowRecords.get(savedRow.cache);
         if (present.has(key) || !record || !rowHTML.has(record.cache)) return;
-        record.owner = h._wbRollingOwner;
+        if (covered) {
+          if (record.entries.some(function (id) { return covered.has(id); })) return;
+          record.entries.forEach(function (id) { covered.add(id); });
+        }
         missing.push({ token: record.cache, at: at.has(key) ? at.get(key) : -1 });
       });
+      // Prepending a page in front of an older cached island would
+      // reverse their order. Rebuild an incomplete run from its range.
+      if (covered && missing.length) {
+        for (var id of members) if (!covered.has(id)) { missing = []; break; }
+      }
+      missing.forEach(function (m) { rowRecords.get(m.token).owner = h._wbRollingOwner; });
       missing.sort(function (a, b) { return a.at - b.at; });
       for (var m = 0, j = 0; m < missing.length;) {
         while (j < kids.length && kids[j].at <= missing[m].at) j++;
@@ -301,6 +359,18 @@
       }
     }
     flushBatch(batch);
+    return changed;
+  }
+  function restoreDisclosures(h, saved) {
+    var folds = new Map(saved.folds || []);
+    var changed = restoreSystems(h, folds);
+    h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
+      if (d.matches('.system-run')) return;
+      var key = d.getAttribute('data-key');
+      if (folds.has(key) && isPanelOpen(d) !== folds.get(key)) setPanelOpen(d, folds.get(key));
+    });
+    // Latest pN identity wins over obsolete latest-version entry keys.
+    if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
     return changed;
   }
   function restore(root, snapshot) {
@@ -324,6 +394,7 @@
     });
     var resolved = [], items = [];
     (snapshot || []).forEach(function (saved) {
+      if (saved.board && saved.board !== rangeBoard()) return;
       var h = byKey.get(saved.key);
       if (!h) {
         var slots = templates.get(saved.key) || [], deferred = slots[0];
@@ -338,6 +409,7 @@
         }
       }
       if (!h) return;
+      rollingHosts.get(h).restored = true;
       if (panelState) panelState.snapshot(h, saved);
       resolved.push({ h: h, saved: saved });
     });
@@ -357,25 +429,15 @@
     });
     resolved.forEach(function (item) {
       var h = item.h, saved = item.saved, changed = restoreRows(h, saved);
-      // Rows a new lazy render left out come back with the topic's complete
-      // history when the reader had loaded them, or saw the topic: a new
-      // batch must not fold away the rows just read.
-      var present = new Set(rowKeys(h));
-      var keys = (saved.shown ? saved.rows : saved.loaded) || [];
-      // A matching first row key can hide a cut fold. The page's own replay
-      // clears rows and loaded, so it never starts a second restore.
-      if (h.querySelector('.history-gap[data-lazy]') && (keys.length || !bounded()) &&
-          (keys.concat((saved.evicted || []).map(function (r) { return r.key; })).some(function (k) { return !present.has(k); }) ||
-           bounded() && saved.shown && missingRangeUnits(h, saved))) rehydrate(root, saved);
-      var folds = new Map(saved.folds || []);
-      if (restoreSystems(h, folds)) changed = true;
-      h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
-        if (d.matches('.system-run')) return;
-        var key = d.getAttribute('data-key');
-        if (folds.has(key) && isPanelOpen(d) !== folds.get(key)) setPanelOpen(d, folds.get(key));
-      });
-      // Latest pN identity wins over obsolete latest-version entry keys.
-      if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
+      if (h.querySelector('.history-gap[data-lazy]')) {
+        if (bounded()) rangeRestore(h, saved);
+        else {
+          var present = new Set(rowKeys(h));
+          var keys = (saved.shown ? saved.rows : saved.loaded) || [];
+          if (keys.concat((saved.evicted || []).map(function (r) { return r.key; })).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
+        }
+      }
+      if (restoreDisclosures(h, saved)) changed = true;
       if (changed) admitted(h);
       // Owner-loaded rows stay foldable across a swap; rows the initial
       // window admitted again (the new card's own fill) included.

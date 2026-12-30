@@ -56,6 +56,7 @@
     }
     if (!row) return null;
     gap.parentElement.insertBefore(row, direction === 'up' ? gap.nextElementSibling : gap);
+    if (bounded()) rememberEntries(gap.closest('.wb-history'), rowEntryIDs(row));
     return row;
   }
   function readyHeight(row) {

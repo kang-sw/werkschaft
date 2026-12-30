@@ -660,7 +660,7 @@ for (const warm of [false, true]) test((warm ? 'warm' : 'cold') + ' lifecycle/hi
   history.appendChild(live); w.nodes[0].appendChild(history);
   let rollingQueued = 0;
   Object.assign(c, {
-    histories: () => [history], gaps: () => [], syncGapAttrs() {}, trackRolling() {}, rollingSweep() {}, rollingHosts: new Map(), queueRolling() { rollingQueued++; }, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
+    histories: () => [history], gaps: () => [], syncGapAttrs() {}, trackRolling() {}, restoreUnfolded() {}, rollingSweep() {}, rollingHosts: new Map(), queueRolling() { rollingQueued++; }, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
     cardBoard: null, swapStep: (_op, f) => f(), bootingPanes: false, live: false, worktree: false, gmenu: null,
     boardRestoreReload: c.anchorInit, startDraftRecovery() {}, tlCount() {}, apScan() {}, hostedPage: false, handedPage: false,
     syncBadge() {}, ConvoScroll: { pinPhased() {} }, pinConvo() {}, restoreSessionView() {}, nearTop() {}, swapBoot: true,

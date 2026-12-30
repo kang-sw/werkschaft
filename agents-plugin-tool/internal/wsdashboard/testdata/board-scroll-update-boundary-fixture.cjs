@@ -172,7 +172,7 @@ function historySource(on) {
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
     var rollingHosts = new Map();
     var resume = function () {}, fillLater = function () {};
-    function trackRolling() {} function rollingSweep() {}
+    function trackRolling() {} function restoreUnfolded() {} function rollingSweep() {}
     function queueRolling() {} function releasePending() {}
     var topicVisible = function () { return true; };
     ${shipped(WSW, 'stream-navigation.js', 'init')}

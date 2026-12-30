@@ -159,7 +159,10 @@
       if (spacer) { nodes++; return; }
       var e = rec.rows.get(n);
       seen.add(n);
-      if (!e) rec.rows.set(n, e = { owner: rowOwner(h, n.getAttribute('data-row')), sig: '' });
+      if (!e) {
+        rec.rows.set(n, e = { owner: rowOwner(h, n.getAttribute('data-row')), sig: '' });
+        if (bounded()) rememberEntries(h, rowEntryIDs(n));
+      }
       if (rowLedger && (e.count === undefined || all || rec.dirty.has(n))) {
         e.count = rowLedger.countDomNodes(n);
         if (!memo.has(n)) memo.set(n, rowProtection(n, sel));
@@ -195,7 +198,10 @@
     if (rec.skipped) return;
     kids.forEach(function (node) {
       if (rec.watches.has(node)) return;
-      rec.watches.set(node, trackWatch(kit.watch(node, { margin: isSpacer(node) ? ROLL_MARGIN + 'px' : '0px', onChange: function () { queueRolling(h); } })));
+      rec.watches.set(node, trackWatch(kit.watch(node, { margin: isSpacer(node) ? ROLL_MARGIN + 'px' : '0px', onChange: function (report) {
+        queueRolling(h);
+        if (rec.refresh && report.visible && !isSpacer(node)) queueEntryRefresh(h, rec);
+      } })));
     });
   }
   function rollingView(h) {
@@ -450,6 +456,8 @@
   function forgetTopic(key, opts) { collectRowCache(key, key !== undefined && !!(opts && opts.force)); }
   function dropHost(rec, h) {
     rollingHosts.delete(h);
+    cancelEntryRefresh(h, rec);
+    if (rec.unfold && rec.unfold.held) { pageRelease(rec.unfold.held); rec.unfold.held = null; }
     rec.clear = null;
     if (rec.placeholderKeep) rec.placeholderKeep.end();
     // Both watches observe the topic, which may outlive this history.

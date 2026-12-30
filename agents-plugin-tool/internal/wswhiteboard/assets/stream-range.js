@@ -206,7 +206,10 @@
     var promise = new Promise(function (resolve) {
       var held;
       function active() { return !flight || rangeFlights.get(gap) === flight; }
-      function live() { return active() && gap.isConnected && gap.closest('.wb-history') === h && lazy(gap) && rangeIdentity(gap) === state; }
+      function live() {
+        return active() && gap.isConnected && gap.closest('.wb-history') === h && lazy(gap) && rangeIdentity(gap) === state &&
+          (!flight || !flight.budget.saved || flight.binding === rangeBinding(h));
+      }
       // dropHost cancels this owner's scheduled steps. Settle their waiter
       // too, including a pin captured before a concurrent replacement.
       function cancel() {
@@ -331,6 +334,7 @@
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), parent = gap.parentElement;
     var seam = up ? gap.nextElementSibling : gap.previousElementSibling;
     rows.forEach(function (row) {
+      rememberEntries(h, rowEntryIDs(row));
       ownRangeRow(row, gap);
       parent.insertBefore(row, up ? seam : gap);
     });
@@ -347,7 +351,7 @@
       rangeCount(gap, Math.max(1, count));
     }
     // Cache hits must contribute to this page's post-write anchor read.
-    if (saved && rows.length) restoreSystems(h, new Map(saved.folds || []));
+    if (saved && rows.length) restoreDisclosures(h, saved);
     if (rows.length) admitted(h);
     return check;
   }
