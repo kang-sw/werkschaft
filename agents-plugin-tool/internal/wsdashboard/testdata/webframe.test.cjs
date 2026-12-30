@@ -10,16 +10,18 @@ const HOST = 'http://localhost:4242', PROXY = 'http://localhost:5555';
 
 // The wrapper frame between the card (its parent) and the proxied page
 // (its inner frame #f), with both windows recording what they receive.
-function boot({ beat = null, fetch } = {}) {
-  const up = [], down = [], listeners = [], intervals = [];
+function boot({ host = HOST, proxy = PROXY, beat = null, instance = null, fetch, loaded = false } = {}) {
+  const up = [], down = [], listeners = [], loads = [], intervals = [];
   // Posts are copied out of the script's realm so deepEqual compares plain data.
   const copy = m => JSON.parse(JSON.stringify(m));
   const parent = { postMessage(m, origin) { up.push({ m: copy(m), origin }); } };
   const innerWin = { postMessage(m, origin) { down.push({ m: copy(m), origin }); } };
-  const attrs = { 'data-proxy': PROXY, 'data-beat': beat };
+  const attrs = { 'data-proxy': proxy, 'data-beat': beat, 'data-instance': instance };
+  const inner = { contentWindow: innerWin, contentDocument: loaded ? null : {},
+    addEventListener(type, fn) { if (type === 'load') loads.push(fn); } };
   const ctx = {
-    document: { documentElement: { getAttribute: n => attrs[n] ?? null }, getElementById: id => id === 'f' ? { contentWindow: innerWin } : null },
-    location: { origin: HOST }, parent, fetch,
+    document: { documentElement: { getAttribute: n => attrs[n] ?? null }, getElementById: id => id === 'f' ? inner : null },
+    location: { origin: host }, parent, fetch,
     setInterval: fn => intervals.push(fn),
     addEventListener: (type, fn) => listeners.push({ type, fn }),
   };
@@ -27,13 +29,52 @@ function boot({ beat = null, fetch } = {}) {
   vm.createContext(ctx);
   vm.runInContext(source, ctx);
   const message = (source, origin, data) => { for (const l of listeners) if (l.type === 'message') l.fn({ source, origin, data }); };
-  return { ctx, parent, innerWin, up, down, intervals, message };
+  const load = () => { inner.contentDocument = null; for (const fn of loads) fn(); };
+  return { ctx, parent, inner, innerWin, up, down, intervals, message, load };
 }
 
 test('the wrapper posts frame once to its own origin', () => {
   const w = boot();
   assert.deepEqual(w.up, [{ m: { wsWeb: 'frame', proxy: PROXY }, origin: HOST }]);
   assert.deepEqual(w.intervals, [], 'no heartbeat without a beat path');
+});
+
+const ISOLATED = 'http://0123456789abcdef01234567.localhost:5555';
+
+test('init targets the exact proxy on every inner load and catches a document already loaded', () => {
+  for (const host of [HOST, 'http://127.0.0.1:4242', 'http://[::1]:4242']) {
+    const w = boot({ host, proxy: ISOLATED, loaded: true });
+    w.load();
+    w.load();
+    assert.deepEqual(w.down, [true, false, false].map(late => ({
+      m: { wsWeb: 'init', origin: host, late }, origin: ISOLATED,
+    })));
+    assert.deepEqual(w.up, [{ m: { wsWeb: 'frame', proxy: ISOLATED }, origin: host }]);
+  }
+});
+
+test('the isolated relay checks the current inner window and exact host and port on both hops', () => {
+  const host = 'http://[::1]:4242';
+  const w = boot({ host, proxy: ISOLATED });
+  w.load();
+  const ready = { wsWeb: 'ready', path: '/next' };
+  for (const origin of [host, PROXY, ISOLATED.replace('5555', '5556'), ISOLATED.replace('012', 'abc')]) {
+    w.message(w.innerWin, origin, ready);
+  }
+  w.message({}, ISOLATED, ready);
+  w.message(w.parent, HOST, { wsWeb: 'attach' });
+  w.message(w.parent, host, { wsWeb: 'init', origin: HOST });
+  w.message(w.innerWin, ISOLATED, ready);
+  w.message(w.parent, host, { wsWeb: 'attach' });
+  w.inner.contentWindow = null;
+  w.message(null, ISOLATED, ready);
+  w.message(w.innerWin, ISOLATED, ready);
+  w.load();
+  assert.deepEqual(w.up, [{ m: { wsWeb: 'frame', proxy: ISOLATED }, origin: host }, { m: ready, origin: host }]);
+  assert.deepEqual(w.down, [
+    { m: { wsWeb: 'init', origin: host, late: false }, origin: ISOLATED },
+    { m: { wsWeb: 'attach' }, origin: ISOLATED },
+  ]);
 });
 
 test('only an inner-frame message from the proxy origin is relayed up, to the wrapper origin', () => {
@@ -53,7 +94,7 @@ test('only an inner-frame message from the proxy origin is relayed up, to the wr
 test('the page cannot post the wrapper\'s own types through the relay', () => {
   const w = boot();
   w.up.length = 0;
-  for (const type of ['frame', 'gone', 'hasOwnProperty', '__proto__', 'other']) {
+  for (const type of ['frame', 'gone', 'beat', 'init', 'hasOwnProperty', '__proto__', 'constructor', 'toString', 'other']) {
     w.message(w.innerWin, PROXY, { wsWeb: type, proxy: 'http://evil.example' });
   }
   assert.deepEqual(w.up, []);
@@ -78,7 +119,7 @@ test('only a parent message from the wrapper origin is relayed down, to the prox
 test('data that is not a wsWeb message is dropped both ways', () => {
   const w = boot();
   w.up.length = 0;
-  for (const data of ['attach', null, 7, { type: 'attach' }, { wsWeb: 1 }]) {
+  for (const data of ['attach', null, 7, { type: 'attach' }, { wsWeb: 1 }, Object.create({ wsWeb: 'ready' }), Object.create({ wsWeb: 'pick' })]) {
     w.message(w.parent, HOST, data);
     w.message(w.innerWin, PROXY, data);
   }
@@ -86,13 +127,44 @@ test('data that is not a wsWeb message is dropped both ways', () => {
   assert.deepEqual(w.down, []);
 });
 
-test('the heartbeat posts gone when the registration is unknown', async () => {
-  const calls = [];
-  const w = boot({ beat: '/s/r/web/id/beat', fetch: (url, opts) => { calls.push([url, opts.method]); return Promise.resolve({ status: 404 }); } });
+test('instance beats renew only the exact proxy on 204 and signal stale leases on 404', async () => {
+  const calls = [], beat = '/s/r/web/id/beat', instance = 'tab-4_N';
+  const host = 'http://127.0.0.1:4242';
+  const statuses = [204, 503, 200, 400, null, 404];
+  const w = boot({ host, proxy: ISOLATED, beat, instance, fetch: async (url, opts) => {
+    calls.push([url, JSON.parse(JSON.stringify(opts))]);
+    const status = statuses[calls.length - 1];
+    if (status === null) throw new Error('offline');
+    return { status };
+  } });
   assert.equal(w.intervals.length, 1);
   w.up.length = 0;
-  w.intervals[0]();
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(calls, [['/s/r/web/id/beat', 'POST']]);
-  assert.deepEqual(w.up, [{ m: { wsWeb: 'gone' }, origin: HOST }]);
+  for (const _ of statuses) await w.intervals[0]();
+  assert.deepEqual(calls, statuses.map(() => [beat, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_instance_id: instance }),
+  }]));
+  assert.deepEqual(w.up, [
+    { m: { wsWeb: 'beat', proxy: ISOLATED }, origin: host },
+    { m: { wsWeb: 'gone' }, origin: host },
+  ]);
+  assert.equal(w.down.length, 0);
+});
+
+test('absent and empty instance attributes keep bodyless legacy POSTs', async () => {
+  for (const instance of [null, '']) {
+    const calls = [], beat = '/s/r/web/id/beat';
+    const w = boot({ beat, instance, fetch: async (url, opts) => {
+      calls.push([url, opts.method, opts.headers, opts.body]);
+      return { status: calls.length === 1 ? 204 : 404 };
+    } });
+    w.up.length = 0;
+    await w.intervals[0]();
+    await w.intervals[0]();
+    assert.deepEqual(calls, Array(2).fill([beat, 'POST', undefined, undefined]));
+    assert.deepEqual(w.up, [
+      { m: { wsWeb: 'beat', proxy: PROXY }, origin: HOST },
+      { m: { wsWeb: 'gone' }, origin: HOST },
+    ]);
+  }
 });

@@ -184,9 +184,7 @@
   }
   function actions(card) {
     var a = local() ? [{ icon: "external-link", title: wsT("js.preview.openext"), run: openExternal }] : [];
-    if (!card._global) {
-      if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
-    }
+    if (webPath(card)) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
     var st = !card._isPane && card._pvEdit;
     if (st && st.showEye && st.eyeBtn) a.push(st.eyeBtn);
     a.push(trackAction(card));
@@ -194,11 +192,29 @@
     if (cam) a.push(cam);
     return a;
   }
-  function openWeb(card) {
-    if (!sessionActive || card._previewClosed || card._global) return;
+  // Explorer previews can carry a separate absolute root without d.out.
+  // Check again on activation because the preview may have been retargeted.
+  function webPath(card) {
+    if (!window.WsWeb || !isActive(card) || card._global || card.disposed || root.hasAttribute("data-worktree")) return "";
     var d = card.data, p = d.path;
-    if (!d.out && d.root) p = d.root.replace(/[\\/]+$/, "") + "/" + d.path;
-    window.WsWeb.open({ path: p });
+    if (d.out || !/^html?$/.test(ext(p)) || /^~[\\/]/.test(p)) return "";
+    var absolute = /^(?:[\\/]|[a-z]:)/i, parent = /(^|[\\/])\.\.([\\/]|$)/;
+    if (parent.test(p) || (d.root && (parent.test(d.root) || absolute.test(p)))) return "";
+    if (!d.root && !absolute.test(p)) return p;
+    var project = root.getAttribute("data-project");
+    if (!project) return "";
+    var prefix = project.replace(/[\\/]+$/, "") + "/";
+    var base = d.root ? d.root.replace(/[\\/]+$/, "") + "/" : "";
+    var path = base + p;
+    if (/^[a-z]:[\\/]/i.test(project)) {
+      prefix = prefix.replace(/\\/g, "/").toLowerCase();
+      path = path.replace(/\\/g, "/").toLowerCase();
+    }
+    return path.startsWith(prefix) ? base + p : "";
+  }
+  function openWeb(card) {
+    var path = webPath(card);
+    if (path) window.WsWeb.open({ path: path });
   }
   function head(card, icon, text) {
     var d = card.data;

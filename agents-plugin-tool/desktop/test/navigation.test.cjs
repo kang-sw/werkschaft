@@ -117,3 +117,15 @@ test('URL objects, missing input and originOf', () => {
   assert.equal(nav.originOf('file:///x'), null);
   assert.equal(nav.originOf('junk'), null);
 });
+
+test('webcard candidate origins never widen the existing frame or popup policy', () => {
+  for (const origin of ['http://127.0.0.1:41001', 'http://localhost:41001', 'http://[::1]:41001', 'http://0123456789abcdef01234567.localhost:41001']) {
+    assert.equal(nav.webcardOrigin(origin + '/page?q=1'), origin);
+    assert.equal(nav.frameAllowed(origin + '/page', PIN), false);
+    assert.equal(nav.popup(origin, PIN), Popup.Browser);
+  }
+  for (const url of ['https://localhost:41001', 'http://example.com:41001', 'http://bad.localhost:41001',
+    'http://127.0.0.2:41001', 'http://user@localhost:41001', 'blob:http://localhost:41001/x', 'about:blank']) {
+    assert.equal(nav.webcardOrigin(url), null, url);
+  }
+});

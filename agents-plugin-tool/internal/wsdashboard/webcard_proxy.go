@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -30,7 +29,7 @@ import (
 
 // The web card's proxy (the card kind is webcard.js; its dashboard routes
 // are webcard_routes.go). A web card shows a page of a localhost dev server,
-// or a static file under the session root, inside the dashboard, with a
+// or a static scope (including outside folders for the local owner), with a
 // small injected script (webinject.js) that picks an element and collects
 // console errors for the composer.
 //
@@ -46,14 +45,15 @@ import (
 // every file the listener serves and can carry it to any other origin. So
 // the scope is the opened file's directory subtree when that directory lies
 // below the session root, and the opened file alone when it sits at the
-// root's top (the root's other files stay out of reach); a dot-named or
-// git-ignored path is refused at registration and on every request.
+// root's top (the root's other files stay out of reach). Owners can mount
+// outside directories and git-ignored builds; dot paths and the full
+// credential deny set remain refused at registration and on every read.
 //
 // A listener:
 //
 //   - binds 127.0.0.1 explicitly, never bindHostFor, which is every
-//     interface in LAN mode, and passes hostGuard first, so a DNS-rebinding
-//     page cannot read a registered directory under its own host name;
+//     interface in LAN mode, and checks its loopback peer and Host first.
+//     Outside scopes accept only their exact id.localhost hostname and port;
 //   - refuses a request whose Origin is present and not the listener's own
 //     (any loopback name on its port), or whose Sec-Fetch-Site is
 //     cross-site, before anything reaches the target, WebSocket upgrades
@@ -79,7 +79,9 @@ import (
 // wrapper load recreates it on the same port when it can, so the page's
 // origin, and the storage keyed to it, survive. Daemon.Close closes every
 // listener, and the registry then refuses new ones. Registrations live in
-// daemon memory only.
+// daemon memory only. Static instance registrations are removed and their
+// listener closed immediately on the last explicit release or lease expiry,
+// unless a genuine legacy load/heartbeat still keeps the target live.
 
 const (
 	// webListenerCap bounds the live listeners; a new one past it is
@@ -156,9 +158,20 @@ type webEntry struct {
 	dir     string
 	file    string
 	base    string
-	port    int
-	ln      *webListener
-	beat    time.Time
+	// Static policy is immutable after registration. mount is the lexical
+	// scope, root the session root for dot checks (the volume root outside).
+	root, mount   string
+	ownerOnly     bool
+	outside       bool
+	port          int
+	ln            *webListener
+	beat          time.Time // genuine ID-less loads and heartbeats only
+	activity      time.Time // registry retention, independent of legacy liveness
+	managed       bool
+	leases        map[string]*webLease
+	expiry        webLeaseHeap
+	origins       map[string]int
+	legacyOrigins map[string]time.Time
 }
 
 // webListener is a target's live listener.
@@ -221,24 +234,32 @@ func (g *webRegistry) run(every time.Duration) {
 	}
 }
 
-// sweep closes every listener idle past g.idle. A request in flight, an
-// open upgraded connection, or a live card keeps a listener's idle clock at
-// zero.
+// sweep expires static instance leases and closes legacy/dev listeners idle
+// past g.idle. In-flight requests, upgrades, and live cards reset the idle clock;
+// explicit static release and last-lease expiry do not wait for that clock.
 func (g *webRegistry) sweep() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
 	for _, e := range g.byKey {
 		l := e.ln
-		if l == nil {
+		g.pruneLeases(e, now)
+		if e.target == nil && e.managed && len(e.leases) == 0 && !g.legacyLive(e, now) {
+			g.releaseEntry(e)
 			continue
 		}
-		if l.inflight > 0 || len(l.conns) > 0 || now.Sub(e.beat) < g.live {
+		if l == nil {
+			if now.Sub(e.activity) >= g.idle+g.live {
+				g.forget(e)
+			}
+			continue
+		}
+		if l.inflight > 0 || len(l.conns) > 0 || g.legacyLive(e, now) || len(e.leases) > 0 {
 			l.active = now
 			continue
 		}
 		if now.Sub(l.active) >= g.idle {
-			fmt.Fprintf(g.log, "dashboard: web card listener %q on port %d closed after %s idle\n", e.key, l.port, g.idle)
+			fmt.Fprintf(g.log, "dashboard: web card listener %q on port %d closed after %s idle\n", e.id, l.port, g.idle)
 			g.closeListener(l)
 		}
 	}
@@ -329,7 +350,7 @@ func webTarget(raw string) (*url.URL, string, error) {
 // registerURL registers the dev-server page at raw and makes sure its
 // listener runs. It returns the entry and the path to open on the proxy
 // origin. A refused target is a *webRefusal; a full registry errWebCap.
-func (g *webRegistry) registerURL(raw string) (*webEntry, string, error) {
+func (g *webRegistry) registerURL(raw string, registration ...webRegistrationContext) (*webEntry, string, error) {
 	target, inner, err := webTarget(raw)
 	if err != nil {
 		return nil, "", err
@@ -344,11 +365,11 @@ func (g *webRegistry) registerURL(raw string) (*webEntry, string, error) {
 		return nil, "", &webRefusal{fmt.Sprintf("port %d is the dashboard's own", port)}
 	}
 	key := target.String()
+	if g.byKey[key] == nil && len(g.byID) >= webRegistryCap {
+		return nil, "", errWebRegistryCap
+	}
 	e, created := g.entry(key, func(e *webEntry) { e.target, e.base = target, key })
-	if _, err := g.ensure(e); err != nil {
-		if created {
-			g.forget(e)
-		}
+	if err := g.finishRegistration(e, created, registration); err != nil {
 		return nil, "", err
 	}
 	return e, inner, nil
@@ -363,62 +384,7 @@ func (g *webRegistry) registerURL(raw string) (*webEntry, string, error) {
 // the same way. It returns the entry and the path to open on the proxy
 // origin.
 func (g *webRegistry) registerDir(root, p string) (*webEntry, string, error) {
-	refuse := &webRefusal{"a web card opens a file under the session root"}
-	rel, ok := relativeInside(root, p)
-	if !ok {
-		return nil, "", refuse
-	}
-	full := filepath.Join(filepath.Clean(root), rel)
-	info, err := os.Stat(full)
-	if err != nil {
-		return nil, "", refuse
-	}
-	if webCardDenied(root, rel) {
-		return nil, "", &webRefusal{"a web card does not open a dot-named or git-ignored path"}
-	}
-	dir, inner := full, "/"
-	if !info.IsDir() {
-		if !info.Mode().IsRegular() {
-			return nil, "", refuse
-		}
-		dir, inner = filepath.Dir(full), "/"+url.PathEscape(filepath.Base(full))
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, "", refuse
-	}
-	realDir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return nil, "", refuse
-	}
-	base, err := filepath.Rel(realRoot, realDir)
-	if err != nil || (base != "." && !insideRel(base)) {
-		return nil, "", refuse
-	}
-	// Keyed by the root too: base is relative to it, so sessions whose
-	// roots nest (a repository and a subfolder of it) each get their own
-	// entry for the same directory, with their own base.
-	key, file := "dir:"+realRoot+"\x00"+realDir, ""
-	if base == "." {
-		if info.IsDir() {
-			return nil, "", &webRefusal{"a web card opens a file, or a folder below the session root, not the whole root"}
-		}
-		base, file = "", filepath.Base(full)
-		key = "file:" + realRoot + "\x00" + filepath.Join(realDir, file)
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.closed {
-		return nil, "", errWebClosed
-	}
-	e, created := g.entry(key, func(e *webEntry) { e.dir, e.file, e.base = realDir, file, filepath.ToSlash(base) })
-	if _, err := g.ensure(e); err != nil {
-		if created {
-			g.forget(e)
-		}
-		return nil, "", err
-	}
-	return e, inner, nil
+	return g.registerDirForOwner(root, p, false)
 }
 
 // entry returns the entry for key, creating it with fill when absent. The
@@ -446,28 +412,12 @@ func (g *webRegistry) forget(e *webEntry) {
 // listener started or recreated, and its port. A wrapper load counts as a
 // live card. A nil entry is an unknown id.
 func (g *webRegistry) frame(id string) (*webEntry, int, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	e := g.byID[id]
-	if e == nil {
-		return nil, 0, nil
-	}
-	e.beat = g.now()
-	port, err := g.ensure(e)
-	return e, port, err
+	return g.frameForInstance(id, "", "")
 }
 
-// heartbeat marks the target registered as id live; false for an unknown
-// id.
+// heartbeat is the legacy ID-less heartbeat entry point.
 func (g *webRegistry) heartbeat(id string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	e := g.byID[id]
-	if e == nil {
-		return false
-	}
-	e.beat = g.now()
-	return true
+	return g.beatInstance(id, "", "")
 }
 
 // ensure starts e's listener when it has none: on its last port when that
@@ -502,7 +452,10 @@ func (g *webRegistry) ensure(e *webEntry) (int, error) {
 	if e.target != nil {
 		l.proxy = g.reverseProxy(e.target)
 	}
-	l.srv = &http.Server{Handler: hostGuard(l), ReadHeaderTimeout: 10 * time.Second}
+	l.srv = &http.Server{Handler: l, ReadHeaderTimeout: 10 * time.Second}
+	if e.port != l.port {
+		e.legacyOrigins = nil // the previous bound origin is no longer registered
+	}
 	e.ln, e.port = l, l.port
 	go func() { _ = l.srv.Serve(ln) }()
 	return l.port, nil
@@ -514,6 +467,12 @@ type webHostKey struct{}
 
 // ServeHTTP serves one request on a listener (see the file comment).
 func (l *webListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The isolated hostname is never admitted by the dashboard's shared
+	// hostGuard. Check here too, so direct handler calls cannot bypass it.
+	if !loopbackPeer(r.RemoteAddr) || !l.allowedHost(r.Host) {
+		http.Error(w, "forbidden host", http.StatusForbidden)
+		return
+	}
 	g := l.g
 	g.mu.Lock()
 	l.inflight++
@@ -524,7 +483,7 @@ func (l *webListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.active = g.now()
 		g.mu.Unlock()
 	}()
-	if webForeign(r, l.port) {
+	if webForeign(r, l.port, l.e.originHost("")) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
@@ -541,27 +500,35 @@ func (l *webListener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // webForeign reports a request the proxy refuses before it reaches the
-// target: Sec-Fetch-Site cross-site, or an Origin present and not the
-// listener's own (an opaque "null" included). A request with no Origin, a
-// navigation, passes.
-func webForeign(r *http.Request, port int) bool {
-	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
-		return true
-	}
+// target: foreign Origins (an opaque "null" included) and cross-site fetches.
+// Outside listeners admit an Origin-less iframe document navigation; their
+// frame-ancestors policy still restricts framing to the dashboard.
+func webForeign(r *http.Request, port int, isolatedHost string) bool {
 	for _, o := range r.Header.Values("Origin") {
-		if !webOwnOrigin(o, port) {
+		if !webOwnOrigin(o, port, isolatedHost) {
 			return true
 		}
+	}
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		// A no-referrer dashboard wrapper navigates the isolated iframe
+		// cross-site. Its frame-ancestors policy still pins the dashboard;
+		// foreign fetch/XHR and Origin-bearing navigations remain refused.
+		return isolatedHost == "" || len(r.Header.Values("Origin")) != 0 ||
+			(r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+			r.Header.Get("Sec-Fetch-Dest") != "iframe" || r.Header.Get("Sec-Fetch-Mode") != "navigate"
 	}
 	return false
 }
 
-// webOwnOrigin reports whether origin is a listener's own: http, a loopback
-// name, and the listener's port.
-func webOwnOrigin(origin string, port int) bool {
+// webOwnOrigin accepts http on the listener's port: the exact isolated host
+// outside, or an existing dashboard loopback name for in-root/dev entries.
+func webOwnOrigin(origin string, port int, isolatedHost string) bool {
 	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "http" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Opaque != "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return false
+	}
+	if isolatedHost != "" {
+		return u.Host == net.JoinHostPort(isolatedHost, strconv.Itoa(port))
 	}
 	return loopbackHost(u.Host) && u.Port() == strconv.Itoa(port)
 }
@@ -833,9 +800,8 @@ func startTag(lower []byte, tag string) int {
 	}
 }
 
-// serveInject serves the injected script with the daemon's port baked in:
-// the script posts only to the dashboard's origin, its own host name on
-// that port.
+// serveInject embeds the daemon port so an isolated page can validate
+// the dashboard origin announced by its parent wrapper.
 func (l *webListener) serveInject(w http.ResponseWriter, r *http.Request) {
 	if !readMethod(w, r) {
 		return
@@ -880,13 +846,18 @@ func (l *webListener) serveStatic(w http.ResponseWriter, r *http.Request) {
 		fsNotFound(w)
 		return
 	}
-	f, rel, info, ok := openContained(dir, rel)
+	deny := newDenySet()
+	if !l.e.staticMountAllowed(deny) || deny.denied(filepath.Join(l.e.mount, rel)) {
+		fsNotFound(w)
+		return
+	}
+	f, rel, info, ok := deny.openLocal(dir, rel)
 	if !ok {
 		fsNotFound(w)
 		return
 	}
 	defer f.Close()
-	if webCardDenied(dir, rel) {
+	if l.e.staticPathDenied(rel) {
 		fsNotFound(w)
 		return
 	}
