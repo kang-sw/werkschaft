@@ -26,8 +26,9 @@ type companionHandoffAccepted struct {
 }
 
 // CommitCompanionHandoff accepts source input durably on an unactivated target,
-// calls bind, flushes mail once more, and publishes exactly once before releasing
-// the target. Call off-actor, under the caller's launch/close fence. bind must
+// calls bind, flushes mail once more, and publishes exactly once before closing
+// the source and transferring its mailbox tail, then releasing the target.
+// Call off-actor, under the caller's launch/close fence. bind must
 // recheck caller cancellation/disable immediately before its irreversible work;
 // publish must not call back into actor operations. It may veto publication by
 // canceling ctx before returning; activation requires that intent to survive.
@@ -110,6 +111,12 @@ func (r *Runner) CommitCompanionHandoff(ctx context.Context, prevID, nextID stri
 			if err != nil {
 				return err
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := r.transferCompanionHandoffMail(prevID, nextID); err != nil {
+			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -202,11 +209,33 @@ func (r *Runner) CommitCompanionHandoff(ctx context.Context, prevID, nextID stri
 		if commitErr = ctx.Err(); commitErr != nil {
 			return
 		}
+		if commitErr = r.transferCompanionHandoffMail(prevID, nextID); commitErr != nil {
+			return
+		}
+		if commitErr = ctx.Err(); commitErr != nil {
+			return
+		}
 		commitErr = dst.activateCompanionHandoff(prevID)
 	}) {
 		return errClosed
 	}
 	return commitErr
+}
+
+// Raw mailbox posts bypass runner admission and the remote enqueue fence. Once
+// close has barred source claims (including its close hooks), atomically move
+// the remaining store queues before releasing the staged target. An empty
+// operation is an immediate transfer, not a lifetime redirect or escrow. Retry
+// moves only what remains: never reconstruct already accepted record.Mail.
+func (r *Runner) transferCompanionHandoffMail(source, target string) error {
+	if mail, ok := r.opts.Mail.(interface {
+		TransferMail(string, string, string, []string) error
+	}); ok {
+		if err := mail.TransferMail("", source, target, nil); err != nil {
+			return fmt.Errorf("transfer companion handoff mail: %w", err)
+		}
+	}
+	return nil
 }
 
 // Publish the witness in memory only after its durable write succeeds. A failed

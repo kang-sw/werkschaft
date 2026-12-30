@@ -27,6 +27,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 type companionPooledPool struct {
@@ -82,10 +83,12 @@ func (p *companionPooledPool) await(t *testing.T) {
 // their durable stores and the fake backend's observable process history.
 type companionPooledFixture struct {
 	*companionFixture
-	pool   *companionPooledPool
-	remote *remoteMailbox
-	spec   atomic.Pointer[companionLaunchSpec]
-	cuts   atomic.Int32
+	pool      *companionPooledPool
+	remote    *remoteMailbox
+	mail      *companionPooledMail
+	closeTail func(string)
+	spec      atomic.Pointer[companionLaunchSpec]
+	cuts      atomic.Int32
 }
 
 func newCompanionPooledFixture(t *testing.T) *companionPooledFixture {
@@ -115,7 +118,8 @@ func (f *companionPooledFixture) start(t *testing.T) {
 	t.Helper()
 	f.pool = newCompanionPooledPool(t)
 	f.remote = newRemoteMailbox(io.Discard)
-	mail := mcp.NewLeadMailbox(f.dir).WithRemote(f.remote, f.remote)
+	mail := &companionPooledMail{LeadMailbox: mcp.NewLeadMailbox(f.dir).WithRemote(f.remote, f.remote)}
+	f.mail = mail
 	keys := mcp.NewAgentKeyStore()
 	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
 	reg.Backend, reg.ProcessKind = wsagent.WrapDurableBackend(f.backend), wsagent.ProcessDurable
@@ -138,7 +142,12 @@ func (f *companionPooledFixture) start(t *testing.T) {
 		TierRoles: func() ([]wsconfig.TierRole, error) {
 			return []wsconfig.TierRole{{Name: wsagent.CompactionSummaryRole, Size: "medium"}}, nil
 		},
-		OnCompanionClose: func(role, id, key, reason string) { f.rt.OnCompanionClose(role, id, key, reason) },
+		OnCompanionClose: func(role, id, key, reason string) {
+			f.rt.OnCompanionClose(role, id, key, reason)
+			if reason == "close" && f.closeTail != nil {
+				f.closeTail(id)
+			}
+		},
 	})
 	f.agents.SetCompactionSummary(wsagent.CompactionSummaryWiring{
 		Pool: f.pool,
@@ -730,6 +739,176 @@ func TestCompanionPooledPublicationSharesDisableFence(t *testing.T) {
 			f.assertStopped(t, target.ReplyID, 1)
 			if f.cuts.Load() != 0 {
 				t.Fatal("publication-only race wrote an activation audit cut")
+			}
+		})
+	}
+}
+
+type companionPooledMail struct {
+	*mcp.LeadMailbox
+	drainMu sync.Mutex
+	// Configured only while no CommitCompanionHandoff call is running.
+	transfer func(string, string, string, []string) error
+}
+
+func (m *companionPooledMail) DrainRingOrdered(root, key string, relation func(string) string) ([]wsagent.ClaimedMail, error) {
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
+	mail, err := m.LeadMailbox.DrainRingOrdered(root, key, relation)
+	return mail, err
+}
+
+func (m *companionPooledMail) TransferMail(op, source, target string, claimed []string) error {
+	if m.transfer != nil {
+		return m.transfer(op, source, target, claimed)
+	}
+	return m.LeadMailbox.TransferMail(op, source, target, claimed)
+}
+
+func TestCompanionPooledRawMailboxTail(t *testing.T) {
+	for _, fault := range []string{"none", "transfer_retry", "transfer_restart", "transferred_restart"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newCompanionPooledFixture(t)
+			prev := f.initial(t)
+			if _, err := f.agents.BeginCompanionHandoff(prev.ReplyID); err != nil {
+				t.Fatal(err)
+			}
+			store := (wsmailbox.Paths{}).Store()
+			post := func(id, marker string) {
+				t.Helper()
+				if err := store.PostSystem(id, "fixture", marker, time.Now()); err != nil {
+					t.Error(err)
+				}
+				wswake.Mailbox.Wake()
+			}
+			waitHeldMail := func(id, marker string) {
+				t.Helper()
+				wstestutil.Wait(t, "staged record claims "+marker, func() (bool, string) {
+					rec, ok := f.agents.CompanionRecord(id)
+					return ok && strings.Contains(strings.Join(rec.Mail, "\n"), marker), fmt.Sprintf("mail=%q", rec.Mail)
+				})
+			}
+			post(prev.ReplyID, "claimed-before-witness")
+			waitHeldMail(prev.ReplyID, "claimed-before-witness")
+			st, err := f.agents.CreateLead(wsagent.BackendClaude, f.root, wsagent.LeadOptions{
+				Model: "next-model", CompanionRole: mcp.CompanionRoleWork,
+				CompanionSystemPrompt: "replacement fixture", CompanionHandoffSource: prev.ReplyID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			post(st.ID, "target-own-mail")
+			waitHeldMail(st.ID, "target-own-mail")
+			// Publication runs on the source actor, after the final stage/drain.
+			// A raw store post joins neither input-admission fence.
+			published := 0
+			publish := func() {
+				published++
+				if published == 1 {
+					post(prev.ReplyID, "raw-publication-tail")
+				}
+			}
+			f.closeTail = func(id string) {
+				if id == prev.ReplyID {
+					post(id, "raw-close-hook-tail")
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			transfers := 0
+			f.mail.transfer = func(op, source, target string, claimed []string) error {
+				transfers++
+				if op != "" || source != prev.ReplyID || target != st.ID || len(claimed) != 0 {
+					t.Errorf("tail transfer arguments=%q %q %q %q", op, source, target, claimed)
+				}
+				if f.agents.IsConversationOpen(source) || !f.agents.IsCompanionHandoffHeld(target) {
+					t.Error("tail transfer ran before close or after target activation")
+				}
+				if fault == "transfer_retry" || fault == "transfer_restart" {
+					return errors.New("fixture tail transfer failure")
+				}
+				if err := f.mail.LeadMailbox.TransferMail(op, source, target, claimed); err != nil {
+					return err
+				}
+				if fault == "transferred_restart" {
+					cancel() // Interrupt after atomic transfer, before activation.
+				}
+				return nil
+			}
+			err = f.agents.CommitCompanionHandoff(ctx, prev.ReplyID, st.ID, nil, publish)
+			if transfers != 1 || published != 1 {
+				t.Fatalf("transfers=%d publications=%d err=%v", transfers, published, err)
+			}
+			if fault != "none" {
+				if err == nil || !f.agents.IsCompanionHandoffHeld(st.ID) || len(f.processes()) != 1 {
+					t.Fatalf("failed transfer activated target: err=%v held=%v starts=%d", err, f.agents.IsCompanionHandoffHeld(st.ID), len(f.processes()))
+				}
+				sourceQueue, qerr := store.ReplyQueue(prev.ReplyID)
+				want := 2
+				if fault == "transferred_restart" {
+					want = 0
+					// Replay must keep mail already claimed into the held target.
+					waitHeldMail(st.ID, "raw-publication-tail")
+					waitHeldMail(st.ID, "raw-close-hook-tail")
+				}
+				if qerr != nil || len(sourceQueue) != want {
+					t.Fatalf("source tail=%+v want=%d err=%v", sourceQueue, want, qerr)
+				}
+				f.mail.transfer = nil
+				if strings.HasSuffix(fault, "_restart") {
+					companionPooledJoin(t, "close before mailbox-tail replay", f.close)
+					if err := wsmailbox.ClosePersistent(); err != nil {
+						t.Fatal(err)
+					}
+					wsmailbox.EnablePersistent()
+					f.start(t)
+					store = (wsmailbox.Paths{}).Store()
+					// StartDaemon already restored the runner and its staged actors.
+				}
+				target, ok := f.agents.CompanionHandoffDestination(prev.ReplyID)
+				if !ok || target.ReplyID != st.ID {
+					t.Fatalf("retry destination=%+v found=%v", target, ok)
+				}
+				f.mail.transfer = func(op, source, target string, claimed []string) error {
+					f.mail.drainMu.Lock()
+					defer f.mail.drainMu.Unlock()
+					transfers++
+					terr := f.mail.LeadMailbox.TransferMail(op, source, target, claimed)
+					dq, de := store.ReplyQueue(target)
+					if terr == nil && fault != "transferred_restart" {
+						if de != nil || len(dq) != 2 || dq[0].Content != "raw-publication-tail" || dq[1].Content != "raw-close-hook-tail" {
+							t.Errorf("replay tail missing before destination claim: queue=%+v err=%v", dq, de)
+						}
+					}
+					return terr
+				}
+				err = f.agents.CommitCompanionHandoff(context.Background(), prev.ReplyID, st.ID, nil, publish)
+				if transfers != 2 {
+					t.Fatalf("replay transfers=%d want=2", transfers)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.delivered(t, st.ID, "claimed-before-witness", "target-own-mail", "raw-publication-tail", "raw-close-hook-tail")
+			if err := f.agents.CommitCompanionHandoff(context.Background(), prev.ReplyID, st.ID, nil, publish); err != nil {
+				t.Fatal(err)
+			}
+			if queue, err := store.ReplyQueue(prev.ReplyID); err != nil || len(queue) != 0 {
+				t.Fatalf("stranded predecessor mail=%+v err=%v", queue, err)
+			}
+			for _, text := range f.processes()[0].receivedSends() {
+				if strings.Contains(text, "tail") || strings.Contains(text, "claimed-before-witness") {
+					t.Fatalf("held mail reached predecessor: %q", text)
+				}
+			}
+			// Completed handoffs do not redirect mail to an old lifetime.
+			post(prev.ReplyID, "retired-address-mail")
+			if err := f.agents.CommitCompanionHandoff(context.Background(), prev.ReplyID, st.ID, nil, publish); err != nil {
+				t.Fatal(err)
+			}
+			if queue, err := store.ReplyQueue(prev.ReplyID); err != nil || len(queue) != 1 || queue[0].Content != "retired-address-mail" {
+				t.Fatalf("retired address was redirected: queue=%+v err=%v", queue, err)
 			}
 		})
 	}
