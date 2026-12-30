@@ -183,12 +183,14 @@
     var topic = topicEl ? topicEl.getAttribute("data-topic") : "";
     var itemId = row ? row.getAttribute("data-id") : "";
     var kind = pen.getAttribute("data-bpc-kind");
+    // A live panel transfer replaces the pen while this popup stays open.
+    var noteId = kind === "panel" ? pen.closest(".wb-entry").getAttribute("data-panel") : itemId;
     if (kind === "check") kind = row.hasAttribute("data-no") ? "reject" : "check";
     var store = window.WsBoardNotes, entry = store.get(key);
     function changed(state, discard) {
       if (discard) store.delete(key);
       else store.set(key, {
-        kind: state.target.kind, topic: topic, id: kind === "panel" ? pen.closest(".wb-entry").getAttribute("data-panel") : itemId, text: state.text,
+        kind: state.target.kind, topic: topic, id: noteId, text: state.text,
         voiceInput: state.voiceInput, capsules: state.capsules, mentions: state.commentMentions,
         keepEmpty: state.hasAttachments
       });
