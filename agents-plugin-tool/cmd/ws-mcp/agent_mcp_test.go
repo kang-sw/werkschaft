@@ -470,24 +470,22 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		t.Fatal(err)
 	}
 
+	// Build the descriptor in this fixture rather than a filterable subtest.
+	callerPath := os.Getenv("PATH")
+	agentMCPNoPythonEnv(t, false)
+	cmd, err := agentMCPCommand(root, "0.57.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAgentMCPHostedMetadata(t, cmd, root)
+	t.Setenv("PATH", callerPath)
+
 	holders := wsholder.New(wsholder.Options{Dir: t.TempDir()})
 	defer holders.Close()
 	runner := newAgentRunner(dashDir, io.Discard, nil, nil, nil, wsagent.ManagerHost{Manager: holders}, nil, nil, nil)
 	runner.Start(nil)
 	defer runner.Close()
 	host := runnerProxyHost(t, runner)
-	var cmd wsagent.MCPCommand
-	if !t.Run("command_without_python", func(t *testing.T) {
-		agentMCPNoPythonEnv(t, false)
-		var err error
-		cmd, err = agentMCPCommand(root, "0.57.1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertAgentMCPHostedMetadata(t, cmd, root)
-	}) {
-		return
-	}
 	// Keep the caller's Git-capable environment after the isolated Python lookup.
 	env := cmd.Env
 	for name, value := range map[string]string{
