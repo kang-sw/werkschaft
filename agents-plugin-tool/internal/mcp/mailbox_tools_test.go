@@ -1144,6 +1144,81 @@ func TestMailboxLookupPeersSelfAddressGatedByOwnership(t *testing.T) {
 // caller-context spoofing are exercised through the same playbook.read route.
 func TestMailboxWaitCommandRenderVariable(t *testing.T) {
 	t.Setenv(envCLIName, "python3 /plugin/bin/ws-mcp-launcher.py")
+
+	t.Run("hosted_redirect_without_wait_command", func(t *testing.T) {
+		for _, context := range []string{"standalone", "conversation_keyless", "lead_render", "registered_hosted"} {
+			t.Run(context, func(t *testing.T) {
+				for _, cli := range []string{"", "wsflow-cli"} {
+					name := cli
+					if name == "" {
+						name = "no_cli_name"
+					}
+					t.Run(name, func(t *testing.T) {
+						setupMailboxTestEnv(t)
+						t.Setenv(envCLIName, cli)
+						t.Setenv(envHostedSession, "")
+						t.Setenv(envHostedSessionKey, "")
+						root := t.TempDir()
+						initGit(t, root)
+						var s *Server
+						var key string
+						switch context {
+						case "conversation_keyless":
+							s = NewServerWithOptions(ServerOptions{Root: root, Env: os.Environ(), Conversation: "hosted-fixture"})
+						case "lead_render":
+							var release func()
+							var err error
+							key, err = NewAgentKeyStore().MintLead(root)
+							if err != nil {
+								t.Fatal(err)
+							}
+							s, release, err = hostedRenderServer(os.Environ(), root, HostedRender{}, key)
+							if err != nil {
+								t.Fatal(err)
+							}
+							t.Cleanup(release)
+						case "registered_hosted":
+							var err error
+							key, err = NewAgentKeyStore().MintLead(root)
+							if err != nil {
+								t.Fatal(err)
+							}
+							hostedSessionEnv(t, key)
+							s = NewServer(root, "test")
+							if s.hostedSessionKey() != key {
+								t.Fatal("fixture must resolve the registered hosted session")
+							}
+						default:
+							s = NewServer(root, "test")
+							key = mailboxLogin(t, s, 1, root)
+						}
+						if context != "lead_render" {
+							t.Cleanup(s.Close)
+						}
+						body, err := s.readPlaybook("lead-use-mailbox", key, nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if context == "standalone" {
+							want := s.cliCommandName() + " mailbox wait --session-key " + key
+							if !strings.Contains(body, "`"+want+"`") {
+								t.Fatalf("standalone redirect lost its wait command %q: %s", want, body)
+							}
+						} else {
+							for _, token := range []string{"mailbox wait", "ws-mcp-launcher.py", "wsflow-cli", "--session-key"} {
+								if strings.Contains(body, token) {
+									t.Errorf("hosted redirect contains CLI command token %q: %s", token, body)
+								}
+							}
+						}
+						if strings.Contains(body, "{{") {
+							t.Fatalf("redirect contains an unexpanded variable: %s", body)
+						}
+					})
+				}
+			})
+		}
+	})
 	// Scenario 1: key + explicit WS_MAILBOX → concrete command with the exact
 	// registered "name@scope" slug.
 	t.Run("explicit_slug", func(t *testing.T) {

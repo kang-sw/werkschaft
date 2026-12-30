@@ -56,7 +56,9 @@ func Compute(root string, opts wsconfig.Options, bodyLimit, keyLimit int) Block 
 // ComputeIn is Compute with the worktree and clone layers resolved under
 // state (the caller's cache home and environment, for a server the
 // dashboard daemon hosts for another process) rather than this process's.
-func ComputeIn(root string, opts wsconfig.Options, state wsstate.Options, bodyLimit, keyLimit int) Block {
+// machineOnly narrows rendered content while preserving ordinary per-layer overflow.
+func ComputeIn(root string, opts wsconfig.Options, state wsstate.Options, bodyLimit, keyLimit int, machineOnly ...bool) Block {
+	narrow := len(machineOnly) > 0 && machineOnly[0]
 	var all []layeredRecord
 
 	if machinePath, err := MachinePath(opts); err == nil {
@@ -112,7 +114,9 @@ func ComputeIn(root string, opts wsconfig.Options, state wsstate.Options, bodyLi
 	for _, note := range all {
 		switch {
 		case !note.Visible:
-			muted++
+			if !narrow || note.Layer == LayerMachine {
+				muted++
+			}
 		case note.Layer == LayerMachine:
 			machine = append(machine, note)
 		default:
@@ -135,7 +139,9 @@ func ComputeIn(root string, opts wsconfig.Options, state wsstate.Options, bodyLi
 		sb.WriteString(leadNoteLine(note))
 	}
 	lines, hidden := boundedLeadNotes(rest, bodyLimit, keyLimit)
-	sb.WriteString(lines)
+	if !narrow {
+		sb.WriteString(lines)
+	}
 	block := Block{}
 	if len(hidden) > 0 {
 		block.Hidden = map[Layer]int{}

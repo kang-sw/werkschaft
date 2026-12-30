@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// The adapter's status band performs this keyed read outside model calls.
+const prepareAdapterStatusSetting = "claude.status_band_enabled"
+
 // ClaudeBackend runs Claude Code headless: print mode with stream-json in
 // and out and stdin held open, one process per conversation. It keeps
 // Claude Code's own system prompt and appends the composed instruction file
@@ -648,9 +651,21 @@ func claudeWorkerMCPConfig(spec StartSpec, staticAuth bool) ([]byte, error) {
 	case spec.WSMCP != nil && spec.MCPSession != nil:
 		servers[ReservedMCPServer] = claudeHTTPServer(spec.MCPSession.URL, spec.MCPSession.Token, staticAuth)
 	case spec.WSMCP != nil:
-		servers[ReservedMCPServer] = map[string]any{"type": "stdio", "command": spec.WSMCP.Command, "args": spec.WSMCP.Args, "env": spec.WSMCP.Env}
+		entry, err := claudeStdioServer(spec.WSMCP)
+		if err != nil {
+			return nil, fmt.Errorf("claude worker: %w", err)
+		}
+		servers[ReservedMCPServer] = entry
 	}
 	return json.Marshal(map[string]any{"mcpServers": servers})
+}
+
+// claudeStdioServer validates the optional fallback before a harness is spawned.
+func claudeStdioServer(cmd *MCPCommand) (map[string]any, error) {
+	if strings.TrimSpace(cmd.Command) == "" {
+		return nil, fmt.Errorf("ws-mcp stdio fallback unavailable: Python 3 (python3 or Windows py) is missing, or the WS_MCP_HOLDER_PYTHON override is invalid")
+	}
+	return map[string]any{"type": "stdio", "command": cmd.Command, "args": cmd.Args, "env": cmd.Env}, nil
 }
 
 // claudeHTTPServer is the ws-mcp server entry for the daemon's HTTP route
@@ -1008,8 +1023,4 @@ func claudeInjectedPromptBytes(spec StartSpec) int {
 
 func claudeEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "claude_child", Wired: true, Kinds: []EscalationKind{EscalationPendingOperation, EscalationNoticeOnly}}
-}
-
-func workerDirectToolAllowed(spec StartSpec, name string) bool {
-	return spec.workerDirectTools == nil || slices.Contains(spec.workerDirectTools, name)
 }

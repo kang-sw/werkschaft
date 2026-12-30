@@ -198,18 +198,26 @@ func (i *segmentInventory) forgetArchive(id segmentIdentity, name string) int64 
 		return 0
 	}
 	var size int64
-	for n, copy := range seg.archiveCopies {
-		if copy.name == name {
-			size = copy.size
-			seg.archiveCopies = append(seg.archiveCopies[:n:n], seg.archiveCopies[n+1:]...)
-			break
+	name = compactInventoryName(id, name)
+	if len(seg.archiveCopies) == 0 {
+		if compactInventoryName(id, seg.archiveName) == name {
+			size = seg.archiveSize
+			seg.archiveName = ""
+		}
+	} else {
+		for n, archived := range seg.archiveCopies {
+			if archived.name == name {
+				size = archived.size
+				copies := make([]archiveCopyInfo, len(seg.archiveCopies)-1)
+				copy(copies, seg.archiveCopies[:n])
+				copy(copies[n:], seg.archiveCopies[n+1:])
+				seg.archiveCopies = copies
+				seg.archiveName = copies[0].name
+				break
+			}
 		}
 	}
 	seg.archiveSize -= size
-	seg.archiveName = ""
-	if len(seg.archiveCopies) > 0 {
-		seg.archiveName = seg.archiveCopies[0].name
-	}
 	if !seg.raw && seg.archiveName == "" {
 		i.deleteEntry(id)
 	} else {

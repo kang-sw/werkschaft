@@ -58,10 +58,25 @@ test("aggregate classifies each primary harness and keeps Pi optional", () => {
   assert.equal(none.choicesOk, false);
 });
 
-test("boot mounts only on a local Home, the shell arms the tour runner, and Home marks the rail docked", () => {
-  const lan = open({ local: false });
-  assert.equal(NS(lan).controller(), null);
-  assert.equal(lan.log.length, 0, "a LAN viewer makes no request");
+test("LAN Home mounts only harness cards and reads only projected status", async () => {
+  const url = "/api/account/harness-auth/status";
+  const lan = open({ local: false, search: "?onboarding=1", routes: {
+    [url]: { providers: [{ harness: "codex", available: true, status: "unknown" }] }
+  } });
+  await flush();
+  assert.equal(chapter(lan), "harness");
+  assert.equal(q(lan, ".wob-card[data-harness=codex]").getAttribute("data-state"), "unknown");
+  assert.equal(q(lan, ".wob-toc, .p0-host, .wob-pi, .wob-settings-link, [data-onboarding-tier-toggle], [data-onboarding-tour-section]"), null);
+  NS(lan).open("tour");
+  lan.win.dispatchEvent({ type: "storage", key: NS(lan).cacheKey });
+  await flush();
+  assert.equal(chapter(lan), "harness");
+  assert.deepEqual(lan.log.map(c => [c.method, c.url]), [["GET", url]]);
+  NS(lan).unmount();
+  assert.equal(q(lan, ".wob"), null);
+});
+
+test("the local shell arms the tour runner and Home marks the rail docked", () => {
   assert.equal(NS(open({ home: false })).controller(), null);
   const shell = open({ mode: "shell", home: false });
   assert.equal(shell.win.listenerCount("message"), 1, "the local shell listens for the card");

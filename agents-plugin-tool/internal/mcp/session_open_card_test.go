@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,12 +18,17 @@ import (
 type fakeCardOpenHost struct {
 	reqs []wsdashboard.CardOpenRequest
 	err  error
+	// pending answers as the host does for a target awaiting owner approval.
+	pending bool
 }
 
 func (h *fakeCardOpenHost) OpenSessionCard(_ context.Context, req wsdashboard.CardOpenRequest) (wsdashboard.CardOpenResult, error) {
 	h.reqs = append(h.reqs, req)
 	if h.err != nil {
 		return wsdashboard.CardOpenResult{}, h.err
+	}
+	if h.pending {
+		return wsdashboard.CardOpenResult{Status: wsdashboard.CardOpenPendingConfirmation, RequestID: "req-1", Kind: req.Kind, ActiveSubscribers: 1}, nil
 	}
 	return wsdashboard.CardOpenResult{Status: wsdashboard.CardOpenQueued, RequestID: "req-1", Kind: req.Kind, Path: req.Path}, nil
 }
@@ -402,6 +408,39 @@ func TestSessionOpenCardArgumentsAndResult(t *testing.T) {
 	s.cardOpen = nil
 	if !responseIsError(call(openCardExplorerArgs)) {
 		t.Error("a server without a host accepted the call")
+	}
+}
+
+// A pending request's empty host path must not read as the session root.
+func TestSessionOpenCardPendingConfirmationOmitsTarget(t *testing.T) {
+	for _, tc := range []struct{ kind, arg string }{
+		{"preview", "path"},
+		{"explorer", "dir"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			s, _, host := openCardConnection(t, wsagent.BackendClaude)
+			host.pending = true
+			target := filepath.Join(t.TempDir(), "outside-target")
+			resp := s.handleSessionOpenCard(context.Background(), json.RawMessage("1"), map[string]any{"kind": tc.kind, tc.arg: target})
+			if responseIsError(resp) {
+				t.Fatalf("pending request reported as error: %+v", resp)
+			}
+			if len(host.reqs) != 1 || host.reqs[0].Path != target {
+				t.Fatalf("requests=%+v", host.reqs)
+			}
+			text := catalogResponseText(t, resp)
+			var got map[string]any
+			if err := json.Unmarshal([]byte(text), &got); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"status": "pending_user_confirmation", "request_id": "req-1", "kind": tc.kind, "active_subscribers": float64(1)}
+			if g, w := mustJSON(t, got), mustJSON(t, want); g != w {
+				t.Errorf("result=%s, want %s", g, w)
+			}
+			if raw := mustJSON(t, resp); strings.Contains(raw, "outside-target") {
+				t.Errorf("response names the target: %s", raw)
+			}
+		})
 	}
 }
 

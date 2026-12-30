@@ -729,4 +729,15 @@ var schema = []string{
 		slot_id TEXT PRIMARY KEY,
 		delegable INTEGER NOT NULL DEFAULT 0 CHECK(delegable IN (0, 1))
 	)`,
+	// Type 2 local-only private mappings behind preview_outside global panels:
+	// path and title never enter global_panels. T1 additive table: SchemaVersion
+	// stays 1. No foreign key, so older binaries can still delete panel rows;
+	// LoadOutsidePreviews sweeps the orphans they leave. Never add it to
+	// keyedTables: a legacy reimport must not clear it.
+	`CREATE TABLE IF NOT EXISTS global_panel_previews (
+		panel_id TEXT PRIMARY KEY,
+		ref TEXT NOT NULL UNIQUE,
+		path TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT ''
+	)`,
 }

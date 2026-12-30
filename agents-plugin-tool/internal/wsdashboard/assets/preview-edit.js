@@ -524,10 +524,8 @@
     o = o || {};
     var data = { path: path };
     if (o.out) data.out = true;
-    else {
-      if (o.root) data.root = o.root;
-      if (o.line > 0) data.line = o.line;
-    }
+    else if (o.root) data.root = o.root;
+    if (o.line > 0) data.line = o.line;
     return data;
   }
   function findSessionPreview(data) {
@@ -591,6 +589,7 @@
   }
   function normGlobalData(d) {
     var out = { root: String(d && d.root || ""), path: String(d && d.path || "") };
+    if (d && d.out) { out.out = true; out.ref = d.ref; }
     if (d && +d.line > 0) out.line = Math.floor(+d.line);
     if (d && d.zoom > 0 && d.zoom !== 1) out.zoom = normPreviewZoom(d.zoom);
     return out;
@@ -609,7 +608,7 @@
     if (i < 0) return false;
     var card = globalPreviews[i], next = normGlobalData(data);
     if (isCardEditing(card)) return false;
-    if (!next.path || (next.root === (card.data.root || "") && next.path === card.data.path && (next.line || 0) === (card.data.line || 0))) return false;
+    if (!next.path || (next.ref === card.data.ref && next.root === (card.data.root || "") && next.path === card.data.path && (next.line || 0) === (card.data.line || 0))) return false;
     var seed = resetPreviewScroll(card, next);
     card.data = next;
     if (seed) restoreView(card, seed);

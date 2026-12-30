@@ -9,6 +9,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 // Instruction files a process appends to its system prompt, and the lead workflow manual.
@@ -30,6 +31,10 @@ func composeInstructions(dir string, rec Record, p Profile, level PermissionLeve
 }
 
 func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, execLocked bool, system, workerNotes, steer, scratch, harnessInstructions string, toolCatalog ...string) (string, int, error) {
+	return composeInstructionsWithPrepare(dir, rec, p, level, execLocked, system, workerNotes, steer, scratch, harnessInstructions, WorkerToolProjection{}, toolCatalog...)
+}
+
+func composeInstructionsWithPrepare(dir string, rec Record, p Profile, level PermissionLevel, execLocked bool, system, workerNotes, steer, scratch, harnessInstructions string, prepare WorkerToolProjection, toolCatalog ...string) (string, int, error) {
 	if rec.silent != nil {
 		// The private explorer has no mailbox, scratch space or delegation.
 		system = "Use only the available read-only tools. Omit session_key on ws calls. Return your answer directly."
@@ -48,6 +53,17 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 		}
 		return path, len(data), nil
 	}
+	activePrepare := prepare.PrepareMode == "enforce" && !rec.Lead && !PrepareExemptProfile(rec.Profile) && !PrepareExemptProfile(rec.Playbook)
+	// Off, shadow, warn, degraded and exempt launches keep the legacy
+	// reporting decisions so their instruction bytes stay unchanged; only an
+	// active prepare launch adds the opt-out, address and projection checks.
+	canSend := slices.Contains(p.WSTools, "mailbox.send")
+	parentAddress := rec.Parent != nil
+	if activePrepare {
+		canSend = canSend && prepare.PrepareReporting && !slices.Contains(strings.Split(system, "\n"), PlaybookNoMailboxMarker)
+		parentAddress = parentAddress && wsmailbox.IsValidReplyID(rec.Parent.ReplyID)
+	}
+	reporting := canSend && parentAddress
 	noRepoContext := noRepoContextPrompt(system)
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
@@ -72,8 +88,7 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
-		canSend := slices.Contains(p.WSTools, "mailbox.send")
-		if rec.Parent != nil && canSend {
+		if reporting {
 			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work.", rec.Parent.ReplyID) + " " + hostedMailboxCodeModeHint
 		}
 		canSpawnPlaybook := slices.Contains(p.WSTools, AgentSpawnPlaybookTool)
@@ -88,15 +103,18 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 				steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedRawSpawnSteer, ""))
 			}
 		}
-		if !canSend {
+		if !canSend || activePrepare && !reporting {
 			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedMailboxSteer, ""))
-		} else if rec.Parent != nil {
+		} else if parentAddress {
 			steer = strings.TrimSpace(strings.ReplaceAll(steer, " "+hostedMailboxCodeModeHint, ""))
 		}
 		if steer != "" {
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	if activePrepare {
+		parts = append(parts, RenderWorkerPrepare(WorkerPrepareContext{Authority: level, McpNamespace: ReservedMCPServer, Reporting: reporting}))
 	}
 	// Split-base notice: path-only classification, so it never probes for a
 	// .git entry at instruction time. Same-root sessions append nothing and
@@ -271,11 +289,14 @@ func composeCompanionInstructionsWithBytes(dir string, rec Record) (string, int,
 // applied mode; a launch passes its captured target to
 // leadManualWithMode instead.
 func (c *conv) leadManual(rec Record) string {
+	if exposure := c.restoreToolExposure(); exposure.Conversation != "" {
+		return c.leadManualWithMode(rec, appliedWorkflowMode(rec), exposure)
+	}
 	return c.leadManualWithMode(rec, appliedWorkflowMode(rec))
 }
 
-func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID) string {
-	text, err := c.renderLeadManual(rec, mode)
+func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID, exposure ...WorkerToolExposure) string {
+	text, err := c.renderLeadManual(rec, mode, exposure...)
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: workflow manual not rendered, the lead's prompt carries its key alone: %v\n", rec.ReplyID, err)
 		return ""
@@ -283,7 +304,10 @@ func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID) string {
 	return text
 }
 
-func (c *conv) renderLeadManual(rec Record, mode wsflowmode.ModeID) (string, error) {
+func (c *conv) renderLeadManual(rec Record, mode wsflowmode.ModeID, exposure ...WorkerToolExposure) (string, error) {
+	if len(exposure) > 0 && c.r.opts.LeadManualWithExposure != nil {
+		return c.r.opts.LeadManualWithExposure(rec.Backend, rec.workDir(), rec.WSKey, mode, exposure[0])
+	}
 	if c.r.opts.LeadManualWithMode != nil {
 		return c.r.opts.LeadManualWithMode(rec.Backend, rec.workDir(), rec.WSKey, mode)
 	}
@@ -304,11 +328,11 @@ func permanentWhiteboardGuidance(manual string) bool {
 // (Options.WorkerNotes). Any error is logged and never fails the spawn;
 // partial text returned alongside an error is kept so surviving layers still
 // reach the child.
-func (c *conv) workerNotes(rec Record) string {
+func (c *conv) workerNotes(rec Record, prepareMode string) string {
 	if c.r.opts.WorkerNotes == nil {
 		return ""
 	}
-	text, err := c.r.opts.WorkerNotes(rec.Root)
+	text, err := c.r.opts.WorkerNotes(rec.Root, prepareMode)
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: worker notes degraded: %v\n", rec.ReplyID, err)
 	}

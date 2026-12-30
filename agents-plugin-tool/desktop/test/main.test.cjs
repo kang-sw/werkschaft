@@ -151,7 +151,7 @@ test('caps: base features, speech only when loaded, frozen', () => {
   const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'darwin' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
     shell: 'electron', platform: 'darwin', apiVersion: 1, shellVersion: '0.1.0',
-    features: ['folder-drop.v1', 'browser.v1', 'browser.v2', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1', 'capture.clipboard.v1', 'meeting-recording.v1'],
+    features: ['folder-drop.v1', 'folder-picker.v1', 'webcard-subframe.v1', 'browser.v1', 'browser.v2', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1', 'capture.clipboard.v1', 'meeting-recording.v1'],
   });
   assert.ok(policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' }).features.includes('titlebar.v1'));
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
@@ -236,8 +236,6 @@ test('titles: notices and local pages (shell.rs)', () => {
   assert.equal(policy.noticeTitle({ reason: 'x', fallback: { version: '1.0.0' } }), 'Werkschaft — Safe Fallback v1.0.0');
   assert.equal(policy.localTitle(nav.CONNECT_VIEW), 'Werkschaft — Recovery');
   assert.equal(policy.localTitle(nav.CONNECT_VIEW, { floor_blocked: true }), 'Werkschaft — Recovery (Fallback Blocked)');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 not found' }), 'Werkschaft — Python 3 not found — Connection → Retry');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW), 'Werkschaft — Python 3 is required — Connection → Retry');
 });
 
 test('connectNotice reads RuntimeManager answers', () => {
@@ -292,23 +290,13 @@ test('connectNotice and local titles localize known daemon refusals without muta
   assert.deepEqual(policy.connectNotice({ refusal: 'Busy in 2030' }, 'ko'),
     { reason: 'Busy in 2030', fallback: null, title: 'Werkschaft — Busy in 2030' });
 
-  // noticeTitle and the Python local title follow the same rule.
+  // noticeTitle follows the same localization rule.
   assert.equal(policy.noticeTitle({ reason: raw, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
   assert.equal(policy.noticeTitle({ reason: koPlain, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
   assert.equal(policy.noticeTitle({ reason: 'Busy in 2030', fallback: null }, 'ko'), 'Werkschaft — Busy in 2030');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }, 'ko'),
-    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }),
-    'Werkschaft — Python 3 is required — Connection → Retry');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 not found' }, 'ko'),
-    'Werkschaft — Python 3 not found — 연결 → 다시 연결', 'unknown diagnostics reason is preserved');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, {}, 'ko'),
-    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
 });
 
-test('failurePage: python errors show the Python view', () => {
-  assert.equal(policy.failurePage({ code: 'python-missing' }), nav.PYTHON_VIEW);
-  assert.equal(policy.failurePage({ code: 'launch-failed', pythonRequired: true }), nav.PYTHON_VIEW);
+test('failurePage: connect errors show recovery', () => {
   assert.equal(policy.failurePage({ code: 'launch-failed' }), nav.CONNECT_VIEW);
   assert.equal(policy.failurePage(null), nav.CONNECT_VIEW);
 });
@@ -885,8 +873,97 @@ test('secondary windows and focused cards reload directly and rely on will-preve
 });
 
 test('folder drop capability is available across platforms', () => {
-  for (const platform of ['darwin', 'linux', 'win32'])
-    assert.ok(policy.buildCaps({ platform, shellVersion: '1', apiVersion: 1 }).features.includes('folder-drop.v1'));
+  for (const platform of ['darwin', 'linux', 'win32']) {
+    for (const feature of ['folder-drop.v1', 'folder-picker.v1', 'webcard-subframe.v1']) {
+      assert.ok(policy.buildCaps({ platform, shellVersion: '1', apiVersion: 1 }).features.includes(feature));
+    }
+  }
+});
+
+test('webcard IPC trusts the actual dashboard main frame and verifies before subframe navigation', async ctx => {
+  const s = await startApp(ctx);
+  const { contents, runtime, ipcMain } = s;
+  contents.navigate(PIN + '/');
+  const pair = { id: '0123456789abcdef01234567', origin: 'http://0123456789abcdef01234567.localhost:41001' };
+  const event = senderEvent(contents);
+  let calls = 0;
+  runtime.lookupWebcard = async (value, proof) => {
+    calls++;
+    assert.deepEqual(value, pair);
+    assert.equal(proof, runtime.webcardProof);
+    return true;
+  };
+  const blocked = (name, url, main = false) => {
+    let prevented = false;
+    contents.emit(name, { url, isMainFrame: main, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(blocked('will-frame-navigate', pair.origin + '/'), true);
+  const foreign = new FakeWebContents(PIN + '/');
+  foreign.mainFrame.origin = PIN;
+  for (const bad of [senderEvent(foreign), { ...event, senderFrame: { ...contents.mainFrame } },
+    { ...event, senderFrame: { url: PIN + '/', origin: PIN, parent: contents.mainFrame } }]) {
+    for (const channel of [CHANNEL.WEBCARD_ADMIT, CHANNEL.WEBCARD_REVOKE]) {
+      assert.equal(await ipcMain.invoke(channel, bad, pair), false);
+    }
+    assert.deepEqual(await ipcMain.invoke(CHANNEL.FOLDER_PICK, bad), { canceled: true });
+  }
+  assert.equal(calls, 0);
+  assert.equal(await ipcMain.invoke(CHANNEL.WEBCARD_ADMIT, event, pair), true);
+  assert.equal(blocked('will-frame-navigate', pair.origin + '/page'), false);
+  assert.equal(blocked('will-redirect', pair.origin + '/page'), false);
+  assert.equal(blocked('will-redirect', pair.origin + '/page', true), true);
+  assert.equal(blocked('will-frame-navigate', 'http://localhost:41002/'), true);
+  assert.equal(await ipcMain.invoke(CHANNEL.WEBCARD_REVOKE, event, pair), false, 'a still-active shared pair stays admitted');
+  assert.equal(blocked('will-frame-navigate', pair.origin + '/page'), false);
+  runtime.lookupWebcard = async () => false;
+  assert.equal(await ipcMain.invoke(CHANNEL.WEBCARD_REVOKE, event, pair), true);
+  assert.equal(blocked('will-frame-navigate', pair.origin + '/page'), true);
+});
+
+test('folder picker returns only the chosen directory and rechecks the sender after the dialog', async ctx => {
+  const s = await startApp(ctx);
+  s.contents.navigate(PIN + '/');
+  const event = senderEvent(s.contents);
+  s.respondDialog(async (window, options) => {
+    assert.equal(window, s.main);
+    assert.deepEqual(options.properties, ['openDirectory']);
+    return { canceled: false, filePaths: ['/fixture/site', '/fixture/ignored'] };
+  });
+  assert.deepEqual(await s.ipcMain.invoke(CHANNEL.FOLDER_PICK, event), { canceled: false, path: '/fixture/site' });
+  s.respondDialog(async () => {
+    s.contents.navigate('http://localhost:41002/');
+    return { canceled: false, filePaths: ['/fixture/site'] };
+  });
+  assert.deepEqual(await s.ipcMain.invoke(CHANNEL.FOLDER_PICK, event), { canceled: true });
+});
+
+test('webcard pin proof is private to the actual daemon and rejects a superseded lookup', async () => {
+  const { RuntimeManager } = require('../electron/runtime-manager.cjs');
+  const runtime = new RuntimeManager({ env: {}, paths: {} });
+  const pair = { id: '0123456789abcdef01234567', origin: 'http://localhost:41001' };
+  let finish;
+  const daemon = {
+    url: PIN + '/', origin: PIN, endpoint: { port: 39417, token: 'isolated-fixture-only' },
+    authJson(route, body) {
+      assert.equal(route, '/internal/webcard/lookup');
+      assert.deepEqual(body, pair);
+      return new Promise(resolve => { finish = resolve; });
+    },
+  };
+  const pin = { daemon, url: daemon.url, origin: PIN, version: 'fixture', source: 'fixture' };
+  runtime._pinned = pin;
+  const proof = runtime.webcardPin(PIN);
+  assert.ok(proof);
+  assert.equal(runtime.webcardPin('http://localhost:39417'), null);
+  assert.deepEqual(Object.keys(runtime.pinned()).sort(), ['origin', 'source', 'url', 'version']);
+  const answer = runtime.lookupWebcard(pair, proof);
+  runtime._pinned = { ...pin };
+  finish({ active: true });
+  assert.equal(await answer, null);
+  assert.notEqual(runtime.webcardPin(PIN), proof, 'same-origin replacement invalidates proof');
+  runtime._pinned = { ...pin, origin: 'http://localhost:39417' };
+  assert.equal(runtime.webcardPin('http://localhost:39417'), null);
 });
 
 test('capture sender shares the tracked top-frame gate without widening other bridges', async (ctx) => {

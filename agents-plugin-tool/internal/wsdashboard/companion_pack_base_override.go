@@ -174,6 +174,11 @@ func companionServedScriptDigest(pack *companionPack, data []byte) string {
 	if pack.info.StateMachine != nil && pack.info.StateMachine.Inherited && companionInheritsBase(pack) {
 		return companionBase().scriptDigest
 	}
+	if pack.fileMeta != nil && pack.info.StateMachine != nil {
+		if m, ok := pack.fileMeta[pack.info.StateMachine.Path]; ok {
+			return hex.EncodeToString(m.digest[:])
+		}
+	}
 	return companionScriptDigest(data)
 }
 
@@ -181,8 +186,9 @@ func resolveEffectiveClipV2(pack *companionPack, key string) ([]byte, bool) {
 	if pack == nil {
 		return nil, false
 	}
-	if data, ok := pack.clips[companionClipV2File(key)]; ok {
-		return data, true
+	if pack.hasClip(companionClipV2File(key)) {
+		data, err := pack.fileBytes(companionClipV2File(key), false)
+		return data, err == nil
 	}
 	if companionInheritsBase(pack) && !companionLocalOwnsClip(pack, key) {
 		data, ok := companionBase().clips[key]
@@ -192,8 +198,8 @@ func resolveEffectiveClipV2(pack *companionPack, key string) ([]byte, bool) {
 }
 
 func companionLegacyOwnsClip(pack *companionPack, key string) bool {
-	if pack.clips[companionClipFile(key, companionClipKindClip)] != nil ||
-		pack.clips[companionClipFile(key, companionClipKindVRMA)] != nil {
+	if pack.hasClip(companionClipFile(key, companionClipKindClip)) ||
+		pack.hasClip(companionClipFile(key, companionClipKindVRMA)) {
 		return true
 	}
 	if pack.catalog == nil {

@@ -122,6 +122,28 @@
       });
     });
   };
+  // Do not build the hub or grant its config and Settings callbacks to a
+  // remote frame. Reuse the same landing, teardown and visibility lifecycle.
+  P.mountRemote = function () {
+    var self = this;
+    var stage = this.stage = el("div", "wob-stage wob-remote");
+    var w = this.node = el("section", "wob wob-main");
+    var body = el("div", "wob-body");
+    this.view = "remote";
+    this.landing.setAttribute("data-onboarding", "card");
+    stage.setAttribute("data-onboarding", "stage");
+    w.setAttribute("data-onboarding", "card");
+    w.setAttribute("data-chapter", "harness");
+    w.setAttribute("aria-label", t("js.onboarding.harness.title"));
+    w.appendChild(body);
+    stage.appendChild(w);
+    this.place(stage);
+    this.stepApi = NS.harness.mount({
+      local: false, t: t, el: el, button: button, api: api, postJson: postJson, state: {},
+      seen: function () { return self.seen; },
+      onSeen: function (fn) { return subscribe(self.watchers, fn); }
+    }, body);
+  };
   P.renderCard = function (initialView) {
     var self = this, view = initialView || "hub";
     this.view = view;
@@ -390,7 +412,7 @@
   P.ctx = function () {
     var self = this;
     return {
-      t: t, el: el, button: button, api: api, postJson: postJson,
+      local: this.local, t: t, el: el, button: button, api: api, postJson: postJson,
       setConfig: setConfig, setConfigWith: setConfigWith, resetConfig: resetConfig,
       state: this.state,
       config: function (key) { return self.config(key); },
@@ -473,10 +495,10 @@
       if (local && NS.tour && typeof NS.tour.shellInit === "function") NS.tour.shellInit();
       return;
     }
-    if (mode !== "index" || !local) return;
+    if (mode !== "index") return;
     var grid = document.getElementById("grid");
     if (!grid) return;
-    controller = new Controller(grid);
+    controller = new Controller(grid, local);
     controller.start();
   }
 
@@ -491,7 +513,7 @@
   NS.doneKey = DONE_KEY;
   NS.controller = function () { return controller; };
   NS.open = function (id) {
-    if (!controller) return;
+    if (!controller || !controller.local) return;
     if (controller.view !== "hub" && controller.parts) controller.showHub();
     var target = id === "tour" ? "vrm" : (id || "harness");
     var i = chapterIndex(controller.list, target);

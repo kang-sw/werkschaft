@@ -275,6 +275,18 @@
         if (dbody) previewResize.observe(dbody);
       }
     }
+    // A cached frame stops its stream without unmounting the board. Drop its
+    // private prompts too, so only a fresh owner replay can restore them.
+    if (window.WsCardOpen) {
+      doc.addEventListener("ws-session-reset", window.WsCardOpen.reset);
+      window.addEventListener("pagehide", window.WsCardOpen.reset);
+      doc.addEventListener("ws-page-visibility", function () {
+        if (shHidden) window.WsCardOpen.reset();
+      });
+    }
+    function cardOpenActive(session) {
+      return session === rid && !shHidden && !shStaged && !assetsSkewed && !swapping;
+    }
     function mountBoardCards() {
       if (window.WsPreview) window.WsPreview.setup({ renderDiff: gwRender, post: worktree ? browsePost : post, toast: toast, isHidden: function () { return !!shHidden; } });
       if (window.WsPanelCard) window.WsPanelCard.setup({ mountFrames: mountFrames, boardBoxes: boardBoxes });
@@ -442,7 +454,10 @@
       if (window.WsTerm) window.WsTerm.mount($("bcol"));
       if (window.WsWeb) window.WsWeb.mount($("bcol"));
       window.WsCards.refreshLaunch();
-      if (window.WsCardOpen) window.WsCardOpen.flush(rid, typeof assetsSkewed !== "undefined" && assetsSkewed);
+      if (window.WsCardOpen) {
+        window.WsCardOpen.flush(rid, !!assetsSkewed, cardOpenActive);
+        if (shStaged) shStage(function () { window.WsCardOpen.flush(rid, assetsSkewed); });
+      }
     }
     mountBoardCards();
     // wbForm creates wbHistory near the end of page startup. Mount overview

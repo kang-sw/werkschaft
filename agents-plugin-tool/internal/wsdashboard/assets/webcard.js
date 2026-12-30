@@ -1,7 +1,7 @@
 (function () {
   // The web card (window.WsWeb), a kind on the board card framework
   // (cards.js). A card shows a page of a localhost dev server, or an HTML
-  // file under the session root, through the daemon's proxy: its iframe
+  // file or a local site directory, through the daemon's proxy: its iframe
   // loads the card's wrapper frame, which frames the proxied page on the
   // proxy's own origin and relays postMessage between that page's injected
   // script and this card. The routes and the message protocol are in
@@ -12,10 +12,9 @@
   // control shows anywhere.
   //
   // A card's record is its target, {url} (a dev server's page) or {path}
-  // (a workspace file), never the registration id: every open registers the
-  // target again and takes the id it answers, so a restored card works after
-  // a daemon restart. The record follows the page the card shows, so a
-  // restored card comes back to it.
+  // (a workspace file or local folder). Restoring a card registers the
+  // target again, even after a daemon restart. An outside folder remains
+  // the target on navigation since only the folder can be registered.
   //
   // A page that is not on this machine (http or https off loopback) is
   // not proxied: in the desktop app the card shows it in the isolated
@@ -38,7 +37,7 @@
   var BASE = 420, URL_BYTES = 2048, SELECTOR_BYTES = 512, TEXT_BYTES = 1024, LINE_BYTES = 1024, LINES = 50;
   // SETTLE is how long after the frame's load the card waits for the
   // wrapper's frame message before it takes the load for a failed one, in ms.
-  var SETTLE = 150;
+  var SETTLE = 150, READY_WAIT = 8000;
 
   function mk(tag, cls, text) {
     var e = doc.createElement(tag);
@@ -145,6 +144,67 @@
   }
   function sameTarget(a, b) { return a.url ? a.url === b.url : !!a.path && a.path === b.path; }
 
+  // Only the top dashboard has a preload. The session can use that window's
+  // bridges directly, without a message relay or exposing IPC to subframes.
+  function dashboardHost() {
+    try {
+      if (window.top && window.top.location.origin === location.origin) return window.top;
+    } catch (e) { /* inaccessible parent */ }
+    return window;
+  }
+  function desktop() {
+    var host = dashboardHost(), caps = window.WsDesktopCaps.forWindow(host);
+    // The user agent also covers the interval before a late preload declares
+    // capabilities. It can require verification, never grant it.
+    if (caps.present()) {
+      if (caps.shell() !== "electron") return null;
+    } else if (!host.werkschaftWebcard && !/Electron\//i.test(window.navigator?.userAgent)) {
+      try { if (host.__wsDesktopCaps?.shell !== "electron") return null; }
+      catch (e) { /* inaccessible declaration cannot grant admission */ }
+    }
+    return { host: host, bridge: caps.webcard() };
+  }
+  // A newly opened tab can inherit sessionStorage from its opener. Only a
+  // reload reuses that nonce. Session frames share the top document's value
+  // across SPA remounts, independently of the saved board record.
+  function instanceID(card) {
+    var host = dashboardHost(), key = "ws.dashboard.webcard.tab";
+    if (!host.__wsWebcardTab) {
+      var nonce;
+      try {
+        if (host.performance.getEntriesByType("navigation")[0]?.type === "reload") nonce = host.sessionStorage.getItem(key);
+      } catch (e) { /* storage unavailable */ }
+      if (!/^[a-f0-9]{32}$/.test(nonce)) nonce = window.crypto.randomUUID().replace(/-/g, "");
+      host.__wsWebcardTab = nonce;
+      try { host.sessionStorage.setItem(key, nonce); } catch (e) { /* page memory only */ }
+    }
+    var id = host.__wsWebcardTab + "_" + ridFor(card) + "_" + card.id;
+    return card.id && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : window.crypto.randomUUID();
+  }
+  function proxyOrigin(value, host) {
+    var u = parse(str(value));
+    return !!u && u.origin === value && u.protocol === "http:" && u.hostname === host &&
+      Number(u.port) > 0 && u.port !== location.port;
+  }
+  function registration(v, payload) {
+    if (!v || !/^[A-Za-z0-9_-]{1,128}$/.test(str(v.id)) || v.kind !== (payload.url ? "dev" : "static") ||
+        typeof v.base !== "string" || !/^\/(?![\/\\])/.test(str(v.path))) return null;
+    var reg = { id: v.id, kind: v.kind, base: v.base };
+    reg.outside = v.kind === "static" && /^(?:[a-z]:)?[\/\\]/i.test(v.base);
+    if (!("origin" in v || "origin_host" in v || "card_instance_id" in v)) return reg.outside ? null : reg;
+    if (!/^[a-f0-9]{24}$/.test(v.id) || v.card_instance_id !== payload.card_instance_id ||
+        !loopbackHost(location.hostname)) return null;
+    if (v.kind === "dev") {
+      var target = parse(payload.url);
+      if (!target || !localLink(payload.url) || originKey(target) !== v.base) return null;
+    }
+    var host = reg.outside ? v.id + ".localhost" : location.hostname;
+    if (v.origin_host !== (host === "[::1]" ? "::1" : host) || !proxyOrigin(v.origin, host)) return null;
+    reg.origin = v.origin;
+    return reg;
+  }
+  function pair(reg) { return { id: reg.id, origin: reg.origin }; }
+
   // pageURL is the address a pick or a console block names for the page at
   // p (its path, search, and hash on the proxy origin): a dev server's page
   // is its own URL; a static page is its workspace path, the registered
@@ -155,6 +215,9 @@
   function pageURL(w, p) {
     if (!w.reg) return "";
     if (w.reg.kind === "dev") return cut(oneLine(w.reg.base + p), URL_BYTES);
+    // Composer references can leave this device. Keep the local mount path
+    // out of them, even when the site navigates to a top-level file.
+    if (w.reg.outside) return cut(oneLine(w.reg.origin + p), URL_BYTES);
     var m = /^([^?#]*)(.*)$/.exec(p), name = m[1].replace(/^\//, "");
     try {
       var d = decodeURIComponent(name);
@@ -171,6 +234,7 @@
   // another file of the root.
   function record(w, p) {
     if (w.reg.kind === "dev") return { url: pageURL(w, p) };
+    if (w.reg.outside) return null;
     var name = /^\/([^?#\/]+)(?:[?#]|$)/.exec(p), d;
     if (!name) return null;
     try { d = decodeURIComponent(name[1]); } catch (e) { return null; }
@@ -193,6 +257,7 @@
   // page's script answered), the error badge, and the note.
   function paint(card) {
     var w = card.w, here = w.cur && w.reg ? pageURL(w, w.cur) : card.data.url || card.data.path || "";
+    if (w.reg && w.reg.outside) here = card.data.path;
     var ext = !!(w.ext && w.ext.on);
     if (ext) here = w.ext.url || here;
     if (!w.keepAddress && doc.activeElement !== w.bar) w.bar.value = here;
@@ -221,6 +286,63 @@
     var win = card.w.frame.contentWindow;
     if (win) win.postMessage(m, location.origin);
   }
+  function cancelWait(w) {
+    if (w.settle) clearTimeout(w.settle);
+    if (w.diagnostic) clearTimeout(w.diagnostic);
+    w.settle = w.diagnostic = 0;
+    if (w.cancelBridge) w.cancelBridge();
+  }
+  function begin(card) {
+    var w = card.w;
+    cancelWait(w);
+    w.want = w.ready = w.picking = w.armed = w.asked = false;
+    w.proxy = "";
+    w.refresh = w.pending = null;
+    w.turn++;
+    return w.turn;
+  }
+  function current(card, w, turn) {
+    return card.w === w && w.turn === turn && !w.dead && !w.release && !card.disposed;
+  }
+  // Admission is required even when reusing a dev registration for a
+  // different page. A verified origin may have expired since the last load.
+  function admit(card, navigate) {
+    var w = card.w, turn = w.turn, reg = w.reg, shell = desktop();
+    if (!shell) { navigate(); return; }
+    if (!reg.origin) { fail(card, wsT("js.web.shell")); return; }
+    if (!shell.bridge) {
+      note(card, wsT("js.web.shell"));
+      function ready() {
+        if (!current(card, w, turn) || !desktop()?.bridge) return;
+        w.cancelBridge();
+        admit(card, navigate);
+      }
+      shell.host.addEventListener("werkschaft-webcard-ready", ready);
+      w.cancelBridge = function () {
+        shell.host.removeEventListener("werkschaft-webcard-ready", ready);
+        w.cancelBridge = null;
+      };
+      return;
+    }
+    verify(shell.bridge, reg).then(function (ok) {
+      if (!current(card, w, turn)) return;
+      if (ok && desktop()?.bridge === shell.bridge) navigate();
+      else fail(card, wsT("js.web.shell"));
+    });
+  }
+  async function verify(bridge, reg) {
+    try { return await bridge.admit(pair(reg)) === true; }
+    catch (e) { return false; }
+  }
+  function refresh(card) {
+    var w = card.w, turn = w.turn, shell = desktop();
+    if (!shell || w.refresh) return;
+    w.refresh = verify(shell.bridge, w.reg).then(function (ok) {
+      if (!current(card, w, turn)) return;
+      w.refresh = null;
+      if (!ok) fail(card, wsT("js.web.shell"));
+    });
+  }
   // register asks the registration route for the card's target (or t, a
   // new one, which becomes the record once it is taken) and loads the
   // page it answers; again (a reload or a retry) keeps the page the card
@@ -230,13 +352,14 @@
     var w = card.w;
     if (!isActive(card)) return;
     w.keepAddress = false;
-    var turn = ++w.turn, want = t || card.data;
+    var turn = begin(card), want = t || card.data;
     if (card._global && (!want || !want.url)) {
       fail(card, wsT("js.web.failed", wsT("js.pins.launch.web.url_only")));
       return;
     }
     if (want.url && WN && w.ext && WN.external(want.url)) {
-      w.want = w.ready = w.picking = w.armed = w.asked = false;
+      if (w.leave) window.removeEventListener("pagehide", w.leave);
+      w.leave = null;
       w.reg = null;
       w.cur = "";
       w.frame.hidden = true;
@@ -250,15 +373,31 @@
     // already retired. Frame disposal still uses stop(card, false).
     if (w.ext && w.ext.on) { w.ext.stop(true); paint(card); }
     note(card, "");
-    var payload = card._global ? { url: want.url } : (want.url ? { url: want.url } : { path: want.path });
+    if (!w.leave) {
+      w.leave = function (event) { if (!event.persisted && card.w === w) stop(card, false); };
+      window.addEventListener("pagehide", w.leave);
+    }
+    var payload = want.url ? { url: want.url } : { path: want.path };
+    payload.card_instance_id = w.instance;
+    w.pending = payload;
+    if (payload.path) w.registering++;
     postFor(card, "web", payload, function (ok, v) {
-      if (w.dead || w.turn !== turn) return;
-      if (!ok || !v || typeof v.id !== "string" || !v.id || (v.kind !== "dev" && v.kind !== "static") || typeof v.path !== "string" || v.path.charAt(0) !== "/") {
+      var reg = ok && registration(v, payload);
+      if (payload.path) {
+        w.registering--;
+        if (w.release) {
+          release(w, reg);
+          return;
+        }
+      }
+      if (!current(card, w, turn)) return;
+      w.pending = null;
+      if (!reg) {
         fail(card, ok ? wsT("js.web.lost") : wsT("js.web.failed", str(v)));
         return;
       }
-      var p = again && w.reg && w.reg.id === v.id && w.cur ? w.cur : v.path;
-      w.reg = { id: v.id, kind: v.kind, base: str(v.base) };
+      var p = again && w.reg && w.reg.id === reg.id && w.cur ? w.cur : v.path;
+      w.reg = reg;
       if (t) {
         card.data = want.url ? { url: want.url } : { path: want.path };
         saveCard(card);
@@ -269,25 +408,42 @@
   // fail shows text in place of the page.
   function fail(card, text) {
     var w = card.w;
+    cancelWait(w);
     w.want = false;
     w.ready = w.picking = w.armed = w.asked = false;
     w.frame.hidden = true;
-    w.frame.src = "about:blank";
+    if (w.frame.parentNode) w.frame.remove();
     note(card, text);
     paint(card);
   }
-  // load points the card's frame at the wrapper for the page at p.
+  function makeFrame(card) {
+    var frame = mk("iframe", "wc-frame");
+    frame.addEventListener("load", function () {
+      if (card.w.frame === frame) loaded(card);
+    });
+    return frame;
+  }
+  // Every modern navigation has a fresh source window. A late ready or
+  // gone from the previous document cannot affect this registration.
   function load(card, p) {
-    var w = card.w;
+    var w = card.w, reg = w.reg;
     w.cur = p;
-    w.ready = w.picking = w.armed = w.asked = w.framed = false;
+    w.framed = false;
     w.errors = 0;
-    w.proxy = "";
-    w.want = true;
-    w.loads++;
-    w.frame.hidden = false;
+    if (w.frame.parentNode && reg.origin) {
+      w.frame.remove();
+      w.frame = makeFrame(card);
+    }
     paint(card);
-    w.frame.src = "/s/" + encodeURIComponent(ridFor(card)) + "/web/" + encodeURIComponent(w.reg.id) + "?p=" + encodeURIComponent(p);
+    admit(card, function () {
+      var src = "/s/" + encodeURIComponent(w.rid) + "/web/" + encodeURIComponent(reg.id) + "?p=" + encodeURIComponent(p);
+      if (reg.origin) src += "&card_instance_id=" + encodeURIComponent(w.instance) + "&origin=" + encodeURIComponent(reg.origin);
+      w.want = true;
+      note(card, "");
+      w.frame.hidden = false;
+      w.frame.src = src;
+      if (!w.frame.parentNode) card.body.appendChild(w.frame);
+    });
   }
   // retry registers again, once, when the wrapper says its registration is
   // gone or did not come up at all (a daemon restart); a second failure in
@@ -306,13 +462,14 @@
   // would take that load's flag and leave its check none, which registers
   // again and reloads the page.
   function loaded(card) {
-    var w = card.w, n = w.loads;
+    var w = card.w, turn = w.turn;
     if (w.dead || !w.want) return;
-    setTimeout(function () {
-      if (w.dead || w.loads !== n) return;
-      var framed = w.framed;
+    if (w.settle) clearTimeout(w.settle);
+    w.settle = setTimeout(function () {
+      if (!current(card, w, turn) || !w.want) return;
+      w.settle = 0;
+      if (!w.framed) retry(card);
       w.framed = false;
-      if (!framed && w.want) retry(card);
     }, SETTLE);
   }
   function reload(card) {
@@ -364,6 +521,7 @@
     if (t.url && w.reg && w.reg.kind === "dev") {
       var u = parse(t.url), b = parse(w.reg.base);
       if (u && b && originKey(u) === originKey(b)) {
+        begin(card);
         card.data = { url: t.url };
         saveCard(card);
         load(card, u.pathname + u.search + u.hash);
@@ -376,22 +534,33 @@
   // take handles a message from the card's own frame.
   function take(card, m) {
     var w = card.w, type = m.wsWeb;
+    if (!w.want || !w.reg || w.release || card.disposed) return;
     if (type === "frame") {
-      // The proxy origin is always this page's own host name on another
-      // port: anything else is not the wrapper's word, and "open in tab"
-      // must never lead off this machine.
-      var px = str(m.proxy), pre = "http://" + location.hostname + ":";
-      if (px.indexOf(pre) !== 0 || !/^\d{1,5}$/.test(px.slice(pre.length))) return;
+      if (w.reg.origin ? m.proxy !== w.reg.origin :
+          !loopbackHost(location.hostname) || !proxyOrigin(m.proxy, location.hostname)) return;
       w.proxy = m.proxy;
       w.framed = true;
       w.retried = false;
       note(card, "");
+      if (w.reg.origin && !w.ready && !w.diagnostic) {
+        var turn = w.turn;
+        w.diagnostic = setTimeout(function () {
+          if (!current(card, w, turn) || w.ready || !w.want) return;
+          w.diagnostic = 0;
+          note(card, wsT(desktop() ? "js.web.shell" : w.reg.outside ? "js.web.resolve" : "js.web.lost"));
+        }, READY_WAIT);
+      }
       paint(card);
+    } else if (type === "beat") {
+      if (w.reg.origin && m.proxy === w.reg.origin && w.proxy === m.proxy) refresh(card);
     } else if (type === "gone") {
       retry(card);
     } else if (type === "ready") {
       var p = str(m.path);
-      if (p.charAt(0) !== "/") return;
+      if (p.charAt(0) !== "/" || (w.reg.origin && !w.proxy)) return;
+      if (w.diagnostic) clearTimeout(w.diagnostic);
+      w.diagnostic = 0;
+      note(card, "");
       w.cur = p;
       w.ready = true;
       w.picking = w.armed = w.asked = false;
@@ -437,7 +606,8 @@
   });
 
   function build(card) {
-    var w = card.w = { turn: 0, loads: 0, reg: null, cur: "", proxy: "", errors: 0 };
+    var w = card.w = { turn: 0, reg: null, cur: "", proxy: "", errors: 0,
+      rid: ridFor(card), instance: instanceID(card), post: hooks.post, registering: 0 };
     card.body.textContent = "";
     var bar = mk("div", "wc-bar");
     w.bar = mk("input", "fpin wc-url");
@@ -449,8 +619,9 @@
     w.note = mk("div", "wc-note");
     w.note.setAttribute("role", "alert");
     w.note.hidden = true;
-    w.frame = mk("iframe", "wc-frame");
-    [bar, w.note, w.frame].forEach(function (n) { card.body.appendChild(n); });
+    w.frame = makeFrame(card);
+    [bar, w.note].forEach(function (n) { card.body.appendChild(n); });
+    if (!card._global) folderDrop(card.el || card.body, card);
     w.bar.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") { e.preventDefault(); w.keepAddress = false; go(card); }
@@ -463,7 +634,6 @@
       w.keepAddress = !!(zoom && zoom.ui.contains(e.relatedTarget) && w.bar.value !== w.ext.url);
       paint(card);
     });
-    w.frame.addEventListener("load", function () { loaded(card); });
     // Pick and attach go to the composer: a page without one (or a global
     // panel surviving across session swaps) gets neither.
     var hasComposer = !card._global && !!hooks.addPick;
@@ -528,9 +698,67 @@
     register(card);
   }
 
+  // Card.close is synchronous and also runs during promotion. Only a guard
+  // with a user opener may authorize removed to release this instance.
+  var guards = new WeakMap();
+  function closing(card, opener) {
+    var w = card.w;
+    if (!opener) { guards.delete(card); return true; }
+    if (card._global || !(card.data.path || w?.pending?.path)) return true;
+    var existing = guards.get(card);
+    if (existing && existing.owner === w && existing.turn === w?.turn) return existing.promise;
+    var guard = { confirmed: false, owner: w, turn: w?.turn };
+    guards.set(card, guard);
+    guard.promise = window.wsConfirm(wsT("js.web.close.confirm"), { opener: opener }).then(function (accepted) {
+      if (guards.get(card) !== guard) return false;
+      if (!accepted || card.disposed || card.w !== w || w?.dead ||
+          w?.turn !== guard.turn || !(card.data.path || w?.pending?.path)) {
+        guards.delete(card);
+        return false;
+      }
+      guard.confirmed = true;
+      return true;
+    });
+    return guard.promise;
+  }
+  function removed(card) {
+    var guard = guards.get(card), w = card.w;
+    guards.delete(card);
+    if (!guard?.confirmed || !w || w.dead || card._global || guard.owner !== w || guard.turn !== w.turn) return;
+    w.release = new Map();
+    release(w, w.reg);
+  }
+  // A close can race registration, including a reload of the same lease.
+  // Drain outstanding replies before unregistering each static ID once.
+  function release(w, reg) {
+    if (reg && reg.origin && reg.kind === "static") {
+      if (!w.release.has(reg.id)) w.release.set(reg.id, new Set());
+      w.release.get(reg.id).add(reg.origin);
+    }
+    if (w.registering) return;
+    w.release.forEach(function (origins, id) {
+      var route = "web/" + encodeURIComponent(id) + "/unregister";
+      // The dashboard post hook reads the live session ID. Pin the route
+      // explicitly when a reply outlives the originating session.
+      if (w.rid !== rid()) route = "/s/" + encodeURIComponent(w.rid) + "/" + route;
+      w.post(route, { card_instance_id: w.instance }, async function () {
+        var bridge = desktop()?.bridge;
+        // Racing replies can name the same ID before and after a rebind.
+        if (!bridge) return;
+        for (var origin of origins) {
+          try { await bridge.revoke({ id: id, origin: origin }); }
+          catch (e) { /* the shell also expires unrefreshed admissions */ }
+        }
+      });
+    });
+    w.release.clear();
+  }
   function stop(card, terminal) {
     var w = card.w;
     if (!w || w.dead) return;
+    guards.delete(card);
+    cancelWait(w);
+    if (w.leave) window.removeEventListener("pagehide", w.leave);
     w.dead = true;
     w.turn++;
     w.want = w.ready = w.picking = w.armed = w.asked = false;
@@ -540,9 +768,113 @@
   cards.register(KIND, {
     base: BASE,
     open: build,
+    closing: closing,
+    removed: removed,
     close: function (card) { stop(card, true); },
     dispose: stop
   });
+
+  // Folder bridges live on the dashboard, never on the proxied page.
+  function folderHost() {
+    var mode = root.getAttribute("data-mode");
+    if (!sessionActive || !hooks.rid || hooks.rid !== root.getAttribute("data-rid") ||
+        (mode !== "live" && mode !== "board") || root.hasAttribute("data-worktree") ||
+        root.getAttribute("data-sysopen") !== "1" || root.hasAttribute("data-login-gate")) return null;
+    var host = dashboardHost();
+    if (host !== window.top || host.document.documentElement.hasAttribute("data-login-gate")) return null;
+    return host;
+  }
+  function picker() {
+    var host = folderHost();
+    return host && window.WsDesktopCaps.forWindow(host).folderPicker();
+  }
+  function syncPicker() {
+    if (picker()) {
+      if (!ui.folder.parentNode) ui.row.appendChild(ui.folder);
+    } else if (ui.folder.parentNode) ui.folder.remove();
+  }
+  function stopPicker() {
+    ui.picking = null;
+    if (!ui.host) return;
+    ui.host.removeEventListener("werkschaft-folder-picker-ready", syncPicker);
+    window.removeEventListener("pagehide", pickerPageHide);
+    ui.host = null;
+  }
+  function pickerPageHide(e) {
+    ui.picking = null;
+    if (!e.persisted) stopPicker();
+  }
+  function watchPicker() {
+    stopPicker();
+    ui.host = folderHost();
+    if (ui.host) {
+      ui.host.addEventListener("werkschaft-folder-picker-ready", syncPicker);
+      window.addEventListener("pagehide", pickerPageHide);
+    }
+    syncPicker();
+  }
+  async function pickFolder() {
+    var bridge = picker(), session = hooks;
+    if (!bridge || ui.pop.hidden || ui.picking) return;
+    var request = ui.picking = {}, result;
+    // Keep the native call in the click's user activation.
+    try { result = await bridge.pick(); }
+    catch (e) { /* the typed address remains available */ }
+    if (request !== ui.picking) return;
+    ui.picking = null;
+    if (session !== hooks || picker() !== bridge || result?.canceled !== false || !str(result.path)) return;
+    closePop(false);
+    open({ path: result.path });
+  }
+  function folderDrop(zone, card) {
+    var w = card && card.w, drag;
+    function bridge(e) {
+      var items = e.dataTransfer?.items;
+      if (e.defaultPrevented || items?.length !== 1 || items[0].kind !== "file" || items[0].type ||
+          window.WsFilesDnd?.nativePaths() || (drag && drag.rid !== rid()) ||
+          (card && (!current(card, w, drag ? drag.turn : w.turn) || w.rid !== rid()))) return null;
+      var host = folderHost();
+      if (!host) return null;
+      var caps = window.WsDesktopCaps.forWindow(host);
+      if (caps.shell() !== "electron" || !caps.has("folder-drop.v1")) return null;
+      var drop = host.werkschaftFolderDrop;
+      return typeof drop?.pathFor === "function" ? drop : null;
+    }
+    // Drag events in the page iframe do not bubble to the session. Once a
+    // possible folder enters the card chrome, keep the drop on that card.
+    function restore() {
+      if (drag && w) w.frame.style.pointerEvents = "";
+      drag = null;
+    }
+    function over(e) {
+      if (!bridge(e)) return;
+      if (!drag) drag = { rid: rid(), turn: w?.turn };
+      if (w && w.frame.style.pointerEvents !== "none") w.frame.style.pointerEvents = "none";
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    }
+    zone.addEventListener("dragenter", over);
+    zone.addEventListener("dragover", over);
+    zone.addEventListener("dragleave", function (e) {
+      if (!zone.contains(e.relatedTarget)) restore();
+    });
+    zone.addEventListener("dragend", restore);
+    zone.addEventListener("drop", function (e) {
+      var drop = bridge(e), path;
+      restore();
+      if (!drop) return;
+      try {
+        var item = e.dataTransfer.items[0];
+        if (!item.webkitGetAsEntry()?.isDirectory) return;
+        var file = item.getAsFile();
+        if (file) path = str(drop.pathFor(file));
+      } catch (err) { return; }
+      if (!path) return;
+      e.preventDefault();
+      if (card) register(card, { path: path });
+      else { closePop(false); open({ path: path }); }
+    });
+  }
 
   // --- the toolbar's web button and URL/path popover --------------------------------
   // The button lives in the toolbar's #board-web-slot, right after the
@@ -550,6 +882,7 @@
   function closePop(refocus) {
     if (!ui.pop || ui.pop.hidden) return;
     ui.pop.hidden = true;
+    ui.picking = null;
     ui.btn.setAttribute("aria-expanded", "false");
     if (refocus) ui.btn.focus();
   }
@@ -575,6 +908,7 @@
     pop.style.maxHeight = Math.max(0, bounds.bottom - top) + "px";
   }
   function openPop() {
+    syncPicker();
     ui.in.value = "";
     ui.pop.hidden = false;
     placePop();
@@ -598,7 +932,7 @@
     pop.setAttribute("aria-label", wsT("js.web.pop.label"));
     pop.hidden = true;
     pop.appendChild(mk("div", "lb", wsT("js.web.pop.label")));
-    var row = mk("div", "tprow");
+    var row = ui.row = mk("div", "tprow");
     ui.in = mk("input", "fpin");
     ui.in.type = "text";
     ui.in.spellcheck = false;
@@ -611,6 +945,13 @@
     row.appendChild(ui.go);
     pop.appendChild(row);
     slot.appendChild(pop);
+    ui.folder = mk("button", "ibtn wc-folder");
+    ui.folder.type = "button";
+    ui.folder.innerHTML = cards.icon("folder-open");
+    ui.folder.title = wsT("js.web.folder");
+    ui.folder.setAttribute("aria-label", ui.folder.title);
+    ui.folder.addEventListener("click", pickFolder);
+    folderDrop(slot);
 
     ui.btn.addEventListener("click", function () { if (pop.hidden) openPop(); else closePop(true); });
     ui.go.addEventListener("click", function () {
@@ -677,6 +1018,7 @@
     if (w && w.reg && w.reg.kind === "dev") {
       var u = parse(nextUrl), b = parse(w.reg.base);
       if (u && b && originKey(u) === originKey(b)) {
+        begin(card);
         load(card, u.pathname + u.search + u.hash);
         return true;
       }
@@ -710,6 +1052,7 @@
     setup: function (h) { hooks = h || {}; sessionActive = true; },
     unmount: function () {
       sessionActive = false;
+      stopPicker();
       closePop(false);
       if (ui.in) ui.in.value = "";
       cards.list(KIND).forEach(function (card) { stop(card, false); });
@@ -718,9 +1061,10 @@
     // mount adds the toolbar's web button. The page mounts the card
     // framework (and the terminal kind, whose button stands first) before it.
     mount: function (col) {
-      if (ui.btn || !col) return;
+      if (!col) return;
       ui.col = col;
-      button();
+      if (!ui.btn) button();
+      if (ui.btn) watchPicker();
     },
     open: open,
     reload: reload,

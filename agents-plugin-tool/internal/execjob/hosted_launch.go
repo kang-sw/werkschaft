@@ -202,6 +202,57 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 			return HostedView{}, err
 		}
 	}
+	// A PATH-selected Bash is itself a launch. Apply the same live
+	// permission checks through each Start, before allocating a job.
+	late := func() bool {
+		if race != nil && !race.late {
+			if _, outcome, winner, ok := h.race.coord.Outcome(race.id); ok && outcome == wsracegroup.OutcomeLost {
+				race.late, race.winner = true, winner
+			}
+		}
+		return race != nil && race.late
+	}
+	// Revocation after approval is a failed launch, even when first
+	// observed before a Bash probe. Preserve its failed job below.
+	var revoked error
+	if !remotePayload && lookErr == nil && req.Shell != "" && h.bash.applies(argv) && !late() {
+		acquire := func() (func(), error) {
+			unlock, err := acquireSpawnAuthority()
+			if err != nil {
+				revoked = err
+				return nil, err
+			}
+			now, err := h.opts.Sessions.Owner(req.Owner)
+			if err == nil && now.Gen != owner.Gen {
+				err = errors.New("exec: the owning session reopened since this request was made")
+			}
+			if err == nil {
+				select {
+				case <-drain:
+					err = errors.New("exec: the daemon is stopping")
+				default:
+					h.mu.Lock()
+					err = h.launchFenceLocked(&hostedJob{origin: req.Origin, row: HostedJobRow{Owner: owner.ID, Root: req.Root, Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd}})
+					h.mu.Unlock()
+				}
+			}
+			if err == nil && late() {
+				err = errClosedBeforeStart
+			}
+			if err != nil {
+				unlock()
+				return nil, err
+			}
+			return unlock, nil
+		}
+		if err := h.bash.check(ctx, argv, realCwd, req.Environ, acquire); err != nil && revoked == nil && !late() {
+			if req.Legacy {
+				err = fmt.Errorf("exec.shell: %w", err)
+			}
+			h.raceAbandon(race, err)
+			return HostedView{}, err
+		}
+	}
 	var id string
 	var j *hostedJob
 	for attempt := 1; ; attempt++ {
@@ -250,14 +301,9 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 			return HostedView{}, err
 		}
 	}
-	if race != nil && !race.late {
-		// Another sibling won while this one waited for approval, before
-		// the job was registered for the coordinator's OnLose stop.
-		if _, outcome, winner, ok := h.race.coord.Outcome(id); ok && outcome == wsracegroup.OutcomeLost {
-			race.late, race.winner = true, winner
-		}
-	}
-	if race != nil && race.late {
+	// A sibling may have won during approval or precheck, before this
+	// job was registered for the coordinator's OnLose stop.
+	if late() {
 		// Recorded at once: no holder, no process, no mail.
 		if req.BindJob != nil {
 			if err := req.BindJob(id); err != nil {
@@ -278,7 +324,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	if req.CheckGen {
 		want = req.ExpectGen
 	}
-	var recheck error
+	recheck := revoked
 	if now, err := h.opts.Sessions.Owner(req.Owner); err != nil {
 		recheck = fmt.Errorf("exec: the owning session cannot take a job: %w", err)
 	} else if now.Gen != want {
@@ -666,21 +712,9 @@ func (h *Hosted) admit(j *hostedJob) error {
 	h.mu.Unlock()
 	h.forget(nil, retry, claim)
 	h.mu.Lock()
-	if h.closed {
+	if err := h.launchFenceLocked(j); err != nil {
 		h.mu.Unlock()
-		return errors.New("exec: the daemon is shutting down")
-	}
-	if h.ownerFences[j.row.Owner] {
-		h.mu.Unlock()
-		return errors.New("exec: the owning session is closing")
-	}
-	if j.origin != OriginUser && h.agentFencedLocked(j.row.Owner) {
-		h.mu.Unlock()
-		return errors.New("exec: the owning session is stopping its agent jobs")
-	}
-	if root, reason := h.fencedRootLocked(j); root != "" {
-		h.mu.Unlock()
-		return fmt.Errorf("exec: the worktree %s is %s", root, reason)
+		return err
 	}
 	// newID checked the id without holding h.mu through here: a launch
 	// that drew the same id may have been admitted since.
@@ -817,6 +851,22 @@ func (h *Hosted) failStart(j *hostedJob, holder string, cause error) (HostedView
 	}
 	h.save(j, row, rev)
 	return h.view(j, OutcomeDone), cause
+}
+
+func (h *Hosted) launchFenceLocked(j *hostedJob) error {
+	if h.closed {
+		return errors.New("exec: the daemon is shutting down")
+	}
+	if h.ownerFences[j.row.Owner] {
+		return errors.New("exec: the owning session is closing")
+	}
+	if j.origin != OriginUser && h.agentFencedLocked(j.row.Owner) {
+		return errors.New("exec: the owning session is stopping its agent jobs")
+	}
+	if root, reason := h.fencedRootLocked(j); root != "" {
+		return fmt.Errorf("exec: the worktree %s is %s", root, reason)
+	}
+	return nil
 }
 
 // errIDTaken: admit found the job's id taken; the launch draws again.

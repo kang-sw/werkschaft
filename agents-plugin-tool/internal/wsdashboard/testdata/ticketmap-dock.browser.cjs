@@ -133,7 +133,7 @@ async function dockSession(browser, theme, galW) {
 
   // 1. The rail keeps + · workpanel · ticketmap · git, the Ticket Map page
   // active and hosting the one docked root; one request.
-  const rail = await fr.evaluate(() => [...document.querySelectorAll('#bgal .gal-dot')].map(b => (b.dataset.sys || b.dataset.count || b.textContent) + (b.classList.contains('active') ? '*' : '')));
+  const rail = await fr.evaluate(() => [...document.querySelectorAll('#bgal .gal-dot')].map(b => (b.dataset.sys || b.dataset.count || (b.classList.contains('empty') && b.querySelector('.gal-plus-svg') ? '+' : b.textContent)) + (b.classList.contains('active') ? '*' : '')));
   assert.deepEqual(rail.slice(-4), ['+', 'workpanel', 'ticketmap*', 'git'], `${tag}: rail order ${JSON.stringify(rail)}`);
   assert.equal(await fr.evaluate(() => {
     const pg = document.querySelector('#bgal .gal-sys-page[data-page="ticketmap"]');

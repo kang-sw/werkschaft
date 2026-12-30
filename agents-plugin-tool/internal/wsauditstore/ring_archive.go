@@ -12,7 +12,6 @@ func (r *ring) detachSegment(seq uint64, archived bool) {
 			start += seg.events
 			continue
 		}
-		r.segs = append(r.segs[:n], r.segs[n+1:]...)
 		r.bytes -= seg.size
 		r.led.mu.Lock()
 		for _, id := range r.ids[start : start+seg.events] {
@@ -22,6 +21,7 @@ func (r *ring) detachSegment(seq uint64, archived bool) {
 		}
 		r.led.mu.Unlock()
 		r.view.Lock()
+		r.segs = append(r.segs[:n], r.segs[n+1:]...)
 		r.invalidateView()
 		r.events = append(append([]eventIndex(nil), r.events[:start]...), r.events[start+seg.events:]...)
 		r.ids = append(append([]*wsaudit.SourceID(nil), r.ids[:start]...), r.ids[start+seg.events:]...)
@@ -37,7 +37,7 @@ func (r *ring) detachSegment(seq uint64, archived bool) {
 		delete(r.readers, seq)
 		r.view.Unlock()
 		if rd != nil {
-			rd.release()
+			rd.retire()
 		}
 		return
 	}

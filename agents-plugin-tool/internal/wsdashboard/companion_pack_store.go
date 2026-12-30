@@ -26,11 +26,13 @@ const (
 )
 
 // CompanionPackStore loads one immutable catalog on demand. Reloads are
-// serialized with first use, and readers of a loaded catalog never wait on disk.
+// serialized with first use. Metadata reads never wait on disk; local payloads
+// are loaded through a separate bounded byte cache.
 type CompanionPackStore struct {
-	active atomic.Pointer[companionSnapshot]
-	scanMu sync.Mutex
-	open   companionPackOpen // nil selects the disk implementation
+	active   atomic.Pointer[companionSnapshot]
+	resident companionByteResidency
+	scanMu   sync.Mutex
+	open     companionPackOpen // nil selects the disk implementation
 	// installMu serializes install, update, uninstall, and dry runs. It is
 	// always taken before scanMu, never while holding it.
 	installMu    sync.Mutex
@@ -81,12 +83,17 @@ type companionPackError struct {
 }
 
 type companionPack struct {
+	fileMeta          map[string]companionFileMetadata
+	location          companionPackLocation
+	directorClips     map[string]companionDirectorClip
 	info              companionPackInfo
 	manifest          []byte
 	effectiveManifest []byte
-	assets            map[string][]byte
-	vrmVersion        string
-	size              int
+	// assets/clips contain payloads only on eager validation/write models.
+	// Published packs keep nil values as immutable membership indexes.
+	assets     map[string][]byte
+	vrmVersion string
+	size       int
 	// files is the validator's flat asset order, which the revision hashes.
 	files []string
 	// catalog is the parsed actions/sentinels state of a VRM pack, and clips
@@ -206,7 +213,7 @@ func (s *CompanionPackStore) scanLocal(snapshot *companionSnapshot, opts wsconfi
 			}
 			visited++
 			cached += pack.size
-			snapshot.add(pack)
+			snapshot.add(pack.freeze(companionPackLocation{store: s, root: filepath.Join(filepath.Dir(configPath), "companions")}))
 		}
 	}
 }

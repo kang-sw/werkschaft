@@ -11,7 +11,7 @@ const MAIN_TITLE_CONNECTING = 'Werkschaft — Connecting…';
 const TITLE = 'Werkschaft';
 
 const BASE_FEATURES = Object.freeze([
-  'folder-drop.v1', 'browser.v1', 'browser.v2', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1',
+  'folder-drop.v1', 'folder-picker.v1', 'webcard-subframe.v1', 'browser.v1', 'browser.v2', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1',
   'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
   'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1',
   'capture.clipboard.v1',
@@ -187,10 +187,6 @@ function fallbackText(version, locale = 'en') {
 
 // shell.rs local_title.
 function localTitle(page, diagnostics = {}, locale = 'en') {
-  if (page === navigation.PYTHON_VIEW) {
-    const reason = localizeDaemonReason(diagnostics.reason || translate(locale, 'policy.pythonRequired'), locale);
-    return translate(locale, 'policy.pythonTitle', { reason });
-  }
   if (diagnostics.floor_blocked || diagnostics.floorBlocked) return translate(locale, 'policy.recoveryBlocked');
   return translate(locale, 'policy.recovery');
 }
@@ -228,12 +224,9 @@ function connectNotice(result, locale = 'en') {
   return null;
 }
 
-// shell.rs show_local: which local page a connect failure shows. Python is
-// required (macOS) => the Python view; everything else => recovery.
+// shell.rs show_local: connect failures show the recovery page.
 function failurePage(error) {
-  return error && (error.code === 'python-missing' || error.pythonRequired === true)
-    ? navigation.PYTHON_VIEW
-    : navigation.CONNECT_VIEW;
+  return navigation.CONNECT_VIEW;
 }
 
 // shell.rs attach: stay on the current page when it is already at the newly

@@ -122,9 +122,11 @@ type ring struct {
 	session string
 	dir     string
 
+	// Slice shape and sequence identities also hold view; other fields are writer-owned.
 	segs        []segment
-	file        *os.File       // newest segment, held open for appends
-	seal        func(*segment) // optional writer hook, called after closing the prior tail
+	file        *os.File         // newest segment, held open for appends
+	appendIdle  appendIdleHandle // writer-owned append lifetime, independent of views
+	seal        func(*segment)   // optional writer hook, called after closing the prior tail
 	forceRotate bool
 	readOnly    error
 	// windowSeq is the segment of the latest indexed compaction, or zero
@@ -149,10 +151,11 @@ type ring struct {
 	// cut is set (under view) for actual segment loss. Recovery checks RAW
 	// gaps against generation-bound freeze coverage before calling them lost.
 	// A recreated RAW generation begins with its own recovery evidence.
-	archived bool // older RAW events moved to cold storage; guarded by view
-	cut      bool
-	readers  map[uint64]*segmentReader // held handles, guarded by view
-	unloaded bool                      // a retired ring retries through the store
+	archived   bool // older RAW events moved to cold storage; guarded by view
+	cut        bool
+	readers    map[uint64]*segmentReader // lazy identities, guarded by view
+	readerPool *segmentReaders
+	unloaded   bool // a retired ring retries through the store
 	// replayEvents is set only on a transient cold reader, never a resident ring.
 	replayEvents *[]wsaudit.Envelope
 	writeSeq     uint64
@@ -172,5 +175,5 @@ type ring struct {
 }
 
 func newRing(session, dir string) *ring {
-	return &ring{session: session, dir: dir, baselines: compactionBaselines{Complete: true}, led: newLedger(), pendingFin: map[string]uint64{}, readers: map[uint64]*segmentReader{}}
+	return &ring{session: session, dir: dir, baselines: compactionBaselines{Complete: true}, led: newLedger(), pendingFin: map[string]uint64{}, readers: map[uint64]*segmentReader{}, readerPool: &segmentReaders{now: time.Now}}
 }

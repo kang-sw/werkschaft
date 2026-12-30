@@ -582,7 +582,7 @@ func TestStoreRefusesNewerRingFormat(t *testing.T) {
 
 // TestStoreRecoversIndependentRingsModesAndHeldHandle pins recovery into the
 // in-memory index, one ring per session, 0600/0700 modes, and one held
-// append handle plus held segment readers: steady appends open nothing and
+// append handle and lazy segment readers: steady appends open nothing and
 // write no more than once each.
 func TestStoreRecoversIndependentRingsModesAndHeldHandle(t *testing.T) {
 	root := filepath.Join(tempRoot(t), "audit")

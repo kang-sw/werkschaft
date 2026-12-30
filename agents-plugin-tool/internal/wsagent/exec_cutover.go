@@ -24,7 +24,7 @@ var ExecWSTools = []string{"exec.locked", "exec.run", "exec.shell", "exec.stop",
 
 // CodexReadWSTools are the read-only tools a cutover Codex session reads
 // with in place of its shell; ws-mcp admits them for Codex only.
-var CodexReadWSTools = []string{"fs.read", "fs.grep", "fs.list", "code.symbols"}
+var CodexReadWSTools = []string{"fs.read", "fs.grep", "fs.list", "code.symbols", "fs.glob"}
 
 // envNoAgent is ws-mcp's agentless product switch: it hides the exec tools,
 // so a session under it has no replacement for its native ones.
@@ -180,9 +180,9 @@ func (c *conv) cutoverVersionFor(rec Record, since, binary string) (bool, string
 // fs.* read tools.
 func cutoverReplacement(life LifecyclePolicy) []string {
 	if life.ExecReadTools {
-		// code.symbols is listed when admitted but replaces no native tool,
-		// so an allowlist without it keeps the cutover.
-		return append([]string{"exec.shell"}, slices.DeleteFunc(slices.Clone(CodexReadWSTools), func(name string) bool { return name == "code.symbols" })...)
+		// code.symbols and fs.glob are listed when admitted but replace no
+		// native tool, so allowlists without them keep the cutover.
+		return append([]string{"exec.shell"}, slices.DeleteFunc(slices.Clone(CodexReadWSTools), func(name string) bool { return name == "code.symbols" || name == "fs.glob" })...)
 	}
 	return []string{"exec.shell"}
 }

@@ -42,6 +42,9 @@ const CHANNELS = Object.freeze({
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
   CARD_RELOAD: 'ws:card-reload',
   INIT: 'ws:init',
+  FOLDER_PICK: 'ws:folder:pick',
+  WEBCARD_ADMIT: 'ws:webcard:admit',
+  WEBCARD_REVOKE: 'ws:webcard:revoke',
   BROWSER: 'ws:browser',
   BROWSER_STATE: 'ws:browser-state',
   NOTIFY_CLICK: 'ws:notify-click',
@@ -670,6 +673,37 @@ function installFrontendLog(origin) {
   expose('werkschaftFrontendLog', Object.freeze({ mirror }));
 }
 
+function installWebcard(init, caps) {
+  const live = () => isTop() && location.origin === init.origin && !loginGate();
+  if (caps.features.includes('folder-picker.v1')) {
+    expose('werkschaftFolderPicker', Object.freeze({
+      pick: async () => {
+        if (!live() || !activated()) return { canceled: true };
+        try {
+          const result = await ipcRenderer.invoke(CHANNELS.FOLDER_PICK);
+          if (!live() || result?.canceled !== false || typeof result.path !== 'string' || !result.path) return { canceled: true };
+          return { canceled: false, path: result.path };
+        } catch { return { canceled: true }; }
+      },
+    }));
+    window.dispatchEvent(new Event('werkschaft-folder-picker-ready'));
+  }
+  if (caps.features.includes('webcard-subframe.v1')) {
+    const invoke = async (channel, pair) => {
+      if (!live() || typeof pair?.id !== 'string' || typeof pair?.origin !== 'string') return false;
+      try {
+        const result = await ipcRenderer.invoke(channel, { id: pair.id, origin: pair.origin });
+        return live() && result === true;
+      } catch { return false; }
+    };
+    expose('werkschaftWebcard', Object.freeze({
+      admit: pair => invoke(CHANNELS.WEBCARD_ADMIT, pair),
+      revoke: pair => invoke(CHANNELS.WEBCARD_REVOKE, pair),
+    }));
+    window.dispatchEvent(new Event('werkschaft-webcard-ready'));
+  }
+}
+
 function installAll(init) {
   installFrontendLog(init.origin);
   const caps = installCaps(init.caps);
@@ -680,6 +714,7 @@ function installAll(init) {
   installDrag();
   installBrowser();
   if (caps.features.includes('folder-drop.v1')) installFolderDrop();
+  installWebcard(init, caps);
   if (caps.features.includes('speech.v1')) installSpeech();
   if (caps.features.includes('audio-duck.v1')) installAudioDuck();
   if (caps.features.includes('meeting-recording.v1')) installMeetingRecording();

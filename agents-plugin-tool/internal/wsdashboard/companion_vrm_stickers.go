@@ -148,7 +148,14 @@ func normalizeCompanionCosmetics(pack *companionPack) {
 	if _, ok := obj["stickers"]; ok {
 		stickers, _ := parseCompanionStickers(obj)
 		for key, sticker := range stickers {
-			if data, ok := pack.assets[sticker.File]; !ok || checkCompanionStickerRaster(sticker.File, data) != nil {
+			data, ok := pack.assets[sticker.File]
+			valid := ok
+			if pack.fileMeta != nil {
+				valid = valid && pack.fileMeta[sticker.File].stickerValid
+			} else {
+				valid = valid && checkCompanionStickerRaster(sticker.File, data) == nil
+			}
+			if !valid {
 				delete(stickers, key)
 				addWarning(fmt.Sprintf("stickers.%.64s: missing or invalid raster; dropped", key))
 			}

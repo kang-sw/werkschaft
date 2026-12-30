@@ -78,13 +78,13 @@
     "bfs.opt.lbl": "Optional",
     "bfs.opt.note": "Only the native voice input add-on for macOS and Windows needs Rust. OS packaging tools are needed only to create installers.",
     "sec.title": "Code Signing & Local Security Policy",
-    "sec.policy": "Apache-2.0 · Security policy ↗",
+    "sec.policy": "Apache-2.0 · Code signing policy ↗",
     "sec.signing": "Platform Signing Status",
     "sec.mac": "macOS builds are unsigned and not notarized. If Gatekeeper blocks the app after you verify its digest, go to System Settings → Privacy & Security → Open Anyway.",
-    "sec.win": "Windows builds are unsigned while SignPath enrollment is pending. SmartScreen may warn on first launch. Verify SHA-256 before running.",
+    "sec.win": "Werkschaft has not yet applied for SignPath approval. Current Windows builds are unsigned. Free code signing provided by SignPath.io, certificate by SignPath Foundation. SmartScreen may warn on first launch. Verify SHA-256 before running.",
     "sec.lin": "Linux uses AppImage. Desktop updates verify SHA-256 and Minisign signatures separately from platform code signing.",
     "sec.local": "Local Execution",
-    "sec.daemon": "The daemon listens only on loopback. Werkschaft operates no cloud relay and collects no telemetry. Optional Remote Chat uses a relay you deploy.",
+    "sec.daemon": "The daemon listens on loopback by default. LAN access is optional. Werkschaft operates no cloud relay and collects no telemetry. Optional Remote Chat uses a relay you deploy and configure.",
     "sec.harness": "Werkschaft works with Claude Code, Codex, Antigravity, Pi, and the built-in Werk harness. Each harness connects directly to its provider.",
     "sec.credentials": "Credentials stay with your CLI, in the OS keychain, or in local files only you can read."
   };
@@ -167,13 +167,13 @@
     "bfs.opt.lbl": "선택",
     "bfs.opt.note": "Rust는 macOS와 Windows의 네이티브 음성 입력 애드온에만 필요합니다. 운영체제별 패키징 도구는 설치 파일을 만들 때만 필요합니다.",
     "sec.title": "코드 서명 및 로컬 보안 정책",
-    "sec.policy": "Apache-2.0 · 보안 정책 전문 ↗",
+    "sec.policy": "Apache-2.0 · 코드 서명 정책 ↗",
     "sec.signing": "플랫폼 서명 상태",
     "sec.mac": "macOS 빌드는 서명과 공증을 받지 않았습니다. 해시 검증 후 Gatekeeper가 실행을 차단하면 시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기를 선택하세요.",
-    "sec.win": "Windows 빌드는 SignPath 등록 대기 중으로 서명되지 않았습니다. 첫 실행 시 SmartScreen 경고가 표시될 수 있으니 실행 전에 SHA-256 해시를 대조하세요.",
+    "sec.win": "Werkschaft는 아직 SignPath 승인을 신청하지 않았습니다. 현재 Windows 빌드는 서명되지 않았습니다. Free code signing provided by SignPath.io, certificate by SignPath Foundation. 첫 실행 시 SmartScreen 경고가 표시될 수 있으니 실행 전에 SHA-256 해시를 대조하세요.",
     "sec.lin": "Linux는 AppImage로 배포합니다. 데스크톱 업데이트는 플랫폼 코드 서명과 별도로 SHA-256 해시와 Minisign 서명을 검증합니다.",
     "sec.local": "로컬 실행 범위",
-    "sec.daemon": "데몬은 로컬 루프백에서만 연결을 받습니다. Werkschaft는 클라우드 중계 서버를 운영하거나 사용 정보를 수집하지 않습니다. 원격 채팅을 켜면 직접 배포한 중계 서버를 사용합니다.",
+    "sec.daemon": "데몬은 기본적으로 로컬 루프백에서만 연결을 받습니다. LAN 접속은 선택 사항입니다. Werkschaft는 클라우드 중계 서버를 운영하거나 사용 정보를 수집하지 않습니다. 원격 채팅(선택)은 직접 배포하고 설정한 중계 서버를 사용합니다.",
     "sec.harness": "Werkschaft는 Claude Code, Codex, Antigravity, Pi, 내장 Werk 하네스를 지원합니다. 각 하네스는 해당 제공업체에 직접 연결합니다.",
     "sec.credentials": "인증 정보는 기존 CLI, 운영체제 키체인 또는 소유자만 읽을 수 있는 로컬 파일에 보관됩니다."
   };

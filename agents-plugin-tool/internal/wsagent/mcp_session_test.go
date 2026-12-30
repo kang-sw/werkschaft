@@ -218,7 +218,6 @@ func TestMCPSessionEnv(t *testing.T) {
 // has no session variables; an older one expands it from its environment.
 // The token is in neither case in its arguments.
 func TestClaudeWorkerMCPOverHTTP(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -231,13 +230,13 @@ func TestClaudeWorkerMCPOverHTTP(t *testing.T) {
 		{"env_fallback", "2.1.357 (Claude Code)", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+			withoutPython(t)
 			fake, out, outEnv := standin(t)
 			spec := claudeSpec(t, `{"backend":"claude","tools":["Read"],"ws_tools":["tickets.query"],"mcp_servers":{"docs":{"command":"docs-mcp"}}}`)
 			spec.Root, spec.Dir = t.TempDir(), t.TempDir()
 			// Both cases run one stand-in binary, so each needs its own cache.
 			spec.shardVersions = &shardVersionCache{}
-			spec.WSMCP = &MCPCommand{Command: "/bin/ws-mcp", Env: map[string]string{EnvAllowedTools: "tickets.query"}}
+			spec.WSMCP = &MCPCommand{Env: map[string]string{EnvAllowedTools: "tickets.query"}}
 			const token = "0123456789abcdef-session-token"
 			type started struct {
 				env []string
@@ -395,12 +394,13 @@ func (h *leadHarness) startAt(endpoint string) {
 // and its record, a later daemon that rejoins the process restores the
 // token, and the process's end voids and forgets it.
 func TestClaudeLeadMCPOverHTTP(t *testing.T) {
+	withoutPython(t)
 	shortStartWait(t)
 	bundle := leadBundledFixture(t, "wsflow")
 	h := newLeadHarness(t)
+	h.opts.environ = os.Environ
 	h.opts.WSMCP = func(root string) (MCPCommand, error) {
-		return MCPCommand{Command: "python3", Args: []string{"launcher.py", "serve", "--stdio"},
-			Env: map[string]string{"WS_RSRC_ROOT": filepath.Join(bundle, "rsrc"), "WS_MCP_PROJECT_ROOT": root}}, nil
+		return MCPCommand{Env: map[string]string{"WS_RSRC_ROOT": filepath.Join(bundle, "rsrc"), "WS_MCP_PROJECT_ROOT": root}}, nil
 	}
 	const endpoint = "http://127.0.0.1:1"
 	h.startAt(endpoint)

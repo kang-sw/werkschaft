@@ -8,7 +8,7 @@
       HARNESS_ORDER, HARNESS_META, SLOTS_DESCRIPTION_KEY, LOGIN_CARRIERS, authPillOf,
       el, append, button, t, h, nav, pending, group, state, binaryCtrl,
       hasBinaryItem, hasHarnessAuth, changeSlot, closeModePicker, cancelSlotRename,
-      openModePicker, toggleSlotAddEditor, openRename, changeHarnessAuth,
+      openModePicker, toggleSlotAddEditor, openRename, changeHarnessAuth, startDefaultLogin,
       slotDrawer, authDrawer, authAttemptOf, harnessAuthNotice
     } = deps;
 
@@ -41,7 +41,10 @@
       const blocked = state.slotBusy || state.harnessAuthBusy || anySignActive;
       const binAvailable = !binaryItem || !binaryCtrl || binaryCtrl.normalize(binaryItem).isAvailable;
       // Header: binary actions only; login actions live on rows and the footer.
-      if (binaryCtrl && binaryItem) binaryCtrl.renderHeaderActions(harness, binaryItem, block.acts);
+      if (binaryCtrl && binaryItem) {
+        state.installer?.actions(block.acts, binaryItem, meta.title, "settings");
+        binaryCtrl.renderHeaderActions(harness, binaryItem, block.acts);
+      }
 
       if (state.renameState && state.renameState.harness === harness &&
           (!list.some(s => s.id === state.renameState.slotId) ||
@@ -113,10 +116,10 @@
           const lockedOut = isDefault && !LOGIN_CARRIERS.includes(harness) && !slot.active;
           const tip = lockedOut ? t("js.settings.account.agy_default_refresh_blocked") : "";
           const rfBtn = h.ab(t("js.settings.account.slot_refresh_login"), () => {
-            if (modes.length > 1) {
-              openModePicker(harness, isDefault ? "default" : "managed", slot.id, modes, label);
-            } else if (isDefault) {
-              changeHarnessAuth("harness-auth/start", LOGIN_CARRIERS.includes(harness) ? {harness, mode: modes[0] || "browser"} : {harness});
+            if (isDefault) {
+              startDefaultLogin(harness);
+            } else if (modes.length > 1) {
+              openModePicker(harness, "managed", slot.id, modes, label);
             } else {
               cancelSlotRename(harness, slot.id);
               changeSlot("slots/sign-in/start", {harness, slot_id: slot.id, mode: modes[0] || "browser", reauth: true});

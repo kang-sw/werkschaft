@@ -1,6 +1,7 @@
 package wsauditstore
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -35,6 +36,16 @@ type retainedSegment struct {
 	sealed        bool
 }
 
+// directorySegmentIdentity omits the directory already owned by byDir's key.
+type directorySegmentIdentity struct {
+	seq  uint64
+	seal int64
+}
+
+func (id segmentIdentity) inDirectory() directorySegmentIdentity {
+	return directorySegmentIdentity{id.seq, id.seal}
+}
+
 type archiveCopyInfo struct {
 	name string
 	size int64
@@ -47,7 +58,7 @@ type archiveCopyInfo struct {
 type segmentInventory struct {
 	mu                sync.RWMutex
 	entries           map[segmentIdentity]retainedSegment
-	byDir             map[string]map[segmentIdentity]struct{}
+	byDir             map[string]map[directorySegmentIdentity]struct{}
 	raw               map[string]map[uint64]segmentIdentity
 	revision          uint64
 	candidateRevision uint64
@@ -60,20 +71,33 @@ type segmentInventory struct {
 
 func newSegmentInventory() *segmentInventory {
 	return &segmentInventory{sessionRevisions: map[string]uint64{}, entries: map[segmentIdentity]retainedSegment{},
-		byDir: map[string]map[segmentIdentity]struct{}{}, raw: map[string]map[uint64]segmentIdentity{},
+		byDir: map[string]map[directorySegmentIdentity]struct{}{}, raw: map[string]map[uint64]segmentIdentity{},
 		floors: map[string]uint64{}, sessionCandidates: map[string]int{}}
 }
 
 // putEntry stores seg in entries and maintains the per-dir secondary index.
 // Caller must hold i.mu.Lock().
 func (i *segmentInventory) putEntry(seg retainedSegment) {
+	// A singleton lives in archiveName/archiveSize without a second slice
+	// allocation. Published projections restore its one-copy representation.
+	if len(seg.archiveCopies) == 1 {
+		seg.archiveName = seg.archiveCopies[0].name
+		seg.archiveCopies = nil
+	}
+	if seg.raw {
+		// freezeSegment reads RAW entries directly; its primary path stays
+		// usable without a projection or changing that writer's contract.
+		seg.archiveName = expandInventoryName(seg.id, seg.archiveName)
+	} else {
+		seg.archiveName = compactInventoryName(seg.id, seg.archiveName)
+	}
 	i.entries[seg.id] = seg
 	ids := i.byDir[seg.id.dir]
 	if ids == nil {
-		ids = make(map[segmentIdentity]struct{}, 4)
+		ids = make(map[directorySegmentIdentity]struct{}, 4)
 		i.byDir[seg.id.dir] = ids
 	}
-	ids[seg.id] = struct{}{}
+	ids[seg.id.inDirectory()] = struct{}{}
 }
 
 // deleteEntry removes id from entries and the per-dir secondary index.
@@ -81,7 +105,7 @@ func (i *segmentInventory) putEntry(seg retainedSegment) {
 func (i *segmentInventory) deleteEntry(id segmentIdentity) {
 	delete(i.entries, id)
 	if ids := i.byDir[id.dir]; ids != nil {
-		delete(ids, id)
+		delete(ids, id.inDirectory())
 		if len(ids) == 0 {
 			delete(i.byDir, id.dir)
 		}
@@ -113,7 +137,7 @@ func (i *segmentInventory) lookupRaw(id segmentIdentity) (retainedSegment, bool)
 	if !ok || !seg.raw {
 		return retainedSegment{}, false
 	}
-	return seg, true
+	return inventoryProjection(seg), true
 }
 
 // lookupLive resolves the current inventory entry for seg (falling back to the
@@ -131,10 +155,7 @@ func (i *segmentInventory) lookupLive(seg retainedSegment) (retainedSegment, boo
 	if !ok {
 		return retainedSegment{}, false
 	}
-	if len(current.archiveCopies) > 0 {
-		current.archiveCopies = append([]archiveCopyInfo(nil), current.archiveCopies...)
-	}
-	return current, true
+	return inventoryProjection(current), true
 }
 
 func (i *segmentInventory) snapshot(dir string) ([]retainedSegment, uint64) {
@@ -149,20 +170,14 @@ func (i *segmentInventory) snapshotWithSessionRev(dir string) ([]retainedSegment
 	if dir == "" {
 		out = make([]retainedSegment, 0, len(i.entries))
 		for _, seg := range i.entries {
-			if len(seg.archiveCopies) > 0 {
-				seg.archiveCopies = append([]archiveCopyInfo(nil), seg.archiveCopies...)
-			}
-			out = append(out, seg)
+			out = append(out, inventoryProjection(seg))
 		}
 	} else {
 		ids := i.byDir[dir]
 		out = make([]retainedSegment, 0, len(ids))
-		for id := range ids {
-			seg := i.entries[id]
-			if len(seg.archiveCopies) > 0 {
-				seg.archiveCopies = append([]archiveCopyInfo(nil), seg.archiveCopies...)
-			}
-			out = append(out, seg)
+		for local := range ids {
+			seg := i.entries[segmentIdentity{dir, local.seq, local.seal}]
+			out = append(out, inventoryProjection(seg))
 		}
 		sessionRev = i.sessionRevisions[dir]
 	}
@@ -179,6 +194,59 @@ func (i *segmentInventory) snapshotWithSessionRev(dir string) ([]retainedSegment
 		return x.seq < y.seq
 	})
 	return out, rev, sessionRev
+}
+
+// Canonical basenames are determined by identity plus the 16 unique bytes.
+// Valid full names cannot be 16 bytes long, so length distinguishes the compact
+// form without another per-entry field. Noncanonical seal spellings (including
+// -0 and leading zeros) must retain their exact original name.
+func compactInventoryName(id segmentIdentity, name string) string {
+	if name == "" || len(name) == 16 {
+		return name
+	}
+	prefix := fmt.Sprintf("seg-%016d-%d-", id.seq, id.seal)
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".jsonl.gz") {
+		return name
+	}
+	unique := name[len(prefix) : len(name)-len(".jsonl.gz")]
+	if len(unique) != 32 {
+		return name
+	}
+	for _, c := range unique {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return name
+		}
+	}
+	decoded, err := hex.DecodeString(unique)
+	if err != nil {
+		return name
+	}
+	return string(decoded)
+}
+
+func expandInventoryName(id segmentIdentity, name string) string {
+	if len(name) == 16 {
+		return archiveName(id, hex.EncodeToString([]byte(name)))
+	}
+	return name
+}
+
+// inventoryProjection owns its copy slice even for a singleton. Consumers may
+// retain it across unlinks or later inventory updates, and always see full paths.
+func inventoryProjection(seg retainedSegment) retainedSegment {
+	seg.archiveName = expandInventoryName(seg.id, seg.archiveName)
+	if len(seg.archiveCopies) == 0 {
+		if seg.archiveName != "" {
+			seg.archiveCopies = []archiveCopyInfo{{seg.archiveName, seg.archiveSize}}
+		}
+	} else {
+		copies := make([]archiveCopyInfo, len(seg.archiveCopies))
+		for n, copy := range seg.archiveCopies {
+			copies[n] = archiveCopyInfo{expandInventoryName(seg.id, copy.name), copy.size}
+		}
+		seg.archiveCopies = copies
+	}
+	return seg
 }
 
 var archivePattern = regexp.MustCompile(`^seg-([0-9]{16})-(-?[0-9]+)-([0-9a-f]{32})\.jsonl\.gz$`)
@@ -294,20 +362,34 @@ func (i *segmentInventory) addArchive(seg retainedSegment) bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	entry := i.entries[seg.id]
-	for _, copy := range entry.archiveCopies {
-		if copy.name == seg.archiveName {
-			return false
-		}
-	}
+	name := compactInventoryName(seg.id, seg.archiveName)
 	if entry.archiveName == "" {
 		if !entry.raw {
 			entry = seg
-			entry.archiveSize = 0
 		}
-		entry.archiveName = seg.archiveName
+		entry.archiveName, entry.archiveSize = name, seg.archiveSize
+		entry.archiveCopies = nil
+	} else {
+		primary := compactInventoryName(seg.id, entry.archiveName)
+		if primary == name {
+			return false
+		}
+		for _, copy := range entry.archiveCopies {
+			if copy.name == name {
+				return false
+			}
+		}
+		// Never append into a slice shared with a previously stored value.
+		if len(entry.archiveCopies) == 0 {
+			entry.archiveCopies = []archiveCopyInfo{{primary, entry.archiveSize}, {name, seg.archiveSize}}
+		} else {
+			copies := make([]archiveCopyInfo, len(entry.archiveCopies)+1)
+			copy(copies, entry.archiveCopies)
+			copies[len(entry.archiveCopies)] = archiveCopyInfo{name, seg.archiveSize}
+			entry.archiveCopies = copies
+		}
+		entry.archiveSize += seg.archiveSize
 	}
-	entry.archiveCopies = append(entry.archiveCopies, archiveCopyInfo{seg.archiveName, seg.archiveSize})
-	entry.archiveSize += seg.archiveSize
 	i.putEntry(entry)
 	i.changed(seg.id.dir)
 	return true
@@ -317,7 +399,8 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	var bytes int64
-	for id := range i.byDir[dir] {
+	for local := range i.byDir[dir] {
+		id := segmentIdentity{dir, local.seq, local.seal}
 		seg := i.entries[id]
 		bytes += seg.archiveSize
 		if seg.raw {

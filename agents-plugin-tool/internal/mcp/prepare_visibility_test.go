@@ -63,7 +63,7 @@ func TestPrepareVisibilityFollowsMode(t *testing.T) {
 	}
 
 	offCatalog, offSurface := check("builtin", false)
-	for _, mode := range []string{PrepareModeShadow, PrepareModeEnforce} {
+	for _, mode := range []string{PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce} {
 		setPrepareMode(t, s, key, mode, wsconfig.ScopeProject)
 		ck, sk := check(mode, true)
 		if reflect.DeepEqual(ck, offCatalog) || reflect.DeepEqual(sk, offSurface) {
@@ -124,11 +124,11 @@ func TestPrepareIsChildSafe(t *testing.T) {
 	}
 }
 
-// Discovery offers off and shadow only. A stored enforce stays writable and
-// says that it runs as shadow.
-func TestPrepareModeOffersOffAndShadowOnly(t *testing.T) {
+// Discovery and settings offer all four modes. Mode writes remain valid;
+// active warn/grace calls report preparation separately from their values.
+func TestPrepareModeOffersAllFourModes(t *testing.T) {
 	t.Parallel()
-	offered := []string{PrepareModeOff, PrepareModeShadow}
+	offered := []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce}
 	entry := registryEntryByKey(wsconfig.ItemPrepareMode)
 	if entry.HiddenFromDiscovery() || registryEntryByKey(wsconfig.ItemPrepareTimeoutSec).HiddenFromDiscovery() {
 		t.Fatal("prepare settings are hidden from discovery")
@@ -149,20 +149,39 @@ func TestPrepareModeOffersOffAndShadowOnly(t *testing.T) {
 
 	s, _, lead := newParallelManifestServer(t)
 	list := keyedCall(t, s, 954000, lead, "config.list", map[string]any{"format": "json"})
-	if out := toolText(t, list); toolIsError(t, list) || !strings.Contains(out, wsconfig.ItemPrepareMode) || !strings.Contains(out, wsconfig.ItemPrepareTimeoutSec) || strings.Contains(out, PrepareModeEnforce+`"`) {
+	if out := toolText(t, list); toolIsError(t, list) || !strings.Contains(out, wsconfig.ItemPrepareMode) || !strings.Contains(out, wsconfig.ItemPrepareTimeoutSec) || !strings.Contains(out, PrepareModeWarn+`"`) || !strings.Contains(out, PrepareModeEnforce+`"`) {
 		t.Fatalf("config.list does not offer the prepare settings as expected:\n%s", out)
 	}
 
-	for i, tc := range []struct {
-		mode string
-		warn bool
-	}{{PrepareModeShadow, false}, {PrepareModeEnforce, true}} {
-		resp := keyedCall(t, s, 954010+2*i, lead, "config.tune", map[string]any{"key": wsconfig.ItemPrepareMode, "value": tc.mode})
-		if toolIsError(t, resp) || strings.Contains(toolText(t, resp), PrepareEnforceNotEnforcedWarning) != tc.warn {
-			t.Errorf("config.tune %s = %s, want warning %t", tc.mode, toolText(t, resp), tc.warn)
+	contents := func(raw string, wantWarning bool) []contentBlock {
+		t.Helper()
+		var resp response
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || responseIsError(resp) {
+			t.Fatalf("settings call failed: %v %s", err, raw)
 		}
-		if got := configGetJSON(t, s, 954011+2*i, map[string]any{"session_key": lead, "key": wsconfig.ItemPrepareMode}); got.Value != tc.mode {
-			t.Errorf("stored prepare.mode = %+v, want %s", got, tc.mode)
+		blocks := doContentBlocks(resp.Result.(map[string]any)["content"])
+		want := 1
+		if wantWarning {
+			want = 2
+		}
+		if len(blocks) != want || strings.Contains(blocks[0].Text, "warning:") {
+			t.Fatalf("settings value/warning blocks: %+v", blocks)
+		}
+		if wantWarning && !strings.HasPrefix(blocks[1].Text, "prepare_warning:") {
+			t.Fatalf("missing separate preparation warning: %+v", blocks)
+		}
+		return blocks
+	}
+	for i, mode := range offered {
+		resp := keyedCall(t, s, 954010+2*i, lead, "config.tune", map[string]any{"key": wsconfig.ItemPrepareMode, "value": mode})
+		// Admission uses the previous mode. The final write enters from warn;
+		// earlier writes enter from off/shadow.
+		contents(resp, i == 3)
+		raw := keyedCall(t, s, 954011+2*i, lead, "config.get", map[string]any{"key": wsconfig.ItemPrepareMode, "format": "json"})
+		blocks := contents(raw, mode == PrepareModeWarn || mode == PrepareModeEnforce)
+		var got configGetResult
+		if err := json.Unmarshal([]byte(blocks[0].Text), &got); err != nil || got.Value != mode {
+			t.Errorf("stored prepare.mode = %+v, error=%v, want %s", got, err, mode)
 		}
 	}
 }

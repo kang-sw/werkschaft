@@ -9,6 +9,15 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 )
 
+// maintainIdleReads keeps segment expiry independent of ring residency, capture
+// pins and the ring TTL. Ring unload alone still retains immutable metadata.
+func (s *Store) maintainIdleReads() {
+	s.evictIdleRings(true, nil)
+	s.reads.mu.Lock()
+	s.reads.trimSegments(cacheTime(s.opts.Now))
+	s.reads.mu.Unlock()
+}
+
 func (s *Store) run() {
 	defer close(s.done)
 	var tick <-chan time.Time
@@ -38,7 +47,7 @@ func (s *Store) run() {
 		case <-tick:
 			s.sweep()
 		case <-idleTick:
-			s.evictIdleRings(true, nil)
+			s.maintainIdleReads()
 		}
 		ranSlice := false
 		for {
@@ -66,7 +75,7 @@ func (s *Store) run() {
 			}
 			select {
 			case <-idleTick:
-				s.evictIdleRings(true, nil)
+				s.maintainIdleReads()
 			default:
 			}
 		}
@@ -191,7 +200,7 @@ func (s *Store) handle(j job) {
 		if j.reply == nil {
 			s.idleQueued.Store(false)
 		}
-		s.evictIdleRings(true, nil)
+		s.maintainIdleReads()
 	case jobReadHistory:
 		if j.fn != nil {
 			j.fn()
@@ -238,6 +247,8 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.retentionHeaders = nil
 	r := newRing(session, filepath.Join(s.opts.Root, dir))
 	r.cacheSlots = &s.viewCacheSlots
+	r.readerPool = &s.readers
+	r.appendIdle = appendIdleHandle{queue: &s.appendIdle, info: info, now: s.opts.Now}
 	s.attachSegmentInventory(info, r)
 	if err := r.recover(); err != nil {
 		end()

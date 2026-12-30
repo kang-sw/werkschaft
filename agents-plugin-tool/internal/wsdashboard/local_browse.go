@@ -12,6 +12,35 @@ import (
 // and terminals. ReplyID's lowercase-word generator can never mint its digit.
 const LocalBrowseAnchor = "host0"
 
+// dashboardOriginOK accepts the daemon's own single Origin, or, for a GET
+// only, an Origin-less request the browser marked same-origin (browsers
+// omit Origin on same-origin GET fetches). A cross-site fetch, several
+// Origin or Sec-Fetch-Site values, or a request carrying neither header is
+// refused.
+func dashboardOriginOK(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	sites := r.Header.Values("Sec-Fetch-Site")
+	if crossSiteFetch(r) || len(origins) > 1 || len(sites) > 1 {
+		return false
+	}
+	if len(origins) == 1 {
+		return sameOrigin(r)
+	}
+	return r.Method == http.MethodGet && len(sites) == 1 && sites[0] == "same-origin"
+}
+
+// outsideOwner protects private path metadata and owner actions, including
+// card confirmations on a session stream. Capability subresources have their
+// own origin rules because a sandbox may send an opaque Origin.
+func (d *Daemon) outsideOwner(r *http.Request) bool {
+	return dashboardOriginOK(r) && d.fileViewer(r).owner && !screenshotRenderStream(r)
+}
+
+const (
+	outsidePanelRoute = "/api/gallery/preview-outside"
+	cardConfirmRoute  = "/api/card-open/confirm"
+)
+
 // localBrowseViewer admits reads from this machine's own page, including
 // browser GETs without Origin, but never a cross-site fetch or foreign Origin.
 func localBrowseViewer(r *http.Request) bool {

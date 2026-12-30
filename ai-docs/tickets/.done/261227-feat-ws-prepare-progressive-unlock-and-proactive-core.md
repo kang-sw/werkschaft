@@ -13,6 +13,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 3a22b37ee7c28dc4
 sage-review-completeness-reviewed: 3a22b37ee7c28dc4
 promoted: 2026-12-29
+completed: 2026-12-30
 ---
 
 # `ws/prepare` Opt-In Active Runtime — Server Progressive Unlock Gate, Unified Eligibility Projection, Role-Scoped Tier-0 Surface & 500–800w Proactive Core Prompt
@@ -393,6 +394,18 @@ Verified read-only source seams on `develop` (`cc98bb88f0`, 2026-12-28; latest `
    - `node --test agents-plugin-tool/internal/wsdashboard/testdata/settings-workflow-mode.test.cjs`
    - `go -C agents-plugin-tool test ./internal/wsagent -run '^(TestCommonCodeHasNoHarnessNameBranch|TestAgyLead|TestAgyDirectTools|TestPrepareRoleTier0)'`
 
+### Result (0275272ff2) - 2026-12-30
+
+The server now checks live tool eligibility and unlocks for direct calls, Code Mode preflight and runtime dispatch, and nested calls. Only static listings latch narrowing. Warn and unconfirmed legacy sessions receive a separate text notice. Fresh enforce sessions confirm on claim, while clones keep grace until compaction or revive under enforce. The deterministic fallback recognizes exact eligible tool names. Role and authority drive listings, catalogs and backend approvals.
+
+Compatibility is T0 against v0.57.1, recorded in row 150. The optional JSON confirmation leaves sessionDBSchemaVersion at 1. Default off-mode tool listings and catalogs matched all six pre-change develop hashes (fd2e1bb5ce) in separate builds. The settings catalog already referenced the registry's choices, so the registry, controls and translations carry the change.
+
+Four independent reviewers covered fd2e1bb5ce..12d15a446e. The first round found two listing defects and repeated reads during preflight. Regression tests reproduced both listing defects. Commit cb246816cb stabilizes external lead catalogs across mode changes and restricts direct file listings to direct-read authority while retaining inner reads. Commit 6f49e12210 releases the database lock before decoding and reuses admission state by key during one static preflight. Runtime calls still read fresh state to respect revocation and storage failures. Worker launch catalogs use the same trusted launch facts as the direct list, preserving native-auto approval policy.
+
+At 0275272ff2, asset generation and verification, vet on five packages, 358 targeted Go tests on WSL, three Node settings tests and 60 targeted race tests passed. Both TypeScript syntax checks skipped on WSL passed on macOS with TypeScript 7.0.2. The final three WSL jobs emitted one SSH transport warning each and no compiler or test warnings.
+
+Four fresh reviewers cleared 12d15a446e..0275272ff2 in round two. All three Important findings are closed. Phase 2 will align the Lead and restore catalogs using trusted launch facts.
+
 ---
 
 ### Phase 2: 500–800w Proactive Core Prompt, Core-Mode Knob Branch, Shared Worker Skeleton, Daemon Event-Time Injection & Effective-`enforce` `# Notes` Narrowing
@@ -439,3 +452,17 @@ Verified read-only source seams on `develop` (`cc98bb88f0`, 2026-12-28; latest `
 3. **Event-time injection, restart recovery, active-mode `# Notes`, shared worker skeleton parity, `read-only` `exec.locked` suppression, and static-guard tests:**
    - Tests (`TestPrepareEventTimeAndActiveNotes*`, `TestPrepareWorkerTrigger*`) verifying `review_watermark_sweep` and active-mode parallel guidance (`workflow_manual.go:489`) direct callers cleanly without absent ambient sections, `RestoreRestart` under effective `enforce` carries the `force_redeliver: true` hint while preserving the existing restart/replay behavior in `TestPendingRestoreIDRetiredByRestartRestore` and `TestLeadCompactionRestartReplay_ProtocolCommandEndConfirms`, session-scoped Worker Notes hook honors effective `prepare.mode`, effective-`enforce` ambient `# Notes` retains only `machine`-layer notes (with `Block.Hidden` overflow warning preserved), pre-compaction grace sessions tighten to core + `machine`-only `# Notes` on compaction/revive under effective `enforce` (`(141)`), workers receive the ~239w shared skeleton block with explicit `Authority` alongside intact playbooks in BOTH `runner_instructions.go` AND non-hosted `playbook.render` (with zero double-injection on `agent.spawn_playbook` and exempt `whiteboard-executor`/`whiteboard-explore` skipped), `read-only` workers do NOT receive `exec.locked` guidance under effective `enforce` only; `readonly_worker_checked_exec` keeps its old expectations in off/shadow/warn/degraded modes (`(126)=a`, `(127)=a`, `(194)=a`, `(195)=a`), and `TestCommonCodeHasNoHarnessNameBranch` passes across all 4 roots.
    - `go -C agents-plugin-tool test ./internal/wsagent ./internal/mcp ./internal/wsnote ./cmd/ws-mcp -run 'TestPrepareEventTime|TestPrepareWorkerTrigger|WorkerNotes|Watermark|CompactionRestore|TestCommonCodeHasNoHarnessNameBranch|TestPendingRestoreIDRetiredByRestartRestore|TestLeadCompactionRestartReplay_ProtocolCommandEndConfirms|TestHostedExecLockedGuidanceEligibility|TestHostedExecLockedGuidanceCompositionAllBackends'`
+
+### Result (104ca00eb3) - 2026-12-30
+
+Effective enforce now selects the proactive Lead core for Git-backed wsflow sessions. The full manual still supplies explicit playbook reads and the prepare palette. Hosted and non-hosted workers share a contract that reflects their authority, available reporting route and eligible tools. Their playbooks remain intact. Active ambient notes retain machine rules and ordinary overflow counts. Workers receive only exposed machine rules. Other layers remain available through prepare.
+
+Lead and worker catalogs use launch facts or a matching ready HTTP binding. A missing or stale binding keeps the legacy render facts. Restart recovery suggests `force_redeliver: true` without changing the restart cause or resetting the ledger. The review sweep hint runs after merge unlock and lease cleanup. Compatibility stays T0 in row 150 with sessionDBSchemaVersion 1.
+
+At 104ca00eb3 the focused tests delivered 29 removed parts and chunks verbatim through prepare. The test compares each with the independently finished canonical manual and compares untransformed procedures with raw playbook reads as well. The four hosted peer and command-card variants measured 631–638 words with preferences and language. Fifteen worker launch cases covered mode and authority.
+
+All 110 comparison hashes matched the reviewed Phase 1 code at 0275272ff2. Against fd2e1bb5ce, 106 matched, including all off-mode outputs and all 20 legacy worker cases. The only differences were Phase 1 tool catalogs in non-hosted Code Mode manual and state responses under shadow and warn. All prompt bodies and notes matched after separating those catalogs.
+
+Asset checks, vet on eight packages, 694 Go test passes across overlapping WSL selectors, 101 targeted race tests and three Node settings tests passed. The release audit passed after syncing both workflow files. Both catalog syntax checks skipped on WSL passed on macOS with TypeScript 7.0.2. Python reported 280 passes and five platform or process-fixture skips. Six remote integration jobs each emitted one SSH transport warning. There were no compiler or test warnings.
+
+Four independent reviewers cleared 91794f318d..104ca00eb3 with no Critical or Important findings. Minor follow-ups cover the independent inventory of removed rules, a prompt-label assertion, worker wording, similar authority helpers and an unused notes helper.

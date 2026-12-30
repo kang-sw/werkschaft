@@ -2,7 +2,7 @@
 // Local Home (data-mode="index", data-sysopen) hosts .wob-stage (.wob +
 // Release Notes slots). First-run Page 0 gates via window.WsWorkflowModeUI
 // before hub mutations when global_workflow_mode.source_scope === "builtin";
-// LAN viewers keep plain Home. Also maintains data-home-rail and shell tour.
+// LAN viewers see only the harness cards. Also maintains data-home-rail and shell tour.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -194,14 +194,15 @@
     list.push(entry);
   }
 
-  function Controller(grid) {
+  function Controller(grid, local) {
+    this.local = local;
     this.grid = grid;
     this.observer = null;
     this.landing = null;
     this.stage = null;
     this.node = null;
     this.parts = null;
-    this.list = chapters();
+    this.list = local ? chapters() : [];
     this.index = -1;
     this.view = "hub";
     // Intro lives inside the hub, outside its indexed chapter list.
@@ -239,7 +240,7 @@
     this.onVis = function () { self.visibility(); };
     window.addEventListener("pagehide", this.onHide);
     window.addEventListener("message", this.onMessage);
-    window.addEventListener("storage", this.onStorage);
+    if (this.local) window.addEventListener("storage", this.onStorage);
     document.addEventListener("visibilitychange", this.onVis);
     this.sync();
   };
@@ -266,6 +267,7 @@
     if (landing) this.mount();
   };
   P.mount = function () {
+    if (!this.local) return this.mountRemote();
     var token = ++this.token;
     this.modeGen++;
     this.savingMode = false;
@@ -318,7 +320,13 @@
       return self.runAutoSeed(token, gen).then(function () {
         if (self.stale(token, gen) || self.view !== "hub" || self.intro) return;
         if (self.stepApi && typeof self.stepApi.sync === "function") self.stepApi.sync();
-        var want = initialChapter(self.facts, self.list);
+        // Keep a background installation reachable after a reload, even
+        // when another ready provider would normally advance the tutorial.
+        var hasAttempt = (self.state.harness.harnesses || []).some(function (h) {
+          var p = h.auth;
+          return p && p.install && p.install.can_run === true && p.install_attempt;
+        });
+        var want = hasAttempt ? 0 : initialChapter(self.facts, self.list);
         if ((!self.userMoved && want !== self.index) || self.index < 0) self.go(want, false);
       });
     });
@@ -393,7 +401,7 @@
     }
   };
   P.revalidate = function () {
-    if (this.stopped || this.checking || this.savingMode || !this.landing) return Promise.resolve();
+    if (!this.local || this.stopped || this.checking || this.savingMode || !this.landing) return Promise.resolve();
     if (this.view === "loading") return this.load(this.token);
     var self = this, token = this.token, gen = this.modeGen;
     this.checking = true; this.clearSnaps();
@@ -406,7 +414,7 @@
     });
   };
   P.settingsClosed = function () {
-    if (this.stopped || this.savingMode || !this.landing) return;
+    if (!this.local || this.stopped || this.savingMode || !this.landing) return;
     if (this.view === "loading") return this.load(this.token);
     var self = this, token = this.token, gen = this.modeGen, H = NS.harness;
     this.clearSnaps();

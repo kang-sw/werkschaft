@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { waitUntil } from "../../agents-plugin-tool/internal/wstestutil/js/testwait.mjs";
 
 export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
   return [
@@ -62,11 +63,11 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       const f = await t.inner(card, "/");
       const u = new URL(f.url());
       assert(u.hostname === "localhost", `the localhost viewer's proxy page is on ${u.host}`);
-      await card.locator(".bc-acts .wc-pick").click();
-      const b = await f.locator("#headline").boundingBox();
-      await t.page.mouse.move(b.x + 5, b.y + 5);
-      await t.page.mouse.click(b.x + 5, b.y + 5);
-      await until("the pick chip", async () => (await t.session.locator("#cchips .pchip").count()) === 1);
+      const pick = card.locator(".bc-acts .wc-pick");
+      await pick.click();
+      await waitUntil("the page to acknowledge pick mode", async () => await pick.getAttribute("aria-pressed") === "true");
+      await f.locator("#headline").click({ position: { x: 5, y: 5 } });
+      await waitUntil("the pick capsule", async () => (await t.capsules("pick").count()) === 1);
     },
   },
   {
@@ -79,11 +80,11 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       const cb = await card.boundingBox();
       assert(cb && cb.width > 300 && cb.height > 200, `the card is not shown: ${JSON.stringify(cb)}`);
       const f = await t.inner(card, "/");
-      await card.locator(".bc-acts .wc-pick").click();
-      const b = await f.locator("#headline").boundingBox();
-      await t.page.mouse.move(b.x + 5, b.y + 5);
-      await t.page.mouse.click(b.x + 5, b.y + 5);
-      await until("the pick chip", async () => (await t.session.locator("#cchips .pchip").count()) === 1);
+      const pick = card.locator(".bc-acts .wc-pick");
+      await pick.click();
+      await waitUntil("the page to acknowledge pick mode", async () => await pick.getAttribute("aria-pressed") === "true");
+      await f.locator("#headline").click({ position: { x: 5, y: 5 } });
+      await waitUntil("the pick capsule", async () => (await t.capsules("pick").count()) === 1);
       const comp = await t.session.locator("#composer").boundingBox();
       t.note(`at 900px the composer is ${comp && comp.height > 0 ? "shown" : "hidden"} beside the card`);
       if (opt.shots) { fs.mkdirSync(opt.shots, { recursive: true }); await t.page.screenshot({ path: path.join(opt.shots, "narrow-900.png") }); }
@@ -127,34 +128,33 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       await pick.click();
       await until("pick on", async () => (await pick.getAttribute("aria-pressed")) === "true");
       await t.page.keyboard.press("Escape");
-      await sleep(300);
-      t.note(`Escape with the focus on the pick toggle leaves pick mode ${(await pick.getAttribute("aria-pressed")) === "true" ? "on" : "off"}`);
-      if ((await pick.getAttribute("aria-pressed")) === "true") await pick.click();
-      await until("pick off", async () => (await pick.getAttribute("aria-pressed")) === "false");
-      const chips0 = await t.session.locator("#cchips .achip.pchip").count();
+      await waitUntil("Escape on the pick toggle to end pick mode", async () => (await pick.getAttribute("aria-pressed")) === "false");
+      const chips0 = await t.capsules("pick").count();
       await pick.click();
       await until("pick on again", async () => (await pick.getAttribute("aria-pressed")) === "true");
       const li = f.locator('[data-testid="beta-row"]');
       const lb = await li.boundingBox();
       await t.page.mouse.move(lb.x + 5, lb.y + lb.height / 2);
-      await sleep(100);
       await t.page.mouse.click(lb.x + 5, lb.y + lb.height / 2);
-      await until("the pick chip", async () => (await t.session.locator("#cchips .achip.pchip").count()) === chips0 + 1);
-      await sleep(400);
-      assert((await t.session.locator("#cchips .achip.pchip").count()) === chips0 + 1, "a click posted more than one pick");
-      const chip = t.session.locator("#cchips .achip.pchip").last();
-      const sel = await chip.locator("b").textContent(), title = await chip.getAttribute("title");
-      assert(sel === '[data-testid="beta-row"]', `the chip's selector is ${sel}`);
-      assert(title.startsWith(`http://127.0.0.1:${t.fx.up.port}/\n`) && title.endsWith("\nBeta"), `the chip's title is ${JSON.stringify(title)}`);
+      await waitUntil("the pick capsule and completed pick mode", async () =>
+        (await t.capsules("pick").count()) === chips0 + 1 && (await pick.getAttribute("aria-pressed")) === "false");
+      const { pick: picked } = await t.capsulePayload("pick");
+      assert(picked.selector === '[data-testid="beta-row"]', `the capsule's selector is ${picked.selector}`);
+      assert(picked.url === `http://127.0.0.1:${t.fx.up.port}/` && picked.text === "Beta", `the pick capsule holds ${JSON.stringify(picked)}`);
       assert((await pick.getAttribute("aria-pressed")) === "false", "pick mode stays on after a pick");
       assert(!(await box()), "the highlight stays after a pick");
       // The picked click never reached the page: a second plain click lands.
       const cta = f.locator(".cta");
       await cta.click();
-      assert((await t.session.locator("#cchips .achip.pchip").count()) === chips0 + 1, "a click outside pick mode posted a pick");
-      // Removing the chip.
-      await chip.locator("[data-unwpick]").click();
-      assert((await t.session.locator("#cchips .achip.pchip").count()) === chips0, "the chip's remove did not remove it");
+      assert((await t.capsules("pick").count()) === chips0 + 1, "a click outside pick mode posted a pick");
+      // Rich capsules are removed atomically with Backspace at their end.
+      await t.session.evaluate(() => {
+        const field = document.getElementById("ctext"), row = field.wsc.ordered().filter((r) => r.kind === "pick").at(-1);
+        field.focus();
+        field.setSelectionRange(row.end, row.end);
+      });
+      await t.page.keyboard.press("Backspace");
+      await waitUntil("the pick capsule to be removed", async () => (await t.capsules("pick").count()) === chips0);
     },
   },
   {
@@ -166,20 +166,30 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       const badge = card.locator(".bc-acts .wc-att .wc-badge");
       await until("the badge to count three errors", async () => !(await badge.isHidden()) && (await badge.textContent()) === "3", 6000);
       await card.locator(".bc-acts .wc-att").click();
-      const chip = t.session.locator("#cchips .achip.cchip");
-      await until("the console chip", async () => (await chip.count()) === 1);
-      const label = await chip.locator("b").textContent(), title = await chip.getAttribute("title");
-      const lines = title.split("\n");
-      assert(label === "console ×3", `the chip says ${label}`);
-      assert(lines[0] === `http://127.0.0.1:${t.fx.up.port}/errors`, `the chip's url is ${lines[0]}`);
+      const chip = t.capsules("console");
+      await waitUntil("the console capsule", async () => (await chip.count()) === 1);
+      const { label, console: attached } = await t.capsulePayload("console");
+      const lines = attached.lines;
+      assert(label === "console ×3" && lines.length === 3, `the console capsule holds ${JSON.stringify({ label, lines })}`);
+      assert(attached.url === `http://127.0.0.1:${t.fx.up.port}/errors`, `the capsule's url is ${attached.url}`);
       for (const want of ["fixture: console.error call", "fixture: thrown in a timer", "fixture: unhandled rejection"]) {
         assert(lines.some((l) => l.includes(want)), `no line holds "${want}": ${JSON.stringify(lines)}`);
       }
-      assert(lines.slice(1).some((l) => l.includes('{"code":42}')), `console.error's object argument is not shown: ${JSON.stringify(lines)}`);
+      assert(lines.some((l) => l.includes('{"code":42}')), `console.error's object argument is not shown: ${JSON.stringify(lines)}`);
       await until("the badge to reset", () => badge.isHidden(), 3000);
       // A second attach with nothing new adds no chip.
+      await card.evaluate((element) => {
+        const source = element.querySelector("iframe.wc-frame").contentWindow;
+        window.__webConsoleReply = null;
+        window.addEventListener("message", function observe(e) {
+          if (e.source !== source || e.data?.wsWeb !== "console") return;
+          window.removeEventListener("message", observe);
+          window.__webConsoleReply = e.data.lines;
+        });
+      });
       await card.locator(".bc-acts .wc-att").click();
-      await sleep(500);
+      await waitUntil("the second console response", () => t.session.evaluate(() => Array.isArray(window.__webConsoleReply)));
+      assert(await t.session.evaluate(() => window.__webConsoleReply.length === 0), "the second attach returned errors again");
       assert((await chip.count()) === 1, "an attach with no errors added a chip");
       // A new error counts again.
       const f = await t.inner(card, "/errors");
@@ -323,18 +333,17 @@ export function createCoreScenarios({ opt, assert, sleep, until, openDev }) {
       const badge = card.locator(".wc-badge");
       await until("the static page's error badge", async () => (await badge.textContent()) === "1", 4000);
       await card.locator(".bc-acts .wc-att").click();
-      const cc = t.session.locator("#cchips .cchip");
-      await until("the static console chip", async () => (await cc.count()) === 1);
-      const ct = (await cc.getAttribute("title")).split("\n");
-      assert(ct[0] === "site/app.html" && ct[1] === "static: a logged error", `the static console chip holds ${JSON.stringify(ct)}`);
-      await card.locator(".bc-acts .wc-pick").click();
-      const sb = await h.locator("#static-title").boundingBox();
-      await t.page.mouse.move(sb.x + 5, sb.y + 5);
-      await t.page.mouse.click(sb.x + 5, sb.y + 5);
-      const pc = t.session.locator("#cchips .pchip");
-      await until("the static pick chip", async () => (await pc.count()) === 1);
-      const pt = (await pc.getAttribute("title")).split("\n");
-      assert(pt[0] === "site/app.html" && pt[1] === "#static-title", `the static pick chip holds ${JSON.stringify(pt)}`);
+      await waitUntil("the static console capsule", async () => (await t.capsules("console").count()) === 1);
+      const { console: attached } = await t.capsulePayload("console");
+      assert(attached.url === "site/app.html" && attached.lines.length === 1 && attached.lines[0] === "static: a logged error",
+        `the static console capsule holds ${JSON.stringify(attached)}`);
+      const pick = card.locator(".bc-acts .wc-pick");
+      await pick.click();
+      await waitUntil("the page to acknowledge pick mode", async () => await pick.getAttribute("aria-pressed") === "true");
+      await h.locator("#static-title").click({ position: { x: 5, y: 5 } });
+      await waitUntil("the static pick capsule", async () => (await t.capsules("pick").count()) === 1);
+      const { pick: picked } = await t.capsulePayload("pick");
+      assert(picked.url === "site/app.html" && picked.selector === "#static-title", `the static pick capsule holds ${JSON.stringify(picked)}`);
     },
   },
   ];

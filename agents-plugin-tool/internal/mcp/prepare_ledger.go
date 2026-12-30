@@ -14,21 +14,24 @@ import (
 // error, for a session that never stored one and for a database without the
 // prepare_state column.
 func (s *sessionStore) loadPrepareLedger(key string) (ledger PrepareLedger, found bool, err error) {
+	var raw []byte
 	err = s.withPrepareLedgerDB(key, func(db *sessionDB) error {
 		db.mu.Lock()
 		defer db.mu.Unlock()
-		raw, err := readPrepareState(context.Background(), db.db, key)
+		var err error
+		raw, err = readPrepareState(context.Background(), db.db, key)
 		if isMissingPrepareStateColumn(err) {
 			return nil
 		}
-		if err != nil || len(raw) == 0 {
-			return err
-		}
-		ledger, err = decodePrepareLedger(key, raw)
-		found = err == nil
 		return err
 	})
-	return ledger, found, err
+	if err != nil || len(raw) == 0 {
+		return ledger, false, err
+	}
+	// Scan into *[]byte owns these bytes; decode after releasing both the SQL
+	// lock and the shared store handle, without extending either critical section.
+	ledger, err = decodePrepareLedger(key, raw)
+	return ledger, err == nil, err
 }
 
 // updatePrepareLedger applies fn to key's ledger in one write transaction, so
@@ -48,21 +51,31 @@ func (s *sessionStore) updatePrepareLedger(key string, fn func(*PrepareLedger) e
 
 // resetPrepareLedger starts a new epoch with an empty ledger and reports
 // whether it did. A non-empty token names one compaction handoff: repeating the
-// last reset's token changes nothing. A ledger that cannot be decoded is
-// replaced, because the reset discards its contents anyway.
-func (s *sessionStore) resetPrepareLedger(key, token string) (PrepareLedger, bool, error) {
-	return s.mutatePrepareLedger(key, func(raw []byte) (PrepareLedger, bool, error) {
+// last reset's token preserves the epoch and delivery state, but may confirm
+// grace. A ledger that cannot be decoded is replaced, because the reset
+// discards its contents anyway. Confirmation never regresses on a valid ledger.
+func (s *sessionStore) resetPrepareLedger(key, token string, confirmNow bool) (PrepareLedger, bool, error) {
+	reset := false
+	ledger, _, err := s.mutatePrepareLedger(key, func(raw []byte) (PrepareLedger, bool, error) {
 		ledger, err := decodePrepareLedger(key, raw)
 		if err != nil {
 			ledger = newPrepareLedger(0, "")
 		}
 		if token != "" && ledger.LastResetToken == token {
+			if confirmNow && !ledger.EnforceConfirmed {
+				ledger.EnforceConfirmed = true
+				return ledger, true, nil
+			}
 			return ledger, false, nil
 		}
+		confirmed := ledger.EnforceConfirmed || confirmNow
 		ledger = newPrepareLedger(ledger.Epoch+1, "")
+		ledger.EnforceConfirmed = confirmed
 		ledger.LastResetToken = token
+		reset = true
 		return ledger, true, nil
 	})
+	return ledger, reset && err == nil, err
 }
 
 // mutatePrepareLedger runs one read-modify-write of prepare_state. BeginTx
@@ -154,7 +167,8 @@ func decodePrepareLedger(key string, raw []byte) (PrepareLedger, error) {
 // epoch. The restore renderer resets through a short-lived Server that has no
 // hook, so epoch-keyed state must also compare the stored epoch on use.
 func (s *Server) resetPrepareLedger(key, token string) (PrepareLedger, bool, error) {
-	ledger, reset, err := s.sessions.resetPrepareLedger(key, token)
+	confirmNow := s.effectivePrepareMode(key) == PrepareModeEnforce
+	ledger, reset, err := s.sessions.resetPrepareLedger(key, token, confirmNow)
 	if err == nil && reset && s.onPrepareReset != nil {
 		s.onPrepareReset(key, ledger.Epoch)
 	}

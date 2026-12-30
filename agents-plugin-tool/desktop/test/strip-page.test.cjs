@@ -182,7 +182,7 @@ test('context menu is suppressed; werkschaftStrip is frozen and fixed', () => {
 test('bundled fallback pages declare capability and gate all titlebar and Linux caption layout', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  for (const name of ['index.html', 'python-missing.html']) {
+  for (const name of ['index.html']) {
     const html = fs.readFileSync(path.join(__dirname, '../ui', name), 'utf8');
     assert.match(html, /name="ws-unified-titlebar" content="1"/);
     assert.match(html, /class="local-titlebar"/);

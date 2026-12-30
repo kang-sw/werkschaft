@@ -131,12 +131,12 @@ func TestSpawnPassesChildRootToWorkerNotesHookAndDegrades(t *testing.T) {
 	var rootsMu sync.Mutex
 	var injectErr error
 	h.config.Log = safeLog
-	h.config.WorkerNotes = func(root string) (string, error) {
+	h.config.WorkerNotes = func(root, prepareMode string) (string, error) {
 		rootsMu.Lock()
 		gotRoots = append(gotRoots, root)
 		err := injectErr
 		rootsMu.Unlock()
-		block, blockErr := wsnote.WorkerNotesBlock(cache, root, cfg, state)
+		block, blockErr := wsnote.WorkerNotesBlock(cache, root, cfg, state, prepareMode == "enforce")
 		if err != nil {
 			return block, err
 		}
@@ -195,7 +195,7 @@ func TestSpawnPassesChildRootToWorkerNotesHookAndDegrades(t *testing.T) {
 	injectErr = nil
 	rootsMu.Unlock()
 	c := &conv{r: h.runner}
-	emptyRootText := c.workerNotes(Record{ReplyID: "emptyroot", Root: ""})
+	emptyRootText := c.workerNotes(Record{ReplyID: "emptyroot", Root: ""}, "")
 	if !strings.Contains(emptyRootText, "- [machine] m.rule: remote-only") {
 		t.Fatalf("conv.workerNotes(empty root) = %q, want machine note", emptyRootText)
 	}

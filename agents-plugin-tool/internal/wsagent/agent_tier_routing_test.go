@@ -575,7 +575,7 @@ func TestAgentSpawnPlaybookRoutingAndFreshReaderExplicitRender(t *testing.T) {
 
 	t.Run("fresh_reader_audit_explicit_render_strips_spawn_tools", func(t *testing.T) {
 		h, _ := shippedRoutingHarness(t)
-		h.runner.opts.WorkerNotes = func(string) (string, error) {
+		h.runner.opts.WorkerNotes = func(string, string) (string, error) {
 			return "# Worker Notes\n- [repo] ambient-note: hidden", nil
 		}
 		manualsDir := filepath.Join(h.root, "ai-docs", "manuals")

@@ -210,3 +210,131 @@ func TestWorkerDirectToolsCutoverAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerDirectToolsPrepareRoleTier0(t *testing.T) {
+	for _, backend := range []string{wsagent.BackendClaude, wsagent.BackendCodex, wsagent.BackendAgy, wsagent.BackendWerk} {
+		for _, role := range []string{"lead", "ops-runner", "ship-handler", "explore", "read-only-sublead", "no-do", "no-prepare", "companion"} {
+			t.Run(backend+"/"+role, func(t *testing.T) {
+				t.Setenv("WS_CACHE_HOME", t.TempDir())
+				t.Setenv("WS_CONFIG_HOME", t.TempDir())
+				root := t.TempDir()
+				runGit(t, root, "init")
+				keys := mcp.NewAgentKeyStore()
+				lead, err := keys.MintLead(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := lead
+				allowed := slices.Clone(wsagent.AgentWSTools)
+				permission := wsagent.PermissionWorkdirWrite
+				if role == "lead" {
+					allowed = nil
+				} else if role == "companion" {
+					key, err = keys.MintCompanionLead(root, mcp.CompanionRoleRigStudio)
+				} else if role == "ship-handler" || role == "read-only-sublead" {
+					key, _, err = keys.MintPlaybookChild(root, lead, "sublead")
+				} else {
+					key, err = keys.MintChild(root, lead)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if role == "explore" || role == "read-only-sublead" {
+					permission = wsagent.PermissionReadOnly
+				}
+				if role == "no-do" || role == "no-prepare" {
+					missing := "do"
+					if role == "no-prepare" {
+						missing = "prepare"
+					}
+					allowed = slices.DeleteFunc(allowed, func(name string) bool { return name == missing })
+				}
+				resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+				for _, setting := range []struct{ key, value string }{{wsconfig.ItemMCPCodeMode + ".all", "on"}, {wsconfig.ItemPrepareMode, "enforce"}} {
+					if err := resolver.Set(setting.key, setting.value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				render := mcp.HostedRender{Harness: backend, ToolNameScheme: wsagent.ToolNameSchemeSanitize, Conversation: "child", ExecCutover: backend, NativeReadsRemoved: true, FileWrites: &wsfs.FileWriteSession{Root: root, Cwd: root, Authority: wsfs.Authority(permission)}}
+				result, err := renderWorkerToolProjection(render, root, key, allowed, permission, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				degraded := role == "no-do" || role == "no-prepare" || role == "companion"
+				if result.Narrowed == degraded {
+					t.Fatalf("role=%s projection=%+v", role, result)
+				}
+				if degraded {
+					if result.PrepareMode != mcp.PrepareModeShadow {
+						t.Fatalf("effective mode=%s", result.PrepareMode)
+					}
+					return
+				}
+				want := []string{"do", "prepare"}
+				if role != "lead" {
+					want = append(want, "fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols")
+					if permission == wsagent.PermissionWorkdirWrite {
+						want = append(want, "fs.edit", "fs.write")
+					}
+				}
+				got := slices.Clone(result.DirectTools)
+				slices.Sort(got)
+				slices.Sort(want)
+				if !slices.Equal(got, want) {
+					t.Fatalf("role=%s direct=%v want=%v", role, got, want)
+				}
+				if result.PrepareMode != mcp.PrepareModeEnforce {
+					t.Fatalf("effective mode=%s", result.PrepareMode)
+				}
+				if allowed != nil {
+					before := slices.Clone(allowed)
+					if _, err := renderWorkerToolProjection(render, root, key, allowed, permission, false); err != nil {
+						t.Fatal(err)
+					}
+					if !slices.Equal(before, allowed) {
+						t.Fatal("projection mutated execution allowlist")
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestWorkerDirectToolsPrepareModes(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	runGit(t, root, "init")
+	key, err := mcp.NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	for _, mode := range []string{"off", "shadow", "warn", "enforce"} {
+		if err := resolver.Set(wsconfig.ItemPrepareMode, mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		render := mcp.HostedRender{Harness: wsagent.BackendCodex}
+		projection, err := renderWorkerToolProjection(render, root, key, wsagent.AgentWSTools, wsagent.PermissionReadOnly, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if projection.PrepareMode != mode || projection.Narrowed != (mode == "enforce") {
+			t.Fatalf("mode=%s projection=%+v", mode, projection)
+		}
+		legacy, err := renderWorkerDirectTools(render, root, key, wsagent.AgentWSTools, wsagent.PermissionReadOnly, false)
+		if err != nil || !slices.Equal(legacy, projection.DirectTools) {
+			t.Fatalf("legacy wrapper=%v projection=%+v err=%v", legacy, projection, err)
+		}
+	}
+	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	projection, err := renderWorkerToolProjection(mcp.HostedRender{Harness: wsagent.BackendCodex}, root, key, wsagent.AgentWSTools, wsagent.PermissionReadOnly, false)
+	if err != nil || projection.Narrowed || projection.PrepareMode != mcp.PrepareModeShadow || projection.DirectTools != nil {
+		t.Fatalf("code-mode-off projection=%+v err=%v", projection, err)
+	}
+}

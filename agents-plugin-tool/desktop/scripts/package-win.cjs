@@ -57,7 +57,8 @@ function assembleWinApp({ dist, work, daemon, version, pubkey, evaluation, speec
   fs.rmSync(path.join(resources, app.BUNDLE_TYPE_FILE), { force: true });
   app.stageApp(path.join(resources, 'app'), { version, pubkey, evaluation }, root);
   require('./daemon-stage.cjs').copyPackage(daemon, path.join(resources, 'daemon'), 'bundled', 'win32');
-  app.stageSpeechAddon(resources, speechAddon);
+  const addon = app.stageSpeechAddon(resources, speechAddon);
+  if (addon) require('./windows-version-info.cjs').stamp(addon, version, 'speech');
   app.stageNotices(resources, { repoRoot });
   for (const name of fs.readdirSync(target)) {
     if (!SAFE_NAME.test(name)) throw new Error(`Unexpected top-level name in the Windows app: ${name}`);
@@ -242,10 +243,13 @@ function findWix(env = process.env) {
   return { candle: dir ? path.win32.join(dir, 'candle.exe') : 'candle', light: dir ? path.win32.join(dir, 'light.exe') : 'light' };
 }
 
-function nsisArgs({ source, outFile, version, uninstallList, icon, script = NSIS_SCRIPT }) {
+function nsisArgs({ source, outFile, version, uninstallList, icon, script = NSIS_SCRIPT, exportUninstaller, signedUninstaller }) {
+  if (exportUninstaller && signedUninstaller) throw new Error('NSIS cannot export and import an uninstaller together');
   return ['/V3', '/INPUTCHARSET', 'UTF8',
     `/DSOURCE_DIR=${source}`, `/DOUTFILE=${outFile}`, `/DVERSION=${version}`,
-    `/DVERSION_NUMERIC=${nsisVersion(version)}`, `/DUNINSTALL_LIST=${uninstallList}`, `/DICON_FILE=${icon}`, `/DLEGAL_COPYRIGHT=${app.LEGAL_COPYRIGHT}`, script];
+    `/DVERSION_NUMERIC=${nsisVersion(version)}`, `/DUNINSTALL_LIST=${uninstallList}`, `/DICON_FILE=${icon}`, `/DLEGAL_COPYRIGHT=${app.LEGAL_COPYRIGHT}`,
+    ...(exportUninstaller ? [`/DWS_EXPORT_UNINSTALLER=${exportUninstaller}`] : []),
+    ...(signedUninstaller ? [`/DWS_SIGNED_UNINSTALLER=${signedUninstaller}`] : []), script];
 }
 
 function candleArgs({ version, icon, objDir, sources }) {
@@ -266,7 +270,9 @@ function verifyInstaller(file, kind) {
   if (fs.statSync(file).size > 256 * 1024 * 1024) throw new Error(`${file} exceeds the updater's 256 MiB limit`);
 }
 
-function buildNsis({ source, work, outFile, version, root = app.desktop, env = process.env, run = execFileSync }) {
+function buildNsis({ source, work, outFile, version, root = app.desktop, env = process.env, run = execFileSync,
+  exportUninstaller, signedUninstaller }) {
+  if (signedUninstaller) verifyInstaller(signedUninstaller, 'nsis');
   const uninstallList = path.join(work, 'uninstall-list.nsh');
   // One resolved owned set feeds both artifacts, written before makensis
   // runs: bridge.nsi includes the .nsh and stages the JSON sidecar into
@@ -275,10 +281,22 @@ function buildNsis({ source, work, outFile, version, root = app.desktop, env = p
   fs.writeFileSync(uninstallList, ownedEntriesNsh(entries), 'utf8');
   fs.writeFileSync(`${uninstallList}.json`, ownedEntriesJson(entries), 'utf8');
   const icon = path.join(root, 'icons', 'icon.ico');
-  run(findMakensis(env), nsisArgs({ source, outFile, version, uninstallList, icon, script: path.join(root, 'installer', 'bridge.nsi') }),
+  run(findMakensis(env), nsisArgs({ source, outFile, version, uninstallList, icon, exportUninstaller, signedUninstaller,
+    script: path.join(root, 'installer', 'bridge.nsi') }),
     { stdio: 'inherit' });
   verifyInstaller(outFile, 'nsis');
   return outFile;
+}
+
+// The export-only compiler pass omits the full app payload. Its installer is
+// never run; !uninstfinalize copies the complete uninstaller at compile time.
+function extractUninstaller(options) {
+  const outFile = path.join(options.work, 'uninstaller-generator.exe');
+  try {
+    buildNsis({ ...options, outFile });
+    verifyInstaller(options.exportUninstaller, 'nsis');
+    return options.exportUninstaller;
+  } finally { fs.rmSync(outFile, { force: true }); }
 }
 
 function buildMsi({ source, work, outFile, version, root = app.desktop, env = process.env, run = execFileSync }) {
@@ -338,5 +356,5 @@ async function buildPortable({ source, work, outFile }) {
 module.exports = {
   EXE, NSIS_SCRIPT, WIX_SOURCE, numericCore, wixVersion, nsisVersion, assembleWinApp, uninstallListNsh, uninstallListJson,
   ownedEntries, resolveOwnedEntries, wixFragment,
-  findMakensis, findWix, nsisArgs, candleArgs, lightArgs, verifyInstaller, buildNsis, buildMsi, buildPortable,
+  findMakensis, findWix, nsisArgs, candleArgs, lightArgs, verifyInstaller, buildNsis, extractUninstaller, buildMsi, buildPortable,
 };

@@ -91,6 +91,13 @@ func TestCompanionExportMemoryAndRoundTrip(t *testing.T) {
 		!reflect.DeepEqual(check.LegacyV1.DeclaredKeys, []string{"motion", "old"}) {
 		t.Fatalf("check: %d %s", w.Code, w.Body)
 	}
+	if ops != 0 {
+		t.Fatalf("metadata export-check performed %d file operations", ops)
+	}
+	f.d.companionPacks.open = func(parent companionPackFile, name string, directory bool) (companionPackFile, error) {
+		ops++
+		return openCompanionPackEntry(parent, name, directory)
+	}
 	z := companionExportRequest(f, "GET", "rich", "export.zip")
 	again := companionExportRequest(f, "GET", "rich", "export.zip")
 	if z.Code != 200 || !bytes.Equal(z.Body.Bytes(), again.Body.Bytes()) {
@@ -103,15 +110,19 @@ func TestCompanionExportMemoryAndRoundTrip(t *testing.T) {
 			t.Fatalf("HEAD %s: %d headers=%v body=%s; GET=%v", endpoint, head.Code, head.Header(), head.Body, get.Header())
 		}
 	}
-	if ops != 0 {
-		t.Fatalf("warm exports: %d file operations", ops)
+	if ops == 0 {
+		t.Fatal("byte exports did not verify files")
 	}
-	t.Logf("warm export-check + export.zip GET/HEAD: %d filesystem operations", ops)
+	t.Logf("metadata export-check: zero operations; verified export.zip GET/HEAD: %d hook operations", ops)
 	f.d.companionPacks.trace, f.d.companionPacks.open = nil, nil
 	if z.Header().Get("Content-Type") != "application/zip" ||
 		z.Header().Get("Content-Disposition") != `attachment; filename="rich.zip"` ||
 		z.Header().Get("Cache-Control") != "private, no-store" || z.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("headers: %v", z.Header())
+	}
+	pack, err := pack.hydrate(false, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
 	prepared, err := companionPreparedExport(t, z.Body.Bytes(), "rich", companionCacheCap)
 	if err != nil {
@@ -137,6 +148,12 @@ func TestCompanionExportMemoryAndRoundTrip(t *testing.T) {
 		}
 	}
 	loaded := destination.d.companionPacks.reload(destination.d.companionOptions()).byID["rich"]
+	if loaded != nil {
+		loaded, err = loaded.hydrate(false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if loaded == nil || !checkCompanionExport(loaded).Ready || !reflect.DeepEqual(loaded.clips, pack.clips) ||
 		!reflect.DeepEqual(loaded.assets, pack.assets) || loaded.info.Rev != pack.info.Rev || loaded.vrmVersion != pack.vrmVersion {
 		t.Fatal("installed pack failed to reload intact")
@@ -232,8 +249,15 @@ func TestCompanionExportConvertedBackupExclusion(t *testing.T) {
 	f.d.companionPacks.trace = func(string) { ops++ }
 	w := companionExportRequest(f.companionRouteFixture, "GET", companionClipTestPack, "export-check")
 	c := companionRouteDecode[companionExportCheck](t, w)
+	if ops != 0 {
+		t.Fatalf("metadata export-check performed %d operations", ops)
+	}
+	f.d.companionPacks.open = func(parent companionPackFile, name string, directory bool) (companionPackFile, error) {
+		ops++
+		return openCompanionPackEntry(parent, name, directory)
+	}
 	z := companionExportRequest(f.companionRouteFixture, "GET", companionClipTestPack, "export.zip")
-	if !c.Ready || len(c.LegacyV1.DeclaredKeys) != 0 || ops != 0 || z.Code != 200 {
+	if !c.Ready || len(c.LegacyV1.DeclaredKeys) != 0 || ops == 0 || z.Code != 200 {
 		t.Fatalf("check=%s zip=%d fsops=%d", w.Body, z.Code, ops)
 	}
 	a, err := openCompanionArchive(z.Body.Bytes(), newCompanionInflate())

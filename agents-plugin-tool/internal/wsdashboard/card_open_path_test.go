@@ -269,6 +269,21 @@ func TestCardOpenPathRefusedAtPublish(t *testing.T) {
 				tc.setup(t, f)
 			}
 			res, err := f.open(tc.kind, strings.ReplaceAll(tc.path, "AWAY", f.away))
+			switch tc.name {
+			case "dotdot dir", "absolute file outside", "absolute dir outside",
+				"middle symlink to a file outside", "middle symlink to a dir outside":
+				if err != nil || res.Status != CardOpenPendingConfirmation || res.Path != "" || res.Kind != tc.kind || res.RequestID == "" {
+					t.Fatalf("outside open = %+v, %v, want path-free pending confirmation", res, err)
+				}
+				item, _ := f.d.cardOpens.confirmation(res.RequestID, false)
+				if item == nil || item.outside == nil || item.outside.replyID != "livesession" {
+					t.Fatal("accepted outside request has no retained pending decision")
+				}
+				if n := f.queued("livesession"); n != 0 {
+					t.Errorf("confirmation entered the ordinary delivery queue: %d", n)
+				}
+				return
+			}
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("open = %+v, %v, want %v", res, err, tc.want)
 			}

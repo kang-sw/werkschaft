@@ -119,6 +119,31 @@ test('the preload repeats exactly the channel names of ipc-channels.cjs', () => 
   assert.deepEqual({ ...channels }, { ...DASHBOARD });
 });
 
+test('webcard and picker bridges require explicit capabilities and sanitize their IPC', async () => {
+  const features = ['folder-picker.v1', 'webcard-subframe.v1'];
+  const init = { origin: ORIGIN, caps: { ...CAPS, features } };
+  const h = load({ init, invoke: async channel => channel === DASHBOARD.FOLDER_PICK
+    ? { canceled: false, path: '/fixture/site', ignored: 'no' } : true });
+  assert.ok(Object.isFrozen(h.exposed.werkschaftWebcard));
+  assert.ok(Object.isFrozen(h.exposed.werkschaftFolderPicker));
+  const pair = { id: '0123456789abcdef01234567', origin: 'http://localhost:41001' };
+  assert.equal(await h.exposed.werkschaftWebcard.admit({ ...pair, url: 'http://evil.test' }), true);
+  assert.equal(await h.exposed.werkschaftWebcard.revoke(pair), true);
+  assert.deepEqual(plain(await h.exposed.werkschaftFolderPicker.pick()), { canceled: false, path: '/fixture/site' });
+  assert.deepEqual(plain(h.invoked), [
+    [DASHBOARD.WEBCARD_ADMIT, pair], [DASHBOARD.WEBCARD_REVOKE, pair], [DASHBOARD.FOLDER_PICK, null],
+  ]);
+  h.activation.isActive = false;
+  assert.deepEqual(plain(await h.exposed.werkschaftFolderPicker.pick()), { canceled: true });
+  h.location.href = 'http://localhost:41002/';
+  assert.equal(await h.exposed.werkschaftWebcard.admit(pair), false);
+  for (const options of [{}, { init: { ...init, secondary: true } }, { init, top: false }, { init, html: element({ 'data-login-gate': '' }) }]) {
+    const rejected = load(options);
+    assert.equal(rejected.exposed.werkschaftWebcard, undefined);
+    assert.equal(rejected.exposed.werkschaftFolderPicker, undefined);
+  }
+});
+
 test('nothing is exposed for a null init, a wrong origin, a sub-frame or a failed handshake', () => {
   for (const options of [
     { init: null },

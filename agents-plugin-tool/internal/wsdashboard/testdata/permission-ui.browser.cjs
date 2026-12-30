@@ -104,6 +104,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         async function openWithChoices(trigger, options) {
           await railOpen();
           await trigger.waitFor();
+          const bar = trigger.locator('xpath=ancestor::div[@class="wsbar"]');
+          if (await bar.count()) await bar.hover();
           // A rail reconnect invalidates the permission catalog.
           await page.waitForFunction(() => {
             const stream = window.WsStreamState();

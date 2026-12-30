@@ -37,9 +37,8 @@ const (
 
 	PrepareModeOff     = "off"
 	PrepareModeShadow  = "shadow"
+	PrepareModeWarn    = "warn"
 	PrepareModeEnforce = "enforce"
-
-	PrepareEnforceNotEnforcedWarning = "prepare.mode=enforce is not enforced yet; running in shadow mode"
 
 	PrepareIntentAllow    = "ALLOW"
 	PrepareIntentBlock    = "BLOCK"
@@ -49,6 +48,25 @@ const (
 	PrepareFallbackNoPool    = "deterministic-no-pool"
 	PrepareFallbackExhausted = "deterministic-exhausted"
 )
+
+// ToolEligibility describes a tool under current session capabilities.
+// Unlocks can never grant eligibility. A tool blocked inside do is only
+// DirectOnly when policy explicitly requires a top-level call.
+type ToolEligibility struct {
+	Eligible     bool
+	DirectOnly   bool
+	InnerAllowed bool
+	Reason       string
+}
+
+// prepareBaseline identifies tools usable without an unlock, subject to
+// eligibility. A child with lead scope still uses its connection authority.
+func prepareBaseline(name string, topLevelLead, readOnly bool) bool {
+	if name == prepareTool || name == "do" {
+		return true
+	}
+	return !topLevelLead && (isFSReadTool(name) || !readOnly && isFSWriteTool(name))
+}
 
 // PrepareLedger is the server-owned per-session prepare state persisted in the
 // nullable sessions.db prepare_state column (T0 additive, schema version 1).
@@ -65,6 +83,8 @@ type PrepareLedger struct {
 	// LastResetToken records the last compaction restore identity that advanced
 	// Epoch so repeated send retries of the same compaction handoff are idempotent.
 	LastResetToken string `json:"last_reset_token,omitempty"`
+	// Epoch advances in every mode. Only an enforce mint or reset ends grace.
+	EnforceConfirmed bool `json:"enforce_confirmed,omitempty"`
 }
 
 func newPrepareLedger(epoch int64, now string) PrepareLedger {
@@ -115,6 +135,7 @@ func (l PrepareLedger) Clone() PrepareLedger {
 		PendingRuleIDs:    slices.Clone(l.PendingRuleIDs),
 		PendingTools:      slices.Clone(l.PendingTools),
 		LastResetToken:    l.LastResetToken,
+		EnforceConfirmed:  l.EnforceConfirmed,
 	}
 	for k, v := range l.DeliveredSections {
 		cp.DeliveredSections[k] = v

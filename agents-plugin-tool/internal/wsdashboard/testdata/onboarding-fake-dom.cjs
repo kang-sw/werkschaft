@@ -166,6 +166,10 @@ class El extends Events {
     if (on && this.parentNode && this.parentNode.tagName === "SELECT")
       this.parentNode.options.forEach((o) => { if (o !== this) o._selected = false; });
   }
+  replaceWith(node) { if (this.parentNode) { this.parentNode.insertBefore(node, this); this.remove(); } }
+  after(node) { if (this.parentNode) this.parentNode.insertBefore(node, this.nextSibling); }
+  showModal() { this.open = true; }
+  close() { this.open = false; this.dispatchEvent({ type: "close" }); }
   get isConnected() { return this.attached(); }
   select() {}
   blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null; }
@@ -345,9 +349,10 @@ function fetcher(routes, log) {
     if (typeof r === "function") r = r(String(url), opts);
     return Promise.resolve(r).then((result) => {
       if (result === undefined) result = { status: 404, body: { error: "not found" } };
-      if (!(result && typeof result === "object" && "status" in result)) result = { status: 200, body: result };
+      if (!(result && typeof result === "object" && typeof result.status === "number")) result = { status: 200, body: result };
+      const text = result.body == null ? "" : JSON.stringify(result.body);
       return { ok: result.status >= 200 && result.status < 300, status: result.status,
-        text: () => Promise.resolve(result.body == null ? "" : JSON.stringify(result.body)) };
+        json: async () => JSON.parse(text), text: async () => text };
     });
   };
 }
@@ -387,7 +392,7 @@ function page(opts) {
     navigator: Object.assign({ userAgent: "node" }, opts.navigator || {}),
     wsI18nLanguages: opts.languages !== undefined ? opts.languages : defaultLangs,
     wsTierRoutingAssets: opts.tierRoutingAssets !== undefined ? opts.tierRoutingAssets : { css: "/s/tr.css", js: "/s/tr.js", i18n: "/s/tr-i18n.js" },
-    console,
+    console, AbortController,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, clearInterval: clock.clearInterval,
     fetch: fetcher(opts.routes || {}, log),
@@ -442,6 +447,7 @@ const ONBOARDING_FILES = [
   "dashboard-numeric-input.js",
   "dashboard-compaction-widget.js",
   "dashboard-onboarding-tiers.js",
+  "harness-install-classic.mjs",
   "dashboard-onboarding-harness.js",
   "dashboard-onboarding-workflow.js",
   "dashboard-vrm-discovery.js",

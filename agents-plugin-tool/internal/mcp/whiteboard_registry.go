@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"container/list"
 	"errors"
 	"fmt"
 	"io"
@@ -20,21 +21,32 @@ const whiteboardBoardIdle = 30 * time.Minute
 // WhiteboardStores shares held boards across the daemon's MCP connections,
 // dashboard and nudge scheduler. Each board has its own admission lock.
 type WhiteboardStores struct {
-	dashboardDir        string
-	mu                  sync.Mutex
-	slots               map[string]*whiteboardSlot
-	executions          map[string]*boardExecution         // keyed by owner session, under mu
-	pendingReplacements map[string]*boardReplacementWaiter // replace_executor successors awaiting takeover, under mu
-	pendingModeSlots    int                                // pending successors waiting on a mode slot, counted toward the executions cap, under mu
-	executionReplies    map[string]int                     // active reservations by reply ID, under mu
-	executionReleased   func(replyID string)               // copied under mu, invoked after unlock
-	routerWorkers       map[string]*boardExecution         // private keys, only while bound and unsealed
-	modeChanges         map[string]bool                    // reservations only, never pending applies
-	agentRelations      map[string]map[string]bool
-	agentBoards         map[string]map[string]whiteboardAgentDestination
-	closed              bool
-	once                sync.Once
-	err                 error
+	dashboardDir             string
+	mu                       sync.Mutex
+	slots                    map[string]*whiteboardSlot
+	closedMirrors            map[string]*list.Element
+	closedLRU                list.List
+	idleLRU                  list.List
+	trimming                 bool
+	changeSeq                uint64
+	hygieneSeq               uint64
+	evictedMutationHighWater uint64
+	openBoards               int64
+	fullBoards               int64
+	evictions                int64
+	reopens                  int64
+	executions               map[string]*boardExecution         // keyed by owner session, under mu
+	pendingReplacements      map[string]*boardReplacementWaiter // replace_executor successors awaiting takeover, under mu
+	pendingModeSlots         int                                // pending successors waiting on a mode slot, counted toward the executions cap, under mu
+	executionReplies         map[string]int                     // active reservations by reply ID, under mu
+	executionReleased        func(replyID string)               // copied under mu, invoked after unlock
+	routerWorkers            map[string]*boardExecution         // private keys, only while bound and unsealed
+	modeChanges              map[string]bool                    // reservations only, never pending applies
+	agentRelations           map[string]map[string]bool
+	agentBoards              map[string]map[string]whiteboardAgentDestination
+	closed                   bool
+	once                     sync.Once
+	err                      error
 
 	search  boardSearchCache
 	idle    time.Duration
@@ -68,10 +80,16 @@ type whiteboardSlot struct {
 	rawBoardMode     boardReadMode
 	indexKey         string
 
+	// Guarded by slot.mu: raw counters of this particular open instance.
+	instance, observedRevision, observedHygiene uint64
+
 	// Guarded by WhiteboardStores.mu, including while a caller waits on mu.
-	users int
-	due   time.Time
-	timer *time.Timer
+	resident                     whiteboardRecovery // guarded by WhiteboardStores.mu
+	openPublished, fullPublished bool               // guarded by WhiteboardStores.mu
+	idleElement                  *list.Element      // guarded by WhiteboardStores.mu
+	users                        int
+	due                          time.Time
+	timer                        *time.Timer
 }
 
 func NewWhiteboardStores(dashboardDir string, log io.Writer) *WhiteboardStores {
@@ -127,7 +145,11 @@ func (s *WhiteboardStores) trySweepDir(dir string, fn func() error) (bool, error
 		s.release(dir, slot, false)
 		slot.mu.Unlock()
 	}()
-	return true, fn()
+	err := fn()
+	s.mu.Lock()
+	s.invalidateDirLocked(dir)
+	s.mu.Unlock()
+	return true, err
 }
 
 // ShareSessionRecords binds the daemon's session record cache before boards are
@@ -180,7 +202,7 @@ func (s *WhiteboardStores) peekHeld(root, key string, fn func(*wswhiteboard.Boar
 		s.mu.Unlock()
 		return false
 	}
-	slot.users++
+	s.takeSlotLocked(slot)
 	s.mu.Unlock()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -202,7 +224,7 @@ func (s *WhiteboardStores) peekHeldByReplyID(replyID string, fn func(*wswhiteboa
 		s.mu.Unlock()
 		return false
 	}
-	slot.users++
+	s.takeSlotLocked(slot)
 	s.mu.Unlock()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -253,7 +275,7 @@ func (s *WhiteboardStores) admit(dir, root, key string, legacy legacyBoardReader
 		slot = new(whiteboardSlot)
 		s.slots[dir] = slot
 	}
-	slot.users++
+	s.takeSlotLocked(slot)
 	s.mu.Unlock()
 
 	slot.mu.Lock()
@@ -294,20 +316,18 @@ func (s *WhiteboardStores) admit(dir, root, key string, legacy legacyBoardReader
 	if openErr != nil {
 		return errors.Join(openErr, stagedErr)
 	}
-	revision, hygiene := slot.revisions()
-	slot.rev.Store(revision)
-	slot.hygieneRev.Store(hygiene)
+	s.publishSlot(dir, slot)
+	instance := slot.instance
+	revision, hygiene := slot.observedRevision, slot.observedHygiene
 	err := fn(slot)
 	after, hygieneAfter := slot.revisions()
-	slot.rev.Store(after)
-	slot.hygieneRev.Store(hygieneAfter)
-	if slot.board != nil && (loaded || after != revision || slot.indexKey == "" && key != "") {
+	if slot.board != nil && (loaded || slot.board.Instance() != instance || after != revision || slot.indexKey == "" && key != "") {
 		s.indexRelatedAgents(dir, root, key, slot.board)
 		if key != "" {
 			slot.indexKey = key
 		}
 	}
-	changed = changed || slot.board != nil && after != revision
+	changed = changed || slot.board != nil && (slot.board.Instance() != instance || after != revision)
 	hygieneOnly = !changed && slot.board != nil && hygieneAfter != hygiene
 	if stagedErr != nil {
 		return errors.Join(stagedErr, err)
@@ -336,6 +356,9 @@ func (s *WhiteboardStores) openSlot(slot *whiteboardSlot, dir, root string, lega
 		return false, err
 	}
 	slot.board = board
+	if board != nil {
+		s.publishOpenedSlot(dir, slot, fromLegacy)
+	}
 	return fromLegacy && board != nil, nil
 }
 
@@ -382,6 +405,7 @@ var (
 )
 
 func (s *WhiteboardStores) release(dir string, slot *whiteboardSlot, activity bool) {
+	s.publishSlot(dir, slot)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slot.users--
@@ -390,6 +414,7 @@ func (s *WhiteboardStores) release(dir string, slot *whiteboardSlot, activity bo
 	}
 	if slot.board == nil && slot.users == 0 {
 		delete(s.slots, dir)
+		s.removeIdleLocked(slot)
 		if slot.timer != nil {
 			slot.timer.Stop()
 		}
@@ -401,6 +426,12 @@ func (s *WhiteboardStores) release(dir string, slot *whiteboardSlot, activity bo
 	if slot.users != 0 {
 		return
 	}
+	if slot.idleElement == nil {
+		slot.idleElement = s.idleLRU.PushBack(whiteboardIdleEntry{dir, slot})
+	} else {
+		s.idleLRU.MoveToBack(slot.idleElement)
+	}
+	s.scheduleTrimLocked()
 	delay := max(0, time.Until(slot.due))
 	if slot.timer != nil {
 		slot.timer.Reset(delay)
@@ -410,30 +441,60 @@ func (s *WhiteboardStores) release(dir string, slot *whiteboardSlot, activity bo
 }
 
 func (s *WhiteboardStores) expire(dir string, slot *whiteboardSlot) {
+	s.expireSlot(dir, slot, false)
+}
+
+func (s *WhiteboardStores) expireSlot(dir string, slot *whiteboardSlot, capacity bool) {
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	s.mu.Lock()
-	if s.closed || s.slots[dir] != slot || slot.users != 0 {
+	if s.closed || s.slots[dir] != slot || slot.users != 0 || slot.board == nil {
 		s.mu.Unlock()
 		return
 	}
-	if delay := time.Until(slot.due); delay > 0 {
-		slot.timer.Reset(delay)
+	if capacity {
+		if slot.idleElement == nil || s.idleLRU.Front() != slot.idleElement || s.idleLRU.Len() <= whiteboardIdleSlotCap {
+			s.mu.Unlock()
+			return
+		}
+	} else if delay := time.Until(slot.due); delay > 0 {
+		if slot.timer != nil {
+			slot.timer.Reset(delay)
+		}
 		s.mu.Unlock()
 		return
+	}
+	s.removeIdleLocked(slot)
+	if slot.timer != nil {
+		slot.timer.Stop()
 	}
 	s.mu.Unlock()
 
+	// Projection work is confined to close, never every admitted read.
+	s.publishSlot(dir, slot)
+	state, _, held := slot.board.TopicMetadata()
+	asks, acks := 0, 0
+	if state != nil {
+		asks, acks = state.OpenAskCountExcluding(held), state.OpenAckCountExcluding(held)
+	}
 	if err := slot.close(); err != nil && s.options.Logf != nil {
 		s.options.Logf("whiteboard: idle close %s: %v", dir, err)
 	}
 
-	// Keep the admission lock through SQLite close. If a caller arrived
-	// meanwhile, it reopens in this slot once the exclusive handle is gone.
+	// Keep admission locked through close and mirror publication. A queued
+	// caller can reopen only after the old SQLite handle has gone away.
 	s.mu.Lock()
-	if slot.users == 0 && !s.closed {
-		delete(s.slots, dir)
+	if !s.closed {
+		mirror := slot.resident
+		mirror.asks, mirror.acks = asks, acks
+		s.rememberClosedLocked(dir, mirror)
+		s.evictions++
+		if slot.users == 0 {
+			delete(s.slots, dir)
+		}
 	}
+	s.publishGaugesLocked(slot, false, false)
+	slot.resident = whiteboardRecovery{}
 	slot.due = time.Time{}
 	s.mu.Unlock()
 }
@@ -460,6 +521,11 @@ func (s *WhiteboardStores) Close() error {
 		s.search.close()
 		slots := s.slots
 		s.slots = nil
+		s.closedMirrors = nil
+		s.closedLRU.Init()
+		s.idleLRU.Init()
+		s.agentRelations = nil
+		s.agentBoards = nil
 		for _, slot := range slots {
 			if slot.timer != nil {
 				slot.timer.Stop()
@@ -471,8 +537,12 @@ func (s *WhiteboardStores) Close() error {
 			if err := slot.close(); err != nil {
 				s.err = errors.Join(s.err, fmt.Errorf("close %s: %w", dir, err))
 			}
+			s.publishSlot(dir, slot)
 			slot.mu.Unlock()
 		}
+		s.mu.Lock()
+		s.agentRelations, s.agentBoards = nil, nil
+		s.mu.Unlock()
 	})
 	return s.err
 }

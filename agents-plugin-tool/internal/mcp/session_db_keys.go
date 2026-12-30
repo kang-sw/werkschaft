@@ -30,6 +30,10 @@ func (db *sessionDB) claimKey(key string, payload []byte, policyParent string, n
 // The marker and key share a transaction so a concurrent children walk
 // cannot observe an executor between key publication and classification.
 func (db *sessionDB) claimSession(key string, payload []byte, policyParent, sidecarOwner string, now time.Time) (bool, error) {
+	return db.claimConfirmedSession(key, payload, policyParent, sidecarOwner, now, false)
+}
+
+func (db *sessionDB) claimConfirmedSession(key string, payload []byte, policyParent, sidecarOwner string, now time.Time, confirmed bool) (bool, error) {
 	if db == nil || db.db == nil {
 		return false, errSessionDBClosed
 	}
@@ -85,6 +89,20 @@ func (db *sessionDB) claimSession(key string, payload []byte, policyParent, side
 	}
 	if rows == 0 {
 		return false, nil
+	}
+	// Only the winning claim can confirm. In particular, Ensure must never
+	// upgrade an existing legacy or cloned session out of grace.
+	if confirmed {
+		ledger := newPrepareLedger(0, "")
+		ledger.EnforceConfirmed = true
+		ledger.UpdatedAt = now.UTC().Format(time.RFC3339)
+		data, err := json.Marshal(ledger)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET prepare_state = ? WHERE key = ?`, data, key); err != nil {
+			return false, err
+		}
 	}
 	if sidecarOwner != "" {
 		if sidecarOwner != policyParent || rec.Parent != sidecarOwner || rec.Scope != string(roleLead) || rec.CompanionRole != "" || sidecarOwner == key || !sessionKeyFilenamePattern.MatchString(sidecarOwner) {

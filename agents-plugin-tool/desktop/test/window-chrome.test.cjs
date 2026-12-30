@@ -342,7 +342,7 @@ test('Linux frameless mode keeps legacy strip caps visible, skips titleBarOverla
   assert.equal(overlayCalls, 0);
 
   // Local pages get { platform: 'linux' } on ws:titlebar:local-init.
-  for (const name of ['index.html', 'python-missing.html']) {
+  for (const name of ['index.html']) {
     wc.navigate(pathToFileURL(path.join(__dirname, '..', 'ui', name)).href);
     assert.deepEqual(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc)), { platform: 'linux' });
   }
@@ -359,7 +359,7 @@ test('Linux frameless mode keeps legacy strip caps visible, skips titleBarOverla
 test('local titlebar init admits both bundled pages but never foreign or child frames', () => {
   const a = attach();
   const wc = a.window.webContents;
-  for (const name of ['index.html', 'python-missing.html']) {
+  for (const name of ['index.html']) {
     wc.navigate(pathToFileURL(path.join(__dirname, '..', 'ui', name)).href);
     assert.deepEqual(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc)), { platform: 'win32' });
     assert.equal(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc, { url: wc.url })), null);

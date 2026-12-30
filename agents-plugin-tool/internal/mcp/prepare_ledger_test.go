@@ -137,7 +137,7 @@ func TestSessionDBPrepareStateForwardUpgrade(t *testing.T) {
 				if _, found, err := store.loadPrepareLedger("old-key"); found || err != nil {
 					t.Fatalf("upgraded ledger found=%v err=%v", found, err)
 				}
-				if l, reset, err := store.resetPrepareLedger("old-key", ""); err != nil || !reset || l.Epoch != 1 {
+				if l, reset, err := store.resetPrepareLedger("old-key", "", false); err != nil || !reset || l.Epoch != 1 {
 					t.Fatalf("first reset = %+v, %v, %v", l, reset, err)
 				}
 			})
@@ -325,7 +325,7 @@ func TestPrepareLedgerStore(t *testing.T) {
 	if _, _, err := store.loadPrepareLedger("absent-key"); !errors.Is(err, errSessionNotFound) {
 		t.Fatalf("missing session load err = %v", err)
 	}
-	if _, _, err := store.resetPrepareLedger("absent-key", ""); !errors.Is(err, errSessionNotFound) {
+	if _, _, err := store.resetPrepareLedger("absent-key", "", false); !errors.Is(err, errSessionNotFound) {
 		t.Fatalf("missing session reset err = %v", err)
 	}
 	filled := fillPrepareLedger(t, store, key)
@@ -351,7 +351,7 @@ func TestPrepareLedgerStore(t *testing.T) {
 		epoch int64
 	}{{"a", true, 1}, {"a", false, 1}, {"b", true, 2}, {"", true, 3}, {"", true, 4}} {
 		want := fillPrepareLedger(t, store, key)
-		got, reset, err := store.resetPrepareLedger(key, step.token)
+		got, reset, err := store.resetPrepareLedger(key, step.token, false)
 		if err != nil || reset != step.reset || got.Epoch != step.epoch || got.LastResetToken != step.token {
 			t.Fatalf("reset %d = %+v, %v, %v", i, got, reset, err)
 		}
@@ -367,7 +367,7 @@ func TestPrepareLedgerStore(t *testing.T) {
 	if _, _, err := store.loadPrepareLedger(key); err == nil {
 		t.Fatal("malformed ledger loaded")
 	}
-	if l, reset, err := store.resetPrepareLedger(key, "c"); err != nil || !reset || l.Epoch != 1 {
+	if l, reset, err := store.resetPrepareLedger(key, "c", false); err != nil || !reset || l.Epoch != 1 {
 		t.Fatalf("reset of malformed ledger = %+v, %v, %v", l, reset, err)
 	}
 }
@@ -409,7 +409,7 @@ func TestPrepareLedgerConcurrentReadModifyWrite(t *testing.T) {
 	}
 	for w := range workers {
 		run(func(i int) error {
-			_, _, err := shared.resetPrepareLedger(key, "")
+			_, _, err := shared.resetPrepareLedger(key, "", false)
 			return err
 		})
 		run(func(i int) error {

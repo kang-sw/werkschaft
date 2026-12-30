@@ -346,7 +346,7 @@ function attachTitleStrip({
         (localUrls.includes(event.senderFrame.url) || isTitlebarSender(event.senderFrame.url));
     } catch { return false; }
   };
-  const localUrls = ['index.html', 'python-missing.html'].map((name) => pathToFileURL(nodePath.join(UI_DIR, name)).href);
+  const localUrls = ['index.html'].map((name) => pathToFileURL(nodePath.join(UI_DIR, name)).href);
   const localInit = (event) => {
     event.returnValue = fromDashboard(event) && localUrls.includes(event.senderFrame.url) ? { platform } : null;
   };

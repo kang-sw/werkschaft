@@ -9,6 +9,24 @@
   var globalLoaded = false, globalFetching = null, globalDisposed = false;
   var globalVisibilityObserver = null, globalShown = null, warmPausedGlobal = null;
   var localDockIds = new Set();
+  // Keep the catalog (including the shell memo and docking bridge) opaque.
+  // Only the current document's owner GET can populate this join.
+  var outsideDetails = new Map(), outsideReadRev = -1, outsideReadPending = false;
+  function outsideDetail(panel) {
+    var detail = outsideDetails.get(panel.id);
+    return detail && panel.data && detail.ref === panel.data.ref && isHostCapable() ? detail : null;
+  }
+  function globalMountData(panel) {
+    if (panel.kind !== "preview_outside") return panel.data;
+    var detail = outsideDetail(panel);
+    return detail && Object.assign({}, panel.data, { path: detail.path, out: true });
+  }
+  function outsidePinPath(card) {
+    var path = card.data.path;
+    if (typeof path !== "string") return "";
+    if (path.startsWith("~/")) path = card._previewAbs;
+    return isAbsHostPath(path) ? path : "";
+  }
   // globalRevalidate marks a memo-seeded catalog that no server snapshot has
   // confirmed yet. It outlives session resets; only an applied server snapshot
   // clears it (seedGlobalSnapshot never does).
@@ -85,6 +103,10 @@
   }
   function globalPanelTitle(p) {
     if (!p) return "";
+    if (p.kind === "preview_outside") {
+      var detail = outsideDetail(p);
+      return detail ? detail.title || pathBase(detail.path) : wsT("js.menu.preview");
+    }
     var t = typeof p.title === "string" ? p.title.trim() : "";
     if (t) return t;
     var d = p.data || {};
@@ -99,6 +121,10 @@
   function globalPanelSub(p) {
     if (!p) return "";
     var d = p.data || {};
+    if (p.kind === "preview_outside") {
+      var detail = outsideDetail(p);
+      return detail ? detail.path : "";
+    }
     if (p.kind === "web") return String(d.url || "");
     if (p.kind === "explorer") return d.root ? (d.dir ? String(d.root).replace(/[\\/]+$/, "") + "/" + String(d.dir) : String(d.root)) : String(d.dir || "");
     if (p.kind === "preview") return d.root && d.path ? String(d.root).replace(/[\\/]+$/, "") + "/" + String(d.path) : String(d.path || d.root || "");
@@ -121,7 +147,8 @@
       var loc = liveExplorerLocation(u);
       return isAbsHostPath(loc && loc.root) || isAbsHostPath(d.root) || isAbsHostPath(currentProjectRoot());
     }
-    if (k === "preview") return !d.out && typeof d.path === "string" && !!d.path.trim() && (isAbsHostPath(d.root) || isAbsHostPath(currentProjectRoot()));
+    if (k === "preview" && d.out) return isHostCapable() && !!outsidePinPath(u);
+    if (k === "preview") return typeof d.path === "string" && !!d.path.trim() && (isAbsHostPath(d.root) || isAbsHostPath(currentProjectRoot()));
     if (k === "scratchpad") return true;
     var ad = globalKinds[k];
     return !!ad && (typeof ad.eligible === "function" ? !!ad.eligible(u) : true);
@@ -236,7 +263,7 @@
     return {
       icon: icon, requiresLocalHost: true,
       mount: function (card) { var m = window[globalName]; return m && m.mountGlobal ? m.mountGlobal(card) : null; },
-      update: function (h, _c, p) { return !!(h && h.update && h.update(p.data)); },
+      update: function (h, _c, p) { return !!(h && h.update && h.update(globalMountData(p))); },
       shown: function (h, _c, opts) { if (h && h.shown) h.shown(opts); },
       hidden: function (h) { if (h && h.hidden) h.hidden(); },
       refreshShown: true,
@@ -246,6 +273,7 @@
   globalKinds.web = makeHostAdapter("globe", "WsWeb");
   globalKinds.explorer = makeHostAdapter("folder-open", "WsFiles");
   globalKinds.preview = makeHostAdapter("file", "WsPreview");
+  globalKinds.preview_outside = makeHostAdapter("file", "WsPreview");
   globalKinds.scratchpad = {
     icon: "file-text", requiresLocalHost: false,
     mount: function (card, panel) {
@@ -271,9 +299,9 @@
   };
 
   // --- API & SSE sync ---------------------------------------------------------
-  function postGlobalPanels(body) {
+  function postGlobalPanels(body, outside) {
     if (typeof window === "undefined" || !window.fetch) return Promise.reject(new Error(wsT("js.pins.launch.failed")));
-    return fetch("/api/gallery/global-panels", {
+    return fetch(outside ? "/api/gallery/preview-outside" : "/api/gallery/global-panels", {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {})
     }).then(function (r) {
@@ -293,10 +321,14 @@
   function fetchGlobalPanels() {
     if (globalFetching) return globalFetching;
     if (globalDisposed || !window.fetch) return Promise.resolve(false);
+    outsideReadPending = false;
     globalFetching = readGlobalPanels()
       .then(function (snap) { applyGlobalSnapshot(snap, true); return globalConfirmed(); },
         function () { return false; })
-      .finally(function () { globalFetching = null; });
+      .finally(function () {
+        globalFetching = null;
+        if (outsideReadPending) fetchGlobalPanels();
+      });
     return globalFetching;
   }
   function onGlobalPanelsEvent(e) {
@@ -398,7 +430,7 @@
       title: function (p) {
         p = p || {};
         icon.innerHTML = licon(safeGlobalIcon(p.icon || globalIconName(panel.kind)));
-        name.textContent = p.name || globalPanelTitle(globalById(panel.id) || panel);
+        name.textContent = panel.kind === "preview_outside" ? globalPanelTitle(panel) : p.name || globalPanelTitle(globalById(panel.id) || panel);
         sub.textContent = p.sub || ""; sub.title = p.sub || "";
         var bText = p.badge != null ? p.badge : wsT("js.pins.launch.target.global");
         badge.textContent = bText; badge.hidden = !bText;
@@ -483,6 +515,7 @@
     }
   }
   function needsUnavailablePlaceholder(panel) {
+    if (panel.kind === "preview_outside" && !outsideDetail(panel)) return true;
     var ad = globalKinds[panel.kind];
     return !ad || (ad.requiresLocalHost !== false && !isHostCapable());
   }

@@ -353,6 +353,30 @@ test('folder drop legacy detection yields to declared capabilities', () => {
   assert.equal(win.WsDesktopCaps.has('folder-drop.v1'), true);
 });
 
+test('webcard and picker require a declared feature and the live bridge in the selected window', () => {
+  const local = load(fakeWindow(), CAPS).WsDesktopCaps, host = fakeWindow();
+  const caps = local.forWindow(host);
+  const picker = { pick() {} }, webcard = { admit() {}, revoke() {} };
+  host.werkschaftFolderPicker = picker;
+  host.werkschaftWebcard = webcard;
+  for (const shell of [null, 'electron', 'other']) {
+    if (shell) host.__wsDesktopCaps = { shell, apiVersion: 1, features: shell === 'electron' ? [] : ['folder-picker.v1', 'webcard-subframe.v1'] };
+    assert.equal(caps.folderPicker(), null);
+    assert.equal(caps.webcard(), null);
+  }
+  host.__wsDesktopCaps = { shell: 'electron', apiVersion: 1, features: ['folder-picker.v1', 'webcard-subframe.v1'] };
+  host.werkschaftFolderPicker = { pick: true };
+  host.werkschaftWebcard = { admit() {} };
+  assert.equal(caps.folderPicker(), null);
+  assert.equal(caps.webcard(), null);
+  host.werkschaftWebcard = webcard;
+  assert.equal(caps.webcard(), webcard);
+  host.werkschaftFolderPicker = picker;
+  assert.equal(caps.folderPicker(), picker);
+  assert.equal(local.webcard(), null);
+  assert.equal(local.folderPicker(), null);
+});
+
 test('secondary declaration preserves voice routing and enabled audio bridges', () => {
   const PTT = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
   for (const declared of [false, true]) {

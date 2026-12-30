@@ -1,3 +1,56 @@
+/* Session-local prompts sit outside the saved board and stay reachable
+   even when the conversation fills a narrow screen. */
+.ws-card-confirm-stack {
+  position: fixed;
+  z-index: var(--z-popovers);
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  width: min(380px, calc(100% - 24px));
+  max-height: 55vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--wb-radius);
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi);
+}
+.ws-card-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  padding: 12px;
+  font-size: 13px;
+}
+.ws-card-confirm strong, .ws-card-confirm code { grid-column: 1 / -1; }
+.ws-card-confirm code {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--wb-muted);
+  font: 12px/1.5 var(--wb-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.ws-card-confirm button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.ws-card-confirm .ws-card-confirm-approve {
+  grid-column: 2;
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg);
+}
+.ws-card-confirm button:hover { box-shadow: inset 0 0 0 20px var(--wb-wash); }
+.ws-card-confirm button:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.ws-card-confirm button:disabled { cursor: progress; opacity: .65; }
+
 /* Top-level shell 1-click confirmation banner & active-TTL grant indicators
    for mutating ws/daemon.* calls and proactive daemon.request_permission.
    Dedicated slot independent of [data-openai-consent] / :root[data-account-banner];

@@ -117,7 +117,7 @@ async function liveSession(browser, theme, galW) {
   const { context, page, errors, reqs } = await newSession(browser, theme, galW);
   const { fr, col } = await openWorkpanel(page, 'livesession', tag);
   assert.ok(Math.abs(col - galW) <= 2, `${tag}: the gallery column is ${galW}px (${col})`);
-  const rail = await fr.evaluate(() => [...document.querySelectorAll('#bgal .gal-dot')].map(b => (b.dataset.sys || b.dataset.count || b.textContent) + (b.classList.contains('active') ? '*' : '')));
+  const rail = await fr.evaluate(() => [...document.querySelectorAll('#bgal .gal-dot')].map(b => (b.dataset.sys || b.dataset.count || (b.classList.contains('empty') && b.querySelector('.gal-plus-svg') ? '+' : b.textContent)) + (b.classList.contains('active') ? '*' : '')));
   assert.deepEqual(rail.slice(-4), ['+', 'workpanel*', 'ticketmap', 'git'], `${tag}: rail order ${JSON.stringify(rail)}`);
 
   // 1. One panels region, adopted into the Workpanel; the drawer holds none.

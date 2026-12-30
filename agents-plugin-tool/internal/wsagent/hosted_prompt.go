@@ -92,7 +92,10 @@ func (r *Runner) subagentSteer(rec Record) string {
 // hostedExecLockedAvailable mirrors cutover discovery and the checked-exec
 // exception for immutable read-only workers. An empty lead tool set is
 // unrestricted; an empty worker tool set grants no tools.
-func hostedExecLockedAvailable(rec Record, p Profile, level PermissionLevel, cutover bool, life LifecyclePolicy) bool {
+func hostedExecLockedAvailable(rec Record, p Profile, level PermissionLevel, cutover bool, life LifecyclePolicy, prepareMode ...string) bool {
+	if !rec.Lead && level == PermissionReadOnly && len(prepareMode) > 0 && prepareMode[0] == "enforce" {
+		return false
+	}
 	if !cutover || !(rec.Lead && len(p.WSTools) == 0 || slices.Contains(p.WSTools, "exec.locked")) {
 		return false
 	}

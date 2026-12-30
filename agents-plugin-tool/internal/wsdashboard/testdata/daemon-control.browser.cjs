@@ -271,8 +271,15 @@ const CHOICES_WITH_DC = {
         await page2.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
       }
     }
+    async function clickNewSession() {
+      const btn = page2.locator('#rail .rnew').first();
+      await btn.waitFor();
+      const bar = btn.locator('xpath=ancestor::div[@class="wsbar"]');
+      if (await bar.count()) await bar.hover();
+      await btn.click();
+    }
     await openRail();
-    await page2.locator('#rail .rnew').first().click();
+    await clickNewSession();
     const newPop = page2.locator('.rpop:not([hidden])').filter({ has: page2.locator('.pmsec') });
     await newPop.waitFor();
     const nsSwitch = newPop.locator('[data-surface="new"] [data-control="dashboardControl"]');
@@ -305,7 +312,7 @@ const CHOICES_WITH_DC = {
 
     // Reopening new-session modal resets switch to OFF.
     await openRail();
-    await page2.locator('#rail .rnew').first().click();
+    await clickNewSession();
     await newPop.waitFor();
     assert.equal(await nsSwitch.getAttribute('aria-checked'), 'false', 'reopened new-session switch must reset to OFF');
     await page2.keyboard.press('Escape');

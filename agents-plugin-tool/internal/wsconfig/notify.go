@@ -159,17 +159,19 @@ func NotifyChanged(path string) {
 	notifyEndpointHTTP(dashboardDir, cleanPath)
 }
 
-// SetWatchProbeForTest wraps wsconfig's directory watcher factory so
+// SetWatchProbeForTest wraps wsconfig's config watcher factory so
 // cross-package tests can deterministically observe watcher startup and
-// CloseWatchers teardown. Returns an idempotent restore function.
+// CloseWatchers teardown. The probes receive the watched directory, not the
+// target entry inside it. Returns an idempotent restore function.
 func SetWatchProbeForTest(onStart, onStop func(dir string)) func() {
 	snapshots.Lock()
 	prev := startConfigWatch
-	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
-		stop, err := prev(dir, changed, failed)
+	startConfigWatch = func(path string, changed func(), failed func()) (func(), error) {
+		stop, err := prev(path, changed, failed)
 		if err != nil || stop == nil {
 			return stop, err
 		}
+		dir := filepath.Dir(path)
 		if onStart != nil {
 			onStart(dir)
 		}

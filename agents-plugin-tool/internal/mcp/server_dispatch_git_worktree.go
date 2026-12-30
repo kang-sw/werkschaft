@@ -355,6 +355,7 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 	// The next locked tickets.close can inspect the landed HEAD's provenance.
 	unlock()
 	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, caller)...)
+	s.prepareMergeWatermarkHint(key, &result)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
@@ -398,7 +399,20 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	mintScope := entry.scope
 	result, err := acquireWorktreeWithOptions(ctx, worktreeIdentityRunner(s.gitRunner(), wsstate.NewManager(s.stateOptions())), s.environ(), entry.root, base, targetBranch, profile, poolRV.Value, key, func(mintPath string) (string, error) {
 		wsstate.NewManager(s.stateOptions()).InvalidateParallelWorktreeMode(mintPath)
-		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: mintScope, parent: key})
+		// A new key inherits the caller's session override. Project config is
+		// clone-wide and prepare.mode has no repo scope, so reuse prepareGate's
+		// memo. A failed config read resolves to off and mints unconfirmed.
+		s.codeCatalog.mu.RLock()
+		memo, cached := s.codeCatalog.prepareModes[key]
+		s.codeCatalog.mu.RUnlock()
+		mode := memo.mode
+		if !cached || memo.generation != webResearchConfigGeneration.Load() {
+			mode = s.prepareMode(key)
+		}
+		resolved, err := s.resolveSession(sessionAccess{
+			mode: sessionAccessMintIdentity, root: mintPath, scope: mintScope, parent: key,
+			confirmPrepare: mode == PrepareModeEnforce,
+		})
 		return resolved.key, err
 	}, worktreeAcquireOptions{PoolLockMeta: wsgit.LockHolderMeta{Operation: "worktree.acquire", SessionKey: key, Worktree: entry.root, Branch: targetBranch}, InspectOccupancy: s.inspectWorktreeAcquireOccupancy, FenceExec: s.worktreeAcquireExecFence, ActiveExecJobs: s.worktreeActiveExecJobs})
 	if err != nil {

@@ -21,7 +21,6 @@ class FakeLc {
   constructor(options = {}) {
     this.running = options.running || null;
     this.discoveries = options.discoveries || null; // explicit sequence for discover() after the first
-    this.python = options.python ?? true;
     this.selected = options.select || { version: [0, 50, 1], versionText: '0.50.1-dev', source: 'bundled' };
     this.stageError = options.stageError || null;
     this.launchResult = options.launch || { spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0) };
@@ -43,7 +42,6 @@ class FakeLc {
     if (this.discoveries && this.discoverCalls > 1) return this.discoveries.length ? this.discoveries.shift() : this.running;
     return this.running;
   }
-  pythonAvailable() { this.events.push('python'); return this.python; }
   select() { this.events.push('select'); if (this.selected instanceof Error) throw this.selected; return this.selected; }
   bundledVersion() { return '0.50.1-dev'; }
   stage(candidate) {
@@ -108,7 +106,7 @@ test('no daemon: stage, plain start, record the verified stage', async () => {
   assert.equal(result.refusal, null);
   assert.equal(result.launched, 'daemon-New001');
   assert.equal(result.became, true);
-  assert.deepEqual(lc.events, ['python', 'select', 'stage', ['launch', null, false], 'settle',
+  assert.deepEqual(lc.events, ['select', 'stage', ['launch', null, false], 'settle',
     ['record', 'daemon-New001', '0.50.1-dev'], ['collect', 'daemon-New001', '0.50.1-dev']]);
 });
 
@@ -165,14 +163,6 @@ test('recover attaches to whatever runs without selecting', async () => {
   const lc = new FakeLc({ running: any });
   assert.equal((await c.connectWith(lc, 'recover', opts)).daemon, any);
   assert.deepEqual(lc.events, []);
-});
-
-test('python is required to start, and to replace', async () => {
-  await assert.rejects(c.connectWith(new FakeLc({ python: false }), 'connect', opts),
-    error => error.code === 'python-missing' && error.pythonRequired === true);
-  const refused = await c.connectWith(new FakeLc({ running: daemon('0.40.0'), python: false }), 'replace', opts);
-  assert.equal(refused.refusal, c.PYTHON_FOR_REPLACE);
-  assert.equal(refused.refusalCode, 'python-missing');
 });
 
 test('an unknown running version or token is refused', async () => {
@@ -527,21 +517,21 @@ test('late-winner retry clears replace intent and retains prior work on early ex
 });
 
 test('late-winner retry preserves launch provenance on refusal and error', async () => {
-  for (const failure of ['auth', 'select', 'python', 'stage', 'error']) {
+  for (const failure of ['auth', 'select', 'stage', 'error']) {
     const late = daemon('0.40.0', { noToken: failure === 'auth' });
     const lc = new FakeLc({ settles: [late] });
     lc.settles = [() => {
       if (failure === 'select') lc.selected = new Error('rejected');
-      if (failure === 'python') lc.python = false;
       if (failure === 'stage') lc.stageError = new Error('disk full');
+      if (failure === 'error') {
+        lc.running = late;
+        lc.stageRef = () => { throw new Error('stage reference failed'); };
+      }
       return late;
     }];
     if (failure === 'error') {
-      // Initial no-daemon Python check must succeed; the retry's check fails.
-      let checks = 0;
-      lc.pythonAvailable = () => { if (++checks > 1) throw new Error('probe failed'); return true; };
       await assert.rejects(c.connectWith(lc, 'replace', opts), error =>
-        error.message === 'probe failed' && error.attempted === true && error.launched === 'daemon-New001');
+        error.message === 'stage reference failed' && error.attempted === true && error.launched === 'daemon-New001');
     } else {
       const result = await c.connectWith(lc, 'replace', opts);
       assert.equal(result.daemon, late);

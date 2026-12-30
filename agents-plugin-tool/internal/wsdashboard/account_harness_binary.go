@@ -37,7 +37,7 @@ func (d *Daemon) withHarnessBinaryStatus(out []harnessAuthSnapshot) []harnessAut
 }
 
 func (d *Daemon) handleAccountHarnessBinary(w http.ResponseWriter, r *http.Request, action string) {
-	if !loopbackPeer(r.RemoteAddr) {
+	if !loopbackPeer(r.RemoteAddr) && action != "harness-binary/rescan" {
 		accountError(w, http.StatusForbidden, "loopback_required")
 		return
 	}
@@ -105,6 +105,10 @@ func (d *Daemon) handleAccountHarnessBinary(w http.ResponseWriter, r *http.Reque
 		d.refreshSupportChoices(refreshed...)
 	}
 	d.accountChanged()
+	if !localViewer(r) {
+		d.writeHarnessAuthStatus(w, r)
+		return
+	}
 	store, _ := d.credentials.(browserCredentialStore)
 	d.handleAccountStatus(w, r, store)
 }

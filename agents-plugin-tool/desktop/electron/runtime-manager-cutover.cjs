@@ -93,7 +93,7 @@ function createCutover(deps = {}) {
     // *candidate* hung predecessor. It qualifies for the consent flow
     // only together with an unavailable start (a typed launch failure
     // from the unflagged attempt below) — never on a generic catch, so
-    // unrelated failures (python missing, staging, selection) can
+    // unrelated failures (staging, selection) can
     // never become force-stop triggers. No endpoint / no crossing /
     // any other failure changes nothing.
     const firstEntry = await (async () => {

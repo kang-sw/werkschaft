@@ -88,22 +88,24 @@ func (d *Daemon) handleCompanionAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) serveCompanionPackFile(w http.ResponseWriter, r *http.Request, file, contentType string) {
-	d.serveCompanionPackData(w, r, contentType, file != "", func(pack *companionPack) ([]byte, bool) {
+	d.serveCompanionPackData(w, r, contentType, file != "", func(pack *companionPack) (companionPackResource, bool) {
 		if file == "" {
+			resource, ok := pack.resource(companionManifestName)
+			resource.name = "" // retained pack.json is validated metadata; warm reads remain disk-free
 			if pack.effectiveManifest != nil {
-				return pack.effectiveManifest, true
+				resource.data = pack.effectiveManifest
+				resource.size = len(pack.effectiveManifest)
 			}
-			return pack.manifest, true
+			return resource, ok
 		}
-		data, found := pack.assets[file]
-		return data, found
+		return pack.resource(file)
 	})
 }
 
 // serveCompanionPackData serves bytes pick selects from one snapshot pack,
 // with the pack revision as ETag and ?rev= immutable caching; sandbox adds
 // the asset CSP.
-func (d *Daemon) serveCompanionPackData(w http.ResponseWriter, r *http.Request, contentType string, sandbox bool, pick func(*companionPack) ([]byte, bool)) {
+func (d *Daemon) serveCompanionPackData(w http.ResponseWriter, r *http.Request, contentType string, sandbox bool, pick func(*companionPack) (companionPackResource, bool)) {
 	header := w.Header()
 	header.Set("Cache-Control", "private, no-store")
 	if !companionReadMethod(w, r) {
@@ -122,7 +124,7 @@ func (d *Daemon) serveCompanionPackData(w http.ResponseWriter, r *http.Request, 
 		http.NotFound(w, r)
 		return
 	}
-	data, found := pick(pack)
+	resource, found := pick(pack)
 	if !found {
 		http.NotFound(w, r)
 		return
@@ -142,6 +144,17 @@ func (d *Daemon) serveCompanionPackData(w http.ResponseWriter, r *http.Request, 
 	} else {
 		header.Set("Cache-Control", "private, no-cache")
 	}
+	data := resource.data
+	if r.Method != http.MethodHead && resource.name != "" {
+		verified, err := pack.fileBytes(resource.name, false)
+		if err != nil {
+			companionByteFailure(w, r)
+			return
+		}
+		if data == nil {
+			data = verified
+		}
+	}
 	etag := `"` + pack.info.Rev + `"`
 	header.Set("ETag", etag)
 	header.Set("Content-Type", contentType)
@@ -153,7 +166,7 @@ func (d *Daemon) serveCompanionPackData(w http.ResponseWriter, r *http.Request, 
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	header.Set("Content-Length", strconv.Itoa(len(data)))
+	header.Set("Content-Length", strconv.Itoa(resource.size))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(data)

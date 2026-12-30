@@ -139,7 +139,7 @@ func jsonContainerBytes(v any) int {
 }
 
 // Idle unload releases decoded pages; immutable compact metadata remains under
-// its independent byte/entry cap. Deletion and recovery also drop RAW metadata.
+// its independent byte/entry cap and idle TTL. Deletion and recovery also drop RAW metadata.
 func (s *Store) clearPageReads(info *sessionInfo, raw bool) {
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()

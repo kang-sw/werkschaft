@@ -1,6 +1,6 @@
 'use strict';
-// Preload of the bundled local pages (ui/index.html, the connect/recovery
-// view, and ui/python-missing.html). A sandboxed preload may require only
+// Preload of the bundled connect/recovery page (ui/index.html).
+// A sandboxed preload may require only
 // 'electron', so the channel names are repeated here; test/local-pages.test.cjs
 // asserts they equal local-pages.cjs's LOCAL_CHANNELS.
 //

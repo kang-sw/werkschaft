@@ -216,7 +216,7 @@ func TestFSOutsideMintsForLocalViewerWithoutProvenance(t *testing.T) {
 // file is a frame on the ocap route whose relative files load under the
 // same capability, with the capability route's policy, and its oview URL
 // serves it as a page; an image and a video load from the ocap route;
-// markdown renders with its relative links and images left as path text; a
+// owner markdown resolves relative links and images under the same grant; a
 // patch is a diff. Nothing outside the granted folder is read, through a
 // ".." step or a symlink.
 func TestFSOutsideGrantsTheLinkedFilesFolder(t *testing.T) {
@@ -226,6 +226,7 @@ func TestFSOutsideGrantsTheLinkedFilesFolder(t *testing.T) {
 	o.write(t, o.away, "img/a.png", "PNG-AWAY")
 	o.write(t, o.away, "app.mjs", "export default 'MODULE-AWAY'")
 	o.write(t, o.away, "other.html", "<h1>OTHER-AWAY</h1>")
+	o.write(t, o.away, "other.md", "# OTHER-MARKDOWN")
 	secret := o.write(t, filepath.Dir(o.away), "secret.txt", "SECRET-PARENT")
 	escape := os.Symlink(secret, filepath.Join(o.away, "escape.txt")) == nil &&
 		os.Symlink(filepath.Dir(o.away), filepath.Join(o.away, "uplink")) == nil
@@ -308,9 +309,27 @@ func TestFSOutsideGrantsTheLinkedFilesFolder(t *testing.T) {
 	}
 
 	md := o.linked(t, o.write(t, o.away, "notes.md", "# Title\n\n[next](other.md) ![pic](img/a.png) [site](https://example.com/)\n"))
-	if md.Kind != "markdown" || !strings.Contains(md.HTML, "<h1>Title</h1>") || strings.Contains(md.HTML, "<img") ||
-		strings.Contains(md.HTML, `href="other.md"`) || strings.Contains(md.HTML, "/fs/") || strings.Contains(md.HTML, "/file?") {
-		t.Errorf("mint of markdown = %+v, want it rendered with relative targets as text", md)
+	if md.Kind != "markdown" || !strings.Contains(md.HTML, "<h1>Title</h1>") || !strings.Contains(md.HTML, "<img") ||
+		!strings.Contains(md.HTML, `href="/s/livesession/fs/ofile/`) || !strings.Contains(md.HTML, `src="/s/livesession/fs/ofile/`) ||
+		strings.Contains(md.HTML, `href="other.md"`) || strings.Contains(md.HTML, "/file?") || strings.Contains(md.HTML, o.away) {
+		t.Errorf("mint of markdown = %+v, want grant-scoped relative links and images", md)
+	}
+	for _, attr := range []string{`href="`, `src="`} {
+		_, tail, ok := strings.Cut(md.HTML, attr+"/s/livesession/fs/ofile/")
+		if !ok {
+			t.Fatalf("markdown lacks scoped %s", attr)
+		}
+		suffix, _, _ := strings.Cut(tail, `"`)
+		target := "/s/livesession/fs/ofile/" + suffix
+		if rec := o.read(target); rec.Code != http.StatusOK {
+			t.Errorf("scoped markdown target = %d, want 200", rec.Code)
+		}
+		if rec := o.readAs(o.agent, target); rec.Code != http.StatusNotFound {
+			t.Errorf("agent scoped markdown target = %d, want 404", rec.Code)
+		}
+		if rec := o.readAs(o.lan, target); rec.Code != http.StatusNotFound {
+			t.Errorf("LAN scoped markdown target = %d, want 404", rec.Code)
+		}
 	}
 	diff := o.linked(t, o.write(t, o.away, "change.patch", "--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-a\n+b\n"))
 	if diff.Kind != "diff" || len(diff.Diff) != 1 || diff.Diff[0].Path != "x.txt" {

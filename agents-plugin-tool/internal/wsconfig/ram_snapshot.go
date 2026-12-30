@@ -66,7 +66,7 @@ type agentSnapshot struct {
 }
 
 // Same-package tests inject native startup failure without timing OS resources.
-var startConfigWatch = wsdirwatch.Start
+var startConfigWatch = wsdirwatch.StartFile
 
 func (d *configDirectory) start(dir string, now time.Time, probedID *wsstate.FileID) {
 	if d.stop != nil {
@@ -99,10 +99,13 @@ func (d *configDirectory) start(dir string, now time.Time, probedID *wsstate.Fil
 		}
 		watched = parent
 	}
-	next := ""
+	// The watch names one entry of watched: the next missing path component, or
+	// the config file itself once its directory exists.
+	next, target := "", "config.json"
 	if watched != dir {
 		rel, _ := filepath.Rel(watched, dir)
 		next = strings.Split(rel, string(filepath.Separator))[0]
+		target = next
 	}
 	// Alias retargets are outside a target directory's native event stream.
 	// Use bounded revalidation without opening an untrustworthy native watch.
@@ -115,15 +118,11 @@ func (d *configDirectory) start(dir string, now time.Time, probedID *wsstate.Fil
 	}
 	// Keep the full spelling even for a missing child or a failed watch.
 	d.canonicalDir = notifyRawPath(dir)
-	stop, err := startConfigWatch(watched, func(name string) {
+	stop, err := startConfigWatch(filepath.Join(watched, target), func() {
 		if next != "" {
-			if name == "" || configWatchNameEqual(name, next) {
-				d.rearm.Store(true)
-				d.revision.Add(1)
-			}
-		} else if name == "" || configWatchNameEqual(name, "config.json") {
-			d.revision.Add(1)
+			d.rearm.Store(true)
 		}
+		d.revision.Add(1)
 	}, func() { d.healthy.Store(false); d.recover.Store(true); d.revision.Add(1) })
 	if err != nil || stop == nil {
 		d.healthy.Store(false)

@@ -2,7 +2,8 @@
     if (!viewEl) return;
     var pg = globalPageEls[panel.id], m = globalMounts[panel.id];
     var managed = managedGlobalKind(panel.kind), unavail = managed || needsUnavailablePlaceholder(panel), ad = globalKinds[panel.kind];
-    if (!pg || !m || m.kind !== panel.kind) {
+    if (!pg || !m || m.kind !== panel.kind ||
+        (panel.kind === "preview_outside" && !m.unavail && (unavail || m.card.data.ref !== panel.data.ref))) {
       if (m) unmountGlobalEntry(panel.id, true);
       var built = buildGlobalCardShell(panel);
       pg = globalPageEls[panel.id] = built.page;
@@ -11,7 +12,7 @@
       m = globalMounts[panel.id] = { card: built.card, handle: null, kind: panel.kind, unavail: unavail, panel: panel };
       if (managed) return;
       if (unavail) renderUnavailableGlobal(m.card, panel);
-      else if (ad && typeof ad.mount === "function") { m.card.data = Object.assign({}, panel.data || {}); viewRestoreGlobal(m.card); m.handle = ad.mount(m.card, panel); }
+      else if (ad && typeof ad.mount === "function") { m.card.data = Object.assign({}, globalMountData(panel) || {}); viewRestoreGlobal(m.card); m.handle = ad.mount(m.card, panel); }
       return;
     }
     m.panel = panel;
@@ -32,7 +33,7 @@
       m.handle = null; m.unavail = unavail;
       if (unavail) renderUnavailableGlobal(m.card, panel);
       else {
-        m.card.body.textContent = ""; m.card.data = Object.assign({}, panel.data || {});
+        m.card.body.textContent = ""; m.card.data = Object.assign({}, globalMountData(panel) || {});
         if (ad && typeof ad.mount === "function") { viewRestoreGlobal(m.card); m.handle = ad.mount(m.card, panel); }
       }
       return;
@@ -103,10 +104,30 @@
     }
   }
   function onGlobalActivated(id) { syncGlobalVisibility(id); }
-  function applyGlobalSnapshot(snap, fromInitialFetch) {
+  // Duplicate SSE and mutation replies share one owner read per revision.
+  // If a newer revision arrives mid-read, only a stale result needs a follow-up.
+  function refreshOutsidePreviews() {
+    if (!isHostCapable()) {
+      outsideDetails.clear();
+      outsideReadRev = -1;
+      outsideReadPending = false;
+      return;
+    }
+    if (globalRevalidate || outsideReadRev === globalRev) return;
+    if (!globalPanels.some(function (p) { return p.kind === "preview_outside"; })) {
+      outsideReadPending = false;
+      return;
+    }
+    outsideReadRev = globalRev;
+    if (globalFetching) outsideReadPending = true;
+    else fetchGlobalPanels();
+  }
+  function applyGlobalSnapshot(snap, fromFetch) {
     if (globalDisposed || !snap || typeof snap !== "object") return;
-    var stale = typeof snap.rev === "number" && snap.rev < globalRev;
-    if (stale && !fromInitialFetch) return;
+    // A memo rev can predate a daemon restart. Once confirmed, even a
+    // delayed owner GET must not roll the live catalog back.
+    var stale = !globalRevalidate && typeof snap.rev === "number" && snap.rev < globalRev;
+    if (stale && !fromFetch) return;
     // A transfer may still need either shell to commit or roll back. A
     // permission revocation takes effect even while its catalog is held.
     var held = !stale && globalDocking && globalDocking.intercept(snap);
@@ -118,7 +139,22 @@
       return;
     }
     globalRev = snap.rev;
-    var nextPanels = snap.panels.slice();
+    var nextDetails = new Map();
+    var nextPanels = snap.panels.map(function (p) {
+      if (p.kind !== "preview_outside") return p;
+      var d = p.data || {}, detail = outsideDetail(p);
+      if (fromFetch) {
+        detail = isHostCapable() && d.ref && d.out === true && isAbsHostPath(d.path)
+          ? { ref: d.ref, path: d.path, title: p.title } : null;
+      }
+      if (detail) nextDetails.set(p.id, detail);
+      return { id: p.id, kind: p.kind, data: { ref: d.ref, line: d.line } };
+    });
+    outsideDetails = nextDetails;
+    if (fromFetch) {
+      outsideReadRev = globalRev;
+      outsideReadPending = false;
+    }
     var serverIds = Object.create(null);
     nextPanels.forEach(function (p) {
       serverIds[p.id] = true;
@@ -139,6 +175,7 @@
     else if (!globalLoaded) globalWritable = isLocalViewer();
     globalLoaded = true;
     globalRevalidate = false;
+    refreshOutsidePreviews();
     rememberGlobalSnapshot();
     // Locally protected editors stay reachable, but never seed the next
     // document or contribute an unknown id to a server reorder.
@@ -257,6 +294,12 @@
       var dir = loc && typeof loc.dir === "string" ? loc.dir : String(d.dir || "");
       return { action: "add", kind: "explorer", title: pathBase(dir || expRoot) || expRoot, source_workspace: root, data: { root: expRoot, dir: dir } };
     }
+    if (k === "preview" && d.out) {
+      var pin = { path: outsidePinPath(card) };
+      if (cardName && utf8ByteLen(cardName) <= 200) pin.title = cardName;
+      if (+d.line > 0) pin.line = Math.floor(+d.line);
+      return pin;
+    }
     if (k === "preview") {
       var pvRoot = isAbsHostPath(d.root) ? d.root : root, p = String(d.path || ""), pvData = { root: pvRoot, path: p };
       if (+d.line > 0) pvData.line = Math.floor(+d.line);
@@ -297,7 +340,8 @@
         delete promotingCards[pKey];
         return false;
       }
-      return postGlobalPanels(buildPromotePayload(card)).then(function (res) {
+      var outside = card.kind === "preview" && card.data.out;
+      return postGlobalPanels(buildPromotePayload(card), outside).then(function (res) {
         card._promoting = false;
         delete promotingCards[pKey];
         applyGlobalSnapshot(res, false);
@@ -324,6 +368,13 @@
       return false;
     });
   }
+  function sessionPreviewOptions(data) {
+    var o = { keep: true };
+    if (data.out) o.out = true;
+    else if (data.root) o.root = data.root;
+    if (+data.line > 0) o.line = Math.floor(+data.line);
+    return o;
+  }
   function openSessionCardForKind(kind, data, title) {
     if (managedGlobalKind(kind)) return null;
     data = data || {};
@@ -331,10 +382,7 @@
     if (kind === "explorer") return window.WsFiles && window.WsFiles.open ? window.WsFiles.open({ root: data.root || "", dir: data.dir || "" }) : window.WsCards.open("explorer", { root: data.root || "", dir: data.dir || "" });
     if (kind === "preview") {
       if (window.WsPreview && window.WsPreview.open) {
-        var o = { keep: true };
-        if (data.root) o.root = data.root;
-        if (+data.line > 0) o.line = Math.floor(+data.line);
-        return window.WsPreview.open(data.path || "", o);
+        return window.WsPreview.open(data.path || "", sessionPreviewOptions(data));
       }
       return window.WsCards.open("preview", data);
     }
@@ -347,15 +395,20 @@
     var owner = opt, epoch = mountEpoch, sourceKey = opt.key;
     return guardGlobalPanel(panel, "close").then(async function (ok) {
       if (!ok || owner !== opt || epoch !== mountEpoch || !board) return false;
-      if (panel.kind === "preview" && window.WsPreview && typeof window.WsPreview.prepareOpen === "function") {
-        var d = panel.data || {}, o = { keep: true };
-        if (d.root) o.root = d.root;
-        if (+d.line > 0) o.line = Math.floor(+d.line);
-        ok = await window.WsPreview.prepareOpen(d.path || "", o);
-        if (!ok || owner !== opt || epoch !== mountEpoch || !board) return false;
+      var kind = panel.kind, data = panel.data;
+      if (kind === "preview_outside") {
+        var detail = outsideDetail(panel);
+        if (!detail || !window.WsPreview) return false;
+        kind = "preview";
+        data = { path: detail.path, out: true, line: panel.data.line };
+      }
+      if (kind === "preview" && window.WsPreview && typeof window.WsPreview.prepareOpen === "function") {
+        ok = await window.WsPreview.prepareOpen(data.path || "", sessionPreviewOptions(data));
+        if (!ok || owner !== opt || epoch !== mountEpoch || !board || !globalWritable) return false;
+        if (detail && outsideDetail(panel)?.path !== detail.path) return false;
       }
       var beforeCount = cards.length, existing = cards.slice();
-      var card = openSessionCardForKind(panel.kind, panel.data, panel.title);
+      var card = openSessionCardForKind(kind, data, panel.title);
       if (!card) { toastWarn(); return false; }
       var createdNew = cards.length > beforeCount || existing.indexOf(card) < 0, wasDocked = docked(card);
       if (!wasDocked) card.pin(true);
@@ -492,7 +545,8 @@
     if (target.kind === "session" && target.card && isGlobalEligible(target.card)) {
       items.push({ act: "promote", label: wsT("js.gal.global.promote"), run: function () { promoteCardToGlobal(target.card); } });
     } else if (target.kind === "global" && target.panel && !managedRemovalBlocked(target.panel)) {
-      if (!isHistoryPage() && !managedGlobalKind(target.panel.kind)) items.push({ act: "demote", label: wsT("js.gal.global.demote"), run: function () { demoteGlobalToSession(target.panel); } });
+      if (!isHistoryPage() && !managedGlobalKind(target.panel.kind) &&
+          (target.panel.kind !== "preview_outside" || outsideDetail(target.panel))) items.push({ act: "demote", label: wsT("js.gal.global.demote"), run: function () { demoteGlobalToSession(target.panel); } });
       items.push({ act: "remove", cls: "danger", label: wsT("js.gal.global.remove"), run: function () { removeGlobalPanel(target.panel); } });
     }
     return items;
@@ -536,6 +590,7 @@
       globalRevalidate = true;
       deferGlobalPanels();
     } else {
+      refreshOutsidePreviews();
       reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
       deferGlobalPanels();
     }
@@ -544,13 +599,16 @@
   function readGlobalOnOpen() { if (!globalConfirmed()) fetchGlobalPanels(); }
   function onGlobalVisibilityChange(changes) {
     if (opt && changes.some(function (c) { return c.attributeName === "data-mode" || c.attributeName === "data-sysopen"; })) {
+      refreshOutsidePreviews();
       reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
+      if (gal && galEl) paintGallery(0);
     }
     syncGlobalVisibility();
   }
   function disposeGlobalPanels(event) {
     if (event.persisted || globalDisposed) return;
     globalDisposed = true;
+    outsideDetails.clear();
     warmPausedGlobal = null;
     if (globalVisibilityObserver) globalVisibilityObserver.disconnect();
     doc.removeEventListener("visibilitychange", syncGlobalVisibility);

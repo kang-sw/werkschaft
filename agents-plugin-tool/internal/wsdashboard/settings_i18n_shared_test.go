@@ -2,6 +2,8 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"regexp"
 	"sort"
 	"strings"
@@ -112,9 +114,25 @@ func TestTierRoutingStringsCarrySingleSourceAndHarnessKeys(t *testing.T) {
 // key until the page's table kept it. Every language ships the localized text.
 func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 	const key = "js.lead.agy.terms"
+	harnessInstallKeyLiteral := regexp.MustCompile(`["'](js\.harness_install\.[a-z0-9_-]+)["']`)
 	a, err := loadDashboardAssets()
 	if err != nil {
 		t.Fatal(err)
+	}
+	harnessInstallKeys := map[string]struct{}{}
+	harnessInstall, err := generatedAssetFrom(nil, harnessInstallModule)
+	switch {
+	case err == nil:
+		for _, match := range harnessInstallKeyLiteral.FindAllStringSubmatch(string(harnessInstall), -1) {
+			harnessInstallKeys[match[1]] = struct{}{}
+		}
+		if len(harnessInstallKeys) == 0 {
+			t.Fatal("harness installer module has no quoted js.harness_install.* keys")
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		// The frontend build is optional; the other Settings checks still run.
+	default:
+		t.Fatalf("read harness installer module: %v", err)
 	}
 	sharedUsageKeys := map[string]struct{}{
 		"js.usage.tm_resets_at":       {},
@@ -128,10 +146,10 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 	// literals too. Keep this allowlist narrow so unrelated js.onboarding.*
 	// keys can never leak into the Settings table.
 	sharedWorkflowModeOnboardingKeys := map[string]struct{}{
-		"js.onboarding.saving":                    {},
-		"js.onboarding.step.workflow_non_sw":      {},
-		"js.onboarding.step.tier_routing_non_sw":  {},
-		"js.onboarding.toc.hidden_in_mode":        {},
+		"js.onboarding.saving":                   {},
+		"js.onboarding.step.workflow_non_sw":     {},
+		"js.onboarding.step.tier_routing_non_sw": {},
+		"js.onboarding.toc.hidden_in_mode":       {},
 	}
 	// The Settings HTTP Auth Store panel reuses the session controls' wording
 	// on its "several usable slots for this scope" row pill.
@@ -154,13 +172,20 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 				t.Errorf("%s: Settings page table has %q = %q, want the localized reset label %q", lang.Code, sharedKey, got, want)
 			}
 		}
+		for sharedKey := range harnessInstallKeys {
+			got, want := table[sharedKey], wsi18n.T(lang.Code, sharedKey)
+			if got == "" || got == sharedKey || got != want {
+				t.Errorf("%s: Settings page table has %q = %q, want the localized installer label %q", lang.Code, sharedKey, got, want)
+			}
+		}
 		// Only the listed shared keys ride along: no other namespace leaks in.
 		// js.hb.bundle.title titles the custom tier bundle badges Settings paints.
 		for k := range table {
 			_, isSharedUsageKey := sharedUsageKeys[k]
+			_, isSharedHarnessInstallKey := harnessInstallKeys[k]
 			_, isSharedWorkflowModeOnboardingKey := sharedWorkflowModeOnboardingKeys[k]
 			isSharedWorkflowModeOnboardingPrefix := strings.HasPrefix(k, "js.onboarding.page0.") || strings.HasPrefix(k, "js.onboarding.mode_bar.")
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !strings.HasPrefix(k, "js.http_auth.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != curlCollisionKey && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !strings.HasPrefix(k, "js.http_auth.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != curlCollisionKey && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey && !isSharedHarnessInstallKey {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}

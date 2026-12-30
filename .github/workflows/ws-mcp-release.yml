@@ -65,6 +65,7 @@ jobs:
       checkout_ref: ${{ steps.target.outputs.checkout_ref }}
       publish_tag: ${{ steps.target.outputs.publish_tag }}
       tag_sha: ${{ steps.target.outputs.tag_sha }}
+      signpath_mode: ${{ steps.signpath.outputs.mode }}
     # Normal duration ~2 min. Without a cap, a hung step burns runner time while
     # the run still reads as in-progress.
     timeout-minutes: 20
@@ -260,6 +261,82 @@ jobs:
             echo "tauri_version=${PUBLISH_TAG#v}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Resolve the stable SignPath route
+        id: signpath-route
+        shell: bash
+        env:
+          PUBLISH_TAG: ${{ steps.target.outputs.publish_tag }}
+          DRY_RUN: ${{ inputs.tauri_dry_run }}
+          CHECKOUT_REF: ${{ steps.target.outputs.checkout_ref }}
+          BUMP_CORE: ''
+          EXPECTED_VERSION: ''
+          RUNTIME_MANIFEST: ../agents-plugin-wsflow/runtime.json
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const e = process.env;
+          const stable = /^(?:v)(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(e.PUBLISH_TAG)
+            && ['push', 'workflow_dispatch'].includes(e.GITHUB_EVENT_NAME)
+            && e.DRY_RUN !== 'true' && !e.BUMP_CORE
+            && ![e.GITHUB_REF, e.CHECKOUT_REF].some(ref => /^refs\/tags\/v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-canary\.(?:0|[1-9][0-9]*)$/.test(ref || ''));
+          if (stable) {
+            const version = JSON.parse(fs.readFileSync(e.RUNTIME_MANIFEST, 'utf8')).plugin_version;
+            if (e.PUBLISH_TAG !== `v${version}` || (e.EXPECTED_VERSION && version !== e.EXPECTED_VERSION)) {
+              console.error('::error::Stable signing route requires publish_tag to match the checkout and package version.');
+              process.exit(1);
+            }
+          }
+          fs.appendFileSync(e.GITHUB_OUTPUT, `stable=${stable}\n`);
+          NODE
+
+      # Validate inline before any release-source scripts see signing configuration.
+      - name: Validate SignPath configuration
+        id: signpath
+        shell: bash
+        env:
+          SIGNPATH_STABLE_ROUTE: ${{ steps.signpath-route.outputs.stable }}
+          SIGNPATH_ENABLED: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_ENABLED || '' }}
+          SIGNPATH_WAIT_SECONDS: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_WAIT_SECONDS || '' }}
+          SIGNPATH_ORGANIZATION_ID: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_ORGANIZATION_ID || '' }}
+          SIGNPATH_PROJECT_SLUG: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_PROJECT_SLUG || '' }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_SIGNING_POLICY_SLUG || '' }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_RUNTIME: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_RUNTIME || '' }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_INNER: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_INNER || '' }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_OUTER: ${{ steps.signpath-route.outputs.stable == 'true' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_OUTER || '' }}
+          SIGNPATH_TOKEN_PRESENT: ${{ steps.signpath-route.outputs.stable == 'true' && secrets.SIGNPATH_API_TOKEN != '' }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const e = process.env;
+          const fail = message => { console.error(`::error::${message}`); process.exit(1); };
+          if (!['true', 'false'].includes(e.SIGNPATH_STABLE_ROUTE)) fail('Missing SignPath route decision.');
+          let mode = 'disabled', wait = '300';
+          if (e.SIGNPATH_STABLE_ROUTE === 'true') {
+            if (!['', 'false', 'true'].includes(e.SIGNPATH_ENABLED)) fail('SIGNPATH_ENABLED must be unset, false or true.');
+            const rawWait = e.SIGNPATH_WAIT_SECONDS;
+            if (rawWait !== '') {
+              if (!/^[1-9][0-9]*$/.test(rawWait) || Number(rawWait) > 600) fail('SIGNPATH_WAIT_SECONDS must be an integer from 1 to 600.');
+              wait = rawWait;
+            }
+            const names = ['ORGANIZATION_ID', 'PROJECT_SLUG', 'SIGNING_POLICY_SLUG',
+              'ARTIFACT_CONFIGURATION_RUNTIME', 'ARTIFACT_CONFIGURATION_INNER', 'ARTIFACT_CONFIGURATION_OUTER'];
+            const values = names.map(name => e[`SIGNPATH_${name}`]);
+            if (!['true', 'false'].includes(e.SIGNPATH_TOKEN_PRESENT)) fail('Missing SignPath token presence decision.');
+            const count = values.filter(value => value !== '').length + Number(e.SIGNPATH_TOKEN_PRESENT === 'true');
+            if (count !== 0 && count !== 7) fail('Partial SignPath configuration; supply the token and all six configuration variables.');
+            if (count === 7) {
+              if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(values[0])) fail('Invalid SIGNPATH_ORGANIZATION_ID.');
+              if (values.slice(1).some(value => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value))) fail('Invalid SignPath project, policy or artifact configuration slug.');
+            }
+            if (e.SIGNPATH_ENABLED === 'true') {
+              if (count !== 7) fail('Enabled SignPath requires complete configuration.');
+              mode = 'enabled';
+            }
+          }
+          if (mode === 'disabled') console.log('::notice::SignPath signing is off; preserving the unsigned release path.');
+          fs.appendFileSync(e.GITHUB_OUTPUT, `mode=${mode}\nwait_seconds=${wait}\n`);
+          NODE
+
       # The release does not re-run `go test`: ws-mcp CI already ran the full
       # ubuntu + windows matrix on this exact commit (the ship flow waits for it
       # before tagging). A tag whose commit has no green ws-mcp CI run publishes
@@ -322,15 +399,64 @@ jobs:
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
           PUBLISH_TAG: ${{ steps.target.outputs.publish_tag }}
+          SIGNPATH_MODE: ${{ steps.signpath.outputs.mode }}
           WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
-          if [[ -n "$PUBLISH_TAG" ]]; then
+          if [[ "$SIGNPATH_MODE" == enabled ]]; then
+            scripts/build-release-assets.sh "$PUBLISH_TAG" --prepare-signing
+          elif [[ "$SIGNPATH_MODE" != disabled ]]; then
+            echo "::error::Missing SignPath configuration decision."
+            exit 1
+          elif [[ -n "$PUBLISH_TAG" ]]; then
             scripts/build-release-assets.sh "$PUBLISH_TAG"
           elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             scripts/build-release-assets.sh "$DISPATCH_VERSION"
           else
             scripts/build-release-assets.sh
           fi
+
+      - name: Check fresh runtime signing return directory
+        if: steps.signpath.outputs.mode == 'enabled'
+        run: |
+          test ! -e "$RUNNER_TEMP/signpath-runtime-signed"
+          test -s dist/ws-mcp-windows-amd64.exe
+          test -s dist/ws-mcp-windows-arm64.exe
+
+      # These two explicit paths share dist/ as the ZIP root; no sidecars or
+      # third-party binaries enter the runtime signing request.
+      - name: Upload unsigned Windows runtimes
+        if: steps.signpath.outputs.mode == 'enabled'
+        id: signpath-runtime-upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: signpath-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            agents-plugin-tool/dist/ws-mcp-windows-amd64.exe
+            agents-plugin-tool/dist/ws-mcp-windows-arm64.exe
+          if-no-files-found: error
+
+      - name: Sign Windows runtimes
+        if: steps.signpath.outputs.mode == 'enabled'
+        uses: signpath/github-action-submit-signing-request@v3
+        timeout-minutes: 11
+        with:
+          api-token: ${{ steps.signpath.outputs.mode == 'enabled' && secrets.SIGNPATH_API_TOKEN || '' }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_RUNTIME }}
+          github-artifact-id: ${{ steps.signpath-runtime-upload.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ steps.signpath.outputs.wait_seconds }}
+          output-artifact-directory: ${{ runner.temp }}/signpath-runtime-signed
+
+      - name: Finish signed runtime assets before hashing
+        if: steps.signpath.outputs.mode == 'enabled'
+        env:
+          PUBLISH_TAG: ${{ steps.target.outputs.publish_tag }}
+        run: |
+          node scripts/signpath-artifacts.cjs runtime "$RUNNER_TEMP/signpath-runtime-signed"
+          scripts/build-release-assets.sh "$PUBLISH_TAG" --finish-signing "$RUNNER_TEMP/signpath-runtime-signed"
 
       - name: Verify release asset checksums
         run: |
@@ -409,6 +535,22 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS
+
+      # Job outputs can be dropped if GitHub masks a value. Missing is a failure,
+      # never an unsigned default. Validate both architectures before smoke.
+      - name: Verify Windows runtime Authenticode signatures
+        shell: pwsh
+        env:
+          SIGNPATH_MODE: ${{ needs.build.outputs.signpath_mode }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:SIGNPATH_MODE -notin @('enabled', 'disabled')) { throw "Missing SignPath decision from build" }
+          if ($env:SIGNPATH_MODE -eq 'disabled') { Write-Host '::notice::Runtime Authenticode verification is off.'; exit 0 }
+          foreach ($name in @('ws-mcp-windows-amd64.exe', 'ws-mcp-windows-arm64.exe')) {
+            $file = Join-Path (Join-Path $PWD 'dist') $name
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid') { throw "Invalid runtime Authenticode signature: $name" }
+          }
 
       - name: Run Windows executable smoke
         shell: pwsh
@@ -498,6 +640,15 @@ jobs:
       publish_tag: ${{ needs.build.outputs.publish_tag }}
       tag_sha: ${{ needs.build.outputs.tag_sha }}
       updater_public_key: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
+      signpath_enabled: ${{ needs.build.outputs.signpath_mode == 'enabled' }}
+      signpath_organization_id: ${{ needs.build.outputs.signpath_mode == 'enabled' && vars.SIGNPATH_ORGANIZATION_ID || '' }}
+      signpath_project_slug: ${{ needs.build.outputs.signpath_mode == 'enabled' && vars.SIGNPATH_PROJECT_SLUG || '' }}
+      signpath_signing_policy_slug: ${{ needs.build.outputs.signpath_mode == 'enabled' && vars.SIGNPATH_SIGNING_POLICY_SLUG || '' }}
+      signpath_artifact_configuration_runtime: ${{ needs.build.outputs.signpath_mode == 'enabled' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_RUNTIME || '' }}
+      signpath_artifact_configuration_inner: ${{ needs.build.outputs.signpath_mode == 'enabled' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_INNER || '' }}
+      signpath_artifact_configuration_outer: ${{ needs.build.outputs.signpath_mode == 'enabled' && vars.SIGNPATH_ARTIFACT_CONFIGURATION_OUTER || '' }}
+      signpath_wait_seconds: ${{ needs.build.outputs.signpath_mode == 'enabled' && vars.SIGNPATH_WAIT_SECONDS || '' }}
     secrets:
+      signpath_api_token: ${{ needs.build.outputs.signpath_mode == 'enabled' && secrets.SIGNPATH_API_TOKEN || '' }}
       signing_key: ${{ (inputs.tauri_dry_run && secrets.WERKSCHAFT_EVAL_UPDATER_PRIVATE_KEY) || (!inputs.tauri_dry_run && secrets.TAURI_SIGNING_PRIVATE_KEY) || '' }}
       signing_password: ${{ (inputs.tauri_dry_run && secrets.WERKSCHAFT_EVAL_UPDATER_KEY_PASSWORD) || (!inputs.tauri_dry_run && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) || '' }}

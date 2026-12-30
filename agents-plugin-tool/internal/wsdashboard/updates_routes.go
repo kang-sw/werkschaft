@@ -72,6 +72,7 @@ const (
 	updatesCodeInternal       = "internal_error"
 	harnessOpStop             = "stop"
 	harnessOpUpdate           = "update"
+	harnessOpInstall          = "install"
 	harnessActionStop         = "stop"
 	harnessActionUpdate       = "update"
 	updatesMsgInvalid         = "invalid request body"
@@ -80,7 +81,7 @@ const (
 	updatesMsgMethod          = "method not allowed"
 	updatesMsgNotFound        = "not found"
 	updatesMsgUnsupported     = "harness stop and one-click update run only on Windows"
-	updatesMsgBusy            = "another stop or update of this harness is in progress"
+	updatesMsgBusy            = "another stop, update or install of this harness is in progress"
 	updatesMsgBinaryChanged   = "the harness binary changed; rescan before updating"
 	updatesMsgInternal        = "internal error"
 	updatesMsgManual          = "this install cannot be updated automatically; update it manually, then rescan"
@@ -241,28 +242,11 @@ func updatesAllowed(w http.ResponseWriter, r *http.Request, method string) bool 
 		writeUpdates(w, http.StatusMethodNotAllowed, updatesFail(updatesCodeMethod, updatesMsgMethod, nil))
 		return false
 	}
-	if !updatesOriginOK(r) {
+	if !dashboardOriginOK(r) {
 		writeUpdates(w, http.StatusForbidden, updatesFail(updatesCodeOrigin, updatesMsgOrigin, nil))
 		return false
 	}
 	return true
-}
-
-// updatesOriginOK accepts the daemon's own single Origin, or, for a GET
-// only, an Origin-less request the browser marked same-origin (browsers
-// omit Origin on same-origin GET fetches). A cross-site fetch, several
-// Origin or Sec-Fetch-Site values, or a request carrying neither header is
-// refused.
-func updatesOriginOK(r *http.Request) bool {
-	origins := r.Header.Values("Origin")
-	sites := r.Header.Values("Sec-Fetch-Site")
-	if crossSiteFetch(r) || len(origins) > 1 || len(sites) > 1 {
-		return false
-	}
-	if len(origins) == 1 {
-		return sameOrigin(r)
-	}
-	return r.Method == http.MethodGet && len(sites) == 1 && sites[0] == "same-origin"
 }
 
 func (d *Daemon) handleUpdates(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +271,7 @@ func (d *Daemon) handleHarnessRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, action, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, harnessRoutePrefix), "/")
-	if !ok || name == "" || (action != harnessActionStop && action != harnessActionUpdate) {
+	if !ok || name == "" || (action != harnessActionStop && action != harnessActionUpdate && action != "install" && action != "install/cancel") {
 		writeUpdates(w, http.StatusNotFound, updatesFail(harnessStopCodeNotFound, updatesMsgNotFound, nil))
 		return
 	}
@@ -297,6 +281,10 @@ func (d *Daemon) handleHarnessRoute(w http.ResponseWriter, r *http.Request) {
 	target, binary, ok := d.harnessUpdateTarget(name)
 	if !ok {
 		writeUpdates(w, http.StatusNotFound, updatesFail(harnessStopCodeNotFound, harnessStopMsgUnknownTarget, nil))
+		return
+	}
+	if action == "install" || action == "install/cancel" {
+		d.handleHarnessInstall(w, r, target, binary, action == "install/cancel")
 		return
 	}
 	if action == harnessActionStop {
@@ -583,6 +571,10 @@ func (d *Daemon) handleHarnessStop(w http.ResponseWriter, r *http.Request, t wsh
 		writeUpdates(w, http.StatusBadRequest, updatesFail(updatesCodeInvalid, updatesMsgInvalid, nil))
 		return
 	}
+	if d.harnessOps.running(t.Name) == harnessOpInstall {
+		writeUpdates(w, http.StatusConflict, updatesFail(updatesCodeBusy, updatesMsgBusy, harnessBusyDetails{Operation: harnessOpInstall}))
+		return
+	}
 	if d.harnessUpdatePlatformName() != "windows" {
 		writeUpdates(w, http.StatusConflict, updatesFail(wsharnessupdate.CodeUnsupportedPlatform, updatesMsgUnsupported, nil))
 		return
@@ -643,6 +635,10 @@ func harnessStopFailure(err error) (int, updatesEnvelope) {
 
 func (d *Daemon) handleHarnessUpdate(w http.ResponseWriter, r *http.Request, t wsharnessupdate.Target, binary *HarnessBinaryTraits) {
 	if !updatesEmptyBody(w, r) {
+		return
+	}
+	if d.harnessOps.running(t.Name) == harnessOpInstall {
+		writeUpdates(w, http.StatusConflict, updatesFail(updatesCodeBusy, updatesMsgBusy, harnessBusyDetails{Operation: harnessOpInstall}))
 		return
 	}
 	if d.harnessUpdatePlatformName() != "windows" {

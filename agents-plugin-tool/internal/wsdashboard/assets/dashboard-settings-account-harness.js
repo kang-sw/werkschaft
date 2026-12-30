@@ -40,7 +40,7 @@
 
     const state = {
       slotSignIn: null, slotPollTimer: null, slotBusy: false, slotError: "", slotErrorHarness: "",
-      slotAddForm: null,
+      slotAddForm: null, installer: null,
       modePicker: null, // {harness, kind: "add" | "default" | "managed", slotId, drawer, modeBtns, onWinKeyDown}
       renameState: null,
       harnessAuthSignIn: null, harnessAuthPollTimer: null, harnessAuthBusy: false,
@@ -71,6 +71,67 @@
       (!LOGIN_CARRIERS.includes(item.harness) &&
         (pending(item.sign_in) || (item.available && (item.harness === "agy" || !hasBinaryItem(item)))))
     ));
+
+    let disposed = false, accountVisible = false, installerLocal = false;
+
+    // The installer patches its own controls. Keep progress and log updates
+    // out of the picker and slot editors, including during a sign-in poll.
+    function providerRows(items) {
+      return JSON.stringify(items, function (key, value) {
+        // An installed CLI may gain its first result button on another tab.
+        if (key === "install_attempt") {
+          return installerLocal && this.install?.can_run === true && this.available ? value?.state : undefined;
+        }
+        return value;
+      });
+    }
+
+    function mergeProviders(providers) {
+      if (disposed || !nav.status) return false;
+      const changed = providerRows(nav.status.harness_auth) !== providerRows(providers);
+      nav.status.harness_auth = providers;
+      return changed;
+    }
+
+    function syncInstaller(providers) {
+      if (disposed) return;
+      const local = nav.status?.loopback_peer === true;
+      if (state.installer && installerLocal !== local) {
+        state.installer.destroy();
+        state.installer = null;
+      }
+      if (!state.installer && window.WsHarnessInstall && providers.some(item => item?.install)) {
+        installerLocal = local;
+        state.installer = window.WsHarnessInstall.create({
+          t, local, seen: () => accountVisible && group.root.isConnected,
+          onSignIn: startDefaultLogin,
+          onProviders(items) {
+            if (!mergeProviders(items)) return;
+            invalidateChoices();
+            render();
+          }
+        });
+      }
+      state.installer?.sync(providers.filter(Boolean));
+    }
+
+    function startDefaultLogin(harness) {
+      if (disposed || !nav.status?.loopback_peer) return;
+      const slot = nav.status.slots?.[harness]?.find(item => item.id === "default");
+      const modes = nav.status.slot_login_modes?.[harness] || [];
+      const carrier = LOGIN_CARRIERS.includes(harness);
+      const blocked = state.slotBusy || state.harnessAuthBusy || pending(state.slotSignIn) ||
+        pending(state.harnessAuthSignIn) || nav.status.harness_auth?.some(item => pending(item.sign_in));
+      if (blocked || (!carrier && slot && !slot.active)) {
+        state.harnessAuthErrorHarness = harness;
+        state.harnessAuthError = h.errorText(blocked ? "sign_in_in_progress" : "harness_auth_slot_active");
+        render();
+      } else if (slot && modes.length > 1) {
+        openModePicker(harness, "default", slot.id, modes, t("js.settings.account.slot_default"));
+      } else {
+        changeHarnessAuth("harness-auth/start", carrier ? {harness, mode: modes[0] || "browser"} : {harness});
+      }
+    }
 
     function scheduleSlotPoll() {
       if (state.slotPollTimer || !pending(state.slotSignIn)) return;
@@ -391,7 +452,7 @@
     }
 
     function scheduleHarnessAuthPoll() {
-      if (state.harnessAuthPollTimer || !pending(state.harnessAuthSignIn)) return;
+      if (disposed || state.harnessAuthPollTimer || !pending(state.harnessAuthSignIn)) return;
       state.harnessAuthPollTimer = window.setTimeout(pollHarnessAuth, 900);
     }
 
@@ -401,10 +462,14 @@
       try {
         const before = state.harnessAuthSignIn;
         const result = await accountRequest("harness-auth/status");
-        if (before !== state.harnessAuthSignIn) return;
+        if (disposed || before !== state.harnessAuthSignIn) return;
         const nextSignIn = result?.sign_in || null;
-        if (Array.isArray(result?.providers) && nav.status) nav.status.harness_auth = result.providers;
-        if (JSON.stringify(nextSignIn) === JSON.stringify(before) && !state.harnessAuthError) return;
+        let rowsChanged = false;
+        if (Array.isArray(result?.providers) && nav.status) {
+          syncInstaller(result.providers);
+          rowsChanged = mergeProviders(result.providers);
+        }
+        if (!rowsChanged && JSON.stringify(nextSignIn) === JSON.stringify(before) && !state.harnessAuthError) return;
         state.harnessAuthSignIn = nextSignIn;
         state.harnessAuthError = "";
         render();
@@ -536,11 +601,13 @@
       HARNESS_ORDER, HARNESS_META, SLOTS_DESCRIPTION_KEY, LOGIN_CARRIERS, authPillOf,
       el, append, button, t, h, nav, pending, group, state, binaryCtrl,
       hasBinaryItem, hasHarnessAuth, changeSlot, closeModePicker, cancelSlotRename,
-      openModePicker, toggleSlotAddEditor, openRename, changeHarnessAuth,
+      openModePicker, toggleSlotAddEditor, openRename, changeHarnessAuth, startDefaultLogin,
       slotDrawer, authDrawer, authAttemptOf, harnessAuthNotice
     });
 
     function applyStatus(before, result) {
+      if (disposed) return;
+      syncInstaller(Array.isArray(result.harness_auth) ? result.harness_auth : []);
       const prevSlot = state.slotSignIn;
       const prevAuth = state.harnessAuthSignIn;
       if (!state.slotBusy && result.slot_sign_in && JSON.stringify(state.slotSignIn) !== JSON.stringify(result.slot_sign_in)) {
@@ -559,7 +626,7 @@
       if (pending(state.harnessAuthSignIn)) scheduleHarnessAuthPoll();
       if (prevSlot !== state.slotSignIn || prevAuth !== state.harnessAuthSignIn || before?.loopback_peer !== result.loopback_peer ||
           JSON.stringify(before?.slots) !== JSON.stringify(result.slots) ||
-          JSON.stringify(before?.harness_auth) !== JSON.stringify(result.harness_auth)) {
+          providerRows(before?.harness_auth) !== providerRows(result.harness_auth)) {
         render();
       }
     }
@@ -568,6 +635,10 @@
       element: group.root,
       render,
       applyStatus,
+      visibility(visible) {
+        accountVisible = visible;
+        state.installer?.visibility();
+      },
       closeEditors() {
         closeSlotAddEditor();
         closeModePicker(false);
@@ -576,6 +647,9 @@
         render();
       },
       destroy() {
+        disposed = true;
+        state.installer?.destroy();
+        state.installer = null;
         closeModePicker(false);
         if (binaryCtrl) binaryCtrl.destroy();
         if (state.slotPollTimer) { window.clearTimeout(state.slotPollTimer); state.slotPollTimer = null; }

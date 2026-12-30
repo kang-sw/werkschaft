@@ -32,6 +32,11 @@ func configSnapshotFileReads() int64 {
 // identity cache on warm and write-through calls with zero legacy file I/O.
 // Config publication reloads before returning; warm config.get calls perform
 // zero config file reads.
+//
+// The first call for a key also resolves prepare.mode for the prepare gate,
+// which adds two identity cache hits: one for the config options lookup and one
+// for the session override. The mode is memoized per key and config generation,
+// so later calls here add none.
 func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 	wsconfig.CloseWatchers()
 	t.Cleanup(wsconfig.CloseWatchers)
@@ -109,8 +114,8 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 
 	writeConfig("7")
 	cold := get()
-	if cold.value != float64(7) || cold.entriesAfter != 1 || cold.missesDelta != 1 || cold.hitsDelta != 2 || cold.legacyIO != 0 {
-		t.Fatalf("cold keyed call = %+v, want value=7 entries=1 misses=1 hits=2 legacyIO=0", cold)
+	if cold.value != float64(7) || cold.entriesAfter != 1 || cold.missesDelta != 1 || cold.hitsDelta != 4 || cold.legacyIO != 0 {
+		t.Fatalf("cold keyed call = %+v, want value=7 entries=1 misses=1 hits=4 legacyIO=0", cold)
 	}
 	warm := get()
 	if warm.value != float64(7) || warm.configReads != 0 || warm.missesDelta != 0 || warm.hitsDelta != 3 || warm.invalidDelta != 0 || warm.legacyIO != 0 {

@@ -144,8 +144,8 @@
   }
 
   var OPAQUE = {};
-  ("zip gz tgz bz2 xz zst 7z rar tar jar war pdf doc docx xls xlsx ppt pptx odt ods odp exe dll so dylib a o obj bin dat db sqlite class pyc wasm iso dmg img deb rpm msi apk " +
-    "ttf otf woff woff2 eot mp3 wav flac aac m4a mov avi mkv wmv psd heic tif tiff").split(" ").forEach(function (x) { OPAQUE[x] = true; });
+  ("zip gz tgz bz2 xz zst 7z rar tar jar war doc docx xls xlsx ppt pptx odt ods odp exe dll so dylib a o obj bin dat db sqlite class pyc wasm iso dmg img deb rpm msi apk " +
+    "ttf otf woff woff2 eot avi mkv wmv psd heic tif tiff").split(" ").forEach(function (x) { OPAQUE[x] = true; });
   function takes(path) { return !OPAQUE[ext(path)]; }
 
   var ICON = { image: "image", video: "film", audio: "file", pdf: "file-text", frame: "file-code", markdown: "file-text", diff: "file-diff", text: "file-text", none: "file" };
@@ -177,16 +177,15 @@
     if (!postFn) return;
     var epoch = epochOf(card);
     var d = card.data, at = d.out ? place(d.path) : { root: d.root || "", path: d.path };
-    postFn(attachmentURL.test(d.path) ? "open" : "fs/act", attachmentURL.test(d.path) ? { target: d.path } : { path: at.path, action: "open", root: at.root }, function (ok, v) {
+    var attachment = !d.out && attachmentURL.test(d.path);
+    postFn(attachment ? "open" : "fs/act", attachment ? { target: d.path } : { path: at.path, action: "open", root: at.root }, function (ok, v) {
       var toastFn = card._global ? (card.toast || hooks.toast) : hooks.toast;
       if (epochOk(card, epoch) && toastFn) toastFn(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
     });
   }
   function actions(card) {
     var a = local() ? [{ icon: "external-link", title: wsT("js.preview.openext"), run: openExternal }] : [];
-    if (!card._global) {
-      if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
-    }
+    if (webPath(card)) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
     var st = !card._isPane && card._pvEdit;
     if (st && st.showEye && st.eyeBtn) a.push(st.eyeBtn);
     a.push(trackAction(card));
@@ -194,11 +193,29 @@
     if (cam) a.push(cam);
     return a;
   }
-  function openWeb(card) {
-    if (!sessionActive || card._previewClosed || card._global) return;
+  // Explorer previews can carry a separate absolute root without d.out.
+  // Check again on activation because the preview may have been retargeted.
+  function webPath(card) {
+    if (!window.WsWeb || !isActive(card) || card._global || card.disposed || root.hasAttribute("data-worktree")) return "";
     var d = card.data, p = d.path;
-    if (!d.out && d.root) p = d.root.replace(/[\\/]+$/, "") + "/" + d.path;
-    window.WsWeb.open({ path: p });
+    if (d.out || !/^html?$/.test(ext(p)) || /^~[\\/]/.test(p)) return "";
+    var absolute = /^(?:[\\/]|[a-z]:)/i, parent = /(^|[\\/])\.\.([\\/]|$)/;
+    if (parent.test(p) || (d.root && (parent.test(d.root) || absolute.test(p)))) return "";
+    if (!d.root && !absolute.test(p)) return p;
+    var project = root.getAttribute("data-project");
+    if (!project) return "";
+    var prefix = project.replace(/[\\/]+$/, "") + "/";
+    var base = d.root ? d.root.replace(/[\\/]+$/, "") + "/" : "";
+    var path = base + p;
+    if (/^[a-z]:[\\/]/i.test(project)) {
+      prefix = prefix.replace(/\\/g, "/").toLowerCase();
+      path = path.replace(/\\/g, "/").toLowerCase();
+    }
+    return path.startsWith(prefix) ? base + p : "";
+  }
+  function openWeb(card) {
+    var path = webPath(card);
+    if (path) window.WsWeb.open({ path: path });
   }
   function head(card, icon, text) {
     var d = card.data;
@@ -601,7 +618,7 @@
   }
   function ask(d, card) {
     var r = card ? ridFor(card) : rid();
-    if (attachmentURL.test(d.path)) {
+    if (!d.out && attachmentURL.test(d.path)) {
       return fetch(d.path, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
         if (!r.ok) return r;
         if (!/\.txt$/.test(d.path)) return { ok: true, json: function () { return Promise.resolve({kind: "image", src: d.path}); } };
@@ -619,6 +636,7 @@
   function load(card, reload) {
     regionTeardown(card, "retarget");
     if (!isActive(card)) return;
+    card._previewAbs = "";
     resetEditState(card);
     var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;
     if (reload) trackReloading(card);

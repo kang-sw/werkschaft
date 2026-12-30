@@ -18,6 +18,7 @@
 ;   /DVERSION=<full app version>  /DVERSION_NUMERIC=<X.Y.Z.0>
 ;   /DUNINSTALL_LIST=<generated .nsh>  /DICON_FILE=<icon.ico>
 ;   /DLEGAL_COPYRIGHT=<package-app.cjs LEGAL_COPYRIGHT, the VIAddVersionKey text>
+;   /DWS_EXPORT_UNINSTALLER=<copy-out path> or /DWS_SIGNED_UNINSTALLER=<signed file>
 ;
 ; It closes werkschaft-desktop.exe processes (never with a tree kill
 ; and never by wildcard image name) and never touches a running daemon
@@ -53,6 +54,23 @@ RequestExecutionLevel user
 !insertmacro WS_REQUIRE VERSION_NUMERIC
 !insertmacro WS_REQUIRE UNINSTALL_LIST
 !insertmacro WS_REQUIRE LEGAL_COPYRIGHT
+
+; External signing requires NSIS 3.08 or newer. This compiler hook only
+; copies bytes; no signing tool or generated installer is executed here.
+!ifdef WS_EXPORT_UNINSTALLER
+  !ifdef WS_SIGNED_UNINSTALLER
+    !error "Uninstaller export and import are mutually exclusive"
+  !endif
+  !if ${NSIS_PACKEDVERSION} < 0x03008000
+    !error "External uninstaller signing requires NSIS 3.08 or newer"
+  !endif
+  !uninstfinalize 'copy /B "%1" "${WS_EXPORT_UNINSTALLER}"' = 0
+!endif
+!ifdef WS_SIGNED_UNINSTALLER
+  !if ${NSIS_PACKEDVERSION} < 0x03008000
+    !error "External uninstaller signing requires NSIS 3.08 or newer"
+  !endif
+!endif
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -191,8 +209,10 @@ Var WSDaemonLockHandle
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !insertmacro MUI_PAGE_FINISH
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
+!ifndef WS_SIGNED_UNINSTALLER
+  !insertmacro MUI_UNPAGE_CONFIRM
+  !insertmacro MUI_UNPAGE_INSTFILES
+!endif
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Korean"
 
@@ -245,7 +265,9 @@ VIAddVersionKey "ProductName" "${PRODUCTNAME}"
 VIAddVersionKey "FileDescription" "${PRODUCTNAME} installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "CompanyName" "${MANUFACTURER}"
+VIAddVersionKey "CompanyName" "Werkschaft"
+VIAddVersionKey "InternalName" "Werkschaft-setup"
+VIAddVersionKey "OriginalFilename" "Werkschaft-win32-x64-setup.exe"
 VIAddVersionKey "LegalCopyright" "${LEGAL_COPYRIGHT}"
 
 ; --- command line -----------------------------------------------------------
@@ -730,7 +752,9 @@ Function ${UN}WSDaemonRecover
 FunctionEnd
 !macroend
 !insertmacro APP_PROCESS_FUNCTIONS ""
-!insertmacro APP_PROCESS_FUNCTIONS "un."
+!ifndef WS_SIGNED_UNINSTALLER
+  !insertmacro APP_PROCESS_FUNCTIONS "un."
+!endif
 
 ; --- shortcuts --------------------------------------------------------------
 
@@ -979,7 +1003,9 @@ Function ${UN}WSDeleteRetry
 FunctionEnd
 !macroend
 !insertmacro WS_COMMON_HELPERS ""
-!insertmacro WS_COMMON_HELPERS "un."
+!ifndef WS_SIGNED_UNINSTALLER
+  !insertmacro WS_COMMON_HELPERS "un."
+!endif
 
 ; Write the staged bundle-type marker "nsis" with bounded retry and an
 ; exact read-back (FileOpen/FileWrite/FileRead/FileClose errors checked).
@@ -1290,7 +1316,9 @@ Function ${UN}WSReleaseLock
 FunctionEnd
 !macroend
 !insertmacro WS_LOCK_FUNCTIONS ""
-!insertmacro WS_LOCK_FUNCTIONS "un."
+!ifndef WS_SIGNED_UNINSTALLER
+  !insertmacro WS_LOCK_FUNCTIONS "un."
+!endif
 
 ; Reserve .old-<pid>-<tick>-<counter> with an exclusive CreateDirectoryW:
 ; ERROR_ALREADY_EXISTS (183) advances the counter, any other failure
@@ -1631,7 +1659,9 @@ Function ${UN}WSSweepCommittedBackups
 FunctionEnd
 !macroend
 !insertmacro WS_SWEEP_FUNCTIONS "" WS_CLEAN_CHILD
-!insertmacro WS_SWEEP_FUNCTIONS "un." WS_CLEAN_CHILD_UN
+!ifndef WS_SIGNED_UNINSTALLER
+  !insertmacro WS_SWEEP_FUNCTIONS "un." WS_CLEAN_CHILD_UN
+!endif
 
 ; --- install ----------------------------------------------------------------
 
@@ -1683,11 +1713,14 @@ Section "Install"
   ${If} ${Errors}
     Goto ws_staged_fail
   ${EndIf}
+  ; Export compiles the identical uninstaller without compressing the app twice.
+  !ifndef WS_EXPORT_UNINSTALLER
   ClearErrors
   File /r "${SOURCE_DIR}\*"
   ${If} ${Errors}
     Goto ws_staged_fail
   ${EndIf}
+  !endif
   ClearErrors
   SetOutPath "$WSStageDir\resources"
   ${If} ${Errors}
@@ -1709,7 +1742,11 @@ Section "Install"
       ${Break}
     ${EndIf}
     ClearErrors
-    WriteUninstaller "$WSStageDir\uninstall.exe"
+    !ifdef WS_SIGNED_UNINSTALLER
+      File "/oname=$WSStageDir\uninstall.exe" "${WS_SIGNED_UNINSTALLER}"
+    !else
+      WriteUninstaller "$WSStageDir\uninstall.exe"
+    !endif
     ${If} ${Errors}
       Sleep 250
       IntOp $WSAttempt $WSAttempt + 1
@@ -1935,6 +1972,7 @@ SectionEnd
 
 ; --- uninstall --------------------------------------------------------------
 
+!ifndef WS_SIGNED_UNINSTALLER
 Function un.onInit
   StrCpy $PassiveMode 0
   StrCpy $UpdateMode 0
@@ -1983,3 +2021,4 @@ Section "Uninstall"
   Call un.WSReleaseLock
   RMDir "$INSTDIR"
 SectionEnd
+!endif

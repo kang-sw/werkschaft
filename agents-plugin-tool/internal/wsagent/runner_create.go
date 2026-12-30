@@ -112,6 +112,19 @@ func mintLeadWithLaunchCwd(ks LeadKeyStore, root, cwd string) (string, error) {
 	return ks.MintLead(root)
 }
 
+// cloneLeadKeyStore is optional so legacy stores retain ordinary lead minting.
+// The production store uses this trusted intention only for a new clone claim.
+type cloneLeadKeyStore interface {
+	MintCloneLeadWithCwd(root, cwd string) (string, error)
+}
+
+func mintCloneLeadWithLaunchCwd(ks LeadKeyStore, root, cwd string) (string, error) {
+	if clones, ok := ks.(cloneLeadKeyStore); ok {
+		return clones.MintCloneLeadWithCwd(root, cwd)
+	}
+	return mintLeadWithLaunchCwd(ks, root, cwd)
+}
+
 func ensureLeadWithLaunchCwd(ks LeadKeyStore, root, key, cwd string) error {
 	if withCwd, ok := ks.(LeadMintCwdKeyStore); ok {
 		return withCwd.EnsureLeadWithCwd(root, key, cwd)

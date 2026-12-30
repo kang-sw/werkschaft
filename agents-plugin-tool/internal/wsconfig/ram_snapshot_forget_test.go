@@ -21,17 +21,20 @@ func newWatchCounter() *watchCounter {
 	return &watchCounter{starts: map[string]int{}, stops: map[string]int{}}
 }
 
-func (w *watchCounter) start(dir string, _ func(string), _ func()) (func(), error) {
+// Counts are keyed by the exact watch target, so a wrong target reads as zero.
+func (w *watchCounter) start(path string, _ func(), _ func()) (func(), error) {
 	w.mu.Lock()
-	w.starts[dir]++
+	w.starts[path]++
 	w.mu.Unlock()
-	return func() { w.mu.Lock(); w.stops[dir]++; w.mu.Unlock() }, nil
+	return func() { w.mu.Lock(); w.stops[path]++; w.mu.Unlock() }, nil
 }
 
+// counts reports the direct config.json watch of dir.
 func (w *watchCounter) counts(dir string) (int, int) {
+	path := filepath.Join(dir, "config.json")
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.starts[dir], w.stops[dir]
+	return w.starts[path], w.stops[path]
 }
 
 func (w *watchCounter) totals() (starts, stops int) {
@@ -214,7 +217,8 @@ func TestRAMSnapshotForgetRootSymlinkSpelling(t *testing.T) {
 		t.Skip("symlink creation needs privileges on Windows")
 	}
 	isolateWatchers(t)
-	startConfigWatch = newWatchCounter().start
+	wc := newWatchCounter()
+	startConfigWatch = wc.start
 	base := wstestutil.CanonicalTempDir(t)
 	real := filepath.Join(base, "real")
 	link := filepath.Join(base, "link")
@@ -235,6 +239,9 @@ func TestRAMSnapshotForgetRootSymlinkSpelling(t *testing.T) {
 	if f, d := cachedUnder(canonicalRoot); f != 0 || d != 0 {
 		t.Fatalf("canonical entries remain after link forget: %d %d", f, d)
 	}
+	if s, st := wc.counts(filepath.Dir(pc)); s != 1 || st != 1 {
+		t.Fatalf("canonical starts/stops = %d/%d", s, st)
+	}
 	// Cache via the symlinked spelling, forget via the same spelling.
 	pl := filepath.Join(linkRoot, ".ws-workflow", "config.json")
 	if _, err := loadConfigView(pl, "test"); err != nil {
@@ -245,6 +252,9 @@ func TestRAMSnapshotForgetRootSymlinkSpelling(t *testing.T) {
 	snapshots.Unlock()
 	if n == 0 {
 		t.Fatal("link spelling not cached")
+	}
+	if s, _ := wc.totals(); s != 1 {
+		t.Fatalf("symlinked spelling armed a watch: starts=%d", s)
 	}
 	ForgetRoot(linkRoot)
 	snapshots.Lock()
@@ -318,12 +328,14 @@ func TestRAMSnapshotForgetRootRealWatchers(t *testing.T) {
 	isolateWatchers(t)
 	var mu sync.Mutex
 	starts, stops := 0, 0
-	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
-		stop, err := wsdirwatch.Start(dir, changed, failed)
+	targets := map[string]int{}
+	startConfigWatch = func(path string, changed func(), failed func()) (func(), error) {
+		stop, err := wsdirwatch.StartFile(path, changed, failed)
 		if err != nil || stop == nil {
 			return stop, err
 		}
 		mu.Lock()
+		targets[path]++
 		starts++
 		mu.Unlock()
 		return func() { stop(); mu.Lock(); stops++; mu.Unlock() }, nil
@@ -332,11 +344,13 @@ func TestRAMSnapshotForgetRootRealWatchers(t *testing.T) {
 	snapshots.Lock()
 	before := len(snapshots.dirs)
 	snapshots.Unlock()
-	var roots []string
+	var roots, paths []string
 	for _, n := range []string{"w0", "w1", "w2", "w3"} {
 		root := filepath.Join(base, n)
 		roots = append(roots, root)
-		if _, err := loadConfigView(writeForgetRepoConfig(t, root, `{}`), "test"); err != nil {
+		path := writeForgetRepoConfig(t, root, `{}`)
+		paths = append(paths, path)
+		if _, err := loadConfigView(path, "test"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -359,5 +373,10 @@ func TestRAMSnapshotForgetRootRealWatchers(t *testing.T) {
 	}
 	if starts == 0 || starts != stops {
 		t.Fatalf("starts=%d stops=%d", starts, stops)
+	}
+	for _, path := range paths {
+		if targets[path] == 0 {
+			t.Errorf("no watch on %q: %v", path, targets)
+		}
 	}
 }

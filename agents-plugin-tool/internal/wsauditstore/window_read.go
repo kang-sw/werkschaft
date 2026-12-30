@@ -2,7 +2,6 @@ package wsauditstore
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"time"
 
@@ -127,7 +126,7 @@ func (s *Store) currentWindow(ctx context.Context, session string, lim WindowRea
 		var err error
 		if r := info.view.Load(); r != nil {
 			err = w.loaded(r, summaryOnly)
-			stable = !errors.Is(err, errRingUnloaded)
+			stable = !retrySegmentRead(err)
 		} else {
 			cold = true
 			viewColdGap()
@@ -184,6 +183,7 @@ func (s *Store) currentWindow(ctx context.Context, session string, lim WindowRea
 		}
 		missingCut := w.start != 0 && w.compaction == nil
 		w.close()
+		stable = stable && !retrySegmentRead(err)
 		if stable {
 			if err != nil {
 				return CompactionWindow{}, unavailable(err)
@@ -193,7 +193,7 @@ func (s *Store) currentWindow(ctx context.Context, session string, lim WindowRea
 			}
 			return out, nil
 		}
-		if err := s.waitViewRetry(ctx, session, attempt, wait); err != nil {
+		if err := s.waitReadRetry(ctx, session, attempt, wait, err); err != nil {
 			return CompactionWindow{}, err
 		}
 		wait = min(2*wait, 64*time.Millisecond)
@@ -263,15 +263,17 @@ func (w *windowRecords) loaded(r *ring, summaryOnly bool) error {
 }
 
 func windowGap(segs []segment, start uint64) bool {
+	// Read only seq: the writer updates segment sizes and counts outside view.
 	next := max(uint64(1), start)
-	for _, seg := range segs {
-		if seg.seq < next {
+	for i := range segs {
+		seq := segs[i].seq
+		if seq < next {
 			continue
 		}
-		if seg.seq != next {
+		if seq != next {
 			return true
 		}
-		next = seg.seq + 1
+		next = seq + 1
 	}
 	return false
 }

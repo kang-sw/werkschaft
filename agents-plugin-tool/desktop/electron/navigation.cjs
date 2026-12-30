@@ -3,15 +3,14 @@
 // served its bundled pages from `tauri://localhost` (macOS) or
 // `http://tauri.localhost` (Windows); Electron serves them as `file:` URLs
 // under the app's `ui/` directory. Every one of those hosts and schemes stays
-// reserved: only the exact connect and Python views are Local, anything else
+// reserved: only the exact connect view is Local, anything else
 // on them (another path, a query, a fragment, another port) is Block.
 
 const Destination = Object.freeze({ Dashboard: 'Dashboard', Local: 'Local', Browser: 'Browser', Block: 'Block' });
 const Popup = Object.freeze({ Secondary: 'Secondary', Browser: 'Browser', Block: 'Block' });
 
 const CONNECT_VIEW = '/index.html';
-const PYTHON_VIEW = '/python-missing.html';
-const LOCAL_VIEWS = Object.freeze([CONNECT_VIEW, PYTHON_VIEW]);
+const LOCAL_VIEWS = Object.freeze([CONNECT_VIEW]);
 
 // The bundled pages' base, without a trailing slash: `file:///…/ui` in
 // Electron (set once at startup by main.cjs), the Tauri origin in ports of
@@ -89,6 +88,15 @@ function frameAllowed(url, dashboard, base = currentLocalBase) {
     destination(url, dashboard, base) === Destination.Dashboard;
 }
 
+// Candidate shape only. A matching origin still needs a live daemon admission.
+function webcardOrigin(url) {
+  const target = parse(url);
+  if (!target || target.protocol !== 'http:' || target.username || target.password) return null;
+  const host = target.hostname;
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(host) && !/^[0-9a-f]{24}\.localhost$/.test(host)) return null;
+  return target.origin;
+}
+
 // The origin string bridges compare `location.origin` with, or null.
 function originOf(url) {
   const parsed = parse(url);
@@ -97,6 +105,6 @@ function originOf(url) {
 }
 
 module.exports = {
-  Destination, Popup, CONNECT_VIEW, PYTHON_VIEW, LOCAL_VIEWS,
-  setLocalBase, localBase, localView, classify, destination, popup, frameAllowed, originOf, parse,
+  Destination, Popup, CONNECT_VIEW, LOCAL_VIEWS,
+  setLocalBase, localBase, localView, classify, destination, popup, frameAllowed, webcardOrigin, originOf, parse,
 };

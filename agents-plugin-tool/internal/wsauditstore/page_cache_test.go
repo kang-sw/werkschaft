@@ -601,13 +601,20 @@ func TestRecordSpanCoalescingBoundariesAndDecodeRawSpans(t *testing.T) {
 	r := info.view.Load()
 	r.view.RLock()
 	refs := make([]recordRef, len(r.events))
-	rd := r.readers[r.events[0].segment]
-	rd.retain()
+	readers, err := r.borrowReaders(r.events)
+	if err != nil {
+		r.view.RUnlock()
+		t.Fatal(err)
+	}
+	rd := readers[r.events[0].segment]
 	for i, e := range r.events {
 		refs[i] = recordRef{entry: e, reader: rd}
 	}
 	r.view.RUnlock()
 	defer rd.release()
+	if err := rd.ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	// Supply indexes in reverse order to test offset sorting + slot preservation.
 	indexes := make([]int, n)

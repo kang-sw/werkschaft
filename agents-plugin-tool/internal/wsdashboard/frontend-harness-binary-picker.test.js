@@ -387,6 +387,38 @@ test("Settings Account Option A picker: visibility when unavailable, D7 options,
   ctrl.destroy();
 });
 
+test("Settings Account applies provider install status without the optional installer bundle", async () => {
+  const env = makeAccountBinaryEnv({
+    onFetch: async () => ({ ok: true, status: 200, json: async () => ({
+      loopback_peer: true,
+      sign_in: { state: "idle" },
+      local_keys: [],
+      slots: {},
+      harness_auth: [{
+        harness: "codex", label: "Codex CLI", available: false,
+        configured_override: "", binary_path: "", binary_source: "not_found", version: "",
+        discovered_binaries: [],
+        install: { can_run: true, host_os: "linux", shell: "sh", command: "fake-install" }
+      }]
+    }) })
+  });
+  assert.equal(env.win.WsHarnessInstall, undefined);
+  const ctrl = env.win.WsSettingsAccount.create({
+    el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon,
+    request: async () => ({ entries: [] }),
+    showTiers: () => {}, onChange: () => {}, onBinaryChange: () => {},
+    endpointSpec: { label: "js.settings.key.agent.werk_endpoints.label", description: "js.settings.key.agent.werk_endpoints.description" },
+    openVoice: () => {}, isVoiceOpenRouterShared: () => false
+  });
+  env.doc.body.append(ctrl.panel);
+  await ctrl.refreshStatus();
+
+  assert.doesNotMatch(ctrl.panel.textContent, new RegExp(readLocale("en")["js.settings.account.status_failed"]));
+  assert.ok(ctrl.panel.querySelector('[data-binary-picker="codex"]'), "binary picker stays rendered");
+  assert.ok(ctrl.panel.querySelector('[data-binary-rescan="codex"]'), "rescan stays available");
+  ctrl.destroy();
+});
+
 test("Onboarding harness step renders missing_override distinct from missing, shows resolved binary info, and rescans via POST", async () => {
   const { doc } = createFakeDOM();
   const en = readLocale("en");

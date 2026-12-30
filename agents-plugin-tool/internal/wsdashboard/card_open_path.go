@@ -25,6 +25,9 @@ var (
 // resolved through every symlink, "" for root itself. It is the whole check,
 // run when a request arrives and again right before each write to a page.
 func cardOpenTarget(root string, kind CardOpenKind, path string) (string, error) {
+	if strings.HasPrefix(path, "~") {
+		return "", errCardPathHome
+	}
 	// These are validEntrySyntax's checks, but the device check waits for the
 	// root check below: on Windows it refuses a leading ".." as well, which is
 	// outside the root and not a protected name.
@@ -77,7 +80,7 @@ func cardPathRel(root, path string) (string, bool) {
 func checkCardPath(root string, kind CardOpenKind, rel string) error {
 	// The page's file routes expand a leading "~/" to the user's home, so a
 	// folder named "~" in the root would pass here and open the home there.
-	if slashed := filepath.ToSlash(rel); slashed == "~" || strings.HasPrefix(slashed, "~/") {
+	if slashed := filepath.ToSlash(rel); strings.HasPrefix(slashed, "~") {
 		return errCardPathHome
 	}
 	if kind == CardOpenPreview {

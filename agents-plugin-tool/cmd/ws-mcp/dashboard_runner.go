@@ -58,12 +58,12 @@ func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActi
 	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, nil, nil, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
 }
 
-func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
+func workerNotesHook(notes *wsnote.Cache) func(root, prepareMode string) (string, error) {
 	if notes == nil {
 		return nil
 	}
-	return func(root string) (string, error) {
-		return wsnote.WorkerNotesBlock(notes, root, wsconfig.Options{}, wsstate.Options{})
+	return func(root, prepareMode string) (string, error) {
+		return wsnote.WorkerNotesBlock(notes, root, wsconfig.Options{}, wsstate.Options{}, prepareMode == mcp.PrepareModeEnforce)
 	}
 }
 
@@ -177,14 +177,19 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		LeadManualWithMode: func(backend, dir, key string, mode wsflowmode.ModeID) (string, error) {
 			return renderLeadManualWithMode(withConversation(render(backends[backend]), key), dir, key, mode)
 		},
+		LeadManualWithExposure: func(backend, dir, key string, mode wsflowmode.ModeID, exposure wsagent.WorkerToolExposure) (string, error) {
+			return renderLeadManualWithMode(withPrepareExposure(withConversation(render(backends[backend]), key), exposure), dir, key, mode)
+		},
 		WorkerNotes: workerNotesHook(notes),
-		WorkerDirectTools: func(backend, dir, key string, allowed []string, permission wsagent.PermissionLevel, forwards bool, exposure wsagent.WorkerToolExposure) ([]string, error) {
+		WorkerToolProjection: func(backend, dir, key string, allowed []string, permission wsagent.PermissionLevel, forwards bool, exposure wsagent.WorkerToolExposure) (wsagent.WorkerToolProjection, error) {
 			projection := render(backends[backend])
 			projection.Conversation = exposure.Conversation
+			projection.WorkflowMode = exposure.WorkflowMode
 			projection.ExecCutover = exposure.ExecCutover
+			projection.ApprovalStrategy = exposure.ApprovalStrategy
 			projection.NativeReadsRemoved = exposure.NativeReadsRemoved
 			projection.FileWrites = exposure.FileWrites
-			return renderWorkerDirectTools(projection, dir, key, allowed, permission, forwards)
+			return renderWorkerToolProjection(projection, dir, key, allowed, permission, forwards)
 		},
 		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
 			return renderWorkerToolCatalog(withConversation(render(backends[backend]), key), dir, key, allowedTools, permission, workerForwards)
@@ -232,6 +237,12 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		},
 		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
 			return renderWorkerRestoreBundle(restoreRender(backend, key, cause), dir, key, cause, children, allowed, permission, workerForwards)
+		},
+		WorkerRestoreBundleWithExposure: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel, workerForwards bool, exposure wsagent.WorkerToolExposure) (string, error) {
+			return renderWorkerRestoreBundle(withPrepareExposure(restoreRender(backend, key, cause), exposure), dir, key, cause, children, allowed, permission, workerForwards)
+		},
+		RestoreBundleWithExposure: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, exposure wsagent.WorkerToolExposure) (string, error) {
+			return renderHostedRestoreBundle(withPrepareExposure(restoreRender(backend, key, cause), exposure), dir, key, cause, children)
 		},
 		LeadSessionState: func(backend, dir, key string) (wsagent.LeadStartState, error) {
 			return renderHostedLeadStartState(render(backends[backend]), dir, key)

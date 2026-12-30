@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const nav = require('../electron/navigation.cjs');
 
-const { Destination, Popup, CONNECT_VIEW, PYTHON_VIEW } = nav;
+const { Destination, Popup, CONNECT_VIEW } = nav;
 const PIN = 'http://127.0.0.1:39417/';
 const TAURI_ORIGINS = ['tauri://localhost', 'http://tauri.localhost'];
 const FILE_BASE = 'file:///Applications/Werkschaft.app/Contents/Resources/app/ui';
@@ -44,12 +44,12 @@ test('only_the_exact_dashboard_origin_is_trusted', () => {
 
 test('only_approved_local_pages_are_local', () => {
   for (const origin of TAURI_ORIGINS) {
-    for (const path of [CONNECT_VIEW, PYTHON_VIEW]) {
+    for (const path of [CONNECT_VIEW]) {
       const url = `${origin}${path}`;
       assert.equal(nav.classify(url, null, origin), Destination.Local, url);
       assert.ok(!nav.frameAllowed(url, PIN, origin), url);
     }
-    for (const path of ['/other', '/index.html?cmd=retry', '/index.html#retry']) {
+    for (const path of ['/other', '/python-missing.html', '/index.html?cmd=retry', '/index.html#retry']) {
       assert.equal(nav.classify(`${origin}${path}`, PIN, origin), Destination.Block, `${origin}${path}`);
     }
   }
@@ -81,9 +81,9 @@ test('unsafe_schemes_credentials_and_reserved_hosts_are_blocked', () => {
 
 test('electron file base: only the exact bundled views are local', () => {
   assert.equal(nav.classify(`${FILE_BASE}${CONNECT_VIEW}`, PIN, FILE_BASE), Destination.Local);
-  assert.equal(nav.classify(`${FILE_BASE}${PYTHON_VIEW}`, PIN, FILE_BASE), Destination.Local);
   for (const url of [
     `${FILE_BASE}/recovery.js`,
+    `${FILE_BASE}/python-missing.html`,
     `${FILE_BASE}/strip.html`,
     `${FILE_BASE}${CONNECT_VIEW}?cmd=retry`,
     `${FILE_BASE}${CONNECT_VIEW}#retry`,
@@ -116,4 +116,16 @@ test('URL objects, missing input and originOf', () => {
   assert.equal(nav.originOf('http://127.0.0.1:39417/s/x?y#z'), 'http://127.0.0.1:39417');
   assert.equal(nav.originOf('file:///x'), null);
   assert.equal(nav.originOf('junk'), null);
+});
+
+test('webcard candidate origins never widen the existing frame or popup policy', () => {
+  for (const origin of ['http://127.0.0.1:41001', 'http://localhost:41001', 'http://[::1]:41001', 'http://0123456789abcdef01234567.localhost:41001']) {
+    assert.equal(nav.webcardOrigin(origin + '/page?q=1'), origin);
+    assert.equal(nav.frameAllowed(origin + '/page', PIN), false);
+    assert.equal(nav.popup(origin, PIN), Popup.Browser);
+  }
+  for (const url of ['https://localhost:41001', 'http://example.com:41001', 'http://bad.localhost:41001',
+    'http://127.0.0.2:41001', 'http://user@localhost:41001', 'blob:http://localhost:41001/x', 'about:blank']) {
+    assert.equal(nav.webcardOrigin(url), null, url);
+  }
 });

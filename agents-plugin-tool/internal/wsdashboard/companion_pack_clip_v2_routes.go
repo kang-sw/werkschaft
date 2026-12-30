@@ -28,8 +28,8 @@ func (d *Daemon) handleCompanionClipV2(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		d.serveCompanionPackData(w, r, "application/json", true, func(pack *companionPack) ([]byte, bool) {
-			return resolveEffectiveClipV2(pack, key)
+		d.serveCompanionPackData(w, r, "application/json", true, func(pack *companionPack) (companionPackResource, bool) {
+			return companionEffectiveClipResource(pack, key)
 		})
 		return
 	case http.MethodPut, http.MethodDelete:
@@ -152,7 +152,7 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 			}
 		}
 		change := &companionClipChange{v2: &companionClipV2Mutation{key: key}, warnings: checked.Warnings}
-		previous, loaded := pack.clips[entry.File]
+		_, loaded := pack.clips[entry.File]
 		submitted := data
 		if !loaded && submitted == nil {
 			submitted, _ = resolveEffectiveClipV2(pack, key)
@@ -161,7 +161,10 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 		if data == nil {
 			kept := submitted
 			if loaded {
-				kept = previous
+				kept, err = pack.fileBytes(entry.File, false)
+				if err != nil {
+					return nil, companionClipRefuse(http.StatusConflict, "%s", err)
+				}
 			}
 			if kept != nil {
 				checked, err := validateCompanionClipV2(kept, key)
@@ -172,7 +175,7 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 			}
 		}
 		switch {
-		case submitted != nil && (!loaded || !bytes.Equal(previous, submitted)):
+		case submitted != nil && (!loaded || !pack.fileEquals(entry.File, submitted)):
 			change.write, change.data = entry.File, submitted
 		case submitted == nil && !loaded:
 			return nil, companionClipRefuse(http.StatusBadRequest, "clip is required: this key has no loaded v2 clip")

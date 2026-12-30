@@ -625,7 +625,9 @@ test('a loopback page still goes through the proxy and leaves the isolated brows
   const id = t.calls[0][1];
   c.w.bar.value = 'http://localhost:5173/x';
   c.w.bar.fire('keydown', { key: 'Enter', preventDefault() {} });
-  assert.deepEqual(t.posts.map(p => [p.route, p.body]), [['web', { url: 'http://localhost:5173/x' }]]);
+  const instance = t.posts[0].body.card_instance_id;
+  assert.match(instance, /^[a-zA-Z0-9_-]{1,128}$/);
+  assert.deepEqual(t.posts.map(p => [p.route, p.body]), [['web', { url: 'http://localhost:5173/x', card_instance_id: instance }]]);
   assert.deepEqual(t.calls.at(-1), ['close', id]);
   assert.equal(c.w.tab.title, 'js.web.tab');
   const p = t.card2 = card();
@@ -1565,10 +1567,12 @@ test('a move to a loopback page gives the plain card back whole and leaves no ke
     let taken = 0;
     reload.fire('contextmenu', { preventDefault() { taken++; }, stopPropagation() {} });
     assert.deepEqual([taken, reload.listeners.contextmenu.length], [0, 0], 'the proxied page has no hard reload');
-    n.t.posts.shift().done(true, { id: 'abc', kind: 'dev', base: 'http://localhost:5173', path: '/x' });
+    const initial = n.t.posts.shift(), instance = initial.body.card_instance_id;
+    assert.match(instance, /^[a-zA-Z0-9_-]{1,128}$/);
+    initial.done(true, { id: 'abc', kind: 'dev', base: 'http://localhost:5173', path: '/x' });
     click(reload);
     click(tab);
-    assert.deepEqual(n.t.posts.map(p => p.body), [{ url: 'http://localhost:5173/x' }]);
+    assert.deepEqual(n.t.posts.map(p => [p.route, p.body]), [['web', { url: 'http://localhost:5173/x', card_instance_id: instance }]]);
     assert.deepEqual(n.t.opened, [['http://localhost:5173/x', '_blank', 'noopener']]);
     assert.deepEqual(n.sent(), []);
     // Back off this machine: one set of controls, and a key that never met the old page.

@@ -19,7 +19,8 @@ import (
 )
 
 // agentMCPCommand uses the configured hosted package, not the daemon's staged
-// executable or the worker's project directory. The starter supplies Python.
+// executable or the worker's project directory. Python is optional for HTTP
+// attach; an unavailable interpreter leaves only the hosted metadata.
 func agentMCPCommand(root, _ string) (wsagent.MCPCommand, error) {
 	cmd, err := hostedMCPCommand(root)
 	if err != nil {
@@ -28,7 +29,7 @@ func agentMCPCommand(root, _ string) (wsagent.MCPCommand, error) {
 	launcher := filepath.Join(cmd.Plugin, "bin", "ws-mcp-launcher.py")
 	python, prefix, err := agentMCPPython(os.Getenv(wsholder.PythonEnv), goruntime.GOOS == "windows", exec.LookPath)
 	if err != nil {
-		return wsagent.MCPCommand{}, err
+		return cmd, nil
 	}
 	cmd.Command = python
 	// --root would disable the launcher's exact serve --stdio proxy
@@ -303,9 +304,17 @@ func hostedPlaybookCommands() ([]wslive.SlashCommand, error) {
 }
 
 func renderWorkerDirectTools(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) ([]string, error) {
+	projection, err := renderWorkerToolProjection(render, dir, key, allowedTools, permission, workerForwards)
+	if allowedTools == nil && projection.DirectTools != nil {
+		return []string{}, err
+	}
+	return projection.DirectTools, err
+}
+
+func renderWorkerToolProjection(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (wsagent.WorkerToolProjection, error) {
 	env, err := hostedRenderEnv(dir)
 	if err != nil {
-		return nil, err
+		return wsagent.WorkerToolProjection{}, err
 	}
 	kept := make([]string, 0, len(env)+2)
 	for _, kv := range env {
@@ -317,5 +326,5 @@ func renderWorkerDirectTools(render mcp.HostedRender, dir, key string, allowedTo
 	}
 	kept = append(kept, wsagent.EnvAllowedTools+"="+strings.Join(allowedTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
 	render.WorkerForwards = workerForwards
-	return mcp.RenderWorkerDirectTools(kept, dir, render, key, allowedTools)
+	return mcp.RenderWorkerToolProjection(kept, dir, render, key, allowedTools)
 }

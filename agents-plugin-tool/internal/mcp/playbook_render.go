@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -198,6 +199,14 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 // part collector, which marks where each workflow manual part starts (see
 // preparePartCollector). A nil collector leaves the body untouched.
 func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	return renderPlaybookBodyWithManualParts(s, parts, nil, callerKey, profile, rsrcRoot, name, group, callerContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, selfExecuted, inline...)
+}
+
+// renderPlaybookBodyWithManualParts shares the canonical render pipeline with
+// the explicit core-manual include selection. A nil selection is canonical;
+// only renderLeadCoreBody supplies an alternate list.
+func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, manualParts []string, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	coreManual := name == workflowManualPlaybookName && manualParts != nil
 	if name != workflowManualPlaybookName {
 		parts = nil
 	}
@@ -241,6 +250,25 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 	load := func(target string) (wsrsrc.LoadedPlaybook, error) {
 		if daemonAgents && name == workflowManualPlaybookName {
 			target = ""
+		}
+		if coreManual {
+			// LoadPartsFS verifies both the main resource and every selected
+			// include. Keep only the verified includes: the loader's canonical
+			// main-body prefix has its own session invariant.
+			var bodies []string
+			loaded, err := wsrsrc.LoadPartsFS(rsrcRoot, name, target, profile, nil, manualParts, func(_ string, body string) (string, error) {
+				bodies = append(bodies, strings.TrimSpace(body))
+				return body, nil
+			})
+			if err != nil {
+				return wsrsrc.LoadedPlaybook{}, err
+			}
+			includes := strings.Join(bodies, "\n\n")
+			if includes == "" || !strings.HasSuffix(loaded.Body, includes) {
+				return wsrsrc.LoadedPlaybook{}, fmt.Errorf("core manual: verified includes do not match loaded body")
+			}
+			loaded.Body = includes
+			return loaded, nil
 		}
 		if name == workflowManualPlaybookName && s.vanillaManual() {
 			prefer, err := posture.enabled()
@@ -290,7 +318,7 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 				return guide, "", err
 			}
 		case workflowManualPlaybookName, "lead-ticket", "lead-mockup", "lead-coauthor-paged-document":
-			if s.sidecarLeadPrompt(callerKey) {
+			if !coreManual && s.sidecarLeadPrompt(callerKey) {
 				pb.Body = executeLeadTemplate(name, pb.Body)
 				sidecarManual = name == workflowManualPlaybookName
 			}
@@ -375,14 +403,16 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 		body += delegationTip(terminology, spawnedWith)
 	}
 
+	workerKey, workerCredential := "", ""
 	// Unit 1: render-minted child key — only when caller is lead (mintRoot != "").
 	if strings.TrimSpace(mintRoot) != "" {
 		if childScope, ok := childRoleForPlaybookRole(pb.Meta.Role); ok && !(daemonAgents && childScope == roleDelegate) {
-			resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, root: mintRoot, scope: childScope, parent: parentKey})
+			resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, root: mintRoot, scope: childScope, parent: parentKey, prepareProfile: name})
 			if err != nil {
 				return "", "", fmt.Errorf("mint child session key: %w", err)
 			}
 			childKey := resolved.key
+			workerKey = childKey
 			if strings.ToLower(strings.TrimSpace(pb.Meta.Role)) == subleadPlaybookRole {
 				if err := s.sessions.writeSubleadMarker(childKey, name); err != nil {
 					return "", "", fmt.Errorf("mark sub-lead session key: %w", err)
@@ -406,8 +436,36 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 			if daemonAgents && childScope == roleLead {
 				keyUse = "Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope."
 			}
-			body = playbookCredential(childKey, keyUse) + body
+			workerCredential = playbookCredential(childKey, keyUse)
+			body = workerCredential + body
 		}
+	}
+
+	modeKey := workerKey
+	if modeKey == "" {
+		modeKey = callerKey
+	}
+	_, workerRole := childRoleForPlaybookRole(pb.Meta.Role)
+	// The shipped explore resource has a worker tier role but no credential role.
+	// Recognize it only for prose; minting and permission rules stay unchanged.
+	workerRole = workerRole || name == "explore" && pb.Meta.TierRole == "playbook-explore"
+	if !selfExecuted && !daemonAgents && workerRole && !wsagent.PrepareExemptProfile(name) && s.effectivePrepareMode(modeKey) == PrepareModeEnforce {
+		authority := s.prepareWorkerAuthority()
+		reporting := false
+		parentAddress := ""
+		if entry, found := s.lookupSession(workerKey); workerKey != "" && found && pb.Meta.Mailbox {
+			snapshot := s.livePrepareEligibilitySnapshot(workerKey, entry, found)
+			if s.prepareReportingExempt(snapshot) {
+				if parent, ok, err := s.callerRecord(entry.parent); err == nil && ok && parent.ClosedAt == "" && parent.ReplyID == wsmailbox.ReplyID(entry.parent) && wsmailbox.IsValidReplyID(parent.ReplyID) {
+					reporting, parentAddress = true, parent.ReplyID
+				}
+			}
+		}
+		contract := wsagent.RenderWorkerPrepare(wsagent.WorkerPrepareContext{Authority: authority, McpNamespace: s.runtimeNamespace(), Reporting: reporting, AuthorityCeiling: true})
+		if reporting {
+			contract = fmt.Sprintf("Your direct parent's mailbox address is `id:%s`.\n\n", parentAddress) + contract
+		}
+		body = workerCredential + contract + "\n" + strings.TrimPrefix(body, workerCredential)
 	}
 
 	// ws:mode blocks resolve only in the alternate vanilla manual load,
@@ -481,7 +539,7 @@ func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerK
 			return "", "", err
 		}
 	}
-	if selfExecuted && name == workflowManualPlaybookName && !s.vanillaManual() {
+	if selfExecuted && name == workflowManualPlaybookName && !coreManual && !s.vanillaManual() {
 		// The delegation preference adds an invocation hint, not an executor
 		// procedure: eligibility remains owned by lead-delegate. In vanilla
 		// the alternate parts carry the preference (vanilla-delegation,
@@ -574,4 +632,25 @@ func callerPlaybookConfigOptions(s *Server, key string, opts wsconfig.Options) w
 		opts.RepoRoot = root
 	}
 	return opts
+}
+
+// prepareWorkerAuthority describes a connection ceiling, never playbook-derived
+// authority. Unknown or stale values describe inspect-only access.
+func (s *Server) prepareWorkerAuthority() wsagent.PermissionLevel {
+	if s.immutableReadOnlyWorker() || s.readOnlyAuthority() {
+		return wsagent.PermissionReadOnly
+	}
+	level := wsagent.PermissionLevel(strings.TrimSpace(s.getenv(wsagent.EnvPermissionLevel)))
+	if s.fileWrites != nil {
+		level = wsagent.PermissionLevel(s.fileWrites.AuthorityForCall())
+	} else if level == "" {
+		// An unrestricted standalone connection has no explicit permission field.
+		level = wsagent.PermissionFull
+	}
+	switch level {
+	case wsagent.PermissionFull, wsagent.PermissionWorkdirWrite:
+		return level
+	default:
+		return wsagent.PermissionReadOnly
+	}
 }

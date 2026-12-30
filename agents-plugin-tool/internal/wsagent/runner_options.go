@@ -91,8 +91,9 @@ type Options struct {
 	// hosted agy lead's stall cutoff reads. Empty uses agy's own directory
 	// under the user's home.
 	AgyLogDir string
-	// WSMCP is the stdio ws-mcp command serving root, without the runner's
-	// environment; nil refuses profiles that allow ws tools.
+	// WSMCP supplies hosted MCP metadata and an optional stdio command serving
+	// root, without the runner's environment. Empty Command permits HTTP attach;
+	// a nil resolver refuses profiles that allow ws tools.
 	WSMCP func(root string) (MCPCommand, error)
 	// DaemonMCP provides hosted-package MCP environment without a launcher.
 	// Tests or standalone callers may supply the environment through WSMCP.
@@ -112,12 +113,16 @@ type Options struct {
 	// will publish, never a second resolution. When set it takes
 	// precedence over LeadManual; nil keeps the legacy callback.
 	LeadManualWithMode func(backend, dir, key string, mode wsflowmode.ModeID) (string, error)
+	// LeadManualWithExposure takes precedence at launch when supplied. Exposure
+	// describes the planned connection; renderers apply it only in enforce.
+	LeadManualWithExposure func(backend, dir, key string, mode wsflowmode.ModeID, exposure WorkerToolExposure) (string, error)
 	// WorkerNotes renders the "# Worker Notes" block appended to every
 	// non-lead agent.spawn child's instructions (composeInstructions),
-	// resolved against the child record's Root. Nil, or an empty return,
+	// resolved against the child record's Root using its canonical effective
+	// prepareMode from WorkerToolProjection. Nil, or an empty return,
 	// appends nothing; an error is logged and degrades without failing the
 	// spawn.
-	WorkerNotes func(root string) (string, error)
+	WorkerNotes func(root, prepareMode string) (string, error)
 	// HarnessInstructions resolves the effective harness-level and
 	// harness-plus-model-level instruction text for an exact backend
 	// registration name and exact resolved model ID ("" when unknown, which
@@ -134,6 +139,9 @@ type Options struct {
 	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
 	// WorkerDirectTools returns the directly exposed worker tools; nil retains legacy exposure.
 	WorkerDirectTools func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool, exposure WorkerToolExposure) ([]string, error)
+	// WorkerToolProjection takes precedence over WorkerDirectTools and also
+	// reports the canonical prepare decision for launch-time rendering.
+	WorkerToolProjection func(backend, dir, key string, allowedTools []string, permission PermissionLevel, workerForwards bool, exposure WorkerToolExposure) (WorkerToolProjection, error)
 	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
@@ -153,6 +161,11 @@ type Options struct {
 	// WorkerRestoreBundle preserves the active worker MCP profile on restore.
 	WorkerRestoreBundle func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel, workerForwards bool) (string, error)
 	RestoreBundle       func(backend, dir, key string, cause RestoreCause, children []AgentChild) (string, error)
+	// These optional refinements supplement the existing restore providers,
+	// preserving their availability checks and callback compatibility. Facts
+	// come from the bound live connection, never the supplied session key.
+	RestoreBundleWithExposure       func(backend, dir, key string, cause RestoreCause, children []AgentChild, exposure WorkerToolExposure) (string, error)
+	WorkerRestoreBundleWithExposure func(backend, dir, key string, cause RestoreCause, children []AgentChild, allowedTools []string, permission PermissionLevel, workerForwards bool, exposure WorkerToolExposure) (string, error)
 	// PlaybookCommands lists the lead playbooks a hosted lead of a backend
 	// with BackendRegistration.PlaybookCommands offers as dashboard
 	// commands. The runner reads it once and keeps the list for its

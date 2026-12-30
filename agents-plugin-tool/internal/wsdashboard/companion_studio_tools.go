@@ -257,7 +257,7 @@ func (d *Daemon) CompanionStudioInspect(replyID string) (CompanionStudioInspect,
 		Warnings: slices.Clone(pack.info.ClipWarnings),
 		PackID:   session.PackID, PackDir: session.Cwd, PackRev: pack.info.Rev,
 		LocalClips: companionStudioLocalClips(pack), CatalogActions: []string{},
-		StateMachineJS:   slices.Contains(pack.files, "state-machine.js") || pack.assets["state-machine.js"] != nil,
+		StateMachineJS:   slices.Contains(pack.files, "state-machine.js") || pack.fileSize("state-machine.js") > 0,
 		BrowserConnected: d.companionStudioClients(session.PackID) > 0,
 		Selection:        companionStudioSelectionOf(ctx), VRM: ctx.VRM, FileErrors: []string{},
 	}
@@ -390,14 +390,14 @@ func companionStudioInheritedClips(pack *companionPack) []string {
 			for _, raw := range manifest.Clips.Actions {
 				var entry struct{ Key string }
 				if json.Unmarshal(raw, &entry) == nil && !companionLocalOwnsClip(pack, entry.Key) {
-					if _, ok := resolveEffectiveClipV2(pack, entry.Key); ok {
+					if _, ok := companionEffectiveClipResource(pack, entry.Key); ok {
 						keys[entry.Key] = true
 					}
 				}
 			}
 			for key := range manifest.Clips.Sentinels {
 				if !companionLocalOwnsClip(pack, key) {
-					if _, ok := resolveEffectiveClipV2(pack, key); ok {
+					if _, ok := companionEffectiveClipResource(pack, key); ok {
 						keys[key] = true
 					}
 				}
@@ -412,7 +412,7 @@ func companionStudioInheritedClips(pack *companionPack) []string {
 }
 
 func companionStudioStateMachineSource(pack *companionPack) string {
-	if _, ok := companionServedScript(pack); !ok {
+	if _, ok := companionScriptResource(pack); !ok {
 		return "none"
 	}
 	if pack.info.StateMachine.Inherited {

@@ -700,7 +700,7 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 	if err != nil {
 		return wsdashboard.SessionMigrationResult{}, badRequest("a lead session needs a git worktree or a plain folder: %v", err)
 	}
-	preKey, targetID, err := r.mintMigrationDestination(canonicalRoot)
+	preKey, targetID, err := r.mintMigrationDestination(canonicalRoot, req.Mode == wsdashboard.MigrationClone)
 	if err != nil {
 		return wsdashboard.SessionMigrationResult{}, err
 	}
@@ -759,11 +759,15 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 	}, nil
 }
 
-func (r *Runner) mintMigrationDestination(canonicalRoot string) (string, string, error) {
+func (r *Runner) mintMigrationDestination(canonicalRoot string, clone bool) (string, string, error) {
 	for attempt := 0; attempt < 16; attempt++ {
 		// A migration destination lead runs at its canonical root: no
 		// distinct launch cwd exists to record (empty is fail-open).
-		key, err := mintLeadWithLaunchCwd(r.opts.LeadKeys, canonicalRoot, "")
+		mint := mintLeadWithLaunchCwd
+		if clone {
+			mint = mintCloneLeadWithLaunchCwd
+		}
+		key, err := mint(r.opts.LeadKeys, canonicalRoot, "")
 		if err != nil {
 			return "", "", fmt.Errorf("mint the lead session key: %w", err)
 		}

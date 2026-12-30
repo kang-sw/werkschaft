@@ -332,11 +332,14 @@ func TestWhiteboardHygieneTicketCloseNoticedByRecovery(t *testing.T) {
 		t.Fatalf("before the idle age: lookups=%d next=%v", r.calls, next)
 	}
 	pass(due)
-	if r.calls != 1 || !recheck() {
+	if r.calls != 1 || recheck() {
 		t.Fatalf("idle topic on an open ticket: lookups=%d recheck=%v", r.calls, recheck())
 	}
 	f.wantMails(t, "open ticket", 0, 0)
 	r.status = "done"
+	if !recheck() {
+		t.Fatal("closed ticket did not trigger recovery")
+	}
 	pass(due.Add(whiteboardNudgeRecoveryInterval))
 	f.wantMails(t, "closed ticket", 0, 1)
 	if _, mails := f.mails(t); !strings.Contains(mails[0], hygieneStem) {
