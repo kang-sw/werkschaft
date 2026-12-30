@@ -23,21 +23,29 @@ function harness(docked = false) {
   const old = node(false, 'old'), closed = node(true, 'closed');
   c.boardRendered = {topics: {T: old}};
   const input = n => ({topics: {T: n}, order: ['T']});
-  const signal = (phase, extra = {}) => listeners['wb-topic-close-admission']({detail: {rid: 'r', incarnation: 'i', topic: 'T', phase, ...extra}});
+  const attempt = {};
+  const signal = (phase, extra = {}) => listeners['wb-topic-close-admission']({detail: {rid: 'r', incarnation: 'i', topic: 'T', phase, attempt, ...extra}});
   return {c, old, closed, timers, input, signal, reset: () => listeners.reset(), stage: n => c.boardStageInput(input(n))};
 }
 for (const docked of [false, true]) test(`user close admits closed canonical bytes, docked=${docked}`, () => {
   const h = harness(docked);
   h.signal('start');
   assert.equal(h.stage({hash: 'intermediate', classList: {contains: () => false}}).topics.T.hash, 'intermediate');
+  h.signal('confirmed');
   assert.equal(h.stage(h.closed).topics.T, h.closed);
+  assert.equal(h.c.boardImmediate.T, true);
   assert.equal(h.c.boardUserCloses.size, 0);
   assert.equal(Object.keys(h.c.boardPending).length, 0);
 });
 test('confirmed retries buffered canonical close through staging', () => {
   const h = harness();
   h.c.canonical = h.input(h.closed);
-  h.signal('start'); h.signal('confirmed');
+  h.signal('start');
+  h.stage(h.closed);
+  assert.equal(h.c.boardImmediate.T, undefined);
+  h.signal('confirmed');
+  assert.equal(h.c.boardImmediate.T, true);
+  assert.equal(h.timers.size, 0);
   assert.equal(h.c.flushes, 1);
   assert.equal(h.c.boardRendered.topics.T, h.closed);
 });
@@ -64,6 +72,10 @@ test('old HTTP completion cannot clear or confirm a new attempt after reset', ()
   assert.equal(h.c.flushes, 0);
   assert.equal(h.c.boardUserCloses.size, 1);
   assert.equal(h.stage(h.closed).topics.T, h.closed);
+  assert.equal(h.c.boardImmediate.T, undefined);
+  h.signal('confirmed', {attempt: current});
+  h.stage(h.closed);
+  assert.equal(h.c.boardImmediate.T, true);
 });
 test('session reset immediately clears markers and timers', () => {
   const h = harness();

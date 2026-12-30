@@ -355,7 +355,10 @@ test('close admission restores only its consumed timer, including after two fail
   c.forgetOpen = () => {};
   c.boardIncarnation = 'session';
   for (const topic of ['t0', 't3']) {
-    w.fire('wb-topic-close-admission', { detail: { phase: 'start', topic, rid: c.rid, incarnation: 'session' } });
+    const attempt = {};
+    for (const phase of ['start', 'confirmed']) {
+      w.fire('wb-topic-close-admission', { detail: { phase, topic, rid: c.rid, incarnation: 'session', attempt } });
+    }
   }
   const untouched = c.boardUserCloses.get('t3').timer;
   const consumed = c.boardUserCloses.get('t0').timer;
@@ -395,7 +398,10 @@ for (const origin of ['forced', 'own', 'close']) {
     } else {
       c.forgetOpen = () => {};
       c.boardIncarnation = 'session';
-      w.fire('wb-topic-close-admission', { detail: { phase: 'start', topic: 't0', rid: c.rid, incarnation: 'session' } });
+      const attempt = {};
+      for (const phase of ['start', 'confirmed']) {
+        w.fire('wb-topic-close-admission', { detail: { phase, topic: 't0', rid: c.rid, incarnation: 'session', attempt } });
+      }
       input.topics.t0.classList.add('closed');
     }
     const read = c.readAnswers;

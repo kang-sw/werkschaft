@@ -255,7 +255,7 @@ function buildBootstrapScript(topicCount = 24) {
             });
           };
           if (window.__stubHold) window.__stubGate.resolvers.push(finish);
-          else setTimeout(finish, 15);
+          else queueMicrotask(finish);
         });
       };
       ${controllerJs}
@@ -367,10 +367,19 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-6');
       await page.evaluate(() => {
         window.__ph = window.WsOverview.placeholderNode(); window.__preview = window.WsOverview.previewNode();
-        window.__testApi.swapBoard('removed', Array.from({ length: 24 }, (_, i) => i === 5 ? '' : window.__testApi.buildTopicHtml(i + 1, { stub: i === 22 })).join(''));
+        const order = [2, 1, 3, 4, 5, ...Array.from({ length: 18 }, (_, i) => i + 7)];
+        window.__testApi.swapBoard('removed', order.map(i => window.__testApi.buildTopicHtml(i, { stub: i === 23 })).join(''));
       });
-      await waitFrames(page);
-      assert.equal(await page.evaluate(() => window.__ph.isConnected || window.__preview.isConnected), false);
+      await page.waitForFunction(() => document.querySelector('.d-ov-card[data-ov-topic]')?.dataset.ovTopic === 'topic-2');
+      assert.equal(await page.evaluate(() => {
+        const ov = window.WsOverview, visible = window.WsBoardAnchor.captureOrder();
+        return ov.holding() && ov.previewNode() === window.__preview && ov.placeholderNode() === window.__ph &&
+          window.__ph.isConnected && window.__preview.isConnected && visible.size === 1 &&
+          visible.get('topic-6') === window.__preview;
+      }), true, 'only the original Quick Look stays viewed while summary tiles reorder');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !window.WsOverview.holding() && !window.__ph.isConnected && !window.__preview.isConnected);
+      assert.equal(await page.locator('section[data-topic="topic-6"], [data-overview-target-topic="topic-6"]').count(), 0);
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); }
   });
@@ -433,11 +442,16 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       for (let attempt = 1; attempt <= 4; attempt++) {
         await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
         assert.equal(await page.locator('.overview-preview-stage').getAttribute('aria-busy'), 'true');
-        await page.evaluate(() => window.__stubGate.resolvers.shift()());
-        await page.waitForFunction(n => {
-          const st = window.__testApi.stubStatus();
-          return st.fails === n && !st.inflight;
-        }, attempt);
+        // Observe the shared request at settlement. A later frame may
+        // already have started another retry for the wanted stub.
+        const status = await page.evaluate(async () => {
+          const request = window.__testApi.loadStubs();
+          window.__stubGate.resolvers.shift()();
+          await request;
+          return window.__testApi.stubStatus();
+        });
+        assert.equal(await page.evaluate(() => window.__stubGate.fetches.length), attempt);
+        assert.deepEqual(status, { fails: attempt, inflight: false });
         const state = await page.evaluate(() => ({
           loading: !document.querySelector('.d-ov-loading').hidden,
           busy: document.querySelector('.overview-preview-stage').getAttribute('aria-busy'),

@@ -259,7 +259,11 @@ for (const user of [false, true]) test('close retains the section and folds at a
   next.appendChild(detail.cloneNode(true));
   if (user) {
     c.boardIncarnation = 'i';
-    w.fire('wb-topic-close-admission', { detail: { phase: 'start', rid: c.rid, incarnation: 'i', topic: 't3' } });
+    const attempt = {};
+    for (const phase of ['start', 'confirmed']) {
+      w.fire('wb-topic-close-admission', { detail: { phase, rid: c.rid, incarnation: 'i', topic: 't3', attempt } });
+    }
+    c.restoreOpen = n => { if (n.querySelector('details')) n.querySelector('details').open = true; };
   }
   w.swap(w.input({ t3: next })); w.drain();
   assert.ok(node.isConnected && node.classList.contains('closed'));
@@ -268,6 +272,37 @@ for (const user of [false, true]) test('close retains the section and folds at a
   leave(w);
   assert.equal(!!node.querySelector('details').open, false);
   assert.equal(node.hasAttribute('data-wb-delay-fold'), false);
+});
+
+for (const result of ['confirmed', 'cancel', 'reopened']) test('stream close before POST ' + result, () => {
+  const w = world(), { c } = w, node = w.nodes[3];
+  c.boardIncarnation = 'i';
+  const attempt = {};
+  const signal = phase => w.fire('wb-topic-close-admission', { detail: { phase, rid: c.rid, incarnation: 'i', topic: 't3', attempt } });
+  const detail = w.el('details', { attrs: { 'data-key': 'body' } });
+  node.appendChild(detail); detail.open = true;
+  const next = w.createCard('t3', false, 'closed');
+  next.classList.add('closed');
+  next.appendChild(detail.cloneNode(true));
+  signal('start');
+  w.swap(w.input({ t3: next })); w.drain();
+  assert.ok(node.classList.contains('closed') && node.querySelector('details').open);
+  if (result === 'reopened') {
+    const reopened = w.createCard('t3', false, 'reopened');
+    reopened.appendChild(detail.cloneNode(true));
+    w.swap(w.input({ t3: reopened }), 'reopened'); w.drain();
+    node.querySelector('details').open = true;
+  }
+  if (result === 'cancel') signal('cancel');
+  signal('confirmed'); w.drain();
+  assert.equal(c.boardUserCloses.size, 0);
+  assert.equal(node.querySelector('details').open, result !== 'confirmed');
+  if (result === 'reopened') {
+    w.swap(w.input({ t3: next }), 'agent'); w.drain();
+    assert.ok(node.classList.contains('closed') && node.querySelector('details').open);
+  }
+  leave(w);
+  assert.equal(node.querySelector('details').open, false);
 });
 
 for (const guard of ['selection', 'IME', 'draft']) test('offscreen fold waits through ' + guard, () => {
@@ -298,6 +333,23 @@ for (const guard of ['selection', 'IME', 'draft']) test('offscreen fold waits th
   w.drain();
   assert.equal(c.boardPending.t3, undefined);
   assert.equal(node.querySelector('details').open, false);
+});
+
+test('a fixed panel keeps its offscreen owner viewed until dismissal', () => {
+  const w = world(), { c, board, nodes } = w, section = nodes[23];
+  assert.ok(!c.BoardViewport.mountedSet().has(section));
+  c.doc.documentElement.setAttribute('data-board-max', '');
+  section.setAttribute('data-has-panel-max', '');
+  section.removeAttribute('data-wb-offwindow');
+  const absent = w.input({}, w.input().order.filter(k => k !== 't23'));
+  w.swap(absent); w.drain();
+  assert.ok(section.isConnected && c.boardRendered.presentation.missing.has('t23'));
+  assert.ok(board.contains(section));
+  section.removeAttribute('data-has-panel-max');
+  c.doc.documentElement.removeAttribute('data-board-max');
+  c.anchorRecordsChanged([{ type: 'attributes', target: section, attributeName: 'data-has-panel-max' }]);
+  w.drain();
+  assert.equal(section.isConnected, false);
 });
 
 test('Overview excludes the covered board, keeps only its preview live and releases before showing', () => {

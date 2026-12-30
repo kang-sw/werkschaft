@@ -282,13 +282,19 @@
       var rec = virtualStore.get(key) || virtualEvictedMeta.get(key);
       (rec?.openDetails || rec?.disclosureState || []).forEach(function (d) { if (d.key) d.open = false; });
     }
-    q("details[data-key], div.entry-panel[data-key]", node).forEach(function (d) { setFoldOpen(d, false); });
+    // The morph can replace the panel in a retained section, then restore
+    // its pre-swap history. Apply the fold to the final mounted disclosures.
+    view.saved.set(key, null);
   }
   function boardOrderFinish(view, displayed) {
     view.saved.forEach(function (saved, key) {
       var section = window.WsOverview?.previewNode?.();
       if (!section || topicKey(section) !== key) section = view.visible.get(key) || boardJsonSection(key);
       if (!section) return;
+      if (!saved) {
+        q("details[data-key], div.entry-panel[data-key]", section).forEach(function (d) { setFoldOpen(d, false); });
+        return;
+      }
       section.setAttribute("data-wb-delay-fold", "");
       virtualRestoreOpen(section, saved);
       if (view.watch.has(key)) boardOrderWatch(view, key, section);

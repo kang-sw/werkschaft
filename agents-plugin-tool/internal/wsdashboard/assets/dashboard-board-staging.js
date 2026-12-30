@@ -114,16 +114,21 @@
       if (old) clearTimeout(old.timer);
       boardUserCloses.delete(v.topic);
     } else if (v.phase === "confirmed" && old && old.attempt === v.attempt) {
-      // Retry canonical bytes through ordinary staging: other topics retain
-      // their guards, even when this close was buffered before HTTP success.
+      // A streamed close may have already rendered with a delayed fold.
+      old.confirmed = true;
       boardFlushViewed();
     }
   });
-  function boardAdmitUserCloses(topics) {
+  function boardAdmitUserCloses(topics, holds) {
     boardClosePrune();
     boardUserCloses.forEach(function (v, k) {
-      if (!topics[k] || !topics[k].classList.contains("closed")) return;
-      boardImmediate[k] = true;
+      // A concurrent agent close is live even before the POST settles. Only
+      // its matching success may fold it, and never after a subsequent reopen.
+      if (topics[k]?.classList.contains("closed")) {
+        v.observed = true;
+        if (!v.confirmed || holds?.[k]) return;
+        boardImmediate[k] = true;
+      } else if (!v.observed) return;
       clearTimeout(v.timer); boardUserCloses.delete(k);
     });
   }
@@ -186,9 +191,9 @@
     }
     var holds = Object.create(null);
     boardGuards(holds);
-    boardAdmitUserCloses(topics);
-    Object.keys(boardOwn).forEach(function (key) { delete boardOwn[key]; });
     if (blocked) blocked.forEach(function (k) { holds[k] = "failed"; });
+    boardAdmitUserCloses(topics, holds);
+    Object.keys(boardOwn).forEach(function (key) { delete boardOwn[key]; });
     Object.keys(holds).forEach(function (k) {
       if (unchanged(k)) return;
       var old = boardRendered?.topics?.[k] || boardPaged[k], next = topics[k];

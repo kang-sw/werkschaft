@@ -62,6 +62,9 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       if (!n || !n.isConnected || n.hidden || n.hasAttribute("data-state-filtered") || n.hasAttribute("data-wb-offwindow")) return;
       var name = topicKey(n);
       if (name === null) return;
+      // The fixed sheet stays visible even when its owner scrolls out of
+      // the board band. Its host marker lasts until the sheet is dismissed.
+      if (n.hasAttribute("data-has-panel-max")) { visible.set(name, n); return; }
       var box = board.contains(n) ? main : n.querySelector(":scope > .gal-pbody");
       if (!box) return;
       if (!bands.has(box)) bands.set(box, boardReadingBand(box));
@@ -74,6 +77,9 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     if (probes) probes.forEach(ref => inspectTopic(ref.deref()));
     else {
       (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(inspectTopic);
+      if (BoardViewport.free() && doc.documentElement.hasAttribute("data-board-max")) {
+        inspectTopic(board.querySelector("section.topic[data-has-panel-max]"));
+      }
       window.WsCards.docked().forEach(inspectTopic);
     }
     return visible;
@@ -91,6 +97,10 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     visible = new Map();
     function pin(n) { if (topicKey(n) !== null) visible.set(topicKey(n), n); }
     (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(pin);
+    if (BoardViewport.free() && doc.documentElement.hasAttribute("data-board-max")) {
+      var sheet = region("board").querySelector("section.topic[data-has-panel-max]");
+      if (sheet) pin(sheet);
+    }
     window.WsCards.docked().forEach(pin);
     wsReadPhase(boardOrderCheck, { owner: "board-order", key: "recheck" });
     return visible;
@@ -327,6 +337,7 @@ function anchorRecordsChanged(recs) {
   var board = region("board"), order = false;
   for (var r of recs) {
     var t = r.target, name = r.attributeName;
+    if (name === "data-has-panel-max" && !t.hasAttribute(name)) boardOrderCheck();
     if (r.type === "attributes" && /^(data-max|data-has-panel-max|data-overview-live|aria-pressed|data-no)$/.test(name)) virtualMarkExemptDirty(t);
     if (r.type === "childList" ? t === board || aCls(t, "closed-page") : /^(hidden|data-(state-filtered|card|topic|rail|max|has-panel-max|overview-live))$/.test(name)) order = true;
   }
