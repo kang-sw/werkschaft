@@ -28,6 +28,18 @@ var (
 	errSummaryInterrupted                    = fmt.Errorf("compaction summary interrupted: %w", context.Canceled)
 )
 
+// Executor, native/ACP recovery and companion handoffs share a live budget.
+// Restart replay has a separate policy even when the limits coincide.
+const (
+	handoffSummaryResponseStartBudget = 30 * time.Second
+	handoffSummaryInferenceBudget     = 2 * time.Minute
+	handoffSummaryMaxPasses           = 3
+	handoffSummaryWallClockBudget     = 5 * time.Minute
+
+	nativeRecoveryTriggerPath = "native_session_recovery"
+	acpRecoveryTriggerPath    = "acp_session_recovery"
+)
+
 func summaryStageSize(stage SupervisorStage) string {
 	if size := wsconfig.NormalizedTier(stage.Size); size != "" {
 		return size
@@ -562,6 +574,10 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	foldBudget := summaryFoldBudget(maxPasses, responseBudget, inferenceBudget)
 	if req.triggerPath == retiredSummaryTriggerPath || req.retiredSummary {
 		foldBudget = min(foldBudget, retiredSummaryRestartWallClockBudget)
+	} else if req.target != nil && req.target.sidecar != nil ||
+		req.triggerPath == nativeRecoveryTriggerPath || req.triggerPath == acpRecoveryTriggerPath {
+		responseBudget, inferenceBudget = handoffSummaryResponseStartBudget, handoffSummaryInferenceBudget
+		maxPasses, foldBudget = handoffSummaryMaxPasses, handoffSummaryWallClockBudget
 	}
 	r := c.r
 	restart := req.triggerPath == "account_slot_restart_2b" && req.targetSlotID != "" && r.strictSlotAdmission(in.rec.Backend)
