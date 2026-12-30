@@ -111,11 +111,19 @@ func TestFSPipeSurfaceLiveMatrix(t *testing.T) {
 }
 
 func TestFSPipeSurfaceLaunchCeiling(t *testing.T) {
-	for _, allowed := range []string{"do,doc", strings.Join(wsagent.AgentWSTools, ","), "do,doc,fs.pipe"} {
-		t.Run(allowed, func(t *testing.T) {
+	cases := []struct {
+		name    string
+		allowed string
+	}{
+		{name: "narrow", allowed: "do,doc"},
+		{name: "off_launch", allowed: strings.Join(wsagent.AgentWSTools, ",")},
+		{name: "enabled_launch", allowed: "do,doc,fs.pipe"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFSPipeAdapterFixture(t)
-			f.s.env = newProcEnv(append(f.s.environ(), envAllowedTools+"="+allowed))
-			want := strings.Contains(allowed, "fs.pipe")
+			f.s.env = newProcEnv(append(f.s.environ(), envAllowedTools+"="+tc.allowed))
+			want := strings.Contains(tc.allowed, "fs.pipe")
 			for _, enabled := range []bool{true, false, true} {
 				setFSPipeSurfaceEnabled(t, f.s, f.key, fmt.Sprint(enabled))
 				names := codeModeListedNames(t, f.s)
@@ -128,7 +136,7 @@ func TestFSPipeSurfaceLaunchCeiling(t *testing.T) {
 					f.do(t, f.key, `return ws.fs_pipe({script:"true"});`),
 				} {
 					if responseIsError(resp) == (want && enabled) {
-						t.Fatalf("launch=%q enabled=%v: %s", allowed, enabled, doResponseText(resp))
+						t.Fatalf("launch=%q enabled=%v: %s", tc.name, enabled, doResponseText(resp))
 					}
 				}
 			}
