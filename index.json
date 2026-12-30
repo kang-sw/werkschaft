@@ -662,19 +662,6 @@
     "261229-feat-mail-extension-panel-and-protocol": {
       "registered_at": "2026-12-29T11:51:40Z"
     },
-    "261229-refactor-daemon-whiteboard-slots-and-cache-residency": {
-      "registered_at": "2026-12-29T14:10:28Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-29T23:22:00Z",
-        "impl": {
-          "branch": "impl/develop/poem-plow-slam"
-        }
-      }
-    },
     "261230-bug-darwin-bash32-syntax-precheck": {
       "registered_at": "2026-12-30T01:44:19Z"
     },
