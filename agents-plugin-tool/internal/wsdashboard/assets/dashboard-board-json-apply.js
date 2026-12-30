@@ -82,7 +82,6 @@
         if (fallback && result !== true) return result;
         if (token) {
           token.arrivals = fresh ? change.arrivals : 0;
-          if (still) token.follow = false;
         }
       } finally { finish(); boardMotionPrune(); }
       if (fresh && !still && !input.snapshot) boardMotionPlay(change, input);

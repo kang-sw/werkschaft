@@ -27,22 +27,49 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
   function anchorBand(col, c) {
     return { top: c.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(), bot: Math.min(c.bottom - anchorBotReserve(), window.innerHeight || Infinity) };
   }
+  // Client coordinates of the actual reading surface. In document flow
+  // #bcol moves with the page, while the toolbar and reply stick to it.
+  function boardReadingBand(scroller) {
+    var main = scroller === (doc.scrollingElement || doc.documentElement);
+    var box = main ? $("bcol") : scroller, r = box.getBoundingClientRect();
+    var x = r.left + (box.clientLeft || 0), y = r.top + (box.clientTop || 0);
+    var left = Math.max(0, x), right = Math.min(r.right, x + box.clientWidth, window.innerWidth || Infinity);
+    var top = Math.max(0, y), bot = Math.min(r.bottom, y + box.clientHeight, window.innerHeight || Infinity);
+    if (main) {
+      var bar = anchorToolbarFace(), reply = region("board").querySelector(":scope > .reply");
+      if (bar && bar.getClientRects().length) top = Math.max(top, bar.getBoundingClientRect().bottom);
+      if (reply && reply.getClientRects().length) bot = Math.min(bot, reply.getBoundingClientRect().top);
+      bot -= anchorSized.dock || 0;
+    } else if (box.id === "bcol") {
+      var band = anchorBand(box, r);
+      top = Math.max(top, band.top);
+      bot = Math.min(bot, band.bot);
+    }
+    return { top, bot: Math.max(top, bot), left, right: Math.max(left, right) };
+  }
+  function boardReadingAsk(n) {
+    return n?.closest?.(".card[data-id], .arow[data-id], .ckrow[data-id]:not([data-assumed])");
+  }
   function boardReadingCapture(col) {
     if (!col) return null;
-    var pr = boardReadingProbe(), cr = pr.rect(col), card = null, node = null, { top, bot } = anchorBand(col, cr);
-    var mid = top + Math.max(0, bot - top) / 2, x = Math.max(cr.left + 8, Math.min(cr.right - 8, cr.left + cr.width / 2));
+    var pr = boardReadingProbe(), card = null, node = null, { top, bot, left, right } = boardReadingBand(col);
+    if (bot <= top || right <= left) return null;
+    var mid = (top + bot) / 2, x = (left + right) / 2;
+    var pane = col.classList.contains("gal-pbody"), main = col === (doc.scrollingElement || doc.documentElement);
+    var topic = pane && col.closest("section.topic[data-topic]");
     for (var h of doc.elementsFromPoint(x, mid)) {
       if (h.closest?.(".tophead")) continue;
-      var c = anchorOwner(h);
+      if (pane && (h === col || !col.contains(h))) continue;
+      var c = pane ? topic : anchorOwner(h);
       if (c && boardReadingEligible(h, col, c, pr)) { card = c; node = h; break; }
     }
     // Off any card (a gap, a card not yet drawn): the visible card nearest the line.
     if (!card) {
       var best = Infinity;
-      for (var v of BoardViewport.visibleNodes()) {
+      for (var v of pane ? col.children : main ? anchorCards() : BoardViewport.visibleNodes()) {
         if (!boardReadingEligible(v, col, null, pr)) continue;
         var r = pr.rect(v), d = r.top > mid ? r.top - mid : r.bottom < mid ? mid - r.bottom : 0;
-        if (r.height > 0 && d < best) { best = d; card = node = v; }
+        if (r.height > 0 && r.top < bot && r.bottom > top && d < best) { best = d; card = pane ? topic : v; node = v; }
       }
     }
     if (!card) return null;
@@ -57,28 +84,74 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       }
       if (near) node = near;
     }
-    var cardTop = pr.rect(card).top, chain = [];
+    // The pane is inside its topic. Its topic origin is the start of the
+    // scrollable content, independent of the pinned header outside it.
+    var cardTop = pane ? pr.rect(col).top + (col.clientTop || 0) - col.scrollTop : pr.rect(card).top, chain = [];
     const named = n => n !== card && !!(n.id || n.getAttribute?.("data-entry"));
-    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, offset: mid - pr.rect(n).top, rel: n === card ? 0 : pr.rect(n).top - cardTop });
+    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, offset: mid - (n === card ? cardTop : pr.rect(n).top), rel: n === card ? 0 : pr.rect(n).top - cardTop });
     chain.push(entry(node));
     if (node !== card && !named(node)) for (var p = node.parentElement; p && p !== card; p = p.parentElement) if (named(p)) { chain.push(entry(p)); break; }
     if (node !== card) chain.push(entry(card));
-    return { key: anchorId(card), chain };
+    var ask = boardReadingAsk(node);
+    return { key: anchorId(card), chain, pane, ask: ask && ask.getAttribute("data-id"),
+      order: main ? anchorCards().map(anchorId) : null };
   }
   // Re-find a held anchor: the first chain entry still drawn in its card, by
   // its live node or else its id, then its data-entry. `fallback`: not the picked node.
   function boardReadingResolve(a, col) {
-    var card = a && anchorNode(a.key);
-    if (!card || !col.contains(card) || vpHas(card, "data-wb-offwindow")) return null;
+    if (!a) return null;
+    var card = a.pane ? col.closest("section.topic[data-topic]") : anchorNode(a.key);
+    if (a.pane && (!card || anchorId(card) !== a.key)) return null;
+    var last = a.chain[a.chain.length - 1];
+    // Search the pre-update order, nearest first, preferring the successor
+    // on ties. An incoming reorder must not change which neighbor survives.
+    if (!a.pane && (!card || !col.contains(card) || card.hidden || vpHas(card, "data-state-filtered") || vpHas(card, "data-wb-offwindow"))) {
+      var pos = a.order ? a.order.indexOf(a.key) : -1;
+      if (pos < 0 || !a.key?.startsWith("t:")) return null;
+      anchorCards(true);
+      for (var d = 1; d < a.order.length; d++) {
+        for (var key of [a.order[pos + d], a.order[pos - d]]) {
+          var next = key?.startsWith("t:") && anchorCache.byKey.get(key);
+          if (next && boardReadingEligible(next, col, null)) return { node: next, card: next, entry: last, fallback: true };
+        }
+      }
+      return null;
+    }
     // Drawn: what capture would pick, by the same eligibility (a closed
     // <details> still lays its content out).
     const drawn = n => card.contains(n) && boardReadingEligible(n, col, card);
     const find = (attr, v) => { if (v) for (var el of card.querySelectorAll("[" + attr + "]")) if (el.getAttribute(attr) === v && drawn(el)) return el; return null; };
+    // A settled history row can inherit the open ask's DOM id. Only
+    // another open ask in the same topic is a valid replacement.
+    if (a.ask != null) {
+      var ask = boardReadingAsk(a.chain[0].node);
+      if (!ask || !drawn(ask) || ask.getAttribute("data-id") !== a.ask) {
+        ask = Array.from(card.querySelectorAll("[data-id]")).find(n =>
+          n.getAttribute("data-id") === a.ask && boardReadingAsk(n) === n && drawn(n));
+        if (!ask) return { node: card, card, entry: last, fallback: true };
+      }
+    }
     for (var i = 0; i < a.chain.length; i++) {
       var e = a.chain[i], n = e.card ? card : drawn(e.node) ? e.node : find("id", e.id) || find("data-entry", e.entry);
-      if (n) return { node: n, card, entry: e, fallback: i > 0 || n !== e.node };
+      if (n && (!ask || e.card || ask.contains(n))) return { node: n, card, entry: e, fallback: i > 0 || n !== e.node };
     }
     return null;
+  }
+
+  function boardReadingClamp(a, found) {
+    if (!found.fallback) return 0;
+    if (found.entry === a.chain[0] && !found.entry.card) return 0;
+    var offset = found.entry.offset;
+    return Math.max(0, Math.min(found.node.getBoundingClientRect().height, offset)) - offset;
+  }
+  function boardReadingDelta(a, col) {
+    var found = boardReadingResolve(a, col);
+    // The pane's topic starts at scroll offset zero. Falling back to it
+    // keeps the current offset, including the browser's natural clamp.
+    if (!found || (a.pane && found.node === found.card)) return 0;
+    var { top, bot } = boardReadingBand(col);
+    if (bot <= top) return 0;
+    return found.node.getBoundingClientRect().top + found.entry.offset + boardReadingClamp(a, found) - (top + bot) / 2;
   }
 
 // Tab-local reading positions survive repeated swaps; DOM references never do.

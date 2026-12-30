@@ -218,13 +218,13 @@ test("deferred tasks suspend while hidden or paused, resume on signals, and leav
 });
 // The capture's center line: band top 20 (padTop) to bottom 900, so y = 460.
 function captureWorld(cards,hits,styles){
-  const col={contains:()=>true,clientTop:0,getBoundingClientRect:()=>({top:0,bottom:900,left:0,right:500,width:500})};
+  const col={id:"bcol",classList:{contains:()=>false},contains:()=>true,clientWidth:500,clientHeight:900,clientTop:0,getBoundingClientRect:()=>({top:0,bottom:900,left:0,right:500,width:500})};
   const c={anchorSized:{padTop:20},anchorRailInset:()=>0,anchorBotReserve:()=>0,window:{innerHeight:0},
     BoardViewport:{visibleNodes:()=>cards.slice(40,50)},doc:{elementsFromPoint:()=>hits},
     anchorOwner(n){for(let p=n;p;p=p.parentElement)if(cards.includes(p))return p;return null;},
     anchorId:n=>String(cards.indexOf(n)),
     getComputedStyle(n){if(styles)styles.set(n,(styles.get(n)||0)+1);return {display:"block",visibility:"visible",position:"static"};}};
-  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","anchorBand","boardReadingCapture"])vm.runInContext(fn("dashboard-board-anchor.js",n),c);
+  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","anchorBand","boardReadingBand","boardReadingAsk","boardReadingCapture"])vm.runInContext(fn("dashboard-board-anchor.js",n),c);
   return {c,col};
 }
 test("reading capture off any card takes the nearest drawn card and memoizes ancestor probes",()=>{

@@ -39,7 +39,7 @@ test('node landing is the exact inverse after content above or below changes',()
  const method=source.slice(source.indexOf('  restoreReading(n, offset) {'),source.indexOf('  jump: jumpTo'));
  let top=100,nodeY=280,landed;
  const col={scrollTop:top,getBoundingClientRect:()=>({})};
- const api=vm.runInNewContext('({'+method+'})',{col,isNum:Number.isFinite,anchorBand:()=>({top:40,bot:640}),vpTop:()=>nodeY,land:(n,t)=>{landed=t;return true;}});
+ const api=vm.runInNewContext('({'+method+'})',{col,isNum:Number.isFinite,boardReadingBand:()=>({top:40,bot:640}),vpTop:()=>nodeY,land:(n,t)=>{landed=t;return true;}});
  const offset=340-nodeY;
  for(const growth of [0,173,499]){nodeY=280+growth;api.restoreReading({},offset);assert.equal(nodeY-(landed-top),340-offset);}
 });

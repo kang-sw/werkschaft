@@ -29,21 +29,11 @@ function measureFrame() {
     else adoptTop(top);
     // Without a scroll event, the native rounding of our fractional write is no motion.
   } else if (Math.abs(top - lastTop) > 1) { flags |= SCROLLED; adoptTop(top); }
-  // A native scroll can move before its event or between prepare and
-  // commit. Revalidate against this read, before planning any scroll write.
-  if (jump?.why === "tail" && (hidden || inputHeld() || dragPending ||
-      (!jump.started && isNum(jump.from) && Math.abs(top - jump.from) > 1))) {
-    dropJump(); tailTop = null; held = null;
-  }
   var ended = scrollEnded;
   if (ended) {
     scrollEnded = false;
-    if (jump && !jump.key && (jump.why !== "tail" || jump.started)) dropJump();
+    if (jump && !jump.key && jump.why !== "tail") dropJump();
     if (!inputHeld()) { idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); mode = READING; }
-  }
-  if (isNum(tailTop)) {
-    if (hidden || !isFree || jump || dest || mode !== READING || inputHeld() || Math.abs(top - tailTop) > 1) tailTop = null;
-    else if (flags & SIZES) jump = tailJump(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   }
   if (!board) {
     return { apply() { if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel"); }, publish() {} };
@@ -128,6 +118,7 @@ function measureFrame() {
     } else capture = () => { held = pickHeld(top); };
   } else {
     var lineShift = (top - held.scrollTop) - (m.cardY(hold.index) - held.cardY);
+    held.order = m.keys;
     held.cardY = m.cardY(hold.index); held.scrollTop = top; hold.found.entry.rel += hold.shift;
     if (hold.parents) for (var p of hold.parents) if (p) { p.entry.offset += lineShift - (p.rel - p.entry.rel); p.entry.rel = p.rel; }
   }
@@ -173,12 +164,11 @@ function measureFrame() {
       if (selected === null || ((flags & SCROLLED) && !(flags & NAV))) selected = reading.key;
       anchorMark(nodeByKey.get(selected) || list[frame.topVisible], true);
     } else reading = null;
+    // Geometry alone can leave us at the same maximum. Only navigation
+    // or the reader reaching the bottom acknowledges arrivals there.
+    if (!hidden && nextFree && !jump && (wasJump || (flags & SCROLLED)) && Math.abs(sampledTop - m.maxScroll()) <= 1) unread = 0;
+    if (!hidden && (nextFree || documentBoard())) showUnread(unread);
     if (!nextFree) return;
-    if (!hidden && !jump && Math.abs(sampledTop - m.maxScroll()) <= 1) {
-      unread = 0;
-      if (wasJump?.why === "tail") tailTop = sampledTop;
-    }
-    if (!hidden) showUnread(jump?.why === "tail" ? 0 : unread);
     // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
     if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
     // An observer frame keeps its mount range: the next animation frame mounts and reconciles.
@@ -277,7 +267,7 @@ function land(n, t, smooth, off) {
 }
 function clearRuntime() {
   dropDest(); clearTimers(); clearInput();
-  unread = 0; tailTop = null;
+  unread = 0;
   showUnread(0);
   window.wbPill.tail = null;
   dragPending = scrollEnded = remeasure = false; jump = held = glideTail = null; mode = IDLE;
@@ -300,7 +290,6 @@ function reset() {
 }
 function suspend() {
   if (phase === SUSPENDED) return;
-  tailTop = null;
   dropDest(); phase = SUSPENDED; mode = IDLE; clearTimers(); jump = held = null;
   var board = region("board");
   if (col && board) BoardViewportDOM.applyFlow(col, board, nodes, null);
@@ -327,6 +316,23 @@ function restoreNode(el, offset) {
   return select(el, { why: "geometry", jumpOffset: isNum(offset) ? Math.max(-Math.max(0, height - 120), offset) : undefined });
 }
 
+// A synchronous region barrier needs the old layout before it returns.
+// If earlier reads exhaust the budget, the trailing read is still before
+// this mutation. A nested write must reuse the enclosing transaction.
+function beforeMutation(capture) {
+  var scheduler = window.wsLayoutScheduler;
+  if (scheduler.phase()) {
+    if (scheduler.phase() !== "write") capture();
+    return;
+  }
+  var job = { ...frameJob(), key: "capture" }, captured = false;
+  function once() { if (!captured) { captured = true; capture(); } }
+  var read = wsReadPhase(once, job);
+  scheduler.postWriteRead(once, job);
+  scheduler.flush();
+  read.cancel();
+}
+
 var viewport = {
   bind, keep, land, owns: el => !!col && el === col, active: navigating, applying: () => applying,
   dispose() { gen++; vpDisconnectObservers(); unlisten(); col = null; phase = DETACHED; clearRuntime(); },
@@ -345,18 +351,27 @@ var viewport = {
       });
     }
     var token = { id: ++intent, gen, epoch, reason: reason || "update", done: false };
-    if (++depth === 1 && !inFlush && !jump && !dest && col && !isDead(true) && freeBoard() && !pageHidden() && window.wsLayoutScheduler.phase() !== "write") {
-      var top = col.scrollTop;
-      if (reason === "board") {
-        tailTop = null;
-        token.top = top;
-        token.follow = mode === READING && !inputHeld() && !dragPending && !pointersAll.size &&
-          Math.abs(top - getModel().maxScroll()) <= 1;
+    if (++depth === 1 && col && !isDead(true) && !pageHidden()) {
+      if (reason === "board" || reason === "keep") beforeMutation(capture);
+      else if (window.wsLayoutScheduler.phase() !== "write") capture();
+    }
+    function capture() {
+      if (token.gen !== gen || token.epoch !== epoch || !depth) return;
+      if (reason === "board" && window.wbHistory?.keep && region("board")) {
+        // Share the history owner's transaction, including nested HTML
+        // grafts. A docked topic is outside the board's order index.
+        var keep = s => extraKeeps.push(window.wbHistory.keep(s, { scroller: s }));
+        if (documentBoard()) keep(doc.scrollingElement || doc.documentElement);
+        for (var topic of window.WsCards?.docked?.() || []) {
+          var pane = topic?.querySelector(":scope > .gal-pbody");
+          if (readingOwner(pane) && pane.getClientRects().length) keep(pane);
+        }
       }
-      // Unchanged scroll may already have unmeasured image/frame growth.
-      // Keep that pre-layout hold; user motion needs a new pre-morph capture.
-      // A permutation can move the first visible topic even at scroll zero.
-      if (!held || !(top > EPS) || Math.abs(top - held.scrollTop) > EPS) held = pickHeld(top, reason === "board" && !token.follow);
+      if (inFlush || jump || dest || !freeBoard()) return;
+      var top = col.scrollTop;
+      // Keep a pre-layout hold through pending image growth. Native motion
+      // needs a fresh pre-morph capture, including at either scroll limit.
+      if (!held || !(top > EPS) || Math.abs(top - held.scrollTop) > EPS) held = pickHeld(top, reason === "board" || reason === "keep");
     }
     return token;
   },
@@ -371,14 +386,13 @@ var viewport = {
         remeasure = true; invalidate(GEOMETRY, false);
         return;
       }
-      if (token.follow && !jump && !dest && mode === READING && !inputHeld() && !dragPending && !pageHidden()) {
-        jump = tailJump(!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-        jump.from = token.top;
-        dirty |= NAV;
-      }
     }
     if (token.epoch !== epoch) return;
-    if (depth > 0 && --depth === 0 && !inFlush) { remeasure = true; dirty |= GEOMETRY; runFrame(); }
+    if (depth > 0 && --depth === 0) {
+      closeExtraKeeps(true);
+      remeasure = true; dirty |= GEOMETRY;
+      if (!inFlush) runFrame();
+    }
   },
   reset, flush, invalidate, recordCardSizes, select, restore, windowInfo,
   // false: a dead viewport dropped the sizes (the caller reports again later).
@@ -409,9 +423,16 @@ var viewport = {
   }
 };
 var scroll = Object.assign({}, viewport, {
+  readingOwner,
+  captureReading(scroller) {
+    var anchor = null;
+    if (!pageHidden()) beforeMutation(() => { anchor = boardReadingCapture(scroller); });
+    return anchor;
+  },
+  readingDelta: (anchor, scroller) => boardReadingDelta(anchor, scroller),
   restoreReading(n, offset) {
     if (!n || !col || !isNum(offset)) return false;
-    var band = anchorBand(col, col.getBoundingClientRect()), mid = band.top + Math.max(0, band.bot - band.top) / 2;
+    var band = boardReadingBand(col), mid = band.top + Math.max(0, band.bot - band.top) / 2;
     return land(n, col.scrollTop + vpTop(n) - (mid - offset), false);
   },
   jump: jumpTo, set: setTop, input: onInput, suspend, restoreNode, state: () => mode,
@@ -429,7 +450,6 @@ var scroll = Object.assign({}, viewport, {
   drag(d, step) {
     if (!col || isDead(true) || !d?.on || d.scr !== col || dragPending || !(d.id != null ? pointersAll.has(d.id) : pointersAll.size)) return false;
     if (jump?.why === "tail") cancelNavigation(true);
-    tailTop = null;
     dragPending = true; mode = GESTURING; armDeadman();
     nudge(step, "jump"); schedule();
     return true;

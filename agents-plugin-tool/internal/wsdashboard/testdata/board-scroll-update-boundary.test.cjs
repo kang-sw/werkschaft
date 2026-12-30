@@ -108,7 +108,7 @@ const glides = w => w.events.filter(e => e[0] === 'scrollTo' && e[2] === 'smooth
 
 for (const gesture of ['wheel', 'drag']) {
   for (const stage of ['before capture', 'before patch', 'before scroll write']) {
-    test(gesture + ' ' + stage + ' invalidates tail intent while preserving unread arrivals', () => {
+    test(gesture + ' ' + stage + ' leaves scrolling to the reader while preserving unread arrivals', () => {
       const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
       const target = w.top - 120;
       function interrupt() {
@@ -122,12 +122,12 @@ for (const gesture of ['wheel', 'drag']) {
       }
       if (stage === 'before capture') interrupt();
       const token = b.beginUpdate('board');
-      assert.equal(token.follow, stage !== 'before capture');
+      assert.equal('follow' in token, false);
       if (stage === 'before patch') interrupt();
       w.nodes.at(-1).h += 112;
       token.arrivals = 2;
       if (stage === 'before scroll write') {
-        // The first read plans a tail glide, then the second read delivers
+        // The first read measures the update, then the second read delivers
         // the competing input before the scheduler drains either write.
         w.c.wsReadPhase(() => b.commitUpdate(token));
         w.c.wsReadPhase(interrupt);
@@ -151,37 +151,38 @@ for (const gesture of ['wheel', 'drag']) {
   }
 }
 
-test('a live glide retargets late panel growth and interrupted arrivals stay unread until explicit navigation', () => {
+test('at exact bottom arrivals and late growth stay unread until explicit navigation', () => {
   const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
   const token = b.beginUpdate('board'), last = w.nodes.at(-1), start = w.top;
   last.h += 125;
   token.arrivals = 3;
   b.commitUpdate(token);
   w.drain();
-  assert.deepEqual(glides(w), [start + 125]);
-  w.native(start + 50);
-  w.drain();
+  assert.equal(w.top, start);
+  assert.equal(pill.unread, 3);
   last.h += 80;
   w.resize(last);
   w.drain();
-  assert.deepEqual(glides(w), [start + 125, start + 205]);
-  w.fire('wheel', { deltaY: -90 });
-  w.native(start - 40);
-  w.fire('scrollend');
-  w.drain();
-  assert.equal(w.top, start - 40);
+  assert.deepEqual(glides(w), []);
+  assert.equal(w.top, start);
+  assert.equal(w.writes.length, 0);
   assert.equal(pill.unread, 3);
   assert.equal(pill.tail(), true);
   w.drain();
   assert.equal(w.top, b.model().maxScroll());
   assert.equal(pill.unread, 0);
   assert.equal(b.active(), false);
+  const landed = w.top;
+  last.h += 60;
+  w.resize(last);
+  w.drain();
+  assert.equal(w.top, landed, 'explicit tail landing does not follow a later resize');
   b.reset();
   assert.equal(pill.tail, null);
   assert.equal(pill.unread, 0);
 });
 
-test('drag after a followed arrival uses the current board extent even after a native pill echo', () => {
+test('explicit tail jump after an arrival uses the current board extent despite a native pill echo', () => {
   const w = createWorld(8), b = w.c.BoardScroll;
   w.select(6);
   assert.equal(w.c.wbPill.tail(), true);
@@ -194,6 +195,10 @@ test('drag after a followed arrival uses the current board extent even after a n
   w.nodes.at(-1).h += 128;
   token.arrivals = 2;
   b.commitUpdate(token);
+  w.drain();
+  assert.equal(w.top, previous);
+  assert.equal(w.c.wbPill.unread, 2);
+  assert.equal(w.c.wbPill.tail(), true);
   w.drain();
   assert.equal(w.top, previous + 128);
   assert.equal(w.top, b.model().maxScroll());
@@ -412,6 +417,156 @@ for (const o of ORIGINS) for (const fallback of ['exact', 'id', 'data-entry', 't
     w.resetStats(); c.anchorCards()[1].h += 30; w.resize(c.anchorCards()[1]); w.drain(); stable(w, ref, expected);
     assert.equal(w.writes.length, 1, 'later growth holds the re-found anchor');
   });
+}
+
+test('a vanished ask falls directly to its topic even when a history row inherits its id', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll;
+  w.ref.classList.add('card');
+  w.ref.setAttribute('data-id', 'ask');
+  centered(w);
+  const before = w.offset(w.card), token = b.beginUpdate('board');
+  const settled = w.ref.cloneNode(true);
+  settled.classList.remove('card');
+  settled.classList.add('timeline-ask');
+  w.ref.replaceWith(settled);
+  beforeNode(w).h += 97;
+  w.nodes[1].h += 31;
+  b.commitUpdate(token);
+  w.drain();
+  stable(w, w.card, before);
+  assert.equal(w.offset(settled), w.before + 97);
+});
+
+test('nearest surviving topic uses pre-update order despite a simultaneous reorder', () => {
+  const w = centered(reading()), b = w.c.BoardScroll;
+  const before = w.offset(w.card), token = b.beginUpdate('board');
+  w.card.remove();
+  w.board.insertBefore(w.nodes[6], w.nodes[4]);
+  w.c.anchorCache = null;
+  dirty(w, 'removed-topic', true);
+  b.commitUpdate(token);
+  w.drain();
+  stable(w, w.nodes[4], before);
+});
+
+test('shrinking the board naturally clamps the held center to the new extent', () => {
+  const w = tailWorld(), b = w.c.BoardScroll;
+  const token = b.beginUpdate('board'), old = w.top;
+  w.nodes.at(-1).querySelector('[data-after]').h -= 100;
+  b.commitUpdate(token);
+  w.drain();
+  assert.equal(b.model().maxScroll(), old - 100);
+  assert.equal(w.top, old - 100);
+  assert.ok(w.writes.length <= 1);
+});
+
+function secondaryScroller(kind) {
+  const w = createWorld(5), { c, html, body, bcol, nodes } = w;
+  let topic = nodes[0], scroller = html;
+  if (kind === 'document') {
+    body.classList.add('dgrid', 'board');
+    bcol.oy = 'visible';
+    c.BoardScroll.invalidate(c.VP_DIRTY.geometry, true);
+    w.drain();
+    assert.equal(c.BoardScroll.free(), false);
+    scroller.clientHeight = 800;
+  } else {
+    topic = w.createCard('docked');
+    body.appendChild(topic);
+    scroller = topic.firstElementChild;
+    scroller.classList.add('gal-pbody');
+    scroller.oy = 'auto';
+    scroller.clientHeight = 500;
+    scroller.getBoundingClientRect = () => ({ left: -80, right: 920, top: 100, bottom: 600, height: 500 });
+    c.WsCards.docked = () => [topic];
+  }
+  const entry = topic.querySelector('p');
+  scroller.scrollHeight = 3000;
+  scroller.scrollTop = 300;
+  let y = 330;
+  entry.getBoundingClientRect = () => ({ top: y, bottom: y + 100, height: 100 });
+  c.innerWidth = 760;
+  c.doc.elementsFromPoint = () => [entry];
+  w.resetStats();
+  return { ...w, entry, scroller, move(d) { y += d; } };
+}
+
+test('document centerline excludes the visible toolbar and bottom reply', () => {
+  const w = secondaryScroller('document'), { c, entry, scroller } = w;
+  const toolbar = w.el('div'), reply = w.el('div', { cls: ['reply'] });
+  w.body.appendChild(toolbar);
+  w.board.appendChild(reply);
+  c.WsCards.toolbar = () => toolbar;
+  toolbar.getBoundingClientRect = () => ({ top: 0, bottom: 60 });
+  reply.getBoundingClientRect = () => ({ top: 680, bottom: 800 });
+  let point;
+  c.doc.elementsFromPoint = (x, y) => { point = [x, y]; return [entry]; };
+  const kept = c.kit.keep(entry);
+  assert.equal(kept.scroller, scroller);
+  assert.deepEqual(point, [380, 370]);
+  kept.end();
+});
+
+test('a board capture survives a busy read phase without running again after mutation', () => {
+  const w = secondaryScroller('pane'), { c, scroller } = w;
+  let now = 0;
+  c.performance.now = () => now;
+  c.wsReadPhase(() => { now += 100; });
+  const token = c.BoardScroll.beginUpdate('board');
+  w.move(35);
+  c.BoardScroll.commitUpdate(token);
+  w.drain();
+  assert.equal(scroller.scrollTop, 335);
+  assert.equal(c.kit.keeping(scroller), null);
+});
+
+for (const kind of ['document', 'pane']) {
+  test(kind + ' combines the board transaction and nested history at one clipped centerline', () => {
+    const w = secondaryScroller(kind), { c, entry, scroller } = w, b = c.BoardScroll;
+    const band = c.boardReadingBand(scroller);
+    assert.deepEqual([band.left, band.right, band.top, band.bot], kind === 'pane' ? [0, 760, 100, 600] : [0, 760, 0, 800]);
+    const captures = [], capture = c.boardReadingCapture;
+    c.boardReadingCapture = s => {
+      if (s === scroller) captures.push(c.wsLayoutScheduler.phase());
+      return capture(s);
+    };
+    const token = b.beginUpdate('board');
+    token.arrivals = 1;
+    w.move(40);
+    const kept = c.kit.keep(entry);
+    assert.equal(kept.scroller, scroller);
+    assert.equal(c.kit.pin(entry).done, true);
+    w.move(35);
+    kept.apply();
+    b.commitUpdate(token);
+    w.drain();
+    assert.deepEqual(captures, ['read']);
+    assert.deepEqual(w.log.filter(v => v.startsWith('inner:')), ['inner:375']);
+    assert.equal(c.kit.keeping(scroller), null);
+    assert.equal(c.wbPill.unread, 1);
+    const later = c.kit.keep(entry);
+    w.move(54);
+    later.apply();
+    w.drain();
+    assert.equal(scroller.scrollTop, 429);
+  });
+
+  for (const reason of ['input', 'jump', 'reset']) {
+    test(kind + ' cancels a measured history correction on ' + reason, () => {
+      const w = secondaryScroller(kind), { c, entry, scroller } = w;
+      const kept = c.kit.keep(entry);
+      w.move(70);
+      const apply = kept.measure();
+      assert.equal(typeof apply, 'function');
+      assert.equal(c.kit.keeping(scroller), null, 'dropping this write cannot leak a range keep');
+      if (reason === 'input') w.fire('wheel', { deltaY: 20 }, scroller);
+      if (reason === 'jump') c.kit.jump(entry, { scroller, top: 650, behavior: 'instant' });
+      if (reason === 'reset') c.BoardScroll.reset();
+      apply();
+      assert.equal(scroller.scrollTop, reason === 'jump' ? 650 : 300);
+      c.kit.dispose();
+    });
+  }
 }
 
 for (const o of ORIGINS) test('a removed held topic hands the line to the card below; later growth above holds it' + at(o), () => {

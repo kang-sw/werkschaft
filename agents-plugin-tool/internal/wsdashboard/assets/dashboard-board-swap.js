@@ -345,7 +345,6 @@
           if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
           if (boardUpdate) {
             boardUpdate.arrivals = change ? change.arrivals : 0;
-            if (still) boardUpdate.follow = false;
           }
           boardApplied();
           if (!shared && !still && change && typeof boardMotionPlay === "function" &&

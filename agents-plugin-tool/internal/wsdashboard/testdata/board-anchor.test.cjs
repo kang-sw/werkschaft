@@ -69,7 +69,7 @@ function world(spec, opt = {}) {
     constructor(tag, o = {}) {
       this.tagName = tag.toUpperCase(); this.nodeType = 1; this.children = []; this.parentNode = null; this.attrs = Object.assign({}, o.attrs);
       this.cls = new Set(o.cls || []); this.hidden = !!o.hidden; this.name = o.name || tag; this.listeners = {}; this.st = 0;
-      this.scrollHeight = 0; this.clientHeight = 0; this.clientTop = 0; this.disabled = false;
+      this.scrollHeight = 0; this.clientHeight = 0; this.clientWidth = 800; this.clientTop = 0; this.disabled = false;
       this.props = new Map();
       this.style = {
         setProperty: (k, v) => { C.d.ops++; this.props.set(k, String(v)); },

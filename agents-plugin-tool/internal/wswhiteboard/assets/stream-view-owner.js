@@ -2,6 +2,12 @@
       var b = win.WsBoardScroll;
       return b && b.owns(scroller) ? b : null;
     }
+    // The dashboard supplies one reading rule for its document and pane
+    // scrollers. Their input, lifetime and explicit jumps stay with viewKit.
+    function readingOwner(scroller) {
+      var b = win.WsBoardScroll;
+      return b && b.readingOwner && b.readingOwner(scroller) ? b : null;
+    }
     function owner(scroller, initialTop, initialMain) {
       var b = boardOwner(scroller);
       if (b) {
@@ -17,11 +23,13 @@
       scroller.wbViewOwner = o;
       scroller.wbScrollOwner = true;
       var anchorStyle = (main ? doc.documentElement : scroller).style, oldAnchor = anchorStyle.overflowAnchor;
-      anchorStyle.overflowAnchor = 'none';
+      function suppressAnchor() { if (!o.dead) anchorStyle.overflowAnchor = 'none'; }
+      if (win.wsLayoutScheduler && /read/.test(win.wsLayoutScheduler.phase())) win.wsWritePhase(suppressAnchor, { owner: o, key: 'anchor' });
+      else suppressAnchor();
       function clock() { return win.performance ? win.performance.now() : Date.now(); }
       function intent() {
         if (o.dead) return;
-        o.state = 'user-scrolling'; o.until = clock() + 200;
+        o.state = 'user-scrolling'; o.until = clock() + 200; o.settle = null;
         if (o.transaction) o.transaction.cancel();
         if (o.pin) o.pin.end();
         var s = sessions.get(scroller);
@@ -99,7 +107,7 @@
     }
     function pin(ref) {
       var scroller = scrollerOf(ref);
-      if (boardOwner(scroller)) return { done: true, apply: function () {}, measure: function () { return null; }, end: function () {} };
+      if (boardOwner(scroller) || readingOwner(scroller)) return { done: true, apply: function () {}, measure: function () { return null; }, end: function () {} };
       var o = owner(scroller), top = layoutTop(ref, scroller) - scrollerTop(scroller);
       if (o.pin) o.pin.end();
       var p = { done: false, ro: null, cap: 0 };
@@ -146,6 +154,8 @@
       // The board's keep is one center-anchor batch: apply() or end() closes it.
       if (boardOwner(scroller)) return boardOwner(scroller).keep(node, opt, inspect);
       if (opt.capture === false) return inspect;
+      var board = readingOwner(scroller);
+      if (board && s && s.follow) return inspect;
       // The free canvas lays every card out from the anchor card's own place,
       // so only a unit inside the anchor card (scope) keeps the reader's
       // place: another card's unit moves with each relayout, and following it
@@ -167,17 +177,48 @@
       if (!o.ready()) return inspect;
       var t = o.transaction;
       if (!t) {
-        var ref = typeof opt.offset === 'number' ? node : !free ? reading(scroller) : scope && reading(scroller, scope);
+        o.settle = null;
+        var generation = board && board.generation();
+        var anchor = board && board.captureReading(scroller);
+        var ref = board ? null : typeof opt.offset === 'number' ? node : !free ? reading(scroller) : scope && reading(scroller, scope);
         var id = ref && ref.id, topic = ref && ref.closest('.topic'), name = topic && topic.getAttribute('data-topic');
         var key = ref && ref.getAttribute('data-doc-key');
         var offset = ref && (typeof opt.offset === 'number' ? opt.offset : layoutTop(ref, scroller) - scrollerTop(scroller));
         t = o.transaction = { depth: 0, done: false };
         t.cancel = function () { t.done = true; o.transaction = null; sessions.delete(scroller); };
-        // measure() closes the transaction reading only and returns its
-        // scroll write; apply() runs both at once.
-        t.apply = function () { var write = t.measure(); if (write) write(); };
+        function current() {
+          return o.ready() && scroller.isConnected !== false &&
+            board === readingOwner(scroller) && generation === board.generation();
+        }
+        // Synchronous mutations share the same capture through the last
+        // apply. A history page can also request the split measurement.
+        t.apply = function () {
+          if (!board) { var write = t.measure(); if (write) write(); return; }
+          if (t.done || --t.depth > 0) return;
+          var job = { owner: t, key: 'keep' };
+          win.wsReadPhase(function () {
+            if (t.done || t.depth) return;
+            var write = measureBoard();
+            if (write) win.wsWritePhase(write, job);
+          }, job);
+        };
+        function measureBoard() {
+          // Release even if a range host cancels the returned write.
+          // A later keep, input or explicit jump invalidates the marker.
+          t.cancel();
+          if (!anchor || !current()) return null;
+          var write = settleWrite(o, scroller, board.readingDelta(anchor, scroller));
+          var marker = o.settle = {};
+          return function () {
+            if (o.settle !== marker || !current()) return;
+            o.settle = null;
+            write();
+            if (opt.onEnd) opt.onEnd('settled');
+          };
+        }
         t.measure = function () {
           if (t.done || --t.depth > 0) return null;
+          if (board) return measureBoard();
           t.cancel();
           if (!o.ready() || !ref) return null;
           if (!ref.isConnected) {
@@ -261,7 +302,7 @@
       var o = owner(scroller);
       if (o.transaction) o.transaction.cancel();
       if (o.pin) o.pin.end();
-      o.state = 'explicit-jump-follow';
+      o.state = 'explicit-jump-follow'; o.settle = null;
       var s = { ends: [], ro: null, done: false };
       var main = scroller === docScroller();
       function apply() {

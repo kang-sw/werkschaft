@@ -25,7 +25,7 @@ function makeEl(tag, opts = {}) {
   let top = opts.scrollTop || 0;
   const el = {
     nodeType: 1, tagName: tag.toUpperCase(), childNodes: [], parentNode: null, hidden: false, inert: false, open: false,
-    value: '', textContent: '', clientTop: 0, clientHeight: opts.clientHeight || 0, scrollHeight: 0,
+    value: '', textContent: '', clientTop: 0, clientWidth: 800, clientHeight: opts.clientHeight || 0, scrollHeight: 0,
     offsetHeight: opts.offsetHeight || 0, overflowY: opts.overflowY || 'visible', listeners, scrollWrites: [],
     get scrollTop() { return top; },
     set scrollTop(v) { el.scrollWrites.push(v); top = Math.max(0, v); },

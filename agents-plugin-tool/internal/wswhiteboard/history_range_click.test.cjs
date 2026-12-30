@@ -230,7 +230,7 @@ test('rangeHold uses scrolling injected scroller without getComputedStyle and fa
   var ownerSet=null;
   window.WsBoardScroll={owns:function(el){return el===injected;},set:function(v,reason,opt){ownerSet=[v,reason,opt];}};
   hold(anchor,100,injected);
-  check('WsBoardScroll owner routing preserved',[styleCalls,ownerSet],[0,[90,'geometry',{force:true}]]);
+  check('dashboard has no residual row writer',[styleCalls,ownerSet,injected.scrollTop],[0,null,70]);
   window.WsBoardScroll=null;
   var nonScrolling={scrollHeight:400,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
   styleCalls=0;
@@ -244,28 +244,15 @@ test('rangeHold uses scrolling injected scroller without getComputedStyle and fa
   done();`);
 });
 
-test('board pageSettle measures only and hands its frame and document hold to one later write', () => {
-  runCase('board-settle-doc-hold', `(async function(){
-  globalThis.getComputedStyle=window.getComputedStyle=function(el){return {overflowY:el&&el._oy||'visible'};};
-  var doc=document.scrollingElement||document.documentElement;
-  doc.scrollTop=0;doc.scrollHeight=2000;doc.clientHeight=800;
-  // A board-only page: #bcol does not scroll, the document does.
-  var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
-  var anchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
-  var dest=null,sets=0,frames=0;
-  window.WsBoardScroll={owns:function(el){return el===bcol;},set:function(){sets++;},destination:function(){return dest;}};
-  window.historyKit.keep=function(){return {apply:function(){frames++;}};};
-  function held(){return {board:true,inspect:{scroller:bcol},from:0,anchor:anchor,top:100};}
-  var w=api.pageSettle(held(),{});
-  check('board settle returns its writes unapplied',[typeof w,doc.scrollTop,sets,frames],['function',0,0,0]);
-  w();
-  check('the write closes the board batch and scrolls the document by the residual',[frames,doc.scrollTop,sets],[1,20,0]);
-  dest={key:'t:landed'};doc.scrollTop=0;
-  w=api.pageSettle(held(),{});w();
-  check('a landing destination keeps the board frame and skips the row hold',[frames,doc.scrollTop],[2,0]);
-  dest=null;w=api.pageSettle(held(),{});bcol.scrollTop=40;w();
-  check('a later writer of the same flush owns the place',[frames,doc.scrollTop],[2,0]);
-  check('a board moved before the settle owes nothing',api.pageSettle(held(),{})===null,true);
+test('board pageSettle closes only the captured batch and never opens a second keep', () => {
+  runCase('board-settle-single-owner', `(async function(){
+  var frames=0;
+  window.historyKit.keep=function(){throw Error('unexpected second keep');};
+  var held={board:true,kept:{apply:function(){frames++;}}};
+  var write=api.pageSettle(held);
+  check('no write during measurement',[typeof write,frames],['function',0]);
+  write();
+  check('one board frame',frames,1);
   done();`);
 });
 
@@ -321,7 +308,7 @@ test('a growing mounted page settles keep, pin and row hold through scheduler ph
   done();`);
 });
 
-test('a growing board page runs its frame and board hold outside scheduler phases', () => {
+test('a growing dashboard page runs one board frame or one split document keep', () => {
   runCase('phased-board-settle', `(async function(){` + phasePrelude + `
   var [h,g]=setup(0,10,9);await drain();
   var S=probeScroller({},100,2000,500), anchor=growingAnchor(h), sets=[], frames=0;
@@ -331,29 +318,25 @@ test('a growing board page runs its frame and board hold outside scheduler phase
   window.historyKit.pin=function(){return {measure:function(){return null;},end:function(){}};};
   api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
   check('page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
-  check('one board frame, then the board writer holds the row',[frames,sets],[1,[[130,'geometry',{force:false}]]]);
+  check('one board frame without a residual set',[frames,sets],[1,[]]);
   check('phases clean',phaseBad,[]);
-  // A board-only page: #bcol does not scroll and the document holds the row.
+  // A document-flow board discovers the document, with no row writer.
   [h,g]=setup(0,10,9);await drain();ranges=[];phaseBad=[];sets=[];frames=0;
   var doc=document.scrollingElement||document.documentElement;
-  var B=probeScroller({parentElement:doc},0,400,400);probeScroller(doc,15,2000,800);anchor=growingAnchor(h);anchor.parentElement=B;
-  window.WsBoardScroll.owns=function(el){return el===B;};
-  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:B,visible:function(x){return x===anchor;}};
-    return {apply:function(){rec('board','frame');frames++;},end:function(){}};};
+  probeScroller(doc,15,2000,800);
+  window.WsBoardScroll.readingOwner=function(el){return el===doc;};
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:doc};
+    rec('read','capture');
+    return {measure:function(){rec('read','measure');var top=doc.scrollTop+70;
+      return function(){frames++;doc.scrollTop=top;};},end:function(){}};};
+  window.historyKit.pin=function(){throw Error('unexpected document pin');};
   api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
-  check('document hold after the board frame',[!!root.querySelector('[id="e2"]'),frames,sets.length,doc._top],[true,1,0,45]);
+  check('document center shift only',[!!root.querySelector('[id="e2"]'),frames,sets.length,doc._top],[true,1,0,85]);
   check('document hold phases clean',phaseBad,[]);
   done();`);
 });
 
-// A middle gap on a scrolled free board: rows land between the first
-// visible row (stationary) and the center reading entry below it, and the
-// board's frame follows that entry. The row hold measured before the frame
-// brings the board back to the row's place; when the center moved exactly
-// as far as the row, the frame already holds it and the unforced set writes
-// nothing. The board double models setTop: an unforced set at the board's
-// own top is a no-op.
-test('a middle-gap board page keeps the first visible row through a frame that follows the center entry', () => {
+test('a middle-gap page follows the center entry even when the first visible row stays put', () => {
   runCase('middle-gap-board-hold', `(async function(){` + phasePrelude + `
   function middle(rowShift,centerShift){
     root=templates(parse(full('a',row(1)+lgap(1,10,8)+row(10))));window.wbHistory.init(root);
@@ -374,14 +357,14 @@ test('a middle-gap board page keeps the first visible row through a frame that f
   var st=middle(0,120);ranges=[];
   api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
   check('middle page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(st.g)],[true,false]);
-  check('the frame followed the center, the row hold brought the board back',[st.frames,st.writes,st.S._top],[1,[500],500]);
-  check('the first visible row keeps its place',st.first.getBoundingClientRect().top,50);
+  check('only the frame follows the center',[st.frames,st.calls,st.S._top],[1,[],620]);
+  check('the first visible row moved with the scroller',st.first.getBoundingClientRect().top,-70);
   check('middle-gap phases clean',phaseBad,[]);
   // The center moved exactly as far as the row: the frame holds both and
   // the board writer writes nothing more.
   phaseBad=[];st=middle(120,120);ranges=[];
   api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
-  check('matching shifts: one frame write, the row hold set is a no-op',[st.frames,st.writes,st.calls,st.S._top],[1,[],[[620,'geometry',{force:false}]],620]);
+  check('matching shifts still use only the frame',[st.frames,st.calls,st.S._top],[1,[],620]);
   check('matching shifts keep the row in place',st.first.getBoundingClientRect().top,50);
   check('matching-shift phases clean',phaseBad,[]);
   done();`);
