@@ -139,6 +139,9 @@ type holderTable struct {
 	mu       sync.Mutex
 	procs    map[string]*holderChild
 	rejected map[string]bool
+	// A retained dead binding fences orphan sweeps but still needs retirement.
+	// Only foreign or released leads deny that explicit stop as well.
+	rejectedLeads map[string]bool
 }
 
 func (t *holderTable) add(id string, h *holderChild) {
@@ -813,6 +816,24 @@ func (t *holderTable) isRejected(id string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.rejected[id]
+}
+
+func (t *holderTable) rejectLead(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.rejected == nil {
+		t.rejected = map[string]bool{}
+	}
+	if t.rejectedLeads == nil {
+		t.rejectedLeads = map[string]bool{}
+	}
+	t.rejected[id], t.rejectedLeads[id] = true, true
+}
+
+func (t *holderTable) isLeadRejected(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.rejectedLeads[id]
 }
 
 func (h *holderChild) attachPending() bool {

@@ -114,8 +114,8 @@ func (c *conv) classifyLeadRejoin(id string, info wsholder.Info) bool {
 	}()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: lead holder ownership: %s\n", a.record.ReplyID, reason)
 	if ownership == leadHolderForeign {
-		c.r.holders.reject(id)
-		c.r.holders.reject(a.record.HolderID)
+		c.r.holders.rejectLead(id)
+		c.r.holders.rejectLead(a.record.HolderID)
 		c.r.revokeToken(a.record.ReplyID)
 		a.env, a.restoreMCP = nil, false
 		c.update(func(rec *Record) { rec.forgetMCP() })
@@ -162,6 +162,7 @@ func (c *conv) restoreLeadRejoinMCP(a *leadRejoinAdmission) {
 	session.Started(a.env, a.pid)
 	a.env = nil
 	if c.r.takeMCPWaitMiss(rec.MCPToken) {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: ws-mcp missed wait before restoration\n", rec.ReplyID)
 		c.rejoinMCPCheck = true
 	}
 }
@@ -193,10 +194,10 @@ func (c *conv) releaseUnadmittedLead(rec Record, hp holderProcess) (Record, bool
 	if a := c.leadRejoin; a != nil && a.classified && a.ownership != leadHolderForeign {
 		return rec, false // a failed transport can still have proven stop authority
 	}
-	c.r.holders.reject(rec.HolderID)
+	c.r.holders.rejectLead(rec.HolderID)
 	if hp != nil {
 		id, _, _ := hp.HolderInfo()
-		c.r.holders.reject(id)
+		c.r.holders.rejectLead(id)
 		hp.Detach()
 	}
 	c.r.revokeToken(rec.ReplyID)

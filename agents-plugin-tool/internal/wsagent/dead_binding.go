@@ -603,12 +603,20 @@ func (r *Runner) deadHolderRecords() []Record {
 func (r *Runner) finalizeDeadHolders(records []Record, listed []wsholder.Info) {
 	r.deadClosureMu.Lock()
 	defer r.deadClosureMu.Unlock()
-	present := make(map[string]bool, len(listed))
+	present := make(map[string]wsholder.Info, len(listed))
 	for _, info := range listed {
-		present[info.ID] = true
+		present[info.ID] = info
 	}
 	for _, rec := range records {
-		if present[rec.HolderID] && !r.holders.isRejected(rec.HolderID) {
+		info, found := present[rec.HolderID]
+		if found && rec.Lead {
+			if ownership, _ := classifyLeadHolder(rec, rec.HolderID, info); ownership == leadHolderForeign {
+				r.holders.rejectLead(rec.HolderID)
+			}
+		}
+		// Retained dead bindings are rejected only from the orphan sweep.
+		// Foreign or released leads must also be left out of explicit retirement.
+		if found && !r.holders.isLeadRejected(rec.HolderID) {
 			if err := r.opts.Holders.Stop(rec.HolderID); err != nil && !exitAckPending(err) && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 				fmt.Fprintf(r.opts.Log, "agent %s: end closed conversation's holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 				continue
