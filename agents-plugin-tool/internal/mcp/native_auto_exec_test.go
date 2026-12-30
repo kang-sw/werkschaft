@@ -18,79 +18,189 @@ import (
 func TestNativeAutoAllowedToolsMatchAuthorizedInventory(t *testing.T) {
 	for _, codeMode := range []bool{false, true} {
 		for _, fallback := range []bool{false, true} {
-			t.Run(map[bool]string{false: "ordinary", true: "code-mode"}[codeMode]+"/call="+map[bool]string{false: "off", true: "on"}[fallback], func(t *testing.T) {
-				regs := wsagent.BuiltinBackendRegistrations()
-				reg := regs[wsagent.BackendClaude]
-				reg.CallFallback = fallback
-				regs[wsagent.BackendClaude] = reg
-				s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-				resolver := s.sessionResolver("", builtinConfigDefaults())
-				if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", map[bool]string{false: "off", true: "on"}[codeMode], wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
-					t.Fatal(err)
-				}
-				s.execCutover = wsagent.BackendClaude
-				s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
-				s.fileWrites = &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite}
-				// CurlAccessReader mirrors the production options (cmd/ws-mcp/dashboard.go
-				// nativeAutoOptions, built by proxyHost.mcpOptions in proxy.go).
-				opts := ServerOptions{CurlAccessReader: s.curlAccessReader, Root: f.root, Version: "test", Env: os.Environ(), Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding, AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents, ExecCutover: s.execCutover, Exec: s.exec, FileWrites: s.fileWrites}
+			for _, prepare := range []string{PrepareModeOff, PrepareModeEnforce} {
+				t.Run(map[bool]string{false: "ordinary", true: "code-mode"}[codeMode]+"/call="+map[bool]string{false: "off", true: "on"}[fallback]+"/prepare="+prepare, func(t *testing.T) {
+					regs := wsagent.BuiltinBackendRegistrations()
+					reg := regs[wsagent.BackendClaude]
+					reg.CallFallback = fallback
+					regs[wsagent.BackendClaude] = reg
+					s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
+					resolver := s.sessionResolver("", builtinConfigDefaults())
+					if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", map[bool]string{false: "off", true: "on"}[codeMode], wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+						t.Fatal(err)
+					}
+					setPrepareMode(t, s, f.hosted, prepare, wsconfig.ScopeSession)
+					s.approvalStrategy = func() string { return string(wsagent.ApprovalStrategyNativeAuto) }
+					s.execCutover = wsagent.BackendClaude
+					s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
+					s.fileWrites = &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite}
+					// CurlAccessReader mirrors the production options (cmd/ws-mcp/dashboard.go
+					// nativeAutoOptions, built by proxyHost.mcpOptions in proxy.go).
+					opts := ServerOptions{CurlAccessReader: s.curlAccessReader, Root: f.root, Version: "test", Env: os.Environ(), Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding, AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents, ExecCutover: s.execCutover, Exec: s.exec, FileWrites: s.fileWrites, ApprovalStrategy: s.approvalStrategy}
+					allowed, err := ClaudeNativeAutoAllowedTools(opts, reg, f.hosted)
+					if err != nil {
+						t.Fatal(err)
+					}
+					again, err := ClaudeNativeAutoAllowedTools(opts, reg, f.hosted)
+					if err != nil || !slices.Equal(allowed, again) || !slices.IsSorted(allowed) || len(slices.Compact(slices.Clone(allowed))) != len(allowed) {
+						t.Fatalf("unstable: %v %v %v", allowed, again, err)
+					}
+					// Compare to this real connection's authorized discovery, including its
+					// code-mode projection and backend alias spelling.
+					entry, ok := s.lookupSession(f.hosted)
+					if !ok {
+						t.Fatal("missing lead")
+					}
+					listed := s.callDiscoveryTools(f.hosted, entry, true)
+					if projection, enforce := s.prepareListingFor(f.hosted, entry, true); enforce {
+						listed = projection.direct
+						// Native-auto exec stays directly callable under prepare,
+						// but must still be excluded from launch pre-approval.
+						for _, name := range []string{"exec.shell", "exec.run", "exec.locked", "exec.write"} {
+							if !projection.directNames[name] {
+								t.Fatalf("prepare lost protected direct route %s", name)
+							}
+						}
+					} else if codeMode && prepare == PrepareModeEnforce {
+						t.Fatal("enforced prepare projection missing")
+					} else if codeMode {
+						listed = s.filterCodeModeTier0(s.connectionDescriptor(), listed)
+					}
+					var want []string
+					for _, tool := range listed {
+						alias := tool["name"].(string)
+						if !wsagent.IsNativeAutoIndirectBlockedExec(s.connectionDescriptor().aliases.canonical(alias)) {
+							want = append(want, "mcp__ws__"+strings.ReplaceAll(alias, ".", "_"))
+						}
+					}
+					slices.Sort(want)
+					if !slices.Equal(allowed, slices.Compact(want)) {
+						t.Fatalf("allowed=%v; visible=%v", allowed, want)
+					}
+					for _, name := range []string{"do", "exec_list", "exec_tail", "exec_stop"} {
+						if codeMode && prepare == PrepareModeEnforce && name != "do" {
+							if slices.Contains(allowed, "mcp__ws__"+name) {
+								t.Fatalf("inner-only %s entered prepare launch inventory", name)
+							}
+							continue
+						}
+						if !slices.Contains(allowed, "mcp__ws__"+name) {
+							t.Fatalf("missing %s: %v", name, allowed)
+						}
+					}
+					if slices.Contains(allowed, "mcp__ws__call") != (fallback && !codeMode) {
+						t.Fatalf("call visibility widened: %v", allowed)
+					}
+					for _, name := range []string{"exec_shell", "exec_run", "exec_locked", "exec_write", "exec_spawn", "studio_file_delete", "daemon_stop"} {
+						if slices.Contains(allowed, "mcp__ws__"+name) {
+							t.Fatalf("unauthorized %s", name)
+						}
+					}
+					if _, err := ClaudeNativeAutoAllowedTools(opts, reg, "unknown"); err == nil {
+						t.Fatal("accepted unknown session")
+					}
+					// A descendant key cannot inherit its lead-only inventory.
+					child, err := ClaudeNativeAutoAllowedTools(opts, reg, f.child)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if slices.Contains(child, "mcp__ws__workflow_state") {
+						t.Fatal("child acquired lead-only tool")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestNativeAutoLaunchFingerprintInputsTrackProjectionDrift(t *testing.T) {
+	// These are the real launch resolver inputs. wsagent owns digest policy;
+	// here a changed inventory must reach it without a second projection.
+	for _, tc := range []struct {
+		name       string
+		codeMode   bool
+		change     string
+		gainedTool string
+		lostTool   string
+	}{
+		{name: "ordinary/prepare", change: "prepare", gainedTool: "prepare"},
+		{name: "code-mode/prepare", codeMode: true, change: "prepare", gainedTool: "prepare", lostTool: "exec_list"},
+		{name: "ordinary/call", change: "call", gainedTool: "call"},
+		{name: "ordinary/exec-host", change: "exec-host", gainedTool: "exec_list"},
+		{name: "code-mode/exec-host", codeMode: true, change: "exec-host", gainedTool: "exec_list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			regs := wsagent.BuiltinBackendRegistrations()
+			reg := regs[wsagent.BackendClaude]
+			reg.CallFallback = false
+			regs[wsagent.BackendClaude] = reg
+			s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
+			resolver := s.sessionResolver(f.hosted, builtinConfigDefaults())
+			if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", map[bool]string{false: "off", true: "on"}[tc.codeMode], wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			setPrepareMode(t, s, f.hosted, PrepareModeOff, wsconfig.ScopeSession)
+			opts := ServerOptions{
+				CurlAccessReader: s.curlAccessReader, Root: f.root, Version: "test", Env: os.Environ(),
+				Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding,
+				AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents,
+				ExecCutover:      wsagent.BackendClaude,
+				FileWrites:       &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite},
+				ApprovalStrategy: func() string { return string(wsagent.ApprovalStrategyNativeAuto) },
+			}
+			execHost := func() *execjob.Hosted { return &execjob.Hosted{} }
+			if tc.change != "exec-host" {
+				opts.Exec = execHost
+			}
+			launchInputs := func() []string {
+				t.Helper()
 				allowed, err := ClaudeNativeAutoAllowedTools(opts, reg, f.hosted)
 				if err != nil {
 					t.Fatal(err)
 				}
-				again, err := ClaudeNativeAutoAllowedTools(opts, reg, f.hosted)
-				if err != nil || !slices.Equal(allowed, again) || !slices.IsSorted(allowed) || len(slices.Compact(slices.Clone(allowed))) != len(allowed) {
-					t.Fatalf("unstable: %v %v %v", allowed, again, err)
+				if len(allowed) == 0 || !slices.IsSorted(allowed) || len(slices.Compact(slices.Clone(allowed))) != len(allowed) {
+					t.Fatalf("empty or unnormalized launch inventory: %v", allowed)
 				}
-				// Compare to this real connection's authorized discovery, including its
-				// code-mode projection and backend alias spelling.
-				entry, ok := s.lookupSession(f.hosted)
-				if !ok {
-					t.Fatal("missing lead")
-				}
-				listed := s.callDiscoveryTools(f.hosted, entry, true)
-				if codeMode {
-					listed = s.filterCodeModeTier0(s.connectionDescriptor(), listed)
-				}
-				var want []string
-				for _, tool := range listed {
-					alias := tool["name"].(string)
-					if !wsagent.IsNativeAutoIndirectBlockedExec(s.connectionDescriptor().aliases.canonical(alias)) {
-						want = append(want, "mcp__ws__"+strings.ReplaceAll(alias, ".", "_"))
-					}
-				}
-				slices.Sort(want)
-				if !slices.Equal(allowed, slices.Compact(want)) {
-					t.Fatalf("allowed=%v; visible=%v", allowed, want)
-				}
-				for _, name := range []string{"do", "exec_list", "exec_tail", "exec_stop"} {
-					if !slices.Contains(allowed, "mcp__ws__"+name) {
-						t.Fatalf("missing %s: %v", name, allowed)
-					}
-				}
-				if slices.Contains(allowed, "mcp__ws__call") != (fallback && !codeMode) {
-					t.Fatalf("call visibility widened: %v", allowed)
-				}
-				for _, name := range []string{"exec_shell", "exec_run", "exec_locked", "exec_write", "exec_spawn", "studio_file_delete", "daemon_stop"} {
+				for _, name := range []string{"exec_shell", "exec_run", "exec_locked", "exec_write", "exec_spawn"} {
 					if slices.Contains(allowed, "mcp__ws__"+name) {
-						t.Fatalf("unauthorized %s", name)
+						t.Fatalf("protected/indirect %s entered launch inventory: %v", name, allowed)
 					}
 				}
-				if _, err := ClaudeNativeAutoAllowedTools(opts, reg, "unknown"); err == nil {
-					t.Fatal("accepted unknown session")
+				if !slices.Contains(allowed, "mcp__ws__do") {
+					t.Fatalf("lost ordinary inner-tool route: %v", allowed)
 				}
-				// A descendant key cannot inherit its lead-only inventory.
-				child, err := ClaudeNativeAutoAllowedTools(opts, reg, f.child)
-				if err != nil {
-					t.Fatal(err)
+				return allowed
+			}
+			before := launchInputs()
+			switch tc.change {
+			case "prepare":
+				setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeSession)
+			case "call":
+				reg.CallFallback = true
+			case "exec-host":
+				opts.Exec = execHost
+			}
+			after := launchInputs()
+			if slices.Equal(before, after) {
+				t.Fatalf("%s did not change launch fingerprint inputs: %v", tc.change, after)
+			}
+			gained := "mcp__ws__" + tc.gainedTool
+			if slices.Contains(before, gained) || !slices.Contains(after, gained) {
+				t.Fatalf("expected newly allowed %s: before=%v after=%v", gained, before, after)
+			}
+			if tc.lostTool != "" {
+				lost := "mcp__ws__" + tc.lostTool
+				if !slices.Contains(before, lost) || slices.Contains(after, lost) {
+					t.Fatalf("expected removed %s: before=%v after=%v", lost, before, after)
 				}
-				if slices.Contains(child, "mcp__ws__workflow_state") {
-					t.Fatal("child acquired lead-only tool")
-				}
-			})
-		}
+			}
+			if again := launchInputs(); !slices.Equal(after, again) {
+				t.Fatalf("unchanged launch inputs drifted: %v != %v", after, again)
+			}
+		})
 	}
 }
+
 func TestNativeAutoIndirectExecRefusedBeforeExecution(t *testing.T) {
 	t.Parallel()
 	s, key := newParallelDoTestServer(t)
