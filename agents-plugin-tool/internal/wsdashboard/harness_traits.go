@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wscred"
+)
 
 // HarnessTraits is how one registered harness differs on the dashboard's
 // surfaces. The dashboard never branches on a harness name: the composition
@@ -12,6 +16,12 @@ type HarnessTraits struct {
 	// PreserveDefaultLoginEnv keeps inherited config spelling and credential identity
 	// for default logins when no explicit home is configured. Runtime-only.
 	PreserveDefaultLoginEnv bool
+	// RemoteLoginMode, when set, replaces the sign-in mode a remote viewer
+	// requests, for a harness whose other modes such a viewer cannot complete.
+	RemoteLoginMode wscred.SlotLoginMode
+	// SuppressRemoteLoginBrowser stops a remote viewer's login CLI from opening
+	// a browser on the daemon host (not applied on Windows).
+	SuppressRemoteLoginBrowser bool
 	// Tier is runtime-only backend-owned HUD display policy.
 	Tier *HUDTierPolicy
 	// Binary is backend-owned CLI discovery; nil keeps managed/HTTP runtimes.

@@ -99,6 +99,11 @@ func newHIFixture(t *testing.T) *hiFixture {
 			},
 		}}
 	}
+	// The remote sign-in traits the codex and claude registrations declare.
+	codex, claude := d.harnesses["codex"], d.harnesses["claude"]
+	codex.RemoteLoginMode = wscred.SlotLoginModeDeviceAuth
+	claude.SuppressRemoteLoginBrowser = true
+	d.harnesses["codex"], d.harnesses["claude"] = codex, claude
 	f.local = authCookie(t, d)
 	token, err := d.lanToken()
 	if err != nil {

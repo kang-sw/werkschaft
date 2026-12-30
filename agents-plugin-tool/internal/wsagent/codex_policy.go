@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -11,9 +12,14 @@ import (
 func codexConnectionPolicy() ConnectionPolicy { return ConnectionPolicy{NamedClient: true} }
 
 // codexDashboardTraits: Codex's five-hour usage samples keep their own
-// history, and the daemon's replayed initialize presents its client name.
+// history, the daemon's replayed initialize presents its client name, and a
+// remote viewer signs in by device code.
 func codexDashboardTraits() wsdashboard.HarnessTraits {
-	return wsdashboard.HarnessTraits{SeparateFiveHourHistory: true, ReplayClientName: "codex"}
+	return wsdashboard.HarnessTraits{
+		SeparateFiveHourHistory: true,
+		ReplayClientName:        "codex",
+		RemoteLoginMode:         wscred.SlotLoginModeDeviceAuth,
+	}
 }
 
 // codexPermissionPolicy maps the common levels to Codex's sandbox names. A
