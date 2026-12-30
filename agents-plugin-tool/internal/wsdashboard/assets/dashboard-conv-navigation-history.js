@@ -76,11 +76,7 @@
       if (epoch !== effectJumpEpoch) return;
       var gate = window.wbPill && window.wbPill.beforeNavigate;
       if (gate) {
-        var owner = !boardWide && window.wbPill.pending && $(topicID);
-        var name = owner && inBoard(owner) && owner.getAttribute("data-topic");
-        if (!gate(step, { topic: name, keep: lopts?.keep })) return;
-        // The gate already tried the pending update. A second flush during
-        // anchor selection could replace the target just before focus.
+        if (!gate(step, { keep: lopts?.keep })) return;
         lopts = { quiet: quiet, keep: true };
       }
       var cards = window.WsCards, unfold = cards && cards.unfoldTopic;

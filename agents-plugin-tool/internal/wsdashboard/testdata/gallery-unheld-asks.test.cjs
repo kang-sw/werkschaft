@@ -641,6 +641,6 @@ test('dashboard-convo-glue cvSyncDots updates board button cleanly without clobb
   assert.equal(m.ariaWrites, 0);
 
   // Verify actual SSE / preview board hooks call WsCards.syncUnheldAsks
-  assert.match(boardSource, /boardRecordPending\(\); boardPendingBadge\(\); boardHoldIndicators\(\);\s*\n\s*if \(window\.WsCards && window\.WsCards\.syncUnheldAsks\) window\.WsCards\.syncUnheldAsks\(\);/);
+  assert.match(boardSource, /window\.wbPill\?\.update\?\.\(\);\s*\n\s*if \(window\.WsCards && window\.WsCards\.syncUnheldAsks\) window\.WsCards\.syncUnheldAsks\(\);/);
   assert.match(boardMountSource, /if \(window\.wbPill && window\.wbPill\.syncTopicBars\) window\.wbPill\.syncTopicBars\(\);\s*\n\s*if \(window\.WsCards && window\.WsCards\.syncUnheldAsks\) window\.WsCards\.syncUnheldAsks\(\);/);
 });

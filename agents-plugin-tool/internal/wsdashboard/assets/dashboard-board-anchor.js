@@ -244,12 +244,6 @@ function anchorApplySizes(col) {
   anchorSetVar(s, "--board-usable", Math.max(120, anchorSized.h - ins - anchorBotReserve()) + "px");
 }
 function anchorVisibleCards() { return BoardViewport.visibleNodes(); }
-function freeFlushScrolledOutHeld() {
-  if (typeof boardPending === "undefined" || !boardPending) return;
-  var ks = Object.keys(boardPending); if (!ks.length) return;
-  var vis = new Set(BoardViewport.visibleNodes());
-  for (var k of ks) { var n = anchorNode("t:" + k); if (!n || !vis.has(n)) { if (typeof boardFlushViewed === AF) boardFlushViewed(false); return; } }
-}
 function anchorId(n) {
   if (!n || n.nodeType !== 1) return null;
   if (n.hasAttribute("data-overview-placeholder")) {
@@ -342,14 +336,10 @@ function anchorOwner(n) {
 function anchorSelect(t, o) {
   var n = typeof t === "string" ? anchorNode(t) : t;
   if (!n || !anchorId(n)) return false;
-  // One batch: the hydrate, the released updates and the jump land in one frame.
+  // One batch: the hydrate and the jump land in one frame.
   var batch = BoardViewport.beginUpdate("select");
   try {
     if (vpHas(n, "data-wb-virtual") && !(typeof dialScrubbing !== "undefined" && dialScrubbing)) virtualHydrate(n, { immediate: true });
-    // Leaving another card releases held updates before the jump; a keep caller
-    // (the dial scrub) releases them itself.
-    var key = anchorId(n), sel = BoardViewport.selectedKey();
-    if (sel !== null && sel !== key && !o?.keep && Object.keys(boardPending).length) { boardFlushViewed(true); n = anchorNode(key) || n; }
     return BoardViewport.select(n, o || {});
   } finally { BoardViewport.commitUpdate(batch); }
 }
@@ -380,26 +370,6 @@ function anchorSettle(before) {
     BoardViewport.select(l[0], { still: true }); return;
   }
   anchorRelayout(true);
-}
-function anchorView() {
-  var sn = typeof boardSnap !== "undefined" ? boardSnap : null;
-  if (sn && sn.anchorView !== undefined) return sn.anchorView;
-  var col = $("bcol"), v = null;
-  if (col) {
-    var c = col.getBoundingClientRect(), { top, bot } = anchorBand(col, c);
-    if (BoardViewport.free()) v = { card: null, free: true, top, bottom: bot, left: c.left, right: c.right };
-    else { var cur = anchorCurrent(), r = cur?.getBoundingClientRect(); if (r) v = { card: cur, top: Math.max(top, r.top), bottom: Math.min(bot, r.bottom), left: Math.max(c.left, r.left), right: Math.min(c.right, r.right) }; }
-  }
-  if (sn) sn.anchorView = v;
-  return v;
-}
-function anchorExposed(n) {
-  var v = anchorView(), w = window.wbHistory; if (!v) return false;
-  if (v.free) { var c = anchorOwner(n); if (!c || vpHas(c, "data-wb-offwindow")) return false; }
-  else if (!v.card || !(n === v.card || v.card.contains(n))) return false;
-  if (w?.rendered && !(typeof boardSnap !== "undefined" && boardSnap?.rendered ? boardSnap.rendered(n) : w.rendered(n))) return false;
-  var r = n.getBoundingClientRect();
-  return r.height > 0 && Math.min(v.bottom, r.bottom) - Math.max(v.top, r.top) >= 1 && Math.min(v.right, r.right) - Math.max(v.left, r.left) >= 1;
 }
 function anchorInit() {
   var col = $("bcol"), bEl = region("board");

@@ -174,7 +174,7 @@ test('board snapshot copies only hashes, pending reasons, flags and known scalar
   const topic = { body: secret, entries: [{ body: entry }] };
   const boardAfterApply = [{ retry() {}, body: secret }];
   boardAfterApply.overviewNav = { retry() {}, body: secret };
-  const boardPending = { alpha: 'read', beta: 'edit', gamma: 'selection', delta: true };
+  const boardPending = { alpha: 'failed', beta: 'edit', gamma: 'selection', delta: true };
   win.__wsBoardJsonStats = {
     snapshots: 3, retries: 1, cache: () => entry, body: secret, patched: entry, slow: Infinity,
     deltas: 5, deferred: 6, fallback: 7, rejections: 8, downgrades: 9, inserted: 10, mutations: 11, adopted: 12,
@@ -184,7 +184,6 @@ test('board snapshot copies only hashes, pending reasons, flags and known scalar
     },
   };
   win.WsOverview = { active: () => true, previewNode: () => ({ textContent: secret }) };
-  win.wbPill = { pending: 3, body: secret };
   const accessor = read('dashboard-lifecycle.js').match(/  window\.WsBoardState = function \(\) \{[\s\S]*?\n  \};/)[0];
   vm.runInNewContext(accessor, {
     window: win, boardAfterApply, boardPending, hostSelectionHeld: true,
@@ -194,10 +193,10 @@ test('board snapshot copies only hashes, pending reasons, flags and known scalar
   });
   const expected = {
     renderedHash: 'old', latestHash: 'new', pending: [
-      { key: 'alpha', reason: 'read' }, { key: 'beta', reason: 'edit' },
+      { key: 'alpha', reason: 'failed' }, { key: 'beta', reason: 'edit' },
       { key: 'gamma', reason: 'selection' }, { key: 'delta', reason: 'pending' },
     ],
-    pillCount: 3, overviewOn: true, afterApplyKeys: ['0', 'overviewNav'], hostSelectionHeld: true,
+    overviewOn: true, afterApplyKeys: ['0', 'overviewNav'], hostSelectionHeld: true,
     jsonStats: {
       snapshots: 3, retries: 1, deltas: 5, deferred: 6, fallback: 7, rejections: 8, downgrades: 9,
       inserted: 10, mutations: 11, adopted: 12,
@@ -217,12 +216,10 @@ test('board snapshot copies only hashes, pending reasons, flags and known scalar
   snapshot.afterApplyKeys.length = 0;
   snapshot.jsonStats.snapshots = 100;
   snapshot.jsonStats.slowReasons.coalesced = 100;
-  snapshot.pillCount = 0;
-  assert.deepEqual(boardPending, { alpha: 'read', beta: 'edit', gamma: 'selection', delta: true });
+  assert.deepEqual(boardPending, { alpha: 'failed', beta: 'edit', gamma: 'selection', delta: true });
   assert.equal(boardAfterApply.length, 1);
   assert.equal(win.__wsBoardJsonStats.snapshots, 3);
   assert.equal(win.__wsBoardJsonStats.slowReasons.coalesced, 2);
-  assert.equal(win.wbPill.pending, 3);
   assert.deepEqual(structuredClone(win.WsBoardState()), expected);
   assert.deepEqual(structuredClone(C.docSnapshot(win, false).board), expected);
   const res = await C.collectAll(win, { healthMs: 0 });

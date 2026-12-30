@@ -46,8 +46,6 @@ raf	internal/wsdashboard/assets/dashboard-board-anchor.js	boardReadingRestore.sc
 raf	internal/wsdashboard/assets/dashboard-board-dial.js	dialBindEvents.onScrubMove	debt	Existing frame acquisition in dialBindEvents.onScrubMove	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-mount.js	previewResize	debt	Existing frame acquisition in previewResize	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-reveal.js	boardRevealSchedule	debt	Existing frame acquisition in boardRevealSchedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-board-staging.js	boardHoldIndicators	debt	Existing frame acquisition in boardHoldIndicators	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-board-staging.js	boardHoldIndicators.n.wbHoldNudge	debt	Existing frame acquisition in boardHoldIndicators.n.wbHoldNudge	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-staging.js	boardScheduleFlushViewed	debt	Existing frame acquisition in boardScheduleFlushViewed	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-staging.js	frameShow	debt	Existing frame acquisition in frameShow	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-board-stub.js	stubYield	debt	Existing frame acquisition in stubYield	migrate this component to the document scheduler in follow-up work

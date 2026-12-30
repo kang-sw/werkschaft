@@ -11,7 +11,7 @@ func TestBoardKeepUnderNode(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "boardKeep", "watchBoard") + dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")
+	src := dashboardFuncs(t, "boardKeep") + dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")
 	runNode(t, "board owner captures", animationFrameHarness+`
 var bad = [], log = [], owned = null, convo = null, stick = false;
 function check(what, ok) { if (!ok) bad.push(what); }
@@ -23,7 +23,6 @@ var window = {wbHistory:{
    log.push("capture:"+n.name);
    return {apply:function(){log.push("apply:"+n.name);},end:function(){log.push("end:"+n.name);}};
  },
- watch:function(n){log.push("watch:"+n.name);return {};},
  keeping:function(n){return n===owned ? {} : null;}
 }};
 var inner = {name:"card", scroller:{scrollTop:1, wbScrollOwner:true}}, cardEl = {firstElementChild:inner}, mainBox = {contains:function(n){return n===inner || n===other2;}};
@@ -46,9 +45,6 @@ var bcol = {id:"bcol", scrollTop:0, wbScrollOwner:true}, outer = {name:"outer", 
 inner.scroller = bcol; log=[]; kept = boardKeep([outer, inner, b]);
 check("the board's own #bcol scroll is never captured (its center anchor holds it)", log.join() === "capture:b" && kept.scroller(inner) === bcol);
 inner.scroller = {scrollTop:1, wbScrollOwner:true};
-var section={name:"topic",nodeType:1,matches:function(){return true;}};
-log=[];watchBoard(section);watchBoard(section);
-check("legacy watch hook leaves card ownership alone",log.length === 0);
 var other={scrollTop:5}, transient={scrollTop:60}; owned=transient;
 restoreScroll([[main,100],[pins,100],[other,50],[transient,0]]);
 check("scroll restoration waits for the frame", other.scrollTop===5 && transient.scrollTop===60);

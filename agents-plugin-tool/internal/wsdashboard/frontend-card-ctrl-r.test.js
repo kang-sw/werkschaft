@@ -481,17 +481,16 @@ function boardApplyWorld() {
     reanchor(el) { assert.equal(el, w.boardEl); restored.push('popup'); } };
   const answers = { answer: 'expanded' }, heights = { frame: '450px' }, history = { page: 'lazy hydrated content' };
   const anchor = { topic: 'other', offset: 75 }, scroller = { scrollTop: 240 };
-  let mounted, releaseDuringStage;
+  let mounted;
   Object.assign(c, {
-    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {}, boardRelease: false,
+    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {},
     boardRendered: { topics: oldTopics, order: Object.keys(oldTopics), hashes: {} },
     boardLatest: { hash: 'before', html: { topics: oldTopics } },
     boardReturnTimer: 0, deferred: null, ctext: null, mpend: null, live: false, TL_REGIONS: {},
     root: w.root,
     topicKey: n => n.getAttribute('data-topic'), topicSeen: n => n === oldTopics[n.getAttribute('data-topic')] ? 'old' : 'new',
     boardBoxes: () => [w.boardEl], anchorVisibleCards: () => [changed],
-    boardAdmitUserCloses() {}, boardRenderBlockers: () => ['changed'],
-    boardWithSnap: fn => fn(),
+    boardAdmitUserCloses() {},
     streamInputResolve: (name, hash, html) => html,
     boardRead: fn => fn(w.boardEl), readAnswers: () => answers, frameHeights: () => heights,
     captureBoardHistory: () => history, anchorCards: () => anchor,
@@ -525,16 +524,14 @@ function boardApplyWorld() {
     WsBoardNotes: { entries: () => [noteDraft], syncPills() { restored.push('notes'); } },
     wbHistory: { init() {}, restore(n, saved) { assert.equal(saved, history); restored.push('history'); } }
   });
-  for (const name of ['bandBoard', 'watchBoard', 'restoreOpen', 'fmtTimes', 'sweepOutImgs', 'mountFrames',
+  for (const name of ['bandBoard', 'restoreOpen', 'fmtTimes', 'sweepOutImgs', 'mountFrames',
     'syncSpinnerPhases', 'indexFrames', 'bindCapsuleNotes', 'mermaid', 'math', 'syncChips', 'applySent',
-    'boardRecordPending', 'boardPendingBadge', 'boardHoldIndicators', 'boardReturnApply', 'boardApplied']) c[name] = () => {};
-  run(c, functions('dashboard-board-staging.js', ['boardGuards', 'boardStageSnap', 'boardStageInput']) +
+    'boardReturnApply', 'boardApplied']) c[name] = () => {};
+  run(c, functions('dashboard-board-staging.js', ['boardGuards', 'boardStageInput']) +
     functions('dashboard-board.js', ['prepareSwap']));
-  const originalSnap = c.boardStageSnap;
-  c.boardStageSnap = input => { releaseDuringStage = c.boardRelease; return originalSnap(input); };
   w.doc.activeElement = element('button', {}, w.convo);
   return { ...w, restored, input, popup, noteDraft, scroller, note, nextTopics,
-    mounted: () => mounted, releaseDuringStage: () => releaseDuringStage };
+    mounted: () => mounted };
 }
 
 function coalescedBoardWorld() {
@@ -607,9 +604,8 @@ for (const successor of ['delta', 'full']) {
       }
       while (w.frames.length) w.frame();
       assert.equal(w.applied.length, 1, 'only newest coalesced input installs');
-      assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'latest', 'soft visible hold bypassed');
+      assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'latest', 'visible topic updated');
       assert.deepEqual(w.stagedForce, [true]);
-      assert.equal(c.boardRelease, false);
       assert.equal(c.boardPending.composer, 'edit'); assert.equal(c.boardPending.notes, 'edit');
       assert.equal(w.input.value, 'unfocused textarea draft');
       assert.equal(w.noteDraft.text, 'unfocused board note');
@@ -619,8 +615,8 @@ for (const successor of ['delta', 'full']) {
         topics: [{ key: 'other', hash: 'ordinary', html: w.topicHTML('other', 'ordinary') }] });
       w.frame();
       assert.deepEqual(w.stagedForce, [true, false], 'ordinary successor stays unforced');
-      assert.equal(w.applied[1].topics.other, w.applied[0].topics.other, 'ordinary visible hold restored');
-      assert.equal(c.boardPending.other, 'read');
+      assert.equal(w.applied[1].topics.other.getAttribute('data-th'), 'ordinary');
+      assert.equal(c.boardPending.other, undefined);
     });
   }
 }
@@ -635,8 +631,8 @@ test('ordinary board recovery does not acquire manual refresh intent', () => {
     topics: [{ key: 'other', hash: 'latest', html: w.topicHTML('other', 'latest') }] });
   w.frame();
   assert.deepEqual(w.stagedForce, [false]);
-  assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'old');
-  assert.equal(c.boardPending.other, 'read');
+  assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'latest');
+  assert.equal(c.boardPending.other, undefined);
 });
 
 function jsonCoalescedWorld() {
@@ -696,8 +692,8 @@ for (const successor of ['initial', 'revision', 'topic']) {
       events['board-json-delta']({ rev: 'ordinary', changed: { other: 'ordinary' } });
       w.frame();
       assert.deepEqual(w.stagedForce, [true, false], 'ordinary JSON update stays unforced');
-      assert.equal(w.applied[1].topics.other, w.applied[0].topics.other);
-      assert.equal(c.boardPending.other, 'read');
+      assert.equal(w.applied[1].topics.other.getAttribute('data-th'), 'ordinary');
+      assert.equal(c.boardPending.other, undefined);
     });
   }
 }
@@ -708,8 +704,6 @@ test('stream force-resync preserves unfocused drafts, answers, heights, lazy his
   w.streams[0].handlers.events.region({ name: 'board', hash: 'after', html: {
     topics: nextTopics, order: Object.keys(nextTopics), hashes: {}
   } });
-  assert.equal(w.releaseDuringStage(), true);
-  assert.equal(c.boardRelease, false, 'temporary release restored');
   assert.equal(c.boardPending.composer, 'edit'); assert.equal(c.boardPending.notes, 'edit');
   assert.equal(input.value, 'unfocused textarea draft'); assert.equal(popup.text, 'popup draft');
   assert.equal(noteDraft.text, 'unfocused board note'); assert.equal(scroller.scrollTop, 240);

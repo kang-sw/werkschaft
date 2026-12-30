@@ -5,7 +5,7 @@
   // to 18 slotted items (card-kind icons for active & +/-1..+/-2, graduated
   // vernier ticks for outer items). Freezes the sliding window during pointer
   // scrub so pointer capture never breaks, throttles scrub aligns to at most
-  // 1 rAF/frame (zero idle rAF), and defers boardFlushViewed until pointerup.
+  // 1 rAF/frame (zero idle rAF).
   var DIAL_MAX = 18;
   var DIAL_SLOT = 22;
   var DIAL_SCRUB_STEP = 16;
@@ -237,18 +237,12 @@
         sb.textContent = badge.text;
         tip.appendChild(sb);
       }
-      var asks = dialCardHasAsks(card), held = card.hasAttribute("data-board-held");
+      var asks = dialCardHasAsks(card);
       if (asks) {
         var ab = doc.createElement("span");
         ab.className = "d-board-dial-tip-badge d-board-dial-tip-ask";
         ab.textContent = wsT("js.board.dial.asks");
         tip.appendChild(ab);
-      }
-      if (held) {
-        var hb = doc.createElement("span");
-        hb.className = "d-board-dial-tip-badge d-board-dial-tip-held";
-        hb.textContent = wsT("js.board.dial.held");
-        tip.appendChild(hb);
       }
       tip.hidden = false;
     }
@@ -289,7 +283,6 @@
     var vtier = boardDialVtier(idx - active);
     var title = dialCardTitle(card);
     var asks = dialCardHasAsks(card);
-    var held = card.hasAttribute("data-board-held");
     var closed = card.classList.contains("closed");
     var isCard = card.hasAttribute("data-card");
     var iconKind = dialCardIconKind(card);
@@ -310,7 +303,6 @@
     dialSetAttr(btn, "data-vtier", String(vtier));
     dialSetAttr(btn, "data-edge", (isFirstEdge || isLastEdge) ? "1" : null);
     dialSetAttr(btn, "data-ask", asks ? "1" : null);
-    dialSetAttr(btn, "data-held", held ? "1" : null);
     dialSetAttr(btn, "data-closed", closed ? "1" : null);
     dialSetAttr(btn, "data-kind", isCard ? "card" : "topic");
     dialSetAttr(btn, "data-icon", iconKind);
@@ -476,9 +468,6 @@
       setTimeout(function () { dialSwallowClick = false; }, 0);
       if (commit && finalIdx >= 0 && finalIdx < dialCards.length) {
         anchorSelect(dialCards[finalIdx], { smooth: false, keep: true });
-      }
-      if (commit && Object.keys(boardPending).length) {
-        boardFlushViewed(true);
       }
       if (typeof virtualReconcile === "function") virtualReconcile();
       boardDialSync();

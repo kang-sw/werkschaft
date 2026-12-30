@@ -10,15 +10,12 @@ function harness(docked = false) {
     onSessionReset(f) {listeners.reset = f;},
     doc: {addEventListener(n, f) {listeners[n] = f;}}, window: {},
     setTimeout(f) {timers.set(++timer, f); return timer;}, clearTimeout(t) {timers.delete(t);},
-    boardOwn: {}, boardRelease: false, boardRendered: null, boardPaged: {},
-    boardPending: {}, boardImmediate: {}, boardSnap: null});
+    boardOwn: {}, boardRendered: null, boardPaged: {},
+    boardPending: {}, boardImmediate: {}});
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-staging.js'), c);
-  vm.runInContext(`boardWithSnap = function(f){return f();};
-    boardGuards = function(){return ${docked ? '[]' : '["T"]'};};
-    topicSeen = function(n){return n.hash;}; topicKey = function(){return 'T';};
-    anchorNode = function(){return live;}; boardExposed = function(){return true;};
-    boardRenderBlockers = function(){return [live];}; editing = function(){return false;};
-    boardFlushViewed = function(){flushes++; if (canonical) boardStageSnap(canonical);};
+  vm.runInContext(`boardBoxes = function(){return window.WsCards.docked();};
+    q = function(){return [];}; topicSeen = function(n){return n.hash;};
+    boardFlushViewed = function(){flushes++; if (canonical) boardStageInput(canonical);};
     var flushes = 0, canonical = null;
     var live = {querySelector:function(){return null;}, contains:function(){return false;}};
     window.WsCards = {docked:function(){return ${docked ? '[live]' : '[]'};}};`, c);
@@ -27,12 +24,12 @@ function harness(docked = false) {
   c.boardRendered = {topics: {T: old}};
   const input = n => ({topics: {T: n}, order: ['T']});
   const signal = (phase, extra = {}) => listeners['wb-topic-close-admission']({detail: {rid: 'r', incarnation: 'i', topic: 'T', phase, ...extra}});
-  return {c, old, closed, timers, input, signal, reset: () => listeners.reset(), stage: n => c.boardStageSnap(input(n))};
+  return {c, old, closed, timers, input, signal, reset: () => listeners.reset(), stage: n => c.boardStageInput(input(n))};
 }
 for (const docked of [false, true]) test(`user close admits closed canonical bytes, docked=${docked}`, () => {
   const h = harness(docked);
   h.signal('start');
-  assert.equal(h.stage({hash: 'intermediate', classList: {contains: () => false}}).topics.T, h.old);
+  assert.equal(h.stage({hash: 'intermediate', classList: {contains: () => false}}).topics.T.hash, 'intermediate');
   assert.equal(h.stage(h.closed).topics.T, h.closed);
   assert.equal(h.c.boardUserCloses.size, 0);
   assert.equal(Object.keys(h.c.boardPending).length, 0);
@@ -40,19 +37,19 @@ for (const docked of [false, true]) test(`user close admits closed canonical byt
 test('confirmed retries buffered canonical close through staging', () => {
   const h = harness();
   h.c.canonical = h.input(h.closed);
-  assert.equal(h.stage(h.closed).topics.T, h.old);
   h.signal('start'); h.signal('confirmed');
   assert.equal(h.c.flushes, 1);
   assert.equal(h.c.boardRendered.topics.T, h.closed);
 });
-for (const reason of ['agent', 'cancel', 'rid', 'incarnation', 'reset', 'expiry']) test(`${reason} preserves reading protection`, () => {
+for (const reason of ['agent', 'cancel', 'rid', 'incarnation', 'reset', 'expiry']) test(`${reason} admits live updates without an owner marker`, () => {
   const h = harness();
   if (reason !== 'agent') h.signal('start', reason === 'rid' ? {rid: 'other'} : reason === 'incarnation' ? {incarnation: 'other'} : {});
   if (reason === 'cancel') h.signal('cancel');
   if (reason === 'reset') h.c.boardOwn = {};
   if (reason === 'expiry') for (const f of h.timers.values()) f();
-  assert.equal(h.stage(h.closed).topics.T, h.old);
-  assert.ok(h.c.boardPending.T);
+  assert.equal(h.stage(h.closed).topics.T, h.closed);
+  assert.equal(h.c.boardPending.T, undefined);
+  assert.equal(h.c.boardImmediate.T, undefined);
   assert.equal(h.c.boardUserCloses.size, 0);
 });
 

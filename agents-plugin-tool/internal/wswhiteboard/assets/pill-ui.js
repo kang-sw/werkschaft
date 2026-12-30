@@ -75,22 +75,6 @@
         botArrow = arr;
       }
       p.appendChild(arr);
-      if (edge === "top") {
-        var updates = d.createElement("button");
-        updates.type = "button";
-        updates.className = "oq-updates";
-        updates.hidden = true;
-        updates.title = arr.title;
-        p.appendChild(updates);
-        var pull = d.createElement("button");
-        pull.type = "button";
-        pull.className = "oq-pull";
-        pull.hidden = true;
-        pull.title = wsT("js.board.hold.pull");
-        pull.setAttribute("aria-label", pull.title);
-        pull.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>';
-        p.appendChild(pull);
-      }
       KINDS.forEach(function (k) {
         var b = d.createElement("button");
         b.type = "button";
@@ -176,13 +160,10 @@
   // with a note (noted items are a subset of the answered ones).
   function atTop() { return (root ? root.scrollTop : window.scrollY) <= 4; }
   function show(edge, list, width, home, goal) {
-    var p = pills[edge], pending = edge === "top" && st.pending > 0;
+    var p = pills[edge];
     if (edge === "bot") botHasQuestions = list.length > 0;
     var unreadOn = edge === "bot" && st.unread > 0;
-    // The top capsule has nothing to offer at the very top with no board
-    // update pending (no item above either); a latched change keeps it.
-    var hide = edge === "top" ? !pending && !list.length && home : !list.length && !unreadOn;
-    var label = pending ? wsT("js.board.hold.pill") + " " + st.pending : "";
+    var hide = edge === "top" ? !list.length && home : !list.length && !unreadOn;
     var groups = { open: [], held: [], ans: [], nt: [] };
     list.forEach(function (el) {
       if (answered(el)) {
@@ -195,7 +176,7 @@
     });
     target[edge] = {};
     KINDS.forEach(function (k) { var g = groups[k]; if (g.length) target[edge][k] = edge === "top" ? g[g.length - 1] : g[0]; });
-    var shape = [hide, label, edge === "bot" && st.unread > 0 ? st.unread : 0, groups.open.length, groups.held.length, groups.ans.length, groups.nt.length].join("|");
+    var shape = [hide, edge === "bot" && st.unread > 0 ? st.unread : 0, groups.open.length, groups.held.length, groups.ans.length, groups.nt.length].join("|");
     if (shape === p.wbShape) {
       // The invisible copy supplies the new intrinsic width while the real
       // capsule still presents its old width. Both were read before writes.
@@ -218,14 +199,6 @@
     }
     if (p.hidden !== hide) p.hidden = hide;
     if (edge === "bot") syncUnread();
-    p.classList.toggle("board-updated", !!pending);
-    if (edge === "top") {
-      var updates = p.querySelector(".oq-updates");
-      if (updates.hidden !== !pending) updates.hidden = !pending;
-      if (updates.textContent !== label) updates.textContent = label;
-      var pull = p.querySelector(".oq-pull");
-      if (pull.hidden !== !pending) pull.hidden = !pending;
-    }
     Array.prototype.forEach.call(p.querySelectorAll(".oq-seg"), function (b) {
       var k = b.getAttribute("data-k"), g = groups[k] || [];
       if (b.hidden !== !g.length) b.hidden = !g.length;
@@ -495,11 +468,7 @@
       }
     }
     return function activate(e) {
-      if (edge === "top" && e.target.closest && e.target.closest(".oq-pull")) {
-        if (st.apply) st.apply();
-        return;
-      }
-      if (edge === "top" && e.target.closest && e.target.closest(".oq-arr, .oq-updates")) {
+      if (edge === "top" && e.target.closest && e.target.closest(".oq-arr")) {
         if (st.home) st.home();
         else if (window.wbHistory && window.wbHistory.jump) window.wbHistory.jump(pills.top, { top: 0, behavior: "instant" });
         else (root || window).scrollTo({ top: 0, behavior: "instant" });

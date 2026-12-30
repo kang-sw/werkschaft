@@ -414,7 +414,6 @@
         },
         adopted: function (n) {
           if (window.wbHistory) window.wbHistory.init(n);
-          watchBoard(n);
           bandBoard(n);
           restoreOpen(n);
           mountFrames(n);
@@ -489,9 +488,6 @@
       onPreview: function (node) {
         if (!node) return;
         if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) window.WsBoardAnchor.hydrate(node, { immediate: true });
-        var pk = topicKey(node);
-        var pending = pk !== null ? boardPending[pk] : null;
-        if (pk !== null && pending && pending !== "edit" && pending !== "selection" && boardLatest && boardLatest.html) patchOverviewPreview(boardLatest.html);
         var cur = (window.WsOverview && window.WsOverview.previewNode && window.WsOverview.previewNode()) || node;
         if (cur) {
           mountFrames(cur);
@@ -522,7 +518,6 @@
     root.removeAttribute("data-file-preview"); filePreviewBack = null;
     cancelGallery(); galNarrow = false;
   }
-  boardBoxes().forEach(watchBoard);
   function capturePreviewFocus(root) {
     var act = doc.activeElement;
     if (!act || !root || !root.contains || !root.contains(act)) return null;
@@ -651,7 +646,6 @@
     frameKept(reuse);
     bandBoard(target);
     if (window.wbHistory) { window.wbHistory.init(target); window.wbHistory.restore(target, history); }
-    watchBoard(target);
     restoreOpen(target);
     fmtTimes(target);
     sweepOutImgs(target);

@@ -162,7 +162,6 @@ function armIdle() {
     idleTimer = 0;
     if (g !== gen || inputHeld()) return;
     mode = READING;
-    freeFlushScrolledOutHeld();
     if (typeof CustomEvent === "function") doc.dispatchEvent(new CustomEvent("ws-board-scroll-idle"));
     try { if (window.parent !== window) window.parent.wsBoardScrollIdle?.(); } catch (e) { /* cross-origin parent */ }
   }, IDLE_MS);

@@ -1053,11 +1053,12 @@ function retainedDraftFixture() {
     syncBoardNote: noop, indexFrames: noop, bindCapsuleNotes: noop, applySent: noop, syncChips: noop,
     requestAnimationFrame: (fn: () => void) => queued.push(fn),
     queueRegionApply: (ev: { hash: string; html: unknown }) => queued.push(() => ctx.swap("board", ev.hash, ev.html)),
-    boardSwapIsolated(hash: string, html: unknown, _still: boolean, explicit: boolean) {
-      const previous = ctx.boardRelease;
-      ctx.boardRelease = explicit;
-      try { ctx.swap("board", hash, html); } finally { ctx.boardRelease = previous; }
+    pendingRegions: new Map(),
+    wsWritePhase(fn: () => void) {
+      queued.push(fn);
+      return { cancel() { const i = queued.indexOf(fn); if (i >= 0) queued.splice(i, 1); } };
     },
+    boardSwapIsolated(hash: string, html: unknown) { ctx.swap("board", hash, html); },
     swap(_region: string, hash: string, html: unknown) {
       const apply = ctx.boardJsonPrepare(hash, html);
       if (apply) return apply();
@@ -1070,8 +1071,6 @@ function retainedDraftFixture() {
         section.isConnected = false;
         if (next) doc.body.appendChild(next);
       }
-      ctx.boardRecordPending();
-      ctx.boardPendingBadge();
       ctx.boardJsonApplied(html, before);
     },
   });
@@ -1131,7 +1130,11 @@ function retainedDraftFixture() {
     assert.equal(conflictBars(card)[0], bar);
   }
   function click(action: string) { bar.querySelector(".wb-csr-conflict-" + action)!.emit("click"); }
-  function drain() { for (const fn of queued.splice(0)) fn(); assert.equal(queued.length, 0); }
+  function drain() {
+    // A legacy release schedules a write which queues one region apply.
+    for (let i = 0; i < 2; i++) for (const fn of queued.splice(0)) fn();
+    assert.equal(queued.length, 0);
+  }
   function startCopy() {
     let resolve!: () => void;
     write = new Promise<void>(done => { resolve = done; });
@@ -1162,7 +1165,7 @@ for (const kind of ["delta", "snapshot", "fallback", "downgrade"]) {
       assert.equal(conflictBars(f.card).length, 0);
       f.drain();
       assert.deepEqual(Object.keys(f.ctx.boardPending), []);
-      assert.equal(f.ctx.wbPill.pending, 0);
+      assert.equal(f.ctx.wbPill.pending, undefined);
       assert.equal(f.section.isConnected, false);
       const active = f.doc.querySelectorAll('[id="item-1"]');
       assert.equal(active.length, kind === "fallback" ? 1 : 0);
@@ -1193,7 +1196,7 @@ test("retained draft release preserves sibling controls, selection and IME until
   f.ctx.virtualComposing = null;
   f.doc.emit("compositionend", { target: other });
   f.drain();
-  assert.equal(f.ctx.wbPill.pending, 0);
+  assert.equal(f.ctx.wbPill.pending, undefined);
   assert.equal(f.doc.body.children.length, 0);
 });
 
@@ -1278,8 +1281,8 @@ function transitionFixture() {
   Object.assign(ctx, {
     boardLatest: null, boardRendered: null, boardSeen: {}, boardHome: noop, boardApplyPending: noop,
     onSessionReset: noop, wsT: (key: string) => key, math: noop, bindCapsuleNotes: noop, syncChips: noop,
-    boardAdmitUserCloses: noop, boardRecordPending: noop, boardPendingBadge: noop, boardHoldIndicators: noop,
-    boardApplied: noop, boardPendingNames: () => Object.keys(ctx.boardPending), pageHidden: () => false,
+    boardOwn: {}, boardAdmitUserCloses: noop,
+    boardApplied: noop, pageHidden: () => false,
     anchorRelayout: noop, anchorNode: (key: string) => key === "t:alpha" ? section : beta,
     q: (sel: string, root: Element) => root.querySelectorAll(sel),
     swap: (_region: string, hash: string) => swaps.push(hash),

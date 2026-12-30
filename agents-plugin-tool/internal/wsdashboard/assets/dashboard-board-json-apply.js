@@ -51,7 +51,7 @@
     });
     return update;
   }
-  function boardJsonPrepare(hash, input, still) {
+  function boardJsonPrepare(hash, input, still, blocked) {
     if (boardJsonLegacyApply || !boardJsonActive || !input || !input.boardJson) return null;
     if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return function () { return "coalesced"; }; }
     var el = region("board"), fallback = false;
@@ -96,10 +96,10 @@
         (previous.order.length !== input.order.length || input.order.some(function (key, i) { return previous.order[i] !== key; }));
       var mutations = 0, insertedTotal = 0, shellChanged = boardJsonAppliedShell !== input.shellHTML;
       var anyHistoryChanged = false, anyItemsChanged = false;
-      boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : previous, input: input } : null;
       boardLatest = { hash: hash, html: input };
       boardImmediate = Object.create(null);
       boardAdmitUserCloses(input.topics);
+      Object.keys(boardOwn).forEach(function (key) { delete boardOwn[key]; });
       // Replay held keys even on a metadata-only tail.
       var priorPending = boardPending;
       var changes = input.projections ? new Set(boardJsonDirty) : input.order;
@@ -215,7 +215,6 @@
           window.wbHistory.restore(target, history);
           if (taken && taken.history) window.wbHistory.restore(target, taken.history);
         }
-        if (typeof watchBoard === "function") watchBoard(target);
         if (typeof restoreOpen === "function") restoreOpen(target);
         if (typeof fmtTimes === "function") fmtTimes(target);
         if (typeof sweepOutImgs === "function") sweepOutImgs(target);
@@ -243,6 +242,7 @@
         delete boardPending[name];
       }
       changes.forEach(function (name) {
+        if (blocked?.has(name)) { boardPending[name] = "failed"; return; }
         var section = boardJsonSection(name);
         if (!section) {
           boardJsonStats.slowReasons.missing++; unpatched[name] = true; fallback = true; return;
@@ -376,13 +376,8 @@
         boardJsonReconcileDirty = false;
       }
       boardJsonFramePending = Object.create(null);
-      boardRecordPending();
-      var pill = window.wbPill, pendingCount = boardPendingNames().length;
-      if (shellChanged || reconcileDirty || anyHistoryChanged || anyItemsChanged || insertedTotal ||
-          pendingCount || !pill || pill.pending !== pendingCount || pill.home !== boardHome || pill.apply !== boardApplyPending) {
-        boardPendingBadge();
-      }
-      boardHoldIndicators(); boardApplied();
+      if (shellChanged || reconcileDirty || anyHistoryChanged || anyItemsChanged || insertedTotal) window.wbPill?.update?.();
+      boardApplied();
       if (perTopic) {
         var ov = window.WsOverview;
         var liveNow = ov && ov.previewNode ? ov.previewNode() : null;
@@ -424,7 +419,7 @@
   // Disconnected editors can signal completion by topic on the document.
   function boardJsonRetry(event) {
     // A queued retry alone does not imply outstanding work.
-    if (!boardJsonActive || !boardJsonInput || boardJsonRetryPending || (!Object.keys(boardPending).length && !boardJsonReconcileDirty) || pageHidden()) return;
+    if (!boardJsonActive || !boardJsonInput || boardJsonRetryPending || (!Object.values(boardPending).some(function (reason) { return reason !== "failed"; }) && !boardJsonReconcileDirty) || pageHidden()) return;
     if (event && event.type === "wb:note-change") {
       var detail = event.detail;
       if (detail && (detail.reason === "input" || (detail.topic && !boardPending[detail.topic]))) return;

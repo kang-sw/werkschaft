@@ -14,7 +14,6 @@ function anchorTakeOrderChange() { return false; }
 function anchorMark() {}
 function anchorRailInset() { return 0; }
 function anchorDiscardMutations() {}
-function freeFlushScrolledOutHeld() {}
 function virtualReset() {}
 `;
 

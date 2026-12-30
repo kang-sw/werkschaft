@@ -130,7 +130,7 @@
   }
   function boardJsonHydrate(n) {
     mermaid([n]); math([n]);
-    restoreOpen(n); fmtTimes(n); sweepOutImgs(n); watchBoard(n);
+    restoreOpen(n); fmtTimes(n); sweepOutImgs(n);
     if (window.wbHistory) window.wbHistory.init(n);
     // mountFrames skips its own root, and the patcher may still move a frame
     // placeholder replaced on its own: mount it once the patch is done.
@@ -305,7 +305,6 @@
     if (!result.ok) return null;
     if (snapshot) boardMotionReset();
     boardJsonActive = true;
-    boardFailed = null;
     boardJsonStats[snapshot ? "snapshots" : "deltas"]++;
     var sh = boardJsonCtrl.shell(), old = boardJsonInput;
     var shellChanged = sh.ref !== boardJsonShellRef;
@@ -409,7 +408,7 @@
     if (!boardJsonActive || !boardJsonCtrl || !section || section.hasAttribute("data-wb-virtual")) return false;
     return boardJsonCtrl.adopt(section);
   }
-  // The legacy whole-topic editor hold sources (boardStageSnap): keyed
+  // The legacy whole-topic editor hold sources: keyed
   // patching protects these itself, so no legacy swap may replace them.
   function boardJsonEditorHeld(name, section) {
     if (boardJsonModule.defaultIsProtected(section, boardJsonComposition.isComposing) ||

@@ -305,15 +305,14 @@
       "rejections", "downgrades", "inserted", "mutations", "retries", "adopted"]);
     if (stats?.slowReasons) jsonStats.slowReasons = counters(stats.slowReasons, ["overview", "coalesced",
       "missing", "virtual", "framePending", "shell", "order", "removed", "panelVersion", "history", "projection"]);
-    var latest = boardLatest?.hash, pill = window.wbPill?.pending;
+    var latest = boardLatest?.hash;
     return {
       renderedHash: region("board")?.getAttribute("data-h") ?? null,
       latestHash: typeof latest === "string" || Number.isFinite(latest) ? latest : null,
       pending: Object.keys(boardPending).map(function (key) {
         var reason = boardPending[key];
-        return { key: key, reason: ["selection", "edit", "read"].includes(reason) ? reason : "pending" };
+        return { key: key, reason: ["selection", "edit", "failed"].includes(reason) ? reason : "pending" };
       }),
-      pillCount: Number.isFinite(pill) ? pill : 0,
       overviewOn: !!window.WsOverview?.active(),
       afterApplyKeys: Object.keys(boardAfterApply).filter(function (key) { return !!boardAfterApply[key]; }),
       hostSelectionHeld: !!hostSelectionHeld,

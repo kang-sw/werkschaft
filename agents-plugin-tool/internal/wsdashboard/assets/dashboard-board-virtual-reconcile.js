@@ -76,7 +76,6 @@
       virtualPostPending.delete(s);
       if (!s || (deferred && s.isConnected === false)) continue;
       var imm = immAll || !!(immSet && immSet.has(s)), k = topicKey(s);
-      if (typeof watchBoard === "function") watchBoard(s);
       if (typeof bandBoard === "function") bandBoard(s);
       if (imm && typeof mountFrames === "function") mountFrames(s);
       else if (typeof mountFramesPaced === "function") mountFramesPaced(s);

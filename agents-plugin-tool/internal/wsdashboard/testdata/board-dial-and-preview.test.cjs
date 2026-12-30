@@ -408,7 +408,7 @@ test('dial rotary vernier structure, card-kind SVGs, smooth scroll, and 0-write 
   // Ask ring reads data-open-asks, NEVER .card.policy inside topic body
   assert.equal(dots[0].getAttribute('data-ask'), '1');
   assert.equal(dots[1].getAttribute('data-ask'), null);
-  assert.equal(dots[1].getAttribute('data-held'), '1');
+  assert.equal(dots[1].hasAttribute('data-held'), false);
   assert.equal(dots[2].getAttribute('data-closed'), '1');
   assert.equal(dots[3].getAttribute('data-kind'), 'card');
   // Distinct SVG icon classification across all board card kinds
@@ -497,7 +497,7 @@ test('dial scroll recenters the pooled window in both directions', () => {
   assert.equal(track.children.find(d => d.getAttribute('data-idx') === '9').getAttribute('aria-current'), 'true');
 });
 
-test('dial scrub >18 freezes window, throttles aligns to 1 rAF/frame, defers flush to pointerup', () => {
+test('dial scrub >18 freezes window, throttles aligns to 1 rAF/frame, never flushes pending edits', () => {
   const specs = Array.from({ length: 24 }, (_, i) => ({ topic: 't' + i }));
   const { dom, grid } = buildDialContext(specs, { active: 10, pending: true });
   const dial = grid.children[1];
@@ -513,7 +513,7 @@ test('dial scrub >18 freezes window, throttles aligns to 1 rAF/frame, defers flu
   dom.doc.dispatch('pointermove', { pointerId: 1, clientY: 116, preventDefault() {} });
   dom.doc.dispatch('pointermove', { pointerId: 1, clientY: 148, preventDefault() {} });
   assert.equal(dom.stats.rafs, 1, 'at most 1 rAF queued across multiple moves in a frame');
-  assert.equal(dom.stats.flushes, 0, 'boardFlushViewed deferred while scrubbing');
+  assert.equal(dom.stats.flushes, 0, 'no flush while scrubbing');
   assert.equal(dots[0].getAttribute('data-idx'), initialFirstIdx, 'sliding window frozen during scrub');
 
   dom.flushRaf();
@@ -522,7 +522,7 @@ test('dial scrub >18 freezes window, throttles aligns to 1 rAF/frame, defers flu
   assert.equal(dom.stats.flushes, 0);
 
   dom.doc.dispatch('pointerup', { pointerId: 1 });
-  assert.equal(dom.stats.flushes, 1, 'boardFlushViewed runs on pointerup');
+  assert.equal(dom.stats.flushes, 0, 'pointerup does not release drafts');
   assert.equal(dom.rafQueue.length, 0, 'zero idle rAF after pointerup');
 });
 

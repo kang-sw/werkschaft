@@ -13,15 +13,12 @@ function boardWorld() {
   c.boardGuards = holds => {
     holds.t1 = 'edit';
     holds.t2 = 'selection';
-    return c.boardRelease ? ['t1', 't2'] : ['t0', 't1', 't2'];
   };
-  c.boardRenderBlockers = () => [true];
   const prepare = c.prepareSwap;
   c.prepareSwap = (...args) => {
-    if (args[0] === 'board') attempts.push([args[1], c.boardRelease]);
+    if (args[0] === 'board') attempts.push(args[1]);
     return prepare(...args);
   };
-  c.boardPendingBadge();
   const revision = key => board.querySelector('[data-topic="' + key + '"] p').getAttribute('data-revision');
   const next = (rev = 'r2', keys = ['t0', 't1', 't2', 't3']) =>
     w.input(Object.fromEntries(keys.map(key => [key, w.createCard(key, false, rev)])));
@@ -32,7 +29,7 @@ function boardWorld() {
 }
 
 for (const phase of ['prepare', 'morph', 'hash write', 'dispose']) {
-  test('stream recovers once after ' + phase + ' and keeps read, edit and selection until released', () => {
+  test('stream recovers once after ' + phase + ' and keeps edit and selection while reading stays live', () => {
     const w = boardWorld(), { c } = w;
     const events = [], prepare = c.prepareSwap, settle = c.WsCards.settle, read = c.readAnswers, index = c.indexFrames;
     let armed = true;
@@ -54,28 +51,27 @@ for (const phase of ['prepare', 'morph', 'hash write', 'dispose']) {
     c.WsCards.settle = (...args) => { fail('morph'); return settle(...args); };
     c.indexFrames = (...args) => { fail('hash write'); return index(...args); };
     w.stream(w.next());
-    assert.deepEqual(w.attempts, [['b2', false], ['b2', false]]);
+    assert.deepEqual(w.attempts, ['b2', 'b2']);
     assert.deepEqual(events.slice(0, 2), ['board', 'aux']);
     if (phase !== 'prepare') assert.equal(events[2], 'disposed');
     assert.equal(w.aux.getAttribute('data-h'), 'b2');
     assert.equal(w.board.getAttribute('data-h'), 'b2');
-    assert.deepEqual({ ...c.boardPending }, { t0: 'read', t1: 'edit', t2: 'selection' });
-    assert.equal(c.wbPill.pending, 3);
+    assert.deepEqual({ ...c.boardPending }, { t1: 'edit', t2: 'selection' });
+    assert.equal(c.wbPill.pending, undefined);
     assert.equal(w.revision('t3'), 'r2');
     assert.equal(c.boardSeen['t:t3'], 'r2');
-    assert.equal(w.revision('t0'), 'r1');
+    assert.equal(w.revision('t0'), 'r2');
     assert.equal(w.errors.length, 1);
     assert.equal(w.errors[0][0], 'Dashboard region apply failed');
     assert.equal(w.errors[0][2], 'Error');
     assert.match(w.errors[0][3], /\d+:\d+/);
     assert.doesNotMatch(JSON.stringify(w.errors), /private/);
     assert.deepEqual(w.warnings, []);
-    assert.equal(c.wbPill.apply(), false);
-    assert.equal(w.revision('t0'), 'r2');
+    assert.equal(c.wbPill.apply, undefined);
     assert.equal(w.revision('t1'), 'r1');
     assert.equal(w.revision('t2'), 'r1');
-    assert.equal(c.wbPill.pending, 2);
-    assert.deepEqual(w.warnings.map(line => line[1]), ['edit', 'selection']);
+    assert.equal(c.wbPill.pending, undefined);
+    assert.deepEqual(w.warnings, []);
   });
 }
 
@@ -94,7 +90,7 @@ test('explicit recovery outside flush discards a stamped but incomplete graft', 
     throw Error('private entry');
   };
   c.boardSwapIsolated('b2', w.next('r2', ['t0']), true, true);
-  assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+  assert.deepEqual(w.attempts, ['b2', 'b2']);
   assert.equal(w.errors.length, 1);
   assert.deepEqual(w.errors[0].slice(0, 2), ['Board apply failed', 'apply']);
   assert.equal(old.getAttribute('data-th'), 'r2');
@@ -102,50 +98,93 @@ test('explicit recovery outside flush discards a stamped but incomplete graft', 
   assert.deepEqual(seen, ['r1', undefined]);
   assert.equal(c.boardSeen['t:t0'], 'r2');
   assert.equal(w.revision('t0'), 'r2');
-  assert.equal(c.boardRelease, false);
-  assert.equal(c.wbPill.pending, 0);
+  assert.equal(c.wbPill.pending, undefined);
 });
 
-for (const action of ['click', 'new stream']) {
-  test('double failure before boardLatest changes retains one retry until ' + action, () => {
+for (const idle of [false, true]) {
+  test('double failure retries once on ' + (idle ? 'idle snapshot' : 'next event') + ' and never loops', () => {
     const w = boardWorld(), { c } = w;
-    const prepare = c.prepareSwap;
-    c.prepareSwap = (...args) => {
-      if (args[0] === 'board') {
-        w.attempts.push(args[1]);
-        throw Error('private content');
-      }
-      return prepare(...args);
-    };
+    const snapshots = [];
+    c.connect = fresh => snapshots.push(fresh);
+    const original = c.readAnswers;
+    c.readAnswers = () => { throw Error('private body'); };
     const bad = w.next('r2', ['t3']);
     w.stream(bad);
     assert.deepEqual(w.attempts, ['b2', 'b2']);
     assert.equal(w.aux.getAttribute('data-h'), 'b2');
     assert.equal(w.board.getAttribute('data-h'), 'initial');
-    assert.equal(c.wbPill.pending, 1);
-    assert.equal(c.boardFailed.html, bad);
-    assert.equal(w.errors.length, 2);
+    assert.equal(c.boardPending.t3, 'failed');
+    assert.equal(c.boardFailed.topics.get('t3').spent, false);
+    assert.equal(c.wbPill.beforeNavigate(), true);
+    if (idle) w.drain();
+    w.stream(bad);
+    w.drain();
+    assert.equal(c.boardFailed.topics.get('t3').spent, true);
+    w.stream(bad);
+    w.drain();
+    assert.deepEqual(w.attempts, ['b2', 'b2', 'b2']);
+    assert.deepEqual(snapshots, idle ? [true] : []);
+    assert.equal(w.errors.length, 3);
     assert.doesNotMatch(JSON.stringify(w.errors), /private/);
-    c.prepareSwap = prepare;
-    if (action === 'new stream') {
-      w.stream(w.next('r3', ['t3']), 'b3');
-      assert.equal(c.boardFailed, null);
-      assert.equal(w.revision('t3'), 'r3');
-      assert.equal(c.wbPill.pending, 0);
-    }
-    assert.equal(c.wbPill.apply(), true);
+    c.readAnswers = original;
+    w.stream(w.input({ t3: bad.topics.t3, t0: w.createCard('t0', false, 'r3') }), 'b3');
+    assert.equal(w.revision('t3'), 'r1');
+    assert.equal(w.revision('t0'), 'r3');
+    assert.equal(c.boardPending.t3, 'failed');
+    const sibling = w.input({ t1: w.createCard('t1', false, 'r3') });
+    w.stream(sibling, 'b3-edit');
+    assert.equal(c.boardPending.t1, 'edit');
+    c.boardGuards = () => {};
+    w.fire('wb:note-change', { detail: { topic: 't1', reason: 'clear' } });
+    w.drain();
+    assert.equal(w.revision('t1'), 'r3');
+    assert.equal(w.revision('t3'), 'r1');
+    assert.deepEqual({ ...c.boardPending }, { t3: 'failed' });
+    w.stream(w.next('r4', ['t3']), 'b4');
     assert.equal(c.boardFailed, null);
-    assert.equal(w.revision('t3'), action === 'click' ? 'r2' : 'r3');
-    assert.equal(c.wbPill.pending, 0);
+    assert.equal(w.revision('t3'), 'r4');
+    assert.deepEqual(Object.keys(c.boardPending), []);
   });
 }
 
+test('duplicate JSON delivery preserves failure until the current revision commits', () => {
+  const w = boardWorld(), { c } = w;
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c);
+  const topic = { th: 'r2', after: '' };
+  c.boardJsonCtrl = {
+    applySnapshot: () => ({ ok: true, topics: ['t0'] }), shell: () => ({ ref: 's' }),
+    order: () => ['t0'], rev: () => 'b2', topic: () => topic, applied: () => null, captureTopic: () => () => '', assembleShell: () => '',
+  };
+  c.boardJsonSlow = false;
+  const receive = () => c.boardJsonReceive({}, true);
+  const first = receive();
+  const attempts = [];
+  c.boardJsonPrepare = (_hash, input) => {
+    attempts.push(input.rev);
+    throw Error('broken patch');
+  };
+  w.stream(first);
+  assert.equal(c.boardFailed.topics.get('t0').spent, false);
+  const duplicate = receive();
+  assert.equal(c.boardFailed.topics.get('t0').spent, false);
+  w.stream(first);
+  assert.equal(attempts.length, 2, 'stale input cannot spend a retry');
+  w.stream(duplicate);
+  assert.equal(c.boardFailed.topics.get('t0').spent, true);
+  w.stream(receive());
+  w.drain();
+  assert.equal(attempts.length, 3);
+  assert.equal(c.boardJsonSlow, false);
+  assert.equal(w.log.includes('morph'), false);
+  assert.equal(c.boardPending.t0, 'failed');
+});
+
 for (const prior of [false, true]) {
   for (const phase of ['prepare', 'morph']) {
-    test('failed stream ' + phase + ' resync retains failed bytes for a later pull, prior pending=' + prior, () => {
+    test('failed stream ' + phase + ' resync retains diagnostics until next event, prior pending=' + prior, () => {
       const w = boardWorld(), { c } = w;
-      if (prior) w.stream(w.next('r2', ['t0']), 'b2');
-      assert.equal(c.wbPill.pending, prior ? 1 : 0);
+      if (prior) w.stream(w.next('r2', ['t1']), 'b2');
+      assert.equal(c.wbPill.pending, undefined);
       w.attempts.length = 0;
       const input = w.next('r3', ['t3']);
       const owner = phase === 'prepare' ? c : c.WsCards;
@@ -157,25 +196,25 @@ for (const prior of [false, true]) {
       };
       w.stream(input, 'b3');
       assert.deepEqual(faults, Array(2).fill(['r3', phase === 'prepare' ? 'r1' : 'r3', 'r1']));
-      assert.deepEqual(w.attempts, [['b3', false], ['b3', false]]);
+      assert.deepEqual(w.attempts, ['b3', 'b3']);
       assert.equal(w.aux.getAttribute('data-h'), 'b3');
       assert.equal(w.board.getAttribute('data-h'), prior ? 'b2' : 'initial');
       assert.equal(c.boardRendered.topics.t3.getAttribute('data-th'), 'r1');
       assert.notEqual(c.boardSeen['t:t3'], 'r3');
-      assert.deepEqual({ ...c.boardPending }, prior ? { t0: 'read', t3: true } : { t3: true });
-      assert.equal(c.wbPill.pending, prior ? 2 : 1);
-      assert.ok(c.boardFailed.html === input);
+      assert.deepEqual({ ...c.boardPending }, prior ? { t1: 'edit', t3: 'failed' } : { t3: 'failed' });
+      assert.equal(c.wbPill.pending, undefined);
+      assert.equal(c.boardFailed.topics.get('t3').rev, 'r3');
       assert.deepEqual(w.errors.map(line => line[0]), ['Dashboard region apply failed', 'Board apply failed']);
       assert.doesNotMatch(JSON.stringify(w.errors), /SECRET/);
       assert.deepEqual(w.warnings, []);
       owner[key] = original;
-      assert.equal(c.wbPill.apply(), true);
-      assert.deepEqual(w.attempts.slice(2), [['b3', true]]);
+      w.stream(input, 'b3');
+      assert.deepEqual(w.attempts.slice(2), ['b3']);
       assert.equal(w.revision('t3'), 'r3');
-      assert.equal(w.revision('t0'), prior ? 'r2' : 'r1');
+      assert.equal(w.revision('t1'), 'r1');
       assert.equal(c.boardSeen['t:t3'], 'r3');
       assert.equal(w.board.getAttribute('data-h'), 'b3');
-      assert.equal(c.wbPill.pending, 0);
+      assert.equal(c.wbPill.pending, undefined);
       assert.equal(c.boardFailed, null);
     });
   }
@@ -197,7 +236,7 @@ test('early stream prepare failure uses the offered update before boardLatest ch
   assert.equal(w.revision('t3'), 'r3');
   assert.equal(w.aux.getAttribute('data-h'), 'b3');
   assert.equal(w.errors.length, 1);
-  assert.equal(c.wbPill.pending, 0);
+  assert.equal(c.wbPill.pending, undefined);
 });
 
 test('post-hash failure restores the old data-h before resync even with no pending keys', () => {
@@ -218,12 +257,12 @@ test('post-hash failure restores the old data-h before resync even with no pendi
   assert.equal(w.revision('t3'), 'r3');
   assert.equal(c.boardSeen['t:t3'], 'r3');
   assert.equal(w.errors.length, 1);
-  assert.equal(c.wbPill.pending, 0);
+  assert.equal(c.wbPill.pending, undefined);
   assert.equal(c.boardFailed, null);
 });
 
 for (const reason of ['generation', 'drag']) {
-  test(reason + ' and a retained read hold log only on explicit pulls', () => {
+  test(reason + ' leaves the last committed bytes in place without user warnings', () => {
     const w = boardWorld(), { c } = w;
     w.stream(w.next('r2', ['t0']));
     if (reason === 'drag') c.WsCards.dragging = () => true;
@@ -238,30 +277,11 @@ for (const reason of ['generation', 'drag']) {
     w.stream(w.next('r3', ['t0']), 'b3');
     if (reason === 'drag') assert.equal(c.boardDragHeld.hash, 'b3');
     else assert.equal(c.boardFailed.hash, 'b3');
-    assert.equal(c.wbPill.apply(null, { lifecycle: true }), false);
     assert.deepEqual(w.warnings, []);
-    assert.equal(c.wbPill.apply(), false);
-    assert.deepEqual(w.warnings.map(line => line[1]).sort(), [reason, 'read'].sort());
-    assert.ok(w.warnings.every(line => line[0] === 'Board apply skipped' && line.length === 2));
-    assert.equal(w.revision('t0'), 'r1');
-    assert.equal(c.wbPill.pending, 1);
+    assert.equal(w.revision('t0'), 'r2');
     assert.deepEqual(w.errors, []);
   });
 }
-
-test('resync no-op keeps the pending badge and lets navigation continue', () => {
-  const w = boardWorld(), { c } = w;
-  w.stream(w.next('r2', ['t0']));
-  const prepare = c.prepareSwap;
-  let count = 0;
-  c.prepareSwap = () => { if (++count === 1) throw Error(); };
-  assert.equal(c.wbPill.beforeNavigate(), true);
-  assert.equal(count, 2);
-  assert.equal(c.wbPill.pending, 1);
-  c.prepareSwap = prepare;
-  assert.equal(c.wbPill.apply(), true);
-  assert.equal(w.revision('t0'), 'r2');
-});
 
 test('stale explicit JSON pull uses current revision and stream coalescing is quiet', () => {
   const w = boardWorld(), { c } = w;
@@ -271,15 +291,13 @@ test('stale explicit JSON pull uses current revision and stream coalescing is qu
   const stale = json('r2');
   c.boardJsonInput = json('r3');
   c.boardLatest = { hash: stale.rev, html: stale };
-  c.boardPending.t0 = 'read';
-  c.boardRecordPending();
-  c.boardPendingBadge();
+  c.boardPending.t0 = 'edit';
   w.stream(stale, stale.rev);
   assert.deepEqual(w.warnings, []);
-  assert.equal(c.wbPill.apply(), true);
-  assert.deepEqual(w.attempts, [['r2', false], ['r3', true]]);
+  c.boardSwapIsolated(c.boardLatest.hash, c.boardLatest.html, true, true);
+  assert.deepEqual(w.attempts, ['r2', 'r3']);
   assert.equal(c.boardJsonStats.slowReasons.coalesced, 1);
-  assert.equal(c.wbPill.pending, 0);
+  assert.equal(c.wbPill.pending, undefined);
   assert.equal(c.boardLatest.hash, 'r3');
   assert.equal(w.board.getAttribute('data-h'), 'r3');
   assert.equal(w.revision('t0'), 'r3');
@@ -300,10 +318,10 @@ test('explicit JSON resync follows a revision that arrives during failed staging
     c.boardJsonInput = json('r4');
     throw Error('private topic');
   };
-  assert.equal(c.wbPill.apply(), true);
-  assert.deepEqual(w.attempts, [['b2', false], ['r3', true], ['r4', true]]);
+  c.boardSwapIsolated(c.boardLatest.hash, c.boardLatest.html, true, true);
+  assert.deepEqual(w.attempts, ['b2', 'r3', 'r4']);
   assert.equal(w.errors.length, 1);
-  assert.equal(c.wbPill.pending, 0);
+  assert.equal(c.wbPill.pending, undefined);
   assert.ok(c.boardLatest.html === c.boardJsonInput);
   assert.equal(w.board.getAttribute('data-h'), 'r4');
   assert.equal(w.revision('t0'), 'r4');
@@ -338,7 +356,7 @@ test('close admission restores only its consumed timer, including after two fail
   w.advance(60000);
   assert.equal(c.boardUserCloses.size, 0);
   assert.equal(w.revision('t0'), 'r2');
-  assert.equal(c.wbPill.pending, 0);
+  assert.equal(c.wbPill.pending, undefined);
 });
 
 for (const origin of ['forced', 'own', 'close']) {
@@ -360,7 +378,7 @@ for (const origin of ['forced', 'own', 'close']) {
     const read = c.readAnswers;
     c.readAnswers = () => { c.readAnswers = read; throw Error('after staging'); };
     w.stream(input);
-    assert.deepEqual(w.attempts, [['b2', false], ['b2', false]]);
+    assert.deepEqual(w.attempts, ['b2', 'b2']);
     if (origin === 'own') assert.ok(w.board.querySelector('[data-topic="t0"] #e2.owner'));
     else assert.equal(w.revision('t0'), 'r2');
     assert.equal(c.boardUserCloses.size, 0);
@@ -372,56 +390,24 @@ for (const origin of ['forced', 'own', 'close']) {
   });
 }
 
-test('owner receipt and simultaneous edit, selection and external changes survive a failed pull', () => {
-  const w = boardWorld(), { c } = w;
-  function history(section) {
-    const h = w.el('div', { cls: ['wb-history'], attrs: { 'data-history': 'thread' } });
-    section.appendChild(h);
-    return h.appendChild(w.el('div', { cls: ['history-live'] }));
-  }
-  history(w.nodes[0]);
-  c.boardSeed();
-  const input = w.next();
-  history(input.topics.t0).appendChild(w.el('article', { cls: ['wb-entry', 'owner'], attrs: { id: 'e2' } }));
-  w.stream(input);
-  assert.deepEqual({ ...c.boardPending }, { t0: 'read', t1: 'edit', t2: 'selection' });
-  c.boardOwn.t0 = true;
-  const read = c.readAnswers;
-  c.readAnswers = () => { c.readAnswers = read; throw Error('after owner staging'); };
-  assert.equal(c.wbPill.apply(), false);
-  assert.deepEqual({ ...c.boardPending }, { t0: true, t1: 'edit', t2: 'selection' });
-  assert.equal(c.wbPill.pending, 3);
-  assert.equal(w.board.querySelectorAll('#e2.owner').length, 1);
-  assert.equal(w.revision('t0'), 'r1');
-  assert.equal(w.errors.length, 1);
-  assert.deepEqual(w.warnings.map(line => line[1]).sort(), ['edit', 'pending', 'selection']);
-  assert.equal(c.wbPill.apply(), false);
-  assert.equal(w.revision('t0'), 'r2');
-  assert.equal(w.board.querySelectorAll('#e2.owner').length, 1);
-  assert.deepEqual({ ...c.boardPending }, { t1: 'edit', t2: 'selection' });
-  assert.equal(c.wbPill.pending, 2);
-});
-
-test('a remaining owner hold fails an explicit pull and logs only the reason', () => {
-  const w = boardWorld(), { c } = w;
-  w.stream(w.next('r2', ['t0']));
-  c.boardOwn.t0 = true;
-  c.boardOwnerSnapshot = old => ({ source: old, external: true });
-  assert.equal(c.wbPill.apply(), false);
-  assert.equal(c.boardPending.t0, true);
-  assert.equal(c.wbPill.pending, 1);
-  assert.deepEqual(w.warnings, [['Board apply skipped', 'pending']]);
-});
-
-test('badge redraw failure cannot prevent navigation or discard the retry', () => {
-  const w = boardWorld(), { c } = w;
-  w.stream(w.next('r2', ['t0']));
-  c.wbPill.update = () => { throw Error('private content'); };
-  assert.equal(c.wbPill.beforeNavigate(), true);
-  assert.equal(c.wbPill.pending, 1);
-  assert.equal(w.attempts.length, 3);
-  assert.equal(c.boardRelease, false);
-  delete c.wbPill.update;
-  assert.equal(c.wbPill.apply(), true);
-  assert.equal(c.wbPill.pending, 0);
+test('automatic HTML release rechecks focus and composition and commits only the latest revision', () => {
+  const w = createWorld(2), { c } = w;
+  const editor = w.el('textarea');
+  editor.defaultValue = '';
+  w.nodes[0].appendChild(editor);
+  c.doc.activeElement = editor;
+  c.virtualComposing = new WeakRef(editor);
+  w.swap(w.input({ t0: w.createCard('t0', false, 'r2') }));
+  assert.equal(c.boardPending.t0, 'edit');
+  c.doc.activeElement = null;
+  w.fire('focusout', {}, editor);
+  w.drain();
+  assert.equal(c.boardPending.t0, 'edit');
+  w.swap(w.input({ t0: w.createCard('t0', false, 'r3') }));
+  c.virtualComposing = null;
+  w.fire('compositionend', {}, editor);
+  w.drain();
+  assert.deepEqual(Object.keys(c.boardPending), []);
+  assert.equal(w.board.querySelector('[data-topic="t0"]').getAttribute('data-th'), 'r3');
+  assert.equal(c.wbPill.pending, undefined);
 });

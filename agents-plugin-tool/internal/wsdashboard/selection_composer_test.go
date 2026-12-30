@@ -299,7 +299,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	// preRouterEligible (composer submit) reads assetsSkewed, declared in the
 	// stream-reload fragment.
 	source += selectionActualSource(t, read("dashboard-stream-reload.js"), []string{"ASSETS_TRIED ="}, nil, false)
-	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
+	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardReleaseFrame ="}, []string{"boardFlushViewed"}, false)
 	source += read("dashboard-bundles.js")
 	source += selectionActualSource(t, read("dashboard-animation.js"), nil, []string{"animationSpinBlocks"}, false)
 	source += selectionActualSource(t, selectionComposerSource(t), nil, nil, true)

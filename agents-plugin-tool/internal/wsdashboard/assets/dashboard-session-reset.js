@@ -153,17 +153,18 @@
     // bcol survives a fragment swap. End the pill before fetching, including
     // on a failed swap; bootSession's wbForm rebuilds it from the new board.
     if (window.wbPill) {
-      window.wbPill.pending = 0;
       if (window.wbPill.off) window.wbPill.off();
     }
     modeHash = ""; hiddenRegions = {}; treeRendered = entryRendered = panelRendered = null;
-    [boardReleaseFrame, swapDotFrame].forEach(function (id) { if (id) cancelAnimationFrame(id); });
-    [boardReleaseTimer, swapDotTimer, boardReturnTimer].forEach(clearTimeout);
-    boardReleaseFrame = swapDotFrame = boardReleaseTimer = swapDotTimer = boardReturnTimer = 0;
-    boardSeen = {}; boardRendered = boardLatest = boardOffered = boardSnap = null;
+    if (swapDotFrame) cancelAnimationFrame(swapDotFrame);
+    if (boardReleaseFrame) boardReleaseFrame.cancel();
+    boardReleaseFrame = null;
+    [swapDotTimer, boardReturnTimer].forEach(clearTimeout);
+    swapDotFrame = swapDotTimer = boardReturnTimer = 0;
+    boardSeen = {}; boardRendered = boardLatest = null;
     boardPending = Object.create(null); boardOwn = Object.create(null); boardImmediate = Object.create(null);
     boardPaged = Object.create(null); boardLone = Object.create(null); swapDotPending = Object.create(null);
-    boardAfterApply = []; boardChanges = []; boardRelease = boardReturnFresh = false;
+    boardAfterApply = []; boardReturnFresh = false;
     deferred = headHeld = boardDragHeld = null;
     openState = {};
     tlHeld = {}; tlPill = 0; tlAsks = -1; tlPerm = 0; tlN = -1; tlBase = null;

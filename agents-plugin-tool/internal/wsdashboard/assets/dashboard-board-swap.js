@@ -63,7 +63,7 @@
   };
   // A deferred board swap lands still (no board motion), so the board never
   // moves under a just-blurred input.
-  function prepareSwap(name, hash, html, still, forced, replay) {
+  function prepareSwap(name, hash, html, still, forced, blocked) {
     var el = region(name);
     if (!el) return;
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
@@ -90,8 +90,8 @@
     }
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
-    if (board && !replay && typeof boardJsonPrepare === "function" && html && html.boardJson) {
-      var jsonApply = boardJsonPrepare(hash, html, still);
+    if (board && typeof boardJsonPrepare === "function" && html && html.boardJson) {
+      var jsonApply = boardJsonPrepare(hash, html, still, blocked);
       if (jsonApply) { if (!jsonApply.dispose) jsonApply.dispose = function () {}; return jsonApply; }
     }
     // A rail render from before the layout change this page saw applied
@@ -123,14 +123,12 @@
           change.arrivals = boardLegacyArrivals(boardLatest.html, canonical, livePatch ? change : null);
         }
       }
-      boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
-      var staged = boardStageInput(boardLatest.html || html, forceBoard);
+      var staged = boardStageInput(boardLatest.html || html, forceBoard, blocked);
       if (staged === null && typeof html === "string") {
         // The next release retries only this unkeyable snapshot.
         boardLatest.raw = html;
-        boardRecordPending(); boardPendingBadge();
         finish();
         return;
       }
@@ -256,7 +254,6 @@
                   if (taken && taken.history) window.wbHistory.restore(n, taken.history);
                 }
                 if (stageJank) stageMark("disclosure");
-                watchBoard(n);
                 if (taken && taken.openDetails && typeof virtualRestoreOpen === "function") virtualRestoreOpen(n, taken.openDetails, { stashed: true });
                 restoreOpen(n);
                 fmtTimes(n);
@@ -337,11 +334,11 @@
         restoreScroll(scroll);
         if (board) {
           anchorSettle(anchored);
-          boardRecordPending(); boardPendingBadge(); boardHoldIndicators();
+          window.wbPill?.update?.();
           if (window.WsCards && window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
           if (typeof boardDialSync === "function") boardDialSync();
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
-          if (!boardRelease) boardReturnApply();
+          if (boardReturnTimer && boardReturnFresh && !Object.keys(boardPending).length) boardReturnApply();
           if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
           if (boardUpdate) {
             boardUpdate.arrivals = change ? change.arrivals : 0;

@@ -308,13 +308,13 @@ test('a new visible topic is admitted and positioned in place during momentum', 
   w.advance(281); w.drain(); stable(w);
 });
 
-test('explicit staged visible replacement gets in-place coordinates without dropping latest content', () => {
+test('live visible replacement gets in-place coordinates without dropping latest content', () => {
   const w = reading(), c = w.c;
   w.swap(w.input()); w.drain(); w.resetStats();
   w.fire('wheel', { deltaY: 10 });
   w.swap(w.input({ t3: w.createCard('t3', false, 'replace-visible') }));
-  assert.ok(c.boardPending.t3, 'visible external update is staged first');
-  c.boardFlushViewed(true); w.drain();
+  assert.equal(c.boardPending.t3, undefined);
+  w.drain();
   const live = w.board.querySelector('[data-topic="t3"]');
   assert.equal(live.getAttribute('data-th'), 'replace-visible');
   assert.ok(Number.isFinite(placedTop(w, live)), 'admitted replacement is positioned in place');
@@ -891,8 +891,6 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   c.boardApplyPending = () => {};
   c.boardApplied = () => {};
   c.boardPending = Object.create(null);
-  c.boardOffered = null;
-  c.boardChanges = [];
   c.boardRendered = null;
   c.boardLatest = null;
   c.syncWbUpdateItems = () => {};
@@ -904,23 +902,13 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   c.wbForm = () => { calls.wbForm++; };
   c.wbAgo = root => { calls.ago.push(root); };
   c.indexFrames = () => { calls.indexFrames++; };
-  c.wbPill = { pending: 0, home: c.boardHome, apply: c.boardApplyPending, update() { calls.pillUpdate++; } };
+  c.wbPill = { home: c.boardHome, update() { calls.pillUpdate++; } };
   c.WsTopicReply = { isOpen: () => false, activeTopic: () => '', activeBar: () => null, bind(root) { calls.replyBind.push(root); } };
   c.wbHistory = {
     ...c.kit,
     init(root) { calls.historyInit.push(root); },
     capture(sec) { calls.historyCapture.push(sec); return []; },
   };
-  c.boardPendingNames = () => Object.keys(c.boardPending);
-  c.boardRecordPending = () => { c.boardChanges = Object.keys(c.boardPending).map(k => ({ names: [k] })); };
-  c.boardPendingBadge = () => {
-    c.wbPill.pending = c.boardPendingNames().length;
-    c.wbPill.home = c.boardHome;
-    c.wbPill.apply = c.boardApplyPending;
-    c.wbPill.beforeNavigate = c.boardBeforeNavigate;
-    c.wbPill.update();
-  };
-
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c, { filename: 'dashboard-board-json.js' });
 
   const applied = new Map(), topics = new Map();
@@ -1075,7 +1063,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   assert.deepEqual(calls.bind, [corrWrap]);
   assert.equal(calls.bind.includes(sec0), false);
 
-  // 7. Pending badge updates both when deferred appears and when it clears back to 0.
+  // 7. Conflict reconciliation refreshes navigation once. Clearing a guard alone does not.
   resetCalls();
   topics.set('t0', makeTopic('t0', 'th0-g', ['e1', 'e2'], ['i1', 'i2']));
   nextPatch = (_sec, name) => name === 't0'
@@ -1084,7 +1072,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   inp = makeInput('r7', topics.get('t0'), topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r7', inp)();
-  assert.equal(c.wbPill.pending, 1);
+  assert.equal(c.boardPending.t0, 'edit');
   assert.equal(calls.pillUpdate, 1);
 
   resetCalls();
@@ -1094,8 +1082,8 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   inp = makeInput('r8', topics.get('t0'), topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r8', inp)();
-  assert.equal(c.wbPill.pending, 0);
-  assert.equal(calls.pillUpdate, 1);
+  assert.equal(c.boardPending.t0, undefined);
+  assert.equal(calls.pillUpdate, 0);
 
   // 8. Capture the incoming order before patching. Only rebind the form
   // when a change actually reaches the applied projection on release.
