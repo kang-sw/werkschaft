@@ -332,6 +332,7 @@ func (c *conv) setPermissionSelection(level PermissionLevel, strategy ApprovalSt
 	if err := c.r.writePermissionSelectionStrategy(rec.ReplyID, c.dir, level, strategyMode); err != nil {
 		return err
 	}
+	c.cancelLeadNativeAutoRejoin("permission selection changed")
 	narrowed = level.rank() < current.rank()
 	if rec.Lead {
 		wantAuto := strategy == ApprovalStrategyNativeAuto
@@ -436,6 +437,7 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 		narrowed = next.rank() < current.rank()
 	}
 	if mode != rec.selectedPermissionMode() {
+		c.cancelLeadNativeAutoRejoin("permission mode changed")
 		c.update(func(rec *Record) { rec.selectPermissionMode(mode) })
 		c.dirtyMode, c.reconcileMode = true, false
 	}
@@ -489,7 +491,7 @@ func (c *conv) reconcileLeadPermission() {
 	// The loop owns permission state, but Send updates the shared record
 	// concurrently. Copy it under mu before passing it by value.
 	rec := c.record()
-	if rec.Lead && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && !c.launchedNativeAuto {
+	if rec.Lead && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && !c.launchedNativeAuto && !c.leadNativeAutoRejoinPending() {
 		c.dirtyPermission = true
 	}
 	if mode := c.cutoverLaunchMode(); mode != "" {

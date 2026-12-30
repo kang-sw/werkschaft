@@ -325,6 +325,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	execLink := &hostedExecLink{}
 	cron := newCronHost()
 	defer cron.markReady()
+	companionHooks.nativeAutoHostsReady = cron.ready
 	alarmsHost := &userAlarmsHost{}
 	meetingsHost := &meetingHost{}
 	holders := newDashboardHolders(dir, logw, execLink, holderExecutable)

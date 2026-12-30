@@ -497,6 +497,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	if plannedNativeAuto {
 		launchRec := rec
+		launchRec.ComputerUseRemoteAccess = computerUseRemoteEffective
 		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")
 		launchRec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, "launch")
 		allowed, err := c.r.leadNativeAutoAllowedTools(launchRec, workflowMode)

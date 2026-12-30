@@ -1305,7 +1305,10 @@ func (c *conv) loop() {
 			inboxC, mailC, events, mailDebounceC = nil, nil, nil, nil
 			scannedC = releaseScan
 		}
+		proofReady := c.leadNativeAutoRejoinReady()
 		select {
+		case <-proofReady:
+			c.verifyLeadNativeAutoRejoin()
 		case <-scannedC:
 			// Settle retries below. An incomplete inventory then waits for
 			// heartbeat instead of spinning on the closed scan channel.

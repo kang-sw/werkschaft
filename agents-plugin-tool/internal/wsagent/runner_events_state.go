@@ -122,7 +122,14 @@ func (c *conv) applySettings() {
 	if c.replaying {
 		return
 	}
+	// Missing proof is provisional until the host-ready check. Preserve real
+	// permission edits, but do not turn the pending check into an idle restart.
+	permissionPending := permission && c.leadNativeAutoRejoinPending()
+	if permissionPending {
+		permission = false
+	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
+	c.dirtyPermission = permissionPending
 	if c.proc == nil || (!model && !effort && !mode && !permission) {
 		return
 	}

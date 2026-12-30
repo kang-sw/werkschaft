@@ -95,6 +95,7 @@ func TestNativeAutoFreshLeadLaunchAndLegacyRejoin(t *testing.T) {
 	}
 	// Rejoin cannot prove which tools an old process allowed.
 	h.restart()
+	wait(t, "lead holder ownership", h.runner.rejoined)
 	c = h.runner.conv(st.ID)
 	c.do(func() {
 		if c.launchedNativeAuto || c.effectiveApprovalStrategy() != ApprovalStrategyManual || c.execImmediate() {
@@ -296,6 +297,7 @@ func TestNativeAutoLegacyBareAllowlistRejoinStaysManual(t *testing.T) {
 	}
 	h.opts.LeadNativeAutoAllowedTools = callback
 	h.restart()
+	wait(t, "lead holder ownership", h.runner.rejoined)
 	c := h.runner.conv(st.ID)
 	c.do(func() {
 		if c.effectiveApprovalStrategy() != ApprovalStrategyManual || c.execImmediate() {

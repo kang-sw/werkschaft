@@ -57,6 +57,11 @@ type leadRejoinAdmission struct {
 	env        []string
 	pid        int
 	restoreMCP bool
+	// Deferred proof holds only process identity and a readiness signal. The
+	// effective launch snapshot stays in the existing conversation record.
+	nativeAutoPending bool
+	nativeAutoProcGen uint64
+	nativeAutoReady   <-chan struct{}
 }
 
 func (c *conv) beginLeadRejoin(rec Record) {
@@ -101,6 +106,12 @@ func (c *conv) classifyLeadRejoin(id string, info wsholder.Info) bool {
 		ownership, reason = leadHolderForeign, "holder already rejected"
 	}
 	a.classified, a.ownership = true, ownership
+	defer func() {
+		// Retirement needs only the holder ID after classification. Do not
+		// retain the attach snapshot or captured environment credentials.
+		a.record = Record{HolderID: a.record.HolderID}
+		a.env = nil
+	}()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: lead holder ownership: %s\n", a.record.ReplyID, reason)
 	if ownership == leadHolderForeign {
 		c.r.holders.reject(id)
@@ -114,9 +125,10 @@ func (c *conv) classifyLeadRejoin(id string, info wsholder.Info) bool {
 		c.processGone()
 		return false
 	}
-	if ownership == leadHolderMatched {
+	if ownership == leadHolderMatched && c.proc != nil {
 		// Verified lead ownership: the sole once-only branch for subsequent
 		// launch-proof verification. Never use worker escalation side effects.
+		c.queueLeadNativeAutoRejoin(a)
 	}
 	if c.proc != nil {
 		c.restoreLeadRejoinMCP(a)
