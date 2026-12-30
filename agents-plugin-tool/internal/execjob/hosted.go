@@ -29,6 +29,7 @@ import (
 // copied outside the holder's directory (ExitDir), so it survives an older
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
+	bash            *bashGuard
 	scriptRemove    func(string) error // Unexported test seam; nil uses os.Remove.
 	dev             devHostedState     // Build-tag launch env state; empty in release builds.
 	outputHook      func()             // Test seam: after an append releases outputMu, before h.mu.
@@ -387,7 +388,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	opts.Ring.Cold = opts.ColdStore
 	opts.Ring.Logf = func(format string, args ...any) { fmt.Fprintf(opts.Log, "exec: "+format+"\n", args...) }
 	opts.Ring.Hydrate = hostedHydrator(opts)
-	h := &Hosted{opts: opts, rings: NewOutputRings(opts.Ring), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
+	h := &Hosted{bash: localBash, opts: opts, rings: NewOutputRings(opts.Ring), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
 	h.initHUD()
 	h.devInit()
 	h.race = newHostedRace(h)
