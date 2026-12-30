@@ -1,5 +1,5 @@
 import { COMPACTION_HOLD_MS, holdConfirm, type HoldController } from "./hold-confirm.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, PanelOptions, PanelState, RemoteProfile, RestartKey, Selections, WorkflowMode } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, PanelOptions, PanelState, PrepareMode, RemoteProfile, RestartKey, Selections, WorkflowMode } from "./session-controls.ts";
 
 const permissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "computerUseRemote", "curlSlotGrants", "hiring"] as const;
 type PermissionKey = typeof permissionKeys[number];
@@ -61,6 +61,14 @@ function attr(el: HTMLElement, name: string, value: string) {
 }
 
 let hintId = 0;
+
+// Keys stay literal so key scans can find them.
+const prepareStages: readonly { mode: PrepareMode; label: string; description: string }[] = [
+  { mode: "off", label: "js.controls.prepare.off", description: "js.controls.prepare.off_description" },
+  { mode: "shadow", label: "js.controls.prepare.shadow", description: "js.controls.prepare.shadow_description" },
+  { mode: "warn", label: "js.controls.prepare.warn", description: "js.controls.prepare.warn_description" },
+  { mode: "enforce", label: "js.controls.prepare.enforce", description: "js.controls.prepare.enforce_description" },
+];
 
 function selection(ids: readonly string[]) {
   return new Set(ids.map(id => id.trim()).filter(Boolean));
@@ -506,6 +514,90 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     return mode;
   }
 
+  // Blocked actions use aria-disabled: a disabled button drops keyboard focus
+  // while its own write is pending.
+  function mountPrepare() {
+    const label = tr("js.controls.prepare.title");
+    const group = add(modes, "div", "prepare");
+    modes.insertBefore(group, preRouter.wrap);
+    group.dataset.control = "prepareMode";
+    const head = add(group, "div", "workflow-heading");
+    add(head, "span", "name", label);
+    help(head, label, tr("js.controls.prepare.help"));
+    const badge = add(head, "span", "workflow-override");
+    badge.classList.add("d-sc-prepare-source");
+    const bar = add(group, "div", "prepare-options");
+    bar.setAttribute("role", "radiogroup");
+    bar.setAttribute("aria-label", label);
+    const foot = add(group, "div", "prepare-foot");
+    const description = add(foot, "span", "hint");
+    description.id = "d-sc-hint-" + ++hintId;
+    bar.setAttribute("aria-describedby", description.id);
+    const reset = button(foot, "workflow-reset", tr("js.controls.prepare.reset"));
+    reset.dataset.prepareReset = "";
+    const changed = add(group, "span", "hint", tr("js.controls.prepare.hint"));
+    changed.setAttribute("role", "status");
+    const blocked = () => !state?.prepare || state.busy || !!state.prepare.pending || !options.prepare;
+    function choose(mode: PrepareMode) {
+      if (!blocked() && mode !== state!.prepare!.mode) options.prepare!(mode);
+    }
+    const radios = prepareStages.map((stage, index) => {
+      const el = button(bar, "prepare-option", tr(stage.label));
+      el.dataset.prepareMode = stage.mode;
+      el.setAttribute("role", "radio");
+      el.addEventListener("click", () => choose(stage.mode), { signal });
+      // Arrows, Home and End move focus and check, as in a native radio group.
+      el.addEventListener("keydown", e => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const last = prepareStages.length - 1;
+        const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? (index === last ? 0 : index + 1)
+          : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (index === 0 ? last : index - 1)
+          : e.key === "Home" ? 0 : e.key === "End" ? last : -1;
+        if (next < 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const target = radios[next];
+        if (!target || blocked()) return;
+        target.el.focus();
+        choose(target.mode);
+      }, { signal });
+      return { el, mode: stage.mode };
+    });
+    reset.addEventListener("click", () => {
+      if (!blocked() && state!.prepare!.overridden) options.prepare!("");
+    }, { signal });
+    return (s: PanelState, visible: boolean) => {
+      show(group, visible);
+      const prepare = s.prepare;
+      if (!visible || !prepare) return;
+      text(badge, prepare.overridden ? tr("js.controls.prepare.overridden") : tr("js.controls.prepare.inherited"));
+      attr(badge, "data-overridden", String(Number(prepare.overridden)));
+      const disabled = String(blocked());
+      for (const { el, mode } of radios) {
+        attr(el, "aria-checked", String(mode === prepare.mode));
+        attr(el, "tabindex", mode === prepare.mode ? "0" : "-1");
+        attr(el, "aria-disabled", disabled);
+      }
+      text(description, tr(prepareStages.find(stage => stage.mode === prepare.mode)?.description ?? ""));
+      attr(reset, "aria-disabled", disabled);
+      // A finished reset hides its own button; keep the keyboard in the group.
+      if (!prepare.overridden && root.ownerDocument.activeElement === reset) {
+        radios.find(radio => radio.mode === prepare.mode)?.el.focus();
+      }
+      show(reset, prepare.overridden);
+      show(changed, !!prepare.changed);
+    };
+  }
+
+  let drawPrepareGroup: ReturnType<typeof mountPrepare> | undefined;
+
+  // A draft has no live session to write to.
+  function drawPrepare(s: PanelState) {
+    const visible = !draft && s.capable && !!s.prepare;
+    if (visible) drawPrepareGroup ??= mountPrepare();
+    drawPrepareGroup?.(s, visible);
+  }
+
   function drawPlugins(s: PanelState) {
     const selected = selection(s.extChat);
     const empty = !selected.size && !s.plugins.length;
@@ -905,6 +997,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     if (revised) for (const hold of compacting.values()) hold.cancel();
     show(root, true);
     const workflowMode = drawWorkflow(s);
+    drawPrepare(s);
     show(none, !on && !preRouterOn && !workflowMode);
     show(boardChip, on);
     show(sidecarChip, on && s.whiteboardSidecar);
