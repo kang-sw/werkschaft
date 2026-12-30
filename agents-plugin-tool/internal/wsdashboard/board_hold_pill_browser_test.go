@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"strings"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,10 +22,18 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-// Only renderers and an owned Port 0 websocket: no daemon, credentials, or
-// provider startup. Canonical placement is deliberately unchanged by updates;
-// this acceptance test covers the indicator, not the later reorder-hold phases.
-func TestBoardHoldPillBrowser(t *testing.T) {
+func TestBoardHoldPillBrowser(t *testing.T) { runBoardPillBrowser(t, "pill") }
+
+func TestBoardLiveOrderBrowser(t *testing.T) { runBoardPillBrowser(t, "order") }
+
+func TestBoardLiveEditorsBrowser(t *testing.T) { runBoardPillBrowser(t, "editors") }
+
+func TestBoardLiveDepartureBrowser(t *testing.T) { runBoardPillBrowser(t, "departure") }
+
+// The pill matrix still exercises guarded HTML delivery. The other cases use
+// real JSON snapshots and deltas over the same private WebSocket.
+func runBoardPillBrowser(t *testing.T, scenario string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -46,6 +54,13 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 	var conn *websocket.Conn
 	var st *wswhiteboard.State
 	var topics boardTopicState
+	var projection boardJSONState
+	var removed map[string]bool
+	keyed := scenario != "pill"
+	module, data := boardJSONAsset()
+	if keyed && len(data) == 0 {
+		t.Fatal("board-json module missing")
+	}
 	apply := func(command string) error {
 		_, problems := wswhiteboard.Apply(st, command, wswhiteboard.Env{Now: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)})
 		if len(problems) != 0 {
@@ -53,11 +68,13 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 		}
 		return nil
 	}
-	reset := func() error {
+	reset := func(count int) error {
 		st = &wswhiteboard.State{}
 		topics = boardTopicState{}
-		for i := 25; i > 0; i-- {
-			command := fmt.Sprintf(`<wb:topic name="T%02d"><wb:log>Stable reading context for topic %02d.</wb:log><wb:log>Keep the visible review notes in place until the reader applies the update.</wb:log></wb:topic>`, i, i)
+		projection = boardJSONState{}
+		removed = make(map[string]bool)
+		for i := count; i > 0; i-- {
+			command := fmt.Sprintf(`<wb:topic name="T%02d"><wb:log>Stable reading context for topic %02d.</wb:log><wb:log>Keep the visible review notes in place.</wb:log></wb:topic>`, i, i)
 			if i == 4 {
 				command += `<wb:topic name="T04"><wb:panel recap="Reading panel"><p>Stable panel document.</p></wb:panel></wb:topic>`
 			}
@@ -75,12 +92,15 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 		}
 		return nil
 	}
-	if err := reset(); err != nil {
-		t.Fatal(err)
-	}
-	render := func(adapter bool) (SessionView, regionSet, error) {
+	build := func() wswhiteboard.View {
 		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "holdpill"})
 		view.Lang = "ko"
+		// Model a topic leaving the served window without deleting its history.
+		view.Topics = slices.DeleteFunc(view.Topics, func(v wswhiteboard.TopicView) bool { return removed[v.Name] })
+		return view
+	}
+	render := func(adapter bool) (SessionView, regionSet, error) {
+		view := build()
 		wb, err := wswhiteboard.RenderRegions(view)
 		if err != nil {
 			return SessionView{}, nil, err
@@ -88,6 +108,29 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 		v := SessionView{ReplyID: "holdpill", Adapter: adapter, Live: true, HasBoard: true, Seq: st.Seq, Board: wb.Board, Panels: wb.Panels, Lang: "ko"}
 		r, err := renderSessionRegions(v, nil)
 		return v, r, err
+	}
+	publish := func() (string, error) {
+		if keyed {
+			_, next, err := wswhiteboard.ProjectBoard(build(), wswhiteboard.BoardJSONReuse{})
+			if err != nil {
+				return "", err
+			}
+			var resumed []string
+			if sent, ok := projection.send(&wsSink{ws: conn}, next, "", &resumed); !ok || !sent {
+				return "", fmt.Errorf("board projection %s was not sent", next.Rev)
+			}
+			return next.Rev, nil
+		}
+		_, regions, err := render(true)
+		if err != nil {
+			return "", err
+		}
+		region := regions[regionBoard]
+		next := splitBoardTopics(string(region.HTML))
+		event, payload := topics.event(region, next)
+		err = websocket.JSON.Send(conn, map[string]any{"event": event, "data": payload})
+		topics.previous = next
+		return region.Hash, err
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +144,11 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 			conn.Close()
 			conn = nil
 		}
-		if err := reset(); err != nil {
+		count := 25
+		if keyed || r.URL.Query().Has("document") {
+			count = 10
+		}
+		if err := reset(count); err != nil {
 			http.Error(w, err.Error(), 500)
 		}
 	})
@@ -118,24 +165,17 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		// Observe production morphs; do not replace its DOM or staging logic.
-		page = strings.Replace(page, "function morphBoard(", "function morphBoard(){window.__holdMorphs=(window.__holdMorphs||0)+1;return __holdMorphBoard.apply(this,arguments);} function __holdMorphBoard(", 1)
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, page)
 	})
 	mux.Handle("/s/holdpill/events", websocket.Handler(func(c *websocket.Conn) {
 		mu.Lock()
 		conn = c
-		_, regions, err := render(true)
-		if err == nil {
-			region := regions[regionBoard]
-			next := splitBoardTopics(string(region.HTML))
-			event, data := topics.event(region, next)
-			err = websocket.JSON.Send(c, map[string]any{"event": event, "data": data})
-			topics.previous = next
-		}
+		projection = boardJSONState{}
+		_, err := publish()
 		mu.Unlock()
 		if err != nil {
+			t.Errorf("initial board: %v", err)
 			return
 		}
 		for {
@@ -159,39 +199,65 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 				changed = topic.Changed
 			}
 		}
-		command := fmt.Sprintf(`<wb:topic name="%s"><wb:log>Pending review update %d.</wb:log></wb:topic>`, name, st.Seq)
-		if r.URL.Query().Get("close") == "1" {
-			command = fmt.Sprintf(`<wb:topic name="%s"><wb:close result="Reviewed"/></wb:topic>`, name)
-		}
-		if err := apply(command); err != nil {
-			http.Error(w, err.Error(), 500)
+		query := r.URL.Query()
+		switch query.Get("op") {
+		case "disconnect":
+			conn.Close()
+			conn = nil
 			return
+		case "remove":
+			removed[name] = true
+		case "label":
+			// Change a visible surface without changing the height of a topic.
+			st.Seq++
+			if st.Labels == nil {
+				st.Labels = map[string]string{}
+			}
+			st.Labels[name] = fmt.Sprintf("%s live %d", name, st.Seq)
+		default:
+			command := fmt.Sprintf(`<wb:topic name="%s"><wb:log>Live review update %d.</wb:log></wb:topic>`, name, st.Seq)
+			if query.Get("op") == "close" {
+				command = fmt.Sprintf(`<wb:topic name="%s"><wb:close result="Reviewed"/></wb:topic>`, name)
+			}
+			if err := apply(command); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
 		}
 		for i := range st.Topics {
 			if st.Topics[i].Name == name {
 				st.Topics[i].Changed = changed
-				if r.URL.Query().Get("rise") == "1" {
+				if query.Has("rise") {
 					st.Topics[i].Changed = 2000 + st.Seq
 				}
 			}
 		}
-		_, regions, err := render(true)
+		hash, err := publish()
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		region := regions[regionBoard]
-		next := splitBoardTopics(string(region.HTML))
-		event, data := topics.event(region, next)
-		if err := websocket.JSON.Send(conn, map[string]any{"event": event, "data": data}); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
+		receipt := map[string]any{"hash": hash, "label": st.TopicLabel(name)}
+		if keyed {
+			receipt["order"] = projection.previous.Order
 		}
-		topics.previous = next
-		json.NewEncoder(w).Encode(map[string]any{"hash": region.Hash, "event": event})
+		json.NewEncoder(w).Encode(receipt)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if data, ct, ok := wswhiteboard.FrameAsset(path.Base(r.URL.Path)); ok {
+		base := path.Base(r.URL.Path)
+		if keyed && base == module {
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Write(data)
+			return
+		}
+		if a, err := loadDashboardAssets(); err == nil {
+			if file, ok := a.files[base]; ok {
+				w.Header().Set("Content-Type", file.ctype)
+				fmt.Fprint(w, file.body)
+				return
+			}
+		}
+		if data, ct, ok := wswhiteboard.FrameAsset(base); ok {
 			w.Header().Set("Content-Type", ct)
 			w.Write(data)
 			return
@@ -210,7 +276,7 @@ func TestBoardHoldPillBrowser(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/board-hold-pill.browser.cjs", server.URL, artifacts)
+	cmd := exec.CommandContext(ctx, "node", "testdata/board-hold-pill.browser.cjs", server.URL, artifacts, scenario)
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {
