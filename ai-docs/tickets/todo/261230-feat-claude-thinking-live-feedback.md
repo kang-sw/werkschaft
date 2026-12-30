@@ -24,8 +24,10 @@ frozen. Static inspection established two distinct causes.
    silence, `dashboard-conv-motion-engine.js` marks the turn stale
    (`data-motion-fallback`) and `dashboard-conv-motion.css` collapses the spinner
    into a static 8px dot. Long silent tool runs and quiet reasoning turns on
-   other backends hit the same 90-second freeze. The HUD (`dashboard-hud.js` /
-   `hud-card.ts`) has no stale/spin logic; only chat `r-convlive` freezes.
+   other backends hit the same 90-second freeze. The HUD
+   (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-hud.js` /
+   `agents-plugin-tool/frontend/src/hud-card.ts`) has no stale/spin logic; only
+   chat `r-convlive` freezes.
 2. **Invisible Claude lead progress.** On holder-backed Claude leads
    (`wsagent/claude.go`, `claude_protocol.go`):
    - `claudeRingSkip` intentionally drops `thinking_delta`, `signature_delta`,
@@ -59,6 +61,62 @@ frozen. Static inspection established two distinct causes.
   - *Rejected:* Enabling `--include-partial-messages` on Claude workers. Workers
     already display as active/thinking and map `stream_event` to `ModelContent`
     only, so it would add parse/audit/ring overhead with no UI benefit.
+- **(10675) [confirmed]** Exempt daemon-owned hosted running turns from the 90s
+  client-side stale timer across all backends (Claude, Codex, AgY, Pi), and keep
+  the 90s stale fallback for file-backed sessions. `InProcessLive` drives an
+  explicit `data-live-hosted="1"` attribute; merely omitting `data-activity-at`
+  still arms a 90s timer when `activityAt == 0`. This fixes long silent tools,
+  quiet reasoning, and redacted thinking stretches with no extra SSE traffic. The
+  accepted trade-off is that a truly hung hosted child keeps animating until
+  interrupted or watchdogged.
+  - *Rejected:* (b) keeping the 90s timer for hosted turns and advancing
+    canonical snapshot `ActivityAt` only on real child output or `RingPulse`.
+    It preserves visual hung-turn detection, but silent tool runs, quiet
+    reasoning, and redacted stretches still freeze at 90s.
+  - *Rejected:* (c) keeping staleness for hosted turns with a higher fixed
+    threshold (for example 10 min). It still freezes past the cap.
+- **(10676) [confirmed]** Project generating state through a dedicated
+  `activityState.generating` field on `wslive`, fed by a new optional lead field
+  on `wslive.Event`, as a synthetic `BatchView{Generating}`. The field is
+  internal projection state that feeds additive `omitempty` snapshot fields,
+  keeping the change T0.
+  - Map `content_block_start`: `thinking` / `redacted_thinking` -> `thinking`;
+    `tool_use` / `server_tool_use` / `mcp_tool_use` -> `tool` plus `ToolName`;
+    `text` -> clear only (avoids a premature `replying` state hiding
+    `.activity`).
+  - Clear order-independently on `content_block_stop`, `message_stop`, the
+    matching assistant/tool line, turn end, interrupt, `api_retry`, compaction,
+    reset, and exit.
+  - Render a distinct `'preparing <tool>'` i18n label even when `LiveTools` is
+    non-empty.
+  - *Rejected:* mutating `ev.Batches`. It replaces the entire batch list, so it
+    would wipe running or finished tool batches or distort batch/tool counters.
+- **(10677) [confirmed]** Use a holder pulse and a throttled token counter for
+  Claude leads.
+  - Reuse the existing `wsholdergo` `ring_pulse` on Claude leads only: at most 1
+    per 5s, child-driven on skipped `thinking` / `signature` / `input_json`
+    deltas, payload `{"type":"system","subtype":"ws_activity"}`, updating an
+    optional `omitempty` `Lead.LiveAt`. Liveness then covers both thinking and
+    tool-input generation, where `thinking_tokens` does not fire.
+  - `audit_claude.go` ignores it (`case "ws_activity": return nil`), never
+    reusing the audited `keep_alive`.
+  - Parse `system/thinking_tokens` lead-only at a 1s throttle into an additive
+    `GeneratingView.Tokens` (`tokens,omitempty`), render `'· ~N tokens'` through
+    new `wsi18n` keys, and omit it cleanly when zero or absent.
+  - Subagent-parent filtering and per-block reset semantics are verified against
+    `wsagent/testdata/` fixtures during implementation.
+  - *Rejected:* un-skipping `thinking_delta` / `input_json_delta` in the holder
+    ring (ring bloat).
+  - *Rejected:* dropping the pulse (no liveness signal where `thinking_tokens`
+    does not fire).
+- **(10678) [confirmed]** Deliver as one standalone ticket, T0 vs `v0.57.1` with
+  no Compat Ledger row. Claude partial streaming stays leads-only. HUD and
+  companion VRM 90s idle are out of scope. Verification is the targeted fast
+  boundary listed in Phase 1, following
+  `ai-docs/manuals/release-compatibility.md`,
+  `ai-docs/manuals/performance.md`, `ai-docs/manuals/testing.md`,
+  `ai-docs/manuals/frontend-authoring.md`, and
+  `frontend-fast-verify-policy-20261213`.
 
 ## Constraints
 
@@ -73,8 +131,10 @@ frozen. Static inspection established two distinct causes.
   `thinking_delta` / `input_json_delta` in the holder ring. Throttle
   `system/thinking_tokens` updates to about 1s (well below the existing 100ms
   live reply throttle) and keep `ring_pulse` at most 1 per 5s.
-- **Out of scope:** HUD (`dashboard-hud.js` / `hud-card.ts`, unaffected by the
-  90-second stale freeze), companion VRM 90-second idle
+- **Out of scope:** HUD
+  (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-hud.js` /
+  `agents-plugin-tool/frontend/src/hud-card.ts`, unaffected by the 90-second
+  stale freeze), companion VRM 90-second idle
   (`dashboard-companion-stage-signals.js`), Claude worker partial streaming, live
   thinking text preview, and vanilla-flow PPTX toolset changes.
 - **Verification discipline:** Follow the fast-verification-first frontend policy
@@ -90,118 +150,34 @@ frozen. Static inspection established two distinct causes.
   - Convention: `ai-docs/manuals/live-ui-workflow.md` (paths: `agents-plugin-tool/internal/wsdashboard/assets/`)
   - Convention: `ai-docs/manuals/shipped-surface-boundary.md` (paths: `agents-plugin-tool/`)
 
-## Open Decision Queue
-
-Last ID: (10679)
-
-- **(10675) [open] [policy] 90-second spinner staleness policy for hosted
-  running turns (cross-backend scope trade-off)**
-  - Context: `dashboard-conv-motion-engine.js` marks a turn stale after 90s
-    without a `data-activity-at` change and collapses the spinner into a static
-    8px dot. Hosted 30s heartbeats only bump `UpdatedAt`, which
-    `snapshot_cache.go` ignores. Omitting `data-activity-at` still arms a 90s
-    timer when `activityAt == 0`, so exempting hosted turns requires an explicit
-    attribute (for example `data-live-hosted="1"`, driven by `InProcessLive`).
-  - Options:
-    - **a (Recommended):** Exempt daemon-owned hosted running turns
-      (`InProcessLive` -> explicit `data-live-hosted="1"`) from the 90s
-      client-side stale timer across all backends (Claude, Codex, AgY, Pi), and
-      keep the 90s stale fallback for file-backed sessions. Fixes long silent
-      tools, Codex quiet reasoning, and redacted thinking stretches with no extra
-      SSE traffic. Trade-off: a truly hung hosted child keeps animating until
-      interrupted or watchdogged.
-    - **b:** Keep the 90s stale timer for hosted turns and advance canonical
-      snapshot `ActivityAt` only on real child output or `RingPulse`. Preserves
-      visual hung-turn detection, but silent tool runs, Codex quiet reasoning,
-      and redacted stretches still freeze at 90s.
-    - **c:** Keep staleness for hosted turns with a higher fixed threshold (for
-      example 10 min) instead of exempting them. Still freezes past the cap.
-
-- **(10676) [open] [technical] Synthetic `Generating` projection, distinct
-  `'preparing <tool>'` UI, and order-independent clearing**
-  - Proposal: add a dedicated `activityState.generating` field on `wslive`, fed
-    by a new optional lead field on `wslive.Event`, that projects a synthetic
-    `BatchView{Generating}` instead of mutating `ev.Batches`. `ev.Batches`
-    replaces the entire batch list, so using it would wipe running or finished
-    tool batches or distort batch/tool counters.
-  - Map `content_block_start`: `thinking` / `redacted_thinking` -> `thinking`;
-    `tool_use` / `server_tool_use` / `mcp_tool_use` -> `tool` plus `ToolName`;
-    `text` -> clear only (avoids a premature `replying` state hiding
-    `.activity`).
-  - Clear order-independently on `content_block_stop`, `message_stop`, the
-    matching assistant/tool line, turn end, interrupt, `api_retry`, compaction,
-    reset, and exit.
-  - Render a distinct `'preparing <tool>'` i18n label even when `LiveTools` is
-    non-empty.
-
-- **(10677) [open] [technical] Holder `RingPulse` (`ws_activity`),
-  1s-throttled `~N tokens` from `system/thinking_tokens`, and audit ignore**
-  - Proposal: reuse the existing `wsholdergo` `ring_pulse` (at most 1 per 5s,
-    child-driven on skipped `thinking` / `signature` / `input_json` deltas,
-    payload `{"type":"system","subtype":"ws_activity"}`) on Claude leads only,
-    updating an optional `omitempty` `Lead.LiveAt`. Liveness then covers both
-    thinking and tool-input generation, where `thinking_tokens` does not fire.
-  - Ignore `ws_activity` in `audit_claude.go` (`case "ws_activity": return nil`,
-    never reusing the audited `keep_alive`). Preferred over un-skipping deltas or
-    dropping the pulse: no ring bloat and no audit noise.
-  - Parse `system/thinking_tokens` lead-only at a 1s throttle into an additive
-    `GeneratingView.Tokens` (`tokens,omitempty`), render `'· ~N tokens'` through
-    new `wsi18n` keys, and omit it cleanly when zero or absent.
-  - Verify subagent-parent filtering and per-block reset semantics against
-    `wsagent/testdata/` fixtures during Phase 1.
-
-- **(10678) [open] [announced] T0 compatibility, placement, out-of-scope
-  boundaries, and verification boundary**
-  - Cited: `ai-docs/manuals/release-compatibility.md`,
-    `ai-docs/manuals/performance.md`, `ai-docs/manuals/testing.md`,
-    `ai-docs/manuals/frontend-authoring.md`, and
-    `frontend-fast-verify-policy-20261213`.
-  - Standalone `todo/` ticket, T0 vs `v0.57.1` (no Compat Ledger row). Claude
-    streaming stays leads-only per `(10672)`. HUD and companion VRM 90s idle are
-    out of scope.
-  - Verification uses targeted Go unit tests,
-    `node --test ./testdata/conv-extra-motion.test.cjs`, frontend build/verify
-    plus `generate-package-assets.py`, and one targeted `-tags browser -run`
-    conv-extra-motion test (no unfiltered browser suite).
-
-- **(10679) [open] [policy] Promote this ticket to `ready/` immediately after
-  ODQ settlement?**
-  - Options:
-    - **a (Recommended):** Promote to `ready/` via local `ticket-handler` (Sage
-      design and completeness review), push the branch, and hand off to the
-      primary implementation host execution queue.
-    - **b:** Retain in the `todo/` backlog for now.
-
 ## Phases
 
 ### Phase 1: Fix 90-Second Spinner Freeze and Surface Real Claude Lead Progress
 
-Deliver the confirmed Option A contract `(10672)`. Mechanism choices named below
-follow the still-open items `(10675)`–`(10678)` and are not settled until those
-items are.
+Deliver Option A `(10672)` with the mechanisms settled in `(10675)`–`(10678)`.
 
-1. **90-second spinner freeze fix** (pending `(10675)`): resolve the client-side
-   motion-engine stale freeze in `wsdashboard` (`pageview_session.go`,
-   `assets/dashboard.tmpl`, `assets/dashboard-conv-motion.js`,
-   `assets/dashboard-conv-motion-engine.js`,
-   `testdata/conv-extra-motion.test.cjs`). Check
+1. **90-second spinner freeze fix** `(10675)`: mark daemon-owned hosted running
+   turns (`InProcessLive`) with `data-live-hosted="1"` and exempt them from the
+   client-side stale timer on every backend; file-backed sessions keep the 90s
+   fallback. Touches `pageview_session.go`, `assets/dashboard.tmpl`,
+   `assets/dashboard-conv-motion.js`, `assets/dashboard-conv-motion-engine.js`,
+   and `testdata/conv-extra-motion.test.cjs`. Check
    `testdata/pre_effects/dashboard.tmpl` parity.
-2. **Claude lead sub-phase progress** (pending `(10676)`): surface
-   `content_block_start` from `wsagent/claude_control_events.go` through `wslive`
-   (`state.go`, `state_projection.go`, `snapshot.go`) and render distinct
-   tool-preparation wording in `assets/dashboard.tmpl` and
-   `wsi18n/tables/*.json`, without disturbing active or finished batches or batch
-   counters.
-3. **Claude lead liveness pulse and thinking-token progress** (pending
-   `(10677)`):
-   - Wire the 5-second child-driven holder pulse in `wsagent/claude.go` /
-     `claude_protocol.go` / `claude_events.go` (proposed:
-     `spec.Holder.ringPulse` with a `ws_activity` payload, ignored in
-     `wsagent/audit_claude.go`).
+2. **Claude lead sub-phase progress** `(10676)`: surface `content_block_start`
+   from `wsagent/claude_control_events.go` through `wslive` (`state.go`,
+   `state_projection.go`, `snapshot.go`) as the synthetic generating projection,
+   clear it order-independently, and render the distinct `'preparing <tool>'`
+   wording in `assets/dashboard.tmpl` and `wsi18n/tables/*.json`, without
+   disturbing active or finished batches or batch counters.
+3. **Claude lead liveness pulse and thinking-token progress** `(10677)`:
+   - Set `spec.Holder.ringPulse` to the `ws_activity` payload for Claude leads
+     (`wsagent/claude.go`, `claude_protocol.go`, `claude_events.go`) and ignore
+     `ws_activity` in `wsagent/audit_claude.go`.
    - Consume `system/thinking_tokens` (`{type:"system",
      subtype:"thinking_tokens", estimated_tokens, estimated_tokens_delta,
-     session_id, uuid}`) for leads at about a 1s throttle into additive
-     `omitempty` snapshot state and UI rendering.
+     session_id, uuid}`) for leads at about a 1s throttle into
+     `GeneratingView.Tokens` (`tokens,omitempty`) and render `'· ~N tokens'`,
+     omitting it when zero or absent.
    - Verify subagent-parent filtering and per-block vs cumulative reset behavior
      against existing `wsagent/testdata/` fixtures, and check the
      `NotifySessionState` / `directorObserveSnapshot` cost at 1 Hz.
@@ -210,7 +186,7 @@ items are.
    - `agents-plugin-tool/internal/wslive/{state.go, state_projection.go, snapshot.go}` and `state_test.go`
    - `agents-plugin-tool/internal/wsdashboard/{pageview.go, pageview_session.go, assets/dashboard.tmpl, assets/dashboard-conv-motion.js, assets/dashboard-conv-motion-engine.js, testdata/conv-extra-motion.test.cjs}` and pageview tests
    - `agents-plugin-tool/internal/wsi18n/tables/*.json`
-5. **Verification boundary** (pending `(10678)`):
+5. **Verification boundary** `(10678)`:
    - Targeted Go tests: `internal/wsagent`, `internal/wslive`,
      `internal/wsholdergo`, `internal/wsi18n`, `internal/frontendcontract`, and
      `internal/wsdashboard` with a targeted `-run`.
