@@ -63,16 +63,18 @@ func (ClaudeBackend) ReadsImageInput(_, model string) (reads, known bool) {
 
 // claudeDashboardTraits: Claude's live snapshots report the account's usage,
 // its snapshot rows without a daemon identity are its own subagents, an
-// ended terminal session can be taken over, and the daemon's replayed
-// initialize presents the CLI's client name.
+// ended terminal session can be taken over, the daemon's replayed initialize
+// presents the CLI's client name, and a remote viewer's login must not open a
+// browser on the daemon host.
 func claudeDashboardTraits() wsdashboard.HarnessTraits {
 	return wsdashboard.HarnessTraits{
-		PreserveDefaultLoginEnv: true,
-		Tier:                    &wsdashboard.HUDTierPolicy{ModelsMatch: claudeTierModelsMatch},
-		PushesClaudeUsage:       true,
-		UntaggedRowsNative:      true,
-		TerminalTakeover:        true,
-		ReplayClientName:        "claude-code",
+		PreserveDefaultLoginEnv:    true,
+		SuppressRemoteLoginBrowser: true,
+		Tier:                       &wsdashboard.HUDTierPolicy{ModelsMatch: claudeTierModelsMatch},
+		PushesClaudeUsage:          true,
+		UntaggedRowsNative:         true,
+		TerminalTakeover:           true,
+		ReplayClientName:           "claude-code",
 	}
 }
 

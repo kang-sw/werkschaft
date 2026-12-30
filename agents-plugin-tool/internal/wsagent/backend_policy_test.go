@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -319,8 +320,8 @@ func builtinLifecycle(backend string) LifecyclePolicy {
 func TestBuiltinDashboardTraits(t *testing.T) {
 	t.Parallel()
 	want := wsdashboard.HarnessTraitSet{
-		BackendClaude: {PreserveDefaultLoginEnv: true, PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
-		BackendCodex:  {SeparateFiveHourHistory: true, ReplayClientName: "codex"},
+		BackendClaude: {PreserveDefaultLoginEnv: true, SuppressRemoteLoginBrowser: true, PushesClaudeUsage: true, UntaggedRowsNative: true, TerminalTakeover: true, ReplayClientName: "claude-code"},
+		BackendCodex:  {SeparateFiveHourHistory: true, ReplayClientName: "codex", RemoteLoginMode: wscred.SlotLoginModeDeviceAuth},
 		BackendAgy:    {ReplayClientName: "agy"},
 		BackendWerk:   {ReplayClientName: "ws-werk"},
 		BackendPiRPC:  {ReplayClientName: pirpcBridgeClientName},

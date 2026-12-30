@@ -202,8 +202,8 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 	remote := !localViewer(r)
 	if remote {
 		body.CopyOnly = true
-		if harness == "codex" {
-			mode = wscred.SlotLoginModeDeviceAuth
+		if forced := d.harnesses[harness].RemoteLoginMode; forced != "" {
+			mode = forced
 		}
 	}
 	if mode == "" {
@@ -291,7 +291,7 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 		openFn = nil
 	}
 	env = d.binaryEnvironment(harness, env)
-	if remote && harness == "claude" && runtime.GOOS != "windows" {
+	if remote && d.harnesses[harness].SuppressRemoteLoginBrowser && runtime.GOOS != "windows" {
 		// Apply last so a binary environment hook cannot restore the host
 		// opener. An empty environment otherwise inherits the daemon's.
 		if len(env) == 0 {
