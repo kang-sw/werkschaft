@@ -75,6 +75,8 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"exec.native_tool_removal":                    "agents/portable",
 		"exec.race_group_max_siblings":                "agents/portable",
 		"fs.native_tool_removal":                      "agents/portable",
+		"fs.pipe.enabled":                             "agents/portable",
+		"fs.read_confinement":                         "agents/portable",
 		"agent.worker_supervisor":                     "agents/portable",
 		"agent.worker_supervisor_cooldown_minutes":    "agents/portable",
 		"agent.worker_supervisor_alert_cap":           "agents/portable",

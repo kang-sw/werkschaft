@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c96aad3e9c1bf4fe
 sage-review-completeness-reviewed: c96aad3e9c1bf4fe
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Confine Hosted Child Subagent fs.* Reads with Parent agent.grant Guidance
@@ -186,3 +187,59 @@ Record Compat Ledger row `#154` in
 - Inject unavailable handle paths, empty/invalid authority and config-resolution failures; assert the (10784) mode-specific result and diagnostic. Verify (10785) partial directory results with aggregate diagnostics, explicit-target refusal, warn behavior, and unchanged credential/cache denials and directory symlink traversal.
 - Assert keyed diagnostics in separate response blocks for warn and enforce, including image early returns; multiple distinct external paths plus a concurrent prepare warning in one `ws/do` script must survive independently, with deduplication and explicit overflow reporting at the response budget. Caller response/transcript visibility is sufficient; no parent push event is expected.
 - Extend `TestDashboardSettingsUICatalog` and `TestDashboardSettingsUICatalogSurface` for the new hidden surface, retained row/translations, no rendered Settings control, and preserved `/api/config` and transfer/export coverage. Run the `config-settings-ui.md` and `testing.md` guards. Use unit tests and targeted `-race` verification for touched live authority/config/grant synchronization paths, following the existing regression anchors above.
+
+### Result (8353d71fae) - 2026-12-30
+
+Hosted read-only and workdir-write children now share one admission check for
+direct and `ws/do` calls to `fs.read`, `fs.list`, `fs.grep` and `fs.glob`.
+Each call uses the authenticated child, bound root, live authority and
+grants, and existing artifact rules. Silent Explore workers prove their
+owner relationship for config lookup and keep their own attachment
+identity. Rig Studio retains its pack boundary.
+
+`fs.read_confinement` defaults to `off`. In `warn` and `enforce`, separate
+diagnostics preserve results, including images, and report paths, overflow
+and `agent.grant extra_paths` guidance. Enforced walks skip escaping entries
+and reject explicit external requests. Linked worktrees can still read their
+verified Git ignore metadata. The hidden catalog row retains live API tuning,
+transfer and all 11 locales. Compatibility ledger row #154 records T0 against
+`v0.57.1`.
+
+Round 1 led to two repairs. Darwin verifies stored authority spelling and
+identity without following replaced links. Opened-handle credential checks
+reuse the resolved path and retain name, ancestor and identity checks.
+
+- Final macOS checks passed 178 MCP tests (1,150 including subtests), 33
+  dashboard credential tests, 80 targeted MCP race runs, `TestWindowsTestStaticGuards`
+  and `TestTestwaitRatchet`. Linux passed `TestCommonCodeHasNoHarnessNameBranch` and 73
+  MCP tests including distinct case-sensitive siblings. Darwin-only cases
+  ran on macOS. The Windows-only import alias subtest was skipped.
+- All 42 localization tests and 32 Settings and manifest tests passed,
+  along with the frontend build, `npm run --prefix frontend verify`, package
+  asset generation and `--check`, and `go vet ./...` for Darwin, Linux and
+  Windows. Six optional browser cases were skipped in the frontend suites.
+  No test, build or vet warnings. Four remote jobs each emitted one SSH
+  transport warning.
+
+#### Review and follow-ups
+
+Four independent read-only reviewers recorded receipts in each round.
+Round 1 covered `d91c6c922d..cfdd811120`. Fit and Test were clean.
+Correctness and Performance each found one Important issue. Round 2
+checked the repair delta `cfdd811120..8353d71fae` and recorded receipts
+for the full candidate `d91c6c922d..8353d71fae`. It confirmed both repairs.
+Correctness, Fit and Test were clean. Performance reported one new
+Important issue. Neither round found a Critical issue.
+
+The lead accepted these two follow-ups for closure.
+
+- **Performance, Important** at `agents-plugin-tool/internal/mcp/fs_read_confinement.go:269`.
+  On case-insensitive Darwin volumes, an absolute request whose capitalization
+  differs from both the authority and stored spellings can repeat prefix
+  checks for every entry in a large scan. Ordinary relative paths and matching
+  spellings avoid that repeated work. Reuse the proven exact request prefix
+  only for entries derived from a verified directory. Keep fresh physical
+  path and handle checks for retargeted links.
+- **Fit, Minor** at `agents-plugin-tool/internal/mcp/fs_read_diagnostic_test.go:61`.
+  Remove four wording assertions while retaining the structural checks and
+  the `agent.grant extra_paths` protocol token.

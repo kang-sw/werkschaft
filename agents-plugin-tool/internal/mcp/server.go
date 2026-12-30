@@ -222,6 +222,9 @@ type Server struct {
 	execCutover        string
 	nativeReadsRemoved bool
 	fileWrites         *FileWriteSession
+	// fsReadHandlePath overrides handle lookup for this server's confined
+	// reads. Nil uses the platform lookup; invocation snapshots never mutate it.
+	fsReadHandlePath func(*os.File) (string, bool)
 	// connectionCwd is the daemon-accepted /mcp hello cwd of this
 	// connection (ServerOptions.ConnectionCwd): a launch fact, never a
 	// tool argument. Empty means unknown (split-base guard fails open).

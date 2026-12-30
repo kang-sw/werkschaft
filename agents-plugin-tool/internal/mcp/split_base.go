@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
@@ -95,6 +96,15 @@ func splitBaseShapeFor(tool string, args map[string]any) splitBaseShape {
 			return splitBaseShape{candidate: true, retry: splitBaseRetryPath}
 		}
 		return splitBaseShape{}
+	case wsagent.FSPipeTool:
+		value, state := splitBaseStringArg(args, "cwd")
+		if state == splitBaseArgUnknown || state == splitBaseArgMalformed {
+			return splitBaseShape{}
+		}
+		if state == splitBaseArgString && filepath.IsAbs(fsPipeNativePath(value)) {
+			return splitBaseShape{}
+		}
+		return splitBaseShape{candidate: true, retry: splitBaseRetryCwd}
 	case "exec.shell", "exec.run", "exec.locked", "exec.spawn":
 		return splitBaseExecShapeFor(tool, args)
 	}
@@ -345,6 +355,12 @@ func (s *Server) splitBaseRefusalText(tool string, args map[string]any, callerKe
 		if s.splitBaseRigStudioExcluded(callerKey, entry, found) {
 			return ""
 		}
+	}
+	// A pipe's optional supplied key cannot select a different split base on
+	// an authenticated or launch-bound connection, including static preflight.
+	if tool == wsagent.FSPipeTool && (s.conversation != "" || s.fileWrites != nil || s.connectionSessionKey() != "") {
+		callerKey = s.connectionSessionKey()
+		entry, found = s.lookupSession(callerKey)
 	}
 	root, cwd, ok := s.splitBaseRoots(callerKey, entry, found)
 	if !ok || !splitBaseIsSplit(root, cwd) {

@@ -98,6 +98,7 @@ function buildBootstrapScript(topicCount = 24) {
     .map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join('\n');
   const boardJs = [
     readAssetSource('wsdashboard', 'dashboard-board.js'),
+    readAssetSource('wsdashboard', 'dashboard-board-json.js'),
     readAssetSource('wsdashboard', 'dashboard-board-mount.js'),
     readAssetSource('wsdashboard', 'dashboard-board-export.js'),
     readAssetSource('wsdashboard', 'dashboard-board-staging.js'),

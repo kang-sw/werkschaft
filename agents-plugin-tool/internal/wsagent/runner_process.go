@@ -424,6 +424,16 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			return fmt.Errorf("ws session key: %w", err)
 		}
 	}
+	// Resolve before copying the worker allowlist or projecting discovery.
+	// A broken opt-in disables only this tool, never an unrelated launch.
+	pipeEnabled, pipeErr := c.fsPipeEnabled()
+	if pipeErr != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: fs.pipe admission unavailable: %v\n", rec.ReplyID, pipeErr)
+	}
+	if rec.WebResearchOnly || rec.CompanionRole == companionRoleRigStudio || c.silent != nil {
+		pipeEnabled = false
+	}
+	def.WSTools = c.fsPipeLaunchTools(rec, def.WSTools, pipeEnabled)
 	def = playbookProfile(def, c.systemPrompt)
 	if c.silent != nil {
 		// Replace every inherited tool, plugin, server and instruction.
@@ -464,6 +474,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		lookPath:           c.r.lookPathFn(),
 		binaryResolver:     c.r.harnessResolver(),
 		parentWorkflowMode: parentWorkflowMode,
+		fsPipeEnabled:      pipeEnabled,
 		ApprovalStrategy:   strategy,
 		WebResearchOnly:    rec.WebResearchOnly,
 		DaemonVersion:      c.r.opts.DaemonVersion,

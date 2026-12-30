@@ -59,7 +59,8 @@ type doCallState struct {
 	callerFound    bool
 	// Only static preflight uses this bounded, per-key snapshot. Runtime gates
 	// always read storage again, even for a key checked earlier in this script.
-	preparePreflight map[string]prepareGateLedger
+	preparePreflight  map[string]prepareGateLedger
+	fsReadDiagnostics fsReadDiagnostics
 }
 
 // doUnknown marks statically named properties whose values need runtime checks.
@@ -436,7 +437,10 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		}
 	}
 	descriptor := s.connectionDescriptor()
-	paths, underscore := doStaticPaths(descriptor)
+	// Recognize a config fault so static admission can return its structured
+	// refusal. Healthy off mode defines neither pipeline spelling.
+	pipeEnabled, pipeErr := s.fsPipeEnabled()
+	paths, underscore := doStaticPaths(descriptor, pipeEnabled || pipeErr != nil)
 	if !s.prepareEnabled(callerKey) {
 		paths = slices.DeleteFunc(paths, func(path string) bool {
 			return doPathCanonical(descriptor.aliases, underscore, path) == prepareTool
@@ -543,13 +547,11 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, callState, images)
 		},
 	})
-	// Formatted holds at least the (possibly truncated) body, so a short
-	// Formatted never needs a spill and small returns are not re-encoded.
+	var spill wsdo.Spiller
 	if result.Err == nil && result.HasValue && len(result.Formatted) > wsdo.SpillThreshold {
-		if spill := s.doSpiller(seq); spill != nil {
-			result.Formatted = wsdo.FormatResult(result, trace, s.doLimits, spill)
-		}
+		spill = s.doSpiller(seq)
 	}
+	diagnostic := formatDoFSReadResult(&result, trace, s.doLimits, callState, spill)
 	if result.StaticRefused {
 		s.debugEvent("do.static_refused", map[string]any{"diagnostics": len(result.StaticDiagnostics)})
 	}
@@ -579,11 +581,68 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	if result.Err != nil {
 		resp := images.appendTo(toolErrorTextResponse(id, result.Formatted))
 		resp.prepareRefusal = prepareStaticRefused || callState.prepareRefused
-		return resp
+		return appendFSReadDiagnosticText(resp, diagnostic)
 	}
 	resp := appendPrepareWarning(images.appendTo(toolTextResponse(id, result.Formatted, nil)), callState.prepareWarning)
 	resp.prepareRefusal = callState.prepareRefused
-	return resp
+	return appendFSReadDiagnosticText(resp, diagnostic)
+}
+
+// formatDoFSReadResult keeps confinement metadata at the outer MCP boundary,
+// including caught inner failures. Reformatting reserves its bytes plus the
+// independent preparation warning; it spends trace space before return space.
+func formatDoFSReadResult(result *wsdo.Result, trace bool, limits wsdo.Limits, state *doCallState, spill wsdo.Spiller) string {
+	// Reuse a spill path if reserving metadata requires another formatting pass.
+	// In particular, never write the same large return body twice.
+	var onceSpill wsdo.Spiller
+	if spill != nil {
+		var once sync.Once
+		var path string
+		var err error
+		onceSpill = func(content []byte, ext string) (string, error) {
+			once.Do(func() { path, err = spill(content, ext) })
+			return path, err
+		}
+	}
+	if result.Err == nil && result.HasValue && len(result.Formatted) > wsdo.SpillThreshold && onceSpill != nil {
+		result.Formatted = wsdo.FormatResult(*result, trace, limits, onceSpill)
+	}
+	if !state.fsReadDiagnostics.active || result.SplitBaseRefusal != "" {
+		return ""
+	}
+	defaults := wsdo.DefaultLimits()
+	if limits.MaxTotalBytes == 0 {
+		limits.MaxTotalBytes = defaults.MaxTotalBytes
+	}
+	if limits.MaxReturnBytes == 0 {
+		limits.MaxReturnBytes = defaults.MaxReturnBytes
+	}
+	total := max(limits.MaxTotalBytes, 0)
+	warningBytes := 0
+	if result.Err == nil {
+		// Ordinary preparation warnings are short. Bound pathological custom
+		// warnings too, so they cannot consume the entire diagnostic/body budget.
+		if len(state.prepareWarning) > total/2 {
+			const marker = " [prepare_warning truncated]"
+			state.prepareWarning = fsReadDiagnosticPrefix(state.prepareWarning, max(total/2-len(marker), 0)) + fsReadDiagnosticPrefix(marker, total/2)
+		}
+		warningBytes = len(state.prepareWarning)
+	}
+	// Use spare bytes when possible; otherwise reserve a modest fraction of a
+	// custom small budget rather than letting diagnostics swallow its body.
+	budget := max(total-len(result.Formatted)-warningBytes, min(fsResultBudget, total/4), min(total-warningBytes, len(fsReadDiagnosticOverflow)))
+	diagnostic := state.fsReadDiagnostics.text(budget)
+	remaining := max(total-warningBytes-len(diagnostic), 0)
+	if len(result.Formatted) > remaining {
+		limits.MaxTotalBytes = remaining
+		limits.MaxReturnBytes = min(max(limits.MaxReturnBytes, 0), remaining)
+		// Zero means default to wsdo; use a negative value to request no bytes.
+		if remaining == 0 {
+			limits.MaxTotalBytes, limits.MaxReturnBytes = -1, -1
+		}
+		result.Formatted = wsdo.FormatResult(*result, trace, limits, onceSpill)
+	}
+	return diagnostic
 }
 
 // doSplitBaseGuardArgs builds the typed guard-only argument view for one
@@ -645,6 +704,8 @@ func doSplitBaseGuardKeys(canonical string, static map[string]any) []string {
 		default:
 			return []string{"cwd", "profile"}
 		}
+	case "fs.pipe":
+		return []string{"cwd"}
 	case "exec.run":
 		return []string{"cwd", "profile"}
 	case "exec.locked":
@@ -668,16 +729,23 @@ func canonicalCodeModeToolName(name string) string {
 // underscore spellings join the set only when unambiguous, so identity-scheme
 // connections (codex, claude) accept the ws.fs_glob names ws.doc already
 // resolves through normalizeDocToolName.
-func doStaticPaths(descriptor connectionDescriptor) ([]string, map[string]string) {
+func doStaticPaths(descriptor connectionDescriptor, pipeEnabled ...bool) ([]string, map[string]string) {
+	pipe := len(pipeEnabled) > 0 && pipeEnabled[0]
 	canonicals := make([]string, 0, len(toolCatalog))
 	paths := make([]string, 0, len(toolCatalog)+1)
 	for _, entry := range toolCatalog {
+		if entry.Name == "fs.pipe" && !pipe {
+			continue
+		}
 		canonicals = append(canonicals, entry.Name)
 		paths = append(paths, entry.Name)
 	}
 	paths = append(paths, "whiteboard_update")
 	if descriptor.aliases != nil {
-		for alias := range descriptor.aliases.toCanonical {
+		for alias, canonical := range descriptor.aliases.toCanonical {
+			if canonical == "fs.pipe" && !pipe {
+				continue
+			}
 			paths = append(paths, alias)
 		}
 	}
@@ -940,7 +1008,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); isCurlTool(canonical) || canonical == httpAuthRequestSecretTool || canonical == agentDecideApprovalTool || strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); isCurlTool(canonical) || canonical == "fs.pipe" || canonical == httpAuthRequestSecretTool || canonical == agentDecideApprovalTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}

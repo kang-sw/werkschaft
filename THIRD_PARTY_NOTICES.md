@@ -13,14 +13,14 @@ Regenerate with: `python3 agents-plugin-tool/scripts/generate-third-party-notice
 
 ## Contents
 
-1. Go modules (ws-mcp): 30
+1. Go modules (ws-mcp): 32
 2. Frontend packages (dashboard bundle): 88
 3. Rust crates (Desktop speech addon): 65
 4. Vendored dashboard and whiteboard assets: 10
 5. Code index grammars
 6. Pi SDK: 122 bundled packages
 7. Electron and Chromium (Desktop app): Electron 45.3.2
-8. License texts: 94
+8. License texts: 95
 
 ## 1. Go modules (ws-mcp)
 
@@ -50,7 +50,8 @@ Some modules may not be linked into every binary; all are listed.
 | github.com/yuin/goldmark | v1.8.7 | MIT |
 | golang.org/x/crypto | v0.35.0 | BSD-3-Clause |
 | golang.org/x/net | v0.35.0 | BSD-3-Clause |
-| golang.org/x/sys | v0.30.0 | BSD-3-Clause |
+| golang.org/x/sys | v0.33.0 | BSD-3-Clause |
+| golang.org/x/term | v0.32.0 | BSD-3-Clause |
 | golang.org/x/text | v0.22.0 | BSD-3-Clause |
 | modernc.org/gc/v3 | v3.0.0-20240107210532-573471604cb6 | BSD-3-Clause |
 | modernc.org/libc | v1.52.1 | BSD-3-Clause AND MIT |
@@ -59,6 +60,7 @@ Some modules may not be linked into every binary; all are listed.
 | modernc.org/sqlite | v1.30.2 | BSD-3-Clause |
 | modernc.org/strutil | v1.2.0 | BSD-3-Clause |
 | modernc.org/token | v1.1.0 | BSD-3-Clause |
+| mvdan.cc/sh/v3 | v3.12.0 | BSD-3-Clause |
 | std | go1.23.12 | BSD-3-Clause |
 
 ### github.com/alecthomas/chroma/v2 v2.24.1
@@ -274,7 +276,18 @@ Copyright 2009 The Go Authors.
 Copyright 2009 The Go Authors.
 ```
 
-### golang.org/x/sys v0.30.0
+### golang.org/x/sys v0.33.0
+
+- Ecosystem: go
+- License: BSD-3-Clause
+- License text: L-911f8f578293 (LICENSE)
+- License text: L-96f408bfae65 (PATENTS)
+
+```text
+Copyright 2009 The Go Authors.
+```
+
+### golang.org/x/term v0.32.0
 
 - Ecosystem: go
 - License: BSD-3-Clause
@@ -381,6 +394,16 @@ Copyright (c) 2014 The strutil Authors. All rights reserved.
 
 ```text
 Copyright (c) 2009 The Go Authors. All rights reserved.
+```
+
+### mvdan.cc/sh/v3 v3.12.0
+
+- Ecosystem: go
+- License: BSD-3-Clause
+- License text: L-ce63850f7764 (LICENSE)
+
+```text
+Copyright (c) 2016, Daniel Martí. All rights reserved.
 ```
 
 ### std go1.23.12
@@ -9905,7 +9928,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ### L-911f8f578293
 
-Used by: go golang.org/x/crypto v0.35.0, go golang.org/x/net v0.35.0, go golang.org/x/sys v0.30.0, go golang.org/x/text v0.22.0
+Used by: go golang.org/x/crypto v0.35.0, go golang.org/x/net v0.35.0, go golang.org/x/sys v0.33.0, go golang.org/x/term v0.32.0, go golang.org/x/text v0.22.0
 
 ```text
 Copyright 2009 The Go Authors.
@@ -10005,7 +10028,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### L-96f408bfae65
 
-Used by: go golang.org/x/crypto v0.35.0, go golang.org/x/net v0.35.0, go golang.org/x/sys v0.30.0, go golang.org/x/text v0.22.0, go std go1.23.12
+Used by: go golang.org/x/crypto v0.35.0, go golang.org/x/net v0.35.0, go golang.org/x/sys v0.33.0, go golang.org/x/term v0.32.0, go golang.org/x/text v0.22.0, go std go1.23.12
 
 ```text
 Additional IP Rights Grant (Patents)
@@ -11061,6 +11084,40 @@ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
 SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### L-ce63850f7764
+
+Used by: go mvdan.cc/sh/v3 v3.12.0
+
+```text
+Copyright (c) 2016, Daniel Martí. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 

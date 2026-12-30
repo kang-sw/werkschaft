@@ -29,6 +29,8 @@ func (s *Server) callTool(ctx context.Context, req request) response {
 }
 
 type dispatchOptions struct {
+	// fsPipeAdmitted carries only this dispatch's uncached config verdict.
+	fsPipeAdmitted bool
 	// preflight traverses the authoritative gates without execution hooks.
 	preflight         bool
 	doInner           bool
@@ -344,7 +346,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// they carry no badge and cost no mailbox read on their call rate.
 	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
-		jsonFormat := schemaOnly || params.Name == "call" || params.Name == prepareTool || isCurlTool(params.Name) || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
+		jsonFormat := schemaOnly || params.Name == "call" || params.Name == prepareTool || params.Name == wsagent.FSPipeTool || isCurlTool(params.Name) || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
@@ -369,6 +371,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 	if !s.toolAllowed(params.Name) {
 		return errorResponse(req.ID, -32601, fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), params.Name))
+	}
+	if params.Name == wsagent.FSPipeTool {
+		if refusal := s.fsPipeSurfaceRefusal(req.ID, opts.doCall); refusal != nil {
+			return *refusal
+		}
+		opts.fsPipeAdmitted = true
 	}
 	if opts.doInner {
 		if refusal := s.readOnlyChildSafeRefusal(params.Name); refusal != "" {
@@ -671,6 +679,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleExtChatTool(ctx, req.ID, params.Name, params.Arguments)
 	}
 	switch params.Name {
+	case wsagent.FSPipeTool:
+		return s.callFSPipe(ctx, req.ID, params.Arguments, params.Meta, opts.doCall)
 	case curlTool:
 		return s.handleCurl(ctx, req.ID, params.Arguments, opts.inner)
 	case curlResultTool, curlListTool, curlStopTool:
@@ -780,7 +790,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols":
-		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts.doCall)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioMaterializeTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:

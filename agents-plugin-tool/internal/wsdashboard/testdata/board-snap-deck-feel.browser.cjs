@@ -119,7 +119,7 @@ function buildScripts() {
       function wbPanelApi() { return window.wbPanel; }
       function topicKey(n) { return n && n.getAttribute ? n.getAttribute('data-topic') : null; }
       function reducedMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
-      var boardPending = {}, boardSnap = null, shHidden = false;
+      var boardPending = {}, boardSnap = null, shHidden = false, boardRendered = null;
       function boardFlushViewed() {}
       function boardKeep() { return null; }
       function postTheme() {}

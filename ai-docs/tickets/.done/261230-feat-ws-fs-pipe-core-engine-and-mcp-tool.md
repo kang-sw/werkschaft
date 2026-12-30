@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 288e5b74e13c0057
 sage-review-completeness-reviewed: 288e5b74e13c0057
 promoted: 2026-12-30
+completed: 2026-12-31
 ---
 
 # Sandboxed Read-Only Text & File Pipeline Tool (ws/fs.pipe) Part 1 — Core Engine, AST Guard, Virtual FS, Core 16 Builtins, and MCP Wiring
@@ -176,3 +177,15 @@ Also prevalidate and reject descriptors greater than 2 before execution: the his
 - Assert each (10795) matrix row before execution and after pipeline start: isError/throw versus a normal non-zero-exit result; include mid-stream opened-handle denial, caps and cancellation. Assert separate structured diagnostics across multiple ws/do calls, independent of stderr/warnings[], with deduplication and explicit budget overflow. Verify argv and sanitized env reach all hook consumers without host environment leakage.
 - Verify Part 1 notice metadata and both generated outputs with `python3 agents-plugin-tool/scripts/generate-third-party-notices.py --check` before Part 2 lands. Add targeted cases for config-resolution failure, GC-confirmed heap cancellation with an observable reason, Rig Studio/routerExplore isolation and split-base omitted/relative cwd refusal; failure transport follows (10795)/(10796).
 - Unit + `-race` tests covering: all 16 core builtins, pipeline composition, every rejected AST/runtime construct (including `fd > 2`, output redirects, `eval`/`source`, proc-sub, external commands), Part 1 PoC bypass vectors 1-6 and 8 plus the fd-greater-than-2 panic regression and symlink escapes (vector 7 belongs to Part 2), `fsProtection` hiding on enumeration + bounded error on direct open, Stage 1 `read-only`/`workdir-write` reach + `agent.grant extra_paths` live grant/revoke, Windows `/c/` path normalization (`stat`/`cd`), output/input/open-file/timeout budget enforcement, config toggle `off -> on -> off` live visibility on direct `tools/list` and `ws/do`, and `config-settings-ui.md` / `testing.md` / `config_transfer_audit_test.go` parity guards.
+
+### Result (41f2740557) - 2026-12-31
+
+Implemented a read-only pipeline engine with stock mvdan/sh v3.12.0, a guarded shell subset, 16 commands and the Part 2 extension interface. The virtual filesystem and invocation budgets cover concurrent stages. The heap watchdog confirms growth after GC and can cancel a legitimate invocation when unrelated daemon allocations raise the process heap.
+
+Added direct `ws/fs.pipe` and inner `ws.fs_pipe` in both code modes, configuration, hidden Settings metadata, worker launch and approvals, generated definitions, locales and dependency notices. The default remains off, recorded as T0 in compatibility row #155. Hosted read-only and workdir-write children always enforce Stage 1 reach, even when ordinary read confinement is off or warn. Pre-execution refusals use MCP errors or inner throws. Runtime failures preserve the JSON result and separate keyed diagnostics.
+
+Under (10791), the launch allowlist limits live admission. Workers launched without the tool require relaunch to add it. Ordinary workers launched with it honor live on → off → on changes, and unrestricted leads and standalone callers honor off → on → off. Prepare enforcement retains its display snapshot while execution resolves live configuration. Restricted profiles retain their smaller lists.
+
+Verified Part 1 bypass vectors 1–6 and 8, the descriptor panic regression, command composition, limits, cancellation, live grant revocation, launch and prepare admission, direct and inner diagnostics, settings, transfer, i18n, static guards, generated surfaces, notices and package assets. The disabled projection matched all 36 Stage 1 baseline combinations byte for byte. Targeted race runs covered the engine, launch and MCP. Native Windows covered the engine and adapter. Go vet passed for Linux, Darwin and Windows.
+
+Four independent reviews covered `a56fb14082..49371568d8`. The correctness repair gives whole-line selection precedence for `grep -wx`, including fixed strings. The new regression failed before the fix. The repair passed focused race tests (46), the full engine suite (517), both static guards and three-target vet with no skips or warnings. Independent correctness review of `49371568d8..41f2740557` closed the finding. The lead deferred optional path and reason helper reuse to follow-up. Part 2 owns the three extensions and vector 7.

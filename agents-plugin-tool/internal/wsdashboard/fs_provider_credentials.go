@@ -334,6 +334,19 @@ func (p *ProviderCredentialProtection) CheckPath(path string) error {
 	return p.checkIdentityError()
 }
 
+// CheckResolvedHandlePath checks an absolute, resolved path reported by a trusted
+// opened-handle lookup, without resolving its components again. Callers must also
+// use CheckOpened to verify the handle's own credential identity.
+func (p *ProviderCredentialProtection) CheckResolvedHandlePath(path string) error {
+	if p.DeniesName(path) {
+		return errProviderCredentialPath
+	}
+	if identities := p.deny.identities(); len(identities) > 0 && p.deny.aboveDenied(filepath.Clean(path), identities) {
+		return errProviderCredentialPath
+	}
+	return p.checkIdentityError()
+}
+
 func (p *ProviderCredentialProtection) CheckOpened(file *os.File, info os.FileInfo) error {
 	if p.deny.opened(info) {
 		return errProviderCredentialPath
