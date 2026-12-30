@@ -5,7 +5,8 @@
 // tail or entry), its answer within 200 logical units per topic or one body, and
 // L8's counters must show no snapshot, full-board view or full-entry scan.
 // Then the explicit flows: earlier panel body (entry=), deferred reveal
-// (tail=), fill (up to four pages), restore (one clamped page), and the target jump,
+// (tail=), fill (up to four pages), live derived refresh (50 eager entries),
+// restore on remount (one clamped page), and the target jump,
 // remote panel card on the legacy whole-topic shape; the Ctrl+K palette
 // asks GET /board/search and reads no /topic or /board/topics.
 const assert = require('node:assert/strict');
@@ -34,11 +35,17 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       const fetch = window.fetch;
       window.fetch = function (url, init) {
         if (typeof url === 'string' && /^\/s\/[^/]+\/topic\?.*&before=/.test(url)) {
-          const name = new URL(url, location.href).searchParams.get('name');
+          const query = new URL(url, location.href).searchParams;
+          const name = query.get('name');
           const host = document.querySelector('.wb-history[data-history="' + CSS.escape(name) + '"]');
           if (host?._wbRollingOwner) {
             const headers = new Headers(init?.headers);
             headers.set('X-Test-History', host._wbRollingOwner);
+            // A neighbor can lose its entire history host while the read is in flight.
+            if (name === 'panels' && !query.has('stubs') && !query.has('fold')) {
+              const id = 'e' + (Number(query.get('before')) - 1);
+              headers.set('X-Test-Panel-Target', id + '/' + host.querySelectorAll('#' + id).length);
+            }
             init = { ...init, headers };
           }
         }
@@ -56,6 +63,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       const u = new URL(r.url());
       r._rec = {path: u.pathname, query: u.search.slice(1), kind: u.pathname.replace(/^\/s\/[^/]+\//, ''), rid: u.pathname.split('/')[2], start: Date.now()};
       r._rec.owner = r.headers()['x-test-history'];
+      r._rec.panelTarget = r.headers()['x-test-panel-target'];
       log.push(r._rec);
     });
     const finish = async (r, failed) => {
@@ -129,6 +137,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       if (q.has('fold')) return 'fold';
       if (q.has('entry')) return 'entry';
       if (q.has('tail')) return 'tail';
+      if (keys === 'before,limit,name' && [...q].length === 3) return 'derived';
       if (q.has('before') && q.has('limit')) return 'before';
       if (q.has('after') && q.has('limit')) return 'after';
       if (q.has('target')) return 'target';
@@ -141,9 +150,20 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       switch (shape(r)) {
         case 'entry': return typeof b.body_html === 'string' && !b.topics && !b.rows_html;
         case 'tail': return Array.isArray(b.topics) && b.topics.every(t => entriesIn(t.html) <= 200);
+        case 'derived': {
+          const q = new URLSearchParams(r.query), html = b.rows_html;
+          // Both fixture topics have contiguous, renderable events.
+          // A stub would omit the target of the derived patch.
+          const last = +q.get('before') - 1;
+          return q.get('limit') === '50' && b.topic === q.get('name') && !b.fold && !b.topics &&
+            b.last_seq === last && b.first_seq === last - 49 &&
+            typeof html === 'string' && entriesIn(html) === 50 && membersIn(html) === 50 &&
+            html.includes('id="e' + last + '"') && r.bytes > 0 && r.bytes <= 128 * 1024;
+        }
         case 'before': case 'after': {
           const q = new URLSearchParams(r.query), html = b.rows_html;
-          return q.get('stubs') === '1' && !b.fold && typeof html === 'string' &&
+          return q.get('stubs') === '1' && !b.fold && !b.topics && typeof html === 'string' &&
+            r.bytes > 0 && r.bytes <= 1024 * 1024 &&
             unitsIn(html) <= Math.min(200, +q.get('limit')) && membersIn(html) <= 800 &&
             [...html.matchAll(/\bdata-entries="([^"]+)"/g)].every(m => m[1].split(' ').length <= 200);
         }
@@ -334,14 +354,14 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
 
     // Back at the fill topic: the reader reads its bottom when the write lands.
     await toTopic('fill');
-    // The pending pill guards exposed entries. A collapsed summary alone
-    // does not expose the reply that the write will move behind the gap.
+    // Expose the reply that the write will move behind the gap, including
+    // when it initially sits inside a collapsed run.
     const tail = page.locator('section.topic[data-topic="fill"] .history-live');
     const reply = tail.locator('.wb-entry.agent').last();
     const closed = reply.locator('xpath=ancestor::details[not(@open)]/summary');
     if (await closed.count()) await closed.first().click();
     await reply.waitFor({state: 'visible'});
-    await reply.evaluate(el => el.scrollIntoView({block: 'center'}));
+    await reply.evaluate(el => el.scrollIntoView({block: 'end'}));
     await settle();
     const fillState = () => page.evaluate(() => {
       const s = document.querySelector('section.topic[data-topic="fill"]');
@@ -357,52 +377,135 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     assert.equal(new Set(beforeUpdate.entries).size, beforeUpdate.entries.length);
     assert(beforeUpdate.gap && beforeUpdate.gap[1], 'a gap still lazy after bounded fill stays the ▲ affordance');
 
-    // Restore: one committed board write re-renders the board; the reader's
-    // loaded rows come back through one clamped before page.
+    // A live append keeps the existing history in place. Check the actual
+    // nodes as well as the ordered membership, including collapsed stubs.
+    const panels = page.locator('section.topic[data-topic="panels"]');
+    const panelHash = await panels.evaluateAll(([s]) => s?.dataset.th);
+    const retained = await tail.evaluateHandle(live => ({
+      live, rows: [...live.children].filter(n => n.matches('.timeline-row')),
+      entries: [...live.querySelectorAll('.wb-entry[id]')]
+    }));
     await reset();
     mark = log.length;
     const upd = await fetch(side + '/__update', {method: 'POST'});
     assert.equal(upd.status, 204, 'board update committed: ' + await upd.text());
-    // The fill card is in view, so its update is staged behind the pending
-    // pill; the reader applies it as the pill does.
-    await page.waitForFunction(() => window.wbPill && window.wbPill.pending > 0, null, {timeout: 30000});
-    await page.evaluate(() => window.wbPill.apply());
-    await page.waitForFunction(() => /restore-trigger-line/.test(document.querySelector('section.topic[data-topic="fill"]').textContent), null, {timeout: 30000}).catch(async e => {
+    // Delivery must update the live tail while the reader stays in view.
+    await page.waitForFunction(() => /restore-trigger-line/.test(document.querySelector('section.topic[data-topic="fill"]').textContent)).catch(async e => {
       console.error('SOCKETS ' + JSON.stringify(sockets.map(s => [s.url, s.frames.slice(-12)])));
       console.error('FILL ' + JSON.stringify(await page.evaluate(() => { const s = document.querySelector('section.topic[data-topic="fill"]'); return [s ? s.textContent.slice(-300) : 'absent', (document.querySelector('[data-region="board"]') || {getAttribute() {}}).getAttribute('data-h'), document.body.textContent.includes('restore-trigger-line'), document.documentElement.getAttribute('data-rid')]; })));
       console.error('ERRORS ' + JSON.stringify(errors));
       throw e;
     });
     await settle();
-    const restore = log.slice(mark);
-    record('restore', restore);
-    automatic(restore, 'restore');
-    const restoreCounts = await counts();
-    zero(restoreCounts, 'restore');
-    const restorePages = topicReads(restore).filter(r => new URLSearchParams(r.query).get('name') === 'fill');
-    assert.equal(restorePages.length, 1, 'one restore page: ' + restorePages.map(r => r.query).join(' | '));
-    const limit = +new URLSearchParams(restorePages[0].query).get('limit');
-    assert(shape(restorePages[0]) === 'before' && limit >= 50 && limit <= 200, 'restore page is before= with limit clamped to [50,200]: ' + restorePages[0].query);
-    const afterUpdate = await fillState();
-    assert.equal(new Set(afterUpdate.entries).size, afterUpdate.entries.length, 'no duplicates on restore');
-    const lost = beforeUpdate.entries.filter(id => !afterUpdate.entries.includes(id));
-    if (lost.length) {
-      const {first_seq, last_seq, remaining, rows_html, incarnation} = restorePages[0].body;
-      console.error('RESTORE ' + JSON.stringify({query: restorePages[0].query, first_seq, last_seq, remaining,
-        returned: membersIn(rows_html), incarnation, afterUpdate, errors, live: await page.evaluate(() => {
-          const h = document.querySelector('section.topic[data-topic="fill"] .wb-history');
-          return {incarnation: document.documentElement.getAttribute('data-board-incarnation'),
-            count: h.querySelectorAll('.wb-entry').length, filling: h._wbHistoryFilling, settled: h._wbRangeSettled,
-            auto: h._wbRangeAuto, pending: h._wbFillPending, gap: h.querySelector('.history-gap')?.outerHTML.slice(0, 500)};
-        })}));
+    const append = log.slice(mark);
+    record('append', append);
+    const refresh = topicReads(append);
+    // The neighboring panel window can shift as layout settles. Bound it
+    // to two distinct targets in addition to the single previous reply.
+    assert(refresh.length <= 3, 'append refresh budget: ' + refresh.map(r => r.query));
+    const refreshed = new Set();
+    for (const r of refresh) {
+      assert.equal(shape(r), 'derived', r.query);
+      assert.equal(r.status, 200);
+      assert(bounded(r), 'bounded derived response: ' + r.query);
+      const name = r.body.topic;
+      assert(!refreshed.has(r.body.last_seq), 'no repeated refresh: ' + r.query);
+      refreshed.add(r.body.last_seq);
+      if (name === 'fill') assert.equal(r.body.last_seq, FILL_LAST);
+      else {
+        // A neighboring section can intersect the viewport as the board
+        // changes. Only a changed projection may refresh a mounted entry.
+        assert.equal(name, 'panels');
+        assert(panelHash, 'previous panel projection');
+        assert.notEqual(await panels.getAttribute('data-th'), panelHash, 'panel projection changed');
+        assert.equal(await panels.locator('#e' + r.body.last_seq).count(), 1, 'mounted panel target');
+      }
     }
-    assert.deepEqual(lost, [], 'restored loaded rows within the cap render again');
+    assert(refreshed.has(FILL_LAST), 'refresh the previous tail reply');
+    const appendCounts = await counts();
+    zero(appendCounts, 'append');
+    assert((appendCounts.rows['entry-range-read'] || 0) <= 50 * refresh.length, 'refresh raw scan ceiling');
+    assert(await retained.evaluate(({live, rows, entries}) => live.isConnected &&
+      [...rows, ...entries].every(node => live.contains(node))), 'original history, rows and entries stay mounted');
+    await retained.dispose();
+    const afterUpdate = await fillState();
+    assert.equal(new Set(afterUpdate.entries).size, afterUpdate.entries.length, 'no duplicates on append');
+    assert.deepEqual(afterUpdate.entries.slice(0, beforeUpdate.entries.length), beforeUpdate.entries, 'all previous entries stay in order');
+    const added = afterUpdate.entries.slice(beforeUpdate.entries.length);
+    assert(added.length && added.every(id => +id.slice(1) > FILL_LAST), 'only new entries follow the retained history');
     // The bottom window renders as before: the old last rows stand in order,
     // and only rows the write added follow them.
     const at = afterUpdate.rows.indexOf(beforeUpdate.bottom[0]);
     assert.deepEqual(afterUpdate.rows.slice(at, at + beforeUpdate.bottom.length), beforeUpdate.bottom, 'bottom rows stand in order: ' + JSON.stringify(afterUpdate.bottom));
     const below = afterUpdate.rows.slice(at + beforeUpdate.bottom.length);
     assert(below.length >= 1 && below.every(r => !beforeUpdate.rows.includes(r)), 'only new rows below the old bottom: ' + JSON.stringify(below));
+
+    // Exercise the separate restore path on a cold history host. Remount
+    // the served tail after checking identity on the production live path.
+    await reset();
+    mark = log.length;
+    await page.evaluate(async () => {
+      const section = document.querySelector('section.topic[data-topic="fill"]');
+      const saved = window.wbHistory.capture(section);
+      const {topics} = await window.wbHistoryRange('name=fill&tail=50');
+      const tpl = document.createElement('template');
+      tpl.innerHTML = topics.find(t => t.name === 'fill').html;
+      const previous = section.querySelector('.wb-history');
+      const incoming = tpl.content.querySelector('.wb-history');
+      previous.replaceWith(incoming);
+      window.wbHistory.releasePending(previous);
+      // Keep the reader at the bottom of the shorter tail. Neighbors can
+      // enter the viewport while the previous rows are restored.
+      incoming.scrollIntoView({block: 'end'});
+      window.wbHistory.restore(section, saved);
+    });
+    await settle();
+    const restore = log.slice(mark);
+    record('restore', restore);
+    const restorePages = [], neighborPages = [], panelRefresh = [];
+    for (const r of topicReads(restore)) {
+      const name = new URLSearchParams(r.query).get('name');
+      if (name === 'fill') restorePages.push(r);
+      else if (name === 'long-a') neighborPages.push(r);
+      else {
+        assert.equal(name, 'panels', 'unexpected restore neighbor: ' + r.query);
+        panelRefresh.push(r);
+      }
+    }
+    automatic(restorePages, 'restore');
+    if (neighborPages.length) checkFill(neighborPages, 'long-a', 'restore neighbor');
+    // A changed panel projection may still have off-tail targets that
+    // were outside the viewport on append. Never refresh a target twice.
+    assert(panelRefresh.length <= 2, 'panel refresh budget: ' + panelRefresh.map(r => r.query));
+    for (const r of panelRefresh) {
+      assert.equal(shape(r), 'derived', r.query);
+      assert.equal(r.status, 200);
+      assert(bounded(r), 'bounded panel refresh: ' + r.query);
+      assert(panelHash, 'previous panel projection');
+      const currentHash = await panels.getAttribute('data-th');
+      assert(currentHash && currentHash !== panelHash, 'panel projection changed');
+      const target = r.body.last_seq;
+      assert(!refreshed.has(target), 'no repeated refresh: ' + r.query);
+      refreshed.add(target);
+      assert.equal(r.panelTarget, 'e' + target + '/1', 'single mounted panel target at dispatch');
+      const settled = await panels.evaluate((section, id) => ({
+        collapsed: section.hasAttribute('data-wb-virtual') && !section.querySelector('.wb-history'),
+        count: section.querySelectorAll('#' + id).length
+      }), 'e' + target);
+      assert.equal(settled.count, settled.collapsed ? 0 : 1, 'panel target after restore');
+    }
+    const restoreCounts = await counts();
+    zero(restoreCounts, 'restore');
+    const rawLimit = 800 * (1 + neighborPages.length) + 50 * panelRefresh.length;
+    assert((restoreCounts.rows['entry-range-read'] || 0) <= rawLimit, 'restore raw scan ceiling');
+    assert.deepEqual(restorePages.map(shape), ['tail', 'before'], 'one restore page: ' + restorePages.map(r => r.query));
+    const cursor = new URLSearchParams(restorePages[1].query);
+    assert.equal(cursor.get('name'), 'fill');
+    assert.equal('e' + cursor.get('before'), added[0], 'restore starts at the new tail');
+    assert(restorePages[1].body.first_seq <= FILL_LAST, 'restore advances the raw cursor');
+    const restored = await fillState();
+    assert.equal(new Set(restored.entries).size, restored.entries.length, 'no duplicates on restore');
+    assert.deepEqual(afterUpdate.entries.filter(id => !restored.entries.includes(id)), [], 'no lost rows on restore');
 
     // Concurrent identical misses coalesce to one projection.
     await reset();

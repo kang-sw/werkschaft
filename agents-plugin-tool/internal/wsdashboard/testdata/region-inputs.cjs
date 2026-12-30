@@ -6,7 +6,7 @@ Object.assign(doc, mini.doc);
 var TREE_SLOT = /<!--ws-tree-row-(\d+)-->/g, ENTRY_SLOT = /<!--ws-entry-row-(\d+)-->/g, PANEL_SLOT = /<!--ws-panel-row-(\d+)-->/g;
 var mode='session', rid='r1', worktree='', modeHash='', liveMode=false, sseOn=true;
 var treeRendered=null, entryRendered=null, panelRendered=null, boardRendered=null, boardSeen={}, hiddenRegions={};
-var boardPending={}, boardOffered=null, boardRelease=false, boardReturnTimer=0, deferred=null, railGate=null, WsRail=null;
+var boardPending={}, boardReturnTimer=0, deferred=null, railGate=null, WsRail=null;
 var live=false, TL_REGIONS={}, TAB={}, ctext=null, mpend=null, convoSwapping=0;
 var frames=[];
 var resets=[];
@@ -38,9 +38,9 @@ function boardSwapIsolated(hash, input, still, explicit, { batch, forced }) {
 function boardRead(fn) { return fn(); } function readAnswers() {} function frameHeights() {} function captureBoardHistory() {}
 function anchorCards() {} function boardKeep() { return null; } function boardStageInput(i) { return i; }
 function morphBoard(el, input) { el.replaceChildren(...boardNodes(input)); return Array.from(el.children); }
-function bandBoard() {} function watchBoard() {} function setFrameHeights() {} function mountFrames() {} function writeAnswers() {}
+function bandBoard() {} function setFrameHeights() {} function mountFrames() {} function writeAnswers() {}
 function indexFrames() {} function bindCapsuleNotes() {} function syncChips() {} function applySent() {} function anchorSettle() {}
-function boardRecordPending() {} function boardPendingBadge() {} function boardHoldIndicators() {} function boardReturnApply() {} function boardApplied() {}
+function boardReturnApply() {} function boardApplied() {}
 
 function runRegion(name) {
   var full, row, event, key;

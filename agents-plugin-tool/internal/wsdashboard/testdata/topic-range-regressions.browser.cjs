@@ -1,5 +1,6 @@
 // Real daemon routes/assets; selected independently by TestTopicRangeGapBrowser.
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, updates, finding] = process.argv.slice(2);
 const SEL = 'section.topic[data-topic="range"]';
@@ -9,7 +10,7 @@ const SEL = 'section.topic[data-topic="range"]';
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce' });
     const tab = await context.newPage(), errors = [], requests = [];
-    tab.setDefaultTimeout(15000);
+    applyDefaultTimeouts(tab);
     tab.on('pageerror', e => errors.push(e.message));
     let hold = null;
     function holdNext() {
@@ -115,11 +116,6 @@ const SEL = 'section.topic[data-topic="range"]';
       const old = await page.evaluate(() => document.documentElement.getAttribute('data-board-incarnation'));
       const oldGap = await page.evaluateHandle(sel => document.querySelector(sel + ' .history-gap'), SEL);
       await fetch(updates);
-      const pending = page.locator('.wb-oq-top .oq-updates');
-      await Promise.race([
-        pending.waitFor({ state: 'visible' }).then(() => pending.click()),
-        page.waitForFunction(g => !g.isConnected, oldGap)
-      ]);
       await page.waitForFunction(g => !g.isConnected, oldGap);
       const incarnation = await page.evaluate(() => document.querySelector('template[data-history-images][data-board-incarnation]').getAttribute('data-board-incarnation'));
       assert.notEqual(incarnation, old, 'fixture board actually crossed a load boundary');

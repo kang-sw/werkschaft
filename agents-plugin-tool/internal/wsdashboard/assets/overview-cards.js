@@ -216,7 +216,7 @@
     ph.setAttribute("inert", "");
     makeInert(ph);
     if (isTopic) {
-      copyAttrs(node, ph, ["data-state", "data-size", "data-board-held"]);
+      copyAttrs(node, ph, ["data-state", "data-size"]);
       var head = node.querySelector(":scope > .tophead");
       if (head && head.cloneNode) ph.appendChild(makeInert(stripIds(head.cloneNode(true))));
     } else {
@@ -240,7 +240,7 @@
     if (full) {
       ph.classList.toggle("quiet", src.classList.contains("quiet"));
       ph.classList.toggle("closed", src.classList.contains("closed"));
-      copyAttrs(src, ph, ["data-state", "data-size", "data-board-held"]);
+      copyAttrs(src, ph, ["data-state", "data-size"]);
       var srcHead = src.querySelector(":scope > .tophead"), oldHead = ph.querySelector(":scope > .tophead");
       if (srcHead && srcHead.cloneNode) {
         var headClone = makeInert(stripIds(srcHead.cloneNode(true)));

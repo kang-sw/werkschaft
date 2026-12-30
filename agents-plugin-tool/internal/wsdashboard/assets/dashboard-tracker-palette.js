@@ -156,7 +156,7 @@
         (function step() {
           var gate = window.wbPill && window.wbPill.beforeNavigate;
           if (current() && gate) {
-            if (!gate(step, { topic: row.topic, cancel: cancel, keep: nav.gated })) return;
+            if (!gate(step, { topic: row.topic, cancel: cancel, keep: nav.gated, reconcileOrder: row.kind === "board-topic" })) return;
             nav.gated = true;
           }
           nav.wait = null;

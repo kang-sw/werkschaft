@@ -46,6 +46,11 @@
     }
   }
   function take(gap, direction) {
+    var row = takeForMeasure(gap, direction);
+    if (row && bounded()) rememberEntries(gap.closest('.wb-history'), rowEntryIDs(row));
+    return row;
+  }
+  function takeForMeasure(gap, direction) {
     if (!gap) return null;
     var list = payload(gap).children, row = direction === 'up' ? list[list.length - 1] : list[0];
     while (row) {
@@ -225,7 +230,7 @@
           if (op.row && limit) rows.push(op.row);
           while (rows.length < limit && op.height < WINDOW_PX && (owner || op.loaded || autoHistory())) {
             if (!owner && !measureAvailable()) break;
-            var row = take(op.gap, op.direction);
+            var row = takeForMeasure(op.gap, op.direction);
             if (!row) break;
             rows.push(row); item.touched.add(op.gap);
           }
@@ -246,7 +251,13 @@
           var op = item.op, used = 0, waiting = false;
           while (used < item.heights.length && op.height < WINDOW_PX) {
             var row = item.rows[used], height = item.heights[used++];
-            if (row !== item.pending) { item.changed = true; if (op.loaded) loadedRows.add(row); }
+            if (row !== item.pending) {
+              // The waiting row stays live. Later probes go back into the
+              // gap and must not reappear on a virtual restore.
+              if (bounded()) rememberEntries(item.h, rowEntryIDs(row));
+              item.changed = true;
+              if (op.loaded) loadedRows.add(row);
+            }
             op.row = height === null ? row : null;
             if (height === null) { waiting = true; break; }
             op.height += height;

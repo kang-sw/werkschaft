@@ -210,19 +210,21 @@
     if (!explicit) flight.binding = rangeBinding(h);
     flight.cancel = function () { done(true); };
     startFlight(h, gap, flight);
-    function current() { return rangeFlights.get(gap) === flight && board === rangeBoard(); }
+    function current() {
+      return rangeFlights.get(gap) === flight && board === rangeBoard() && (!budget.saved || flight.binding === rangeBinding(h));
+    }
     function attached() { return h.isConnected !== false && gap.isConnected && gap.closest('.wb-history') === h; }
     function done(cancelled) {
       if (!endFlight(h, gap, flight)) return;
       var same = board === rangeBoard(), detached = !attached() && !flight.spent;
       var live = !cancelled && same && !detached && h.isConnected !== false;
-      if (settle) settle(live, flight.more);
       var intent = flight.intent;
+      if (settle) settle(live, flight.more, flight.applied, intent);
       if (same && detached) {
         if (!intent && explicit && !flight.applied && budget.left) intent = { up: up, budget: budget };
         if (intent) deferHandoff(flight.transport, board, key, after, before, intent);
       } else if (live && intent && gap.isConnected && lazy(gap)) {
-        replayClick(h, gap, intent);
+        replayClick(h, intent.up && flight.tail || gap, intent);
       } else if (live && explicit && h._wbHistoryFilling) {
         // A click may have owned the gap when the initial fill reached it.
         resume(h);
@@ -233,9 +235,11 @@
       before = rangeCursor(gap, 'data-before');
       flight.applied = false;
       var images = imageStamp, state = rangeIdentity(gap);
-      var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + before : '&after=' + after) + '&limit=' + limit + '&stubs=1';
+      var cursor = budget.restore ? budget.restore.before : before;
+      var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + cursor : '&after=' + after) + '&limit=' + limit + '&stubs=1';
       function read(retry) {
         budget.left--;
+        flight.entries = rollingHosts.get(h)?.refresh?.done;
         return flightRead(flight, query, h._wbRollingOwner).then(function (res) {
           if (rangeFlights.get(gap) === flight && h.isConnected === false) releasePending(h);
           if (!current() || !attached()) return;
@@ -277,24 +281,23 @@
      - the bottom-window fill measures the served rows first, then rechecks
        the visible window after each advancing before= page (rangeFill).
        Any remaining gap stays available for the next click;
-     - a restore asks one before= page sized to the entries the reader had
-       but the new render left behind its newest lazy gap, clamped to
-       [RANGE_PAGE, 200] (rangeRestore); rows past the cap stay behind it;
+     - a restore asks before= pages clamped to [RANGE_PAGE, 200], at
+       the newest missing event in each run (rangeRestore);
      - deferred closed topics ask tail= sections (tailNames), never kept in
        the host history cache, which holds whole-topic answers only;
      - an earlier panel version asks its own body by entry= (entryLoad).
      A failed or 404 answer leaves the lazy node as it was: no flow falls
      back to a whole-topic read. Restored range rows, like ▲ rows, are not
      auto-folded. */
-  function rangeAuto(h, gap, limit, after, saved) {
-    var budget = { left: after ? 1 : RANGE_ASKS, saved: saved };
+  function rangeAuto(h, gap, limit, after, saved, restore) {
+    var budget = { left: after ? 1 : RANGE_ASKS, saved: saved, restore: restore };
     if (!after && h._wbRangeAuto) {
       if (h._wbRangeSettled !== rangeBinding(h)) return false;
       budget.left = h._wbRangeLeft;
     }
-    if (!budget.left || rangeBusy.has(gap) || !rangePage(h, gap, true, limit, function (live, more) {
+    if (!budget.left || rangeBusy.has(gap) || !rangePage(h, gap, true, limit, function (live, more, applied, intent) {
       h._wbRangeLeft = live && more ? budget.left : 0;
-      if (after) after(live);
+      if (after && after(live, applied, intent)) return;
       h._wbFillPending = false;
       clearPlaceholder(h, !live);
       h._wbHistoryFilling = live;
@@ -312,48 +315,235 @@
     h._wbHistoryFilling = false;
     if (!h._wbHistoryPending.length) { h._wbFillPending = false; clearPlaceholder(h, false); }
   }
-  function missingRangeUnits(h, saved) {
-    var rows = Array.from(h.querySelectorAll('.timeline-row'));
-    var present = new Set(evictedEntries(h));
-    rows.forEach(function (row) {
+  // Make a sorted work list once per restore. Popping IDs passed by the
+  // raw cursor also handles entries that have since become hidden.
+  function missingRange(h, saved) {
+    var present = new Set(evictedEntries(h)), missing = [];
+    h.querySelectorAll('.timeline-row').forEach(function (row) {
       rowEntryIDs(row).forEach(function (id) { present.add(id); });
-      if (!saved.shown) present.add(row.getAttribute('data-row'));
     });
-    var ids = (saved.shown ? saved.entries : saved.loaded) || [];
-    var missing = ids.filter(function (id) { return id && !present.has(id); });
-    if (!saved.shown) return missing.length;
-    // Count only actual missing IDs. Coalesce members of each saved stub
-    // into one request unit, even when part of that stub survived the swap.
+    var members = rememberSnapshot(h, saved);
+    members.forEach(function (id) {
+      if (/^e[1-9][0-9]*$/.test(id) && !present.has(id)) missing.push(+id.slice(1));
+    });
+    missing.sort(function (a, b) { return a - b; });
+    // A stub costs one request unit, even if only part survived the swap.
     var stubs = (saved.folds || []).map(function (f) { return f[1]; })
       .filter(function (v) { return v && v.stub && v.first; })
       .sort(function (a, b) { return a.first - b.first; });
-    var count = missing.length, at = 0, previous;
-    if (stubs.length) missing.filter(function (id) { return /^e[1-9][0-9]*$/.test(id); })
-      .map(function (id) { return +id.slice(1); }).sort(function (a, b) { return a - b; })
-      .forEach(function (seq) {
-        while (at < stubs.length && stubs[at].last < seq) at++;
-        if (at === stubs.length || seq < stubs[at].first) return;
-        if (previous === stubs[at]) count--;
+    var units = [], at = 0, previous;
+    missing.forEach(function (seq) {
+      while (at < stubs.length && stubs[at].last < seq) at++;
+      if (at < stubs.length && stubs[at].first <= seq) {
+        if (previous === stubs[at]) return;
         previous = stubs[at];
-      });
-    // A pending keyed patch may have pruned eager members before capture.
-    return count + Math.max(0, (saved.entryCount || 0) - ids.length);
+      }
+      units.push(seq);
+    });
+    // Units size the request. Keep every member for cuts through a stub.
+    return { missing: missing, units: units, members: members };
   }
   function rangeRestore(root, saved) {
     var h = bounded() && histories(root || document).find(function (n) { return n.getAttribute('data-history') === saved.key; });
     if (!h) return false;
-    var list = h.querySelectorAll('.history-live > .history-gap[data-lazy]'), gap = list[list.length - 1];
-    var missing = missingRangeUnits(h, saved);
-    if (!gap || !missing) return true;
-    unfilled.set(saved.key, saved);
-    var clear = function () { if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key); };
-    // The answer's rows take the reader's folds and panel state; the reader's
-    // rows past the cap stay behind the gap (no second page).
-    if (!rangeAuto(h, gap, Math.min(200, Math.max(RANGE_PAGE, missing)), function (live) {
-      clear();
-      if (live) restore(h.closest('section.topic') || root, [Object.assign({}, saved, { rows: [], loaded: [], pending: [] })]);
-    }, saved)) clear();
+    var list = Array.from(h.querySelectorAll('.history-live > .history-gap[data-lazy]'));
+    var work = missingRange(h, saved), missing = work.missing, binding = rangeBinding(h);
+    var legacy = !saved.board, sparse = false;
+    // A pending keyed patch may have pruned members before capture. Allow
+    // that count to size the first page only, never to drive a retry.
+    var extra = Math.max(0, (saved.entryCount || 0) - (saved.entries || []).length);
+    function clear() { if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key); }
+    function next() {
+      while (list.length) {
+        var gap = list[list.length - 1], before = rangeCursor(gap, 'data-before'), after = rangeCursor(gap, 'data-after');
+        if (!gap.isConnected || !lazy(gap) || after < 0 || before <= after) { list.pop(); continue; }
+        while (missing.length && missing[missing.length - 1] >= before) missing.pop();
+        var target = missing[missing.length - 1];
+        if (!extra && !(target > after)) { list.pop(); continue; }
+        while (work.units.length && work.units[work.units.length - 1] >= before) work.units.pop();
+        var limit = Math.min(200, Math.max(RANGE_PAGE, work.units.length + extra));
+        // Nearby IDs fit even if every board event belongs to this topic.
+        // Preserve the tail cursor for those pages and the initial legacy
+        // snapshot read. Never walk down from a distant tail to a target.
+        var plan = target > after ? {
+          legacy: legacy, before: legacy || before - target <= RANGE_PAGE ? before : target + 1,
+          target: target, members: work.members, oldest: missing[0], sparse: sparse
+        } : null;
+        extra = 0;
+        legacy = false;
+        return rangeAuto(h, gap, limit, function (live, applied, intent) {
+          var current = live && binding === rangeBinding(h);
+          if (current && applied && !(intent && plan && plan.legacy)) {
+            // After the optional legacy tail read each validated page
+            // consumes at least its target, including a hidden record.
+            if (plan) {
+              sparse = plan.sparse;
+              while (missing.length && missing[missing.length - 1] >= plan.first) missing.pop();
+            }
+            if (next()) return true;
+          }
+          clear();
+          // A canonical patch can overtake a page without replacing its
+          // host. Replan once from the new binding, ignoring the old bytes.
+          var rec = rollingHosts.get(h);
+          if (live && !current && rec && rec.refresh && rec.refresh.binding === rangeBinding(h)) {
+            rangeRestore(h, saved);
+            if (unfilled.get(saved.key) === saved) return true;
+          }
+        }, saved, plan);
+      }
+      return false;
+    }
+    if (next()) unfilled.set(saved.key, saved);
     return true;
+  }
+  // Called in a layout read. Like rangeApply, edits settle on the same
+  // scroller after layout and release the keep if the binding disappears.
+  function historyWrite(h, flight, job, current, edit, done) {
+    var lp = window.wsLayoutScheduler, kept = kit.keep(h);
+    var held = flight.held = { kept: kept, board: dashboardScroller(kept.scroller) && window.WsBoardScroll.owns(kept.scroller) };
+    function cancel() {
+      if (flight.held) pageRelease(flight.held);
+      flight.held = null;
+    }
+    lp.writePhase(function () {
+      if (!current()) { cancel(); return; }
+      try { edit(); } catch (err) { cancel(); throw err; }
+      pageAfterWrite(job, held, {
+        current: current,
+        cancel: cancel,
+        finish: function (hold) {
+          flight.held = null;
+          if (hold) hold();
+          if (done) done();
+        }
+      });
+    }, job);
+  }
+  // A keyed tail patch has no markup for older live entries. Consult the
+  // existing rolling visibility reports, never the entire logical history.
+  // A host owns one eager range read and no cached answer or detached node.
+  var deferredHosts = new Map();
+  function cancelEntryRefresh(h, rec) {
+    deferredHosts.delete(h);
+    var state = rec.refresh;
+    rec.refresh = null;
+    if (state && state.flight) {
+      state.flight.cancelRead();
+      if (state.flight.held) pageRelease(state.flight.held);
+      state.flight.held = null;
+    }
+  }
+  function deferredEntries() { return Array.from(deferredHosts.values()); }
+  function retryEntries() {
+    deferredHosts.forEach(function (_, h) {
+      var rec = rollingHosts.get(h);
+      if (!h.isConnected || !rec) { deferredHosts.delete(h); return; }
+      rec.refresh.retry = true;
+      queueEntryRefresh(h, rec);
+    });
+  }
+  function refreshEntries(section, after, patch) {
+    if (!bounded()) return;
+    var h = section.querySelector('.wb-history'), rec = h && rollingHosts.get(h);
+    if (!rec || topicKeyOf(h) !== after.name) return;
+    if (!rec.refresh && rec.mountedTh && rec.mountedTh === after.th) return;
+    var binding = rangeBinding(h);
+    // Releasing a selected tail leaf can advance data-th to an already
+    // requested revision. Keep its completed and deferred entry identities.
+    if (rec.refresh && rec.refresh.th === after.th && rec.refresh.board === rangeBoard()) {
+      rec.refresh.binding = binding;
+    } else {
+      cancelEntryRefresh(h, rec);
+      rec.refresh = { name: after.name, th: after.th, board: rangeBoard(), binding: binding, patch: patch,
+        tail: after.entries, done: new WeakSet(), deferred: new Set() };
+    }
+    queueEntryRefresh(h, rec);
+  }
+  // Record only the newly admitted nodes before a fold merges with an
+  // older row. A newer revision owns a different WeakSet, even if a
+  // deferred patch has left the section's data-th unchanged.
+  function currentPageEntries(rows, done) {
+    if (!done) return;
+    rows.forEach(function (row) {
+      row.querySelectorAll('.wb-entry[data-entry]').forEach(function (entry) { done.add(entry); });
+    });
+  }
+  function queueEntryRefresh(h, rec) {
+    var state = rec.refresh;
+    if (!state || state.flight || state.queued) return;
+    state.queued = true;
+    var lp = window.wsLayoutScheduler, job = { owner: h._wbRollingOwner, key: 'refresh-entries' };
+    function current() { return rec.refresh === state && h.isConnected && state.binding === rangeBinding(h); }
+    function visible(visit) {
+      var snap;
+      rec.watches.forEach(function (_, row) {
+        if (!row.isConnected || isSpacer(row) || !kit.seen(row, '0px')?.visible) return;
+        var fold = rangeSystem(row);
+        if (fold && !fold.open) return;
+        row.querySelectorAll('.wb-entry[data-entry]').forEach(function (entry) {
+          var id = entry.getAttribute('data-entry');
+          if (!/^e[1-9][0-9]*$/.test(id) || state.tail[id] || state.done.has(entry)) return;
+          if (fold && !(snap || (snap = kit.snapshot())).visible(entry)) return;
+          visit(entry, id, row);
+        });
+      });
+    }
+    function apply(targets, html) {
+      var tpl = document.createElement('template'), progress = false;
+      tpl.innerHTML = html;
+      tpl.content.querySelectorAll('.wb-entry[data-entry]').forEach(function (fresh) {
+        var id = fresh.getAttribute('data-entry'), target = targets.get(id);
+        if (!target || !h.contains(target.entry)) return;
+        targets.delete(id);
+        var change = state.patch(target.entry, fresh);
+        progress = true;
+        if (change.mutations) rec.dirty.add(target.row);
+        if (change.deferred) state.deferred.add(id);
+        else { state.deferred.delete(id); state.done.add(target.entry); }
+      });
+      if (state.deferred.size) deferredHosts.set(h, state.name);
+      else deferredHosts.delete(h);
+      if (rec.dirty.size) queueRolling(h);
+      return progress;
+    }
+    lp.readPhase(function () {
+      state.queued = false;
+      if (!current()) return;
+      var targets = new Map(), newest = 0;
+      visible(function (_, id) {
+        if (targets.size >= RANGE_PAGE || state.deferred.has(id) && !state.retry) return;
+        targets.set(id, null);
+        newest = Math.max(newest, +id.slice(1));
+      });
+      state.retry = false;
+      if (!newest) return;
+      var flight = state.flight = {};
+      var query = 'name=' + encodeURIComponent(state.name) + '&before=' + (newest + 1) + '&limit=' + RANGE_PAGE;
+      flightRead(flight, query, job.owner).then(function (res) {
+        var incarnation = document.documentElement.getAttribute('data-board-incarnation');
+        if (!current() || !res || res.topic !== state.name || typeof res.rows_html !== 'string' ||
+            incarnation !== null && res.incarnation !== incarnation) { state.flight = null; return; }
+        lp.readPhase(function () {
+          if (!current()) return;
+          // Resolve live identities after the read. No row travels with
+          // the transport, and an entry may have rolled out in the interim.
+          var found = false, progress;
+          visible(function (entry, id, row) {
+            if (!targets.has(id)) return;
+            targets.set(id, { entry: entry, row: row });
+            found = true;
+          });
+          if (!found) { state.flight = null; return; }
+          historyWrite(h, flight, job, current, function () {
+            progress = apply(targets, res.rows_html);
+          }, function () {
+            state.flight = null;
+            if (progress || state.retry) queueEntryRefresh(h, rec);
+          });
+        }, job);
+      });
+    }, job);
   }
   // tailNames mirrors fetchNames for tail= sections: names asked within one
   // task share a request of at most 256 names, a name in flight joins it.

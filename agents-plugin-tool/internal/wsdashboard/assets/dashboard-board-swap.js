@@ -63,14 +63,14 @@
   };
   // A deferred board swap lands still (no board motion), so the board never
   // moves under a just-blurred input.
-  function prepareSwap(name, hash, html, still, forced, replay) {
+  function prepareSwap(name, hash, html, still, forced, blocked, reconcileOrder) {
     var el = region(name);
     if (!el) return;
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
     var board = name === "board";
     var forceBoard = board && !!(forced || html?.forced);
     if (board && (boardReturnTimer || forceBoard)) still = true;
-    if (el.getAttribute("data-h") === hash && !(board && (forceBoard || Object.keys(boardPending).length || html && html.boardJson))) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
+    if (el.getAttribute("data-h") === hash && !(board && (forceBoard || boardRendered?.presentation || Object.keys(boardPending).length || html && html.boardJson))) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
     var stageJank = board && typeof WsJank !== "undefined" && WsJank ? WsJank : null;
     var stages = stageJank ? Object.create(null) : null, stagePhase = null, stageTick = 0;
@@ -90,9 +90,9 @@
     }
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
-    if (board && !replay && typeof boardJsonPrepare === "function" && html && html.boardJson) {
-      var jsonApply = boardJsonPrepare(hash, html, still);
-      if (jsonApply) { if (!jsonApply.dispose) jsonApply.dispose = function () {}; return jsonApply; }
+    if (board && html?.boardJson) {
+      var jsonApply = boardJsonPrepare(hash, html, still, blocked, reconcileOrder);
+      return jsonApply;
     }
     // A rail render from before the layout change this page saw applied
     // would undo it on screen until the next one: it is dropped, and the
@@ -107,34 +107,28 @@
       headHeld = null;
     }
     if (board) {
-      // Mixed fallback is still inside the keyed transaction. Only an
-      // independent legacy apply needs a new outer viewport capture.
-      var shared = typeof boardJsonLegacyApply !== "undefined" && boardJsonLegacyApply && boardJsonLegacyApply.token;
-      if (!shared && typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
+      if (typeof boardJsonActive !== "undefined" && boardJsonActive) return;
+      if (typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
       deferred = null;
       html = streamInputResolve(name, hash, html);
       var canonical = typeof html === "string" ? null : html;
-      var change = shared && boardJsonLegacyApply.change;
+      var change;
       if (boardUpdate && canonical && boardLatest && boardLatest.hash !== hash && boardLatest.html) {
-        if (canonical.boardJson) change = boardJsonUpdate(hash, canonical);
-        else {
-          change = { arrivals: 0 };
-          var livePatch = typeof boardMotionLive !== "undefined" && boardMotionLive?.deref() === canonical;
-          change.arrivals = boardLegacyArrivals(boardLatest.html, canonical, livePatch ? change : null);
-        }
+        change = { arrivals: 0 };
+        var livePatch = typeof boardMotionLive !== "undefined" && boardMotionLive?.deref() === canonical;
+        change.arrivals = boardLegacyArrivals(boardLatest.html, canonical, livePatch ? change : null);
       }
-      boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
-      var staged = boardStageInput(boardLatest.html || html, forceBoard);
+      var staged = boardStageInput(boardLatest.html || html, forceBoard, blocked);
       if (staged === null && typeof html === "string") {
         // The next release retries only this unkeyable snapshot.
         boardLatest.raw = html;
-        boardRecordPending(); boardPendingBadge();
         finish();
         return;
       }
       html = staged;
+      if (reconcileOrder && html?.view) html.view.reconcileOrder = true;
     }
     var pin = (name === "entries" || name === "convlive") && pinned();
     // #rlist owns rail scrolling. Other panes' contents do not move during
@@ -256,7 +250,6 @@
                   if (taken && taken.history) window.wbHistory.restore(n, taken.history);
                 }
                 if (stageJank) stageMark("disclosure");
-                watchBoard(n);
                 if (taken && taken.openDetails && typeof virtualRestoreOpen === "function") virtualRestoreOpen(n, taken.openDetails, { stashed: true });
                 restoreOpen(n);
                 fmtTimes(n);
@@ -284,6 +277,7 @@
                 q(".doc-frame", n).forEach(function (f) { f.wbKeep = true; });
                 if (stageJank) stageMark(null);
               });
+              if (html.view) { boardOrderFinish(html.view, html); delete html.view; }
               if (stageJank) stageMark("post");
               // The morph retains unchanged topic nodes, including hydrated closed
               // pages. Their image frames still follow the board's external-file stamp.
@@ -337,19 +331,16 @@
         restoreScroll(scroll);
         if (board) {
           anchorSettle(anchored);
-          boardRecordPending(); boardPendingBadge(); boardHoldIndicators();
+          window.wbPill?.update?.();
           if (window.WsCards && window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
           if (typeof boardDialSync === "function") boardDialSync();
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
-          if (!boardRelease) boardReturnApply();
-          if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
+          if (boardReturnTimer && boardReturnFresh && !Object.keys(boardPending).length) boardReturnApply();
           if (boardUpdate) {
             boardUpdate.arrivals = change ? change.arrivals : 0;
-            if (still) boardUpdate.follow = false;
           }
           boardApplied();
-          if (!shared && !still && change && typeof boardMotionPlay === "function" &&
-              (canonical.boardJson ? !canonical.snapshot : livePatch)) boardMotionPlay(change, canonical);
+          if (!still && change && livePatch && typeof boardMotionPlay === "function") boardMotionPlay(change, canonical);
         }
         if (kept) kept.h.apply();
         if (stageJank) stageMark(null);

@@ -1405,7 +1405,7 @@ test('insertion-evicted oversized unfiltered flow bodies remain demand-only', as
   assert.ok(sec.querySelector('.tdoc'));
 });
 
-test('incremental panel insertion binds eagerly even when another topic triggers legacy fallback', () => {
+test('incremental panel insertion binds eagerly even when a sibling exhausted its retry', () => {
   const w = world(['patch', 'missing'], 2);
   bindRealForm(w);
   const c = w.ctx, sec = w.nodes[0];
@@ -1414,10 +1414,12 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   const topic = {entries_order:[], entries:{}};
   const input = {boardJson:true, order:['patch', 'missing'], hashes:{patch:'v2', missing:'v2'}, topics:{patch:sec, missing:w.nodes[1]}, shellHTML:''};
   c.boardJsonModule = require('../../../frontend/src/board-json.ts');
-  c.boardJsonActive = true; c.boardJsonInput = input; c.boardJsonSlow = false;
+  c.boardJsonActive = true; c.boardJsonInput = input;
+  c.boardJsonDirty = new Set(input.order);
+  c.boardOwn = {}; c.boardApplied = c.syncChips = c.bindCapsuleNotes = () => {};
   c.boardJsonComposition = {isComposing() {return false;}};
-  c.boardJsonAdopt = () => false;
   c.boardJsonCtrl = {
+    adopt: () => false,
     topic: () => topic, applied: () => topic,
     patchTopic(section) {
       section.appendChild(makeEl('div', {class:'topic-stream'}, [
@@ -1434,10 +1436,11 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   c.boardAdmitUserCloses = () => {};
   c.boardSeen = {};
   c.swap = () => {w.calls.fallback = true;};
-  const apply = c.boardJsonPrepare('new', input);
+  const apply = c.boardJsonPrepare('new', input, false, new Set(['missing']));
   assert.equal(typeof apply, 'function');
   apply();
-  assert.equal(w.calls.fallback, true, 'missing sibling exercises the early fallback return');
+  assert.equal(w.calls.fallback, undefined);
+  assert.equal(c.boardPending.missing, 'failed');
   assertPanelBound(w, sec);
 });
 
@@ -1450,7 +1453,6 @@ test('settle slice runs each post pass once per topic and wbRail.refresh once pe
   c.BoardScroll.beginUpdate = (why, ...rest) => { events.push('begin:' + why); return origBegin(why, ...rest); };
   c.BoardScroll.commitUpdate = token => { events.push('commit:' + (token && token.reason)); return origCommit(token); };
   c.wsWritePhase = fn => { events.push('queueRich'); writeQueue.push(fn); };
-  c.watchBoard = sec => events.push('watch:' + c.topicKey(sec));
   c.bandBoard = sec => events.push('band:' + c.topicKey(sec));
   c.mountFramesPaced = sec => events.push('frames:' + c.topicKey(sec));
   c.mountFrames = sec => events.push('framesImmediate:' + c.topicKey(sec));
@@ -1473,16 +1475,16 @@ test('settle slice runs each post pass once per topic and wbRail.refresh once pe
 
   w.runTimers();
   await flush();
-  assert.equal(events.some(e => e.startsWith('watch:') || e === 'rail:refresh'), false, 'post passes wait for settle slice');
+  assert.equal(events.some(e => e.startsWith('band:') || e === 'rail:refresh'), false, 'post passes wait for settle slice');
   events.length = 0;
 
   w.runFrame();
   const commitIdx = events.lastIndexOf('commit:stub-settle');
   assert.ok(commitIdx >= 0, 'stub-settle commit runs');
   const postEvents = events.slice(commitIdx + 1);
-  assert.equal(events.slice(0, commitIdx).some(e => /^(watch|band|frames|decorate|fmtTimes|count|surface|rail):/.test(e)), false, 'no post pass runs before BoardScroll commit');
+  assert.equal(events.slice(0, commitIdx).some(e => /^(band|frames|decorate|fmtTimes|count|surface|rail):/.test(e)), false, 'no post pass runs before BoardScroll commit');
   for (const k of ['t4', 't5', 't6', 't7']) {
-    for (const pass of ['watch', 'band', 'frames', 'decorate', 'fmtTimes', 'count', 'surface']) {
+    for (const pass of ['band', 'frames', 'decorate', 'fmtTimes', 'count', 'surface']) {
       assert.equal(postEvents.filter(e => e === `${pass}:${k}`).length, 1, `${pass} runs once for ${k}`);
     }
     assert.equal(events.includes(`mermaid:${k}`), false, 'mermaid waits for queued wsWritePhase');

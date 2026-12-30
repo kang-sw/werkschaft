@@ -43,6 +43,20 @@ const [origin, output] = process.argv.slice(2);
       await topic.locator('iframe.doc-frame').first().waitFor({state: 'visible'});
       assert.equal(await topic.evaluate(n => {const r = n.getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0;}), true, 'reader is exposed');
       assert.equal(await topic.evaluate(n => n.classList.contains('closed')), false);
+      let releaseReceipt;
+      if (mode === 'visible') {
+        // Hold the successful POST response until the real stream has
+        // applied the close, including the new panel inside the old section.
+        await panel.evaluate(p => { window.__beforeClose = { section: p.closest('.topic'), panel: p }; });
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        await page.route('**/board/close', async route => {
+          const result = await route.fetch();
+          await gate;
+          await route.fulfill({ response: result });
+        });
+        releaseReceipt = release;
+      }
       const before = await page.locator('section.topic:not(.closed)').count();
       const response = page.waitForResponse(r => r.url().endsWith('/board/close') && r.request().method() === 'POST');
       response.catch(() => {});
@@ -56,6 +70,14 @@ const [origin, output] = process.argv.slice(2);
       console.log(mode + ': X clicked');
       await page.locator('.wb-topic-close-confirm').click();
       console.log(mode + ': confirm clicked');
+      if (releaseReceipt) {
+        try {
+          await page.waitForFunction(() => document.querySelector('section.topic[data-topic="T01"].closed'));
+          assert.deepEqual(await page.evaluate(() => window.__closeEvents.map(e => e.phase)), ['start']);
+          assert.equal(await panel.evaluate(p => p.closest('.topic') === window.__beforeClose.section &&
+            p !== window.__beforeClose.panel && window.wbPanel.isOpen(p)), true, 'pending close keeps the replacement panel open');
+        } finally { releaseReceipt(); }
+      }
       const receipt = await response;
       console.log(mode + ': close response ' + receipt.status());
       assert.deepEqual(receipt.request().postDataJSON(), {topic: 'T01', incarnation: 'close-generation'});
@@ -66,26 +88,27 @@ const [origin, output] = process.argv.slice(2);
         assert.equal(await topic.evaluate(n => n.classList.contains('closed')), false);
         assert.deepEqual(await page.evaluate(() => window.__closeEvents.map(e => e.phase)), ['start', 'cancel']);
         await page.locator('.wb-topic-close-cancel').click();
-        // The server publishes a real agent close only after cancel reached the
-        // staging listener; observing its consumed hash proves this guard ran.
+        // After cancellation an agent close updates state but leaves the exposed panel open.
         const update = await page.request.post(origin + '/update?topic=T01&close=1');
         assert.equal(update.ok(), true);
         const data = await update.json();
         assert.equal(data.event, 'board-topics');
         await page.waitForFunction(hash => document.querySelector('[data-region="board"]').getAttribute('data-h') === hash, data.hash);
-        await page.waitForFunction(() => document.querySelector('section.topic[data-topic="T01"]').getAttribute('data-board-held') === 'closed');
-        assert.equal(await topic.evaluate(n => n.classList.contains('closed')), false, 'cancel removed marker: agent close stays staged');
-        assert.equal(await page.evaluate(() => window.wbPill.pending), 1);
+        await page.waitForFunction(() => document.querySelector('section.topic[data-topic="T01"].closed'));
+        assert.equal(await panel.evaluate(p => window.wbPanel.isOpen(p)), true, 'agent close preserves the exposed panel');
+        assert.equal(await topic.locator('iframe.doc-frame').first().isVisible(), true);
       } else {
         assert.equal(receipt.status(), 200);
         assert.equal((await receipt.json()).event, 'board-topics');
         await page.waitForFunction(() => document.querySelector('section.topic[data-topic="T01"]')?.classList.contains('closed'));
         assert.equal(await topic.locator('button.wb-topic-close').count(), 0, 'closed topic loses X');
         assert.equal(await page.locator('section.topic:not(.closed)').count(), before - 1, 'open topic list updates');
-        assert.equal(await page.evaluate(() => window.wbPill.pending), 0, 'no update action needed');
-        assert.equal(await topic.getAttribute('data-board-held'), null);
+        await page.waitForFunction(() => window.__closeEvents.some(e => e.phase === 'confirmed'));
+        if (mode === 'visible') assert.equal(await topic.evaluate(n => n === window.__beforeClose.section), true);
+        assert.equal(await panel.evaluate(p => window.wbPanel.isOpen(p)), false, 'confirmed user close folds the panel immediately');
         assert.deepEqual(await page.evaluate(() => window.__closeEvents.map(e => e.phase)), ['start', 'confirmed']);
       }
+      assert.deepEqual(await page.evaluate(() => WsBoardState().pending), [], 'the close is applied without a pending action');
       assert.equal(await page.evaluate(() => window.__closeEvents.every(e => e.rid === 'closeadmission' && e.incarnation === 'close-generation' && e.topic === 'T01')), true);
       report.cases.push({mode, status: 'PASS'});
       console.log('PASS ' + mode);

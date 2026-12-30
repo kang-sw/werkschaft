@@ -8,7 +8,7 @@
 // 4. dashboard-conv-motion.js suppresses catch-up flights, pop-in layout reads,
 //    and badge reflows during the post-reveal settle window.
 // 5. dashboard-frames.js & dashboard-board.js snap wbUnmounted/returning
-//    doc-frames without WAAPI growth and batch/skip boardFlash reflows.
+//    doc-frames without WAAPI growth.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -438,7 +438,7 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
   assert.ok(rectReads > rectsBefore, "post-settle tool change measures geometry normally");
 });
 
-test("dashboard-frames and dashboard-board snap unmounted/returning frames and gate boardFlash", () => {
+test("dashboard-frames and dashboard-board snap unmounted/returning frames", () => {
   const framesSrc = readAsset("dashboard-frames.js");
   const boardSrc = readAsset("dashboard-board-staging.js");
 
@@ -518,8 +518,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
   vm.runInContext(
     extractFunc(framesSrc, "frameUnband") +
       extractFunc(framesSrc, "mountFrame") +
-      extractFunc(framesSrc, "applyFrameHeights") +
-      extractFunc(boardSrc, "boardFlash"),
+      extractFunc(framesSrc, "applyFrameHeights"),
     ctx
   );
 
@@ -566,18 +565,5 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
   ctx.applyFrameHeights();
   assert.equal(fLive.animateCalls.length, 1, "live wbGrow frame outside return still animates");
 
-  // 5. boardFlash is suppressed during boardReturnTimer, and batches reflows cleanly after.
-  const t1 = new Element("section", { "data-topic": "a", class: "board-fresh" });
-  const t2 = new Element("section", { "data-topic": "b", class: "board-fresh" });
-  topicCards = [t1, t2];
 
-  ctx.boardReturnTimer = 1;
-  ctx.boardFlash(["a", "b"], false);
-  assert.equal(t1.offsetReads + t2.offsetReads, 0, "boardFlash during return must not force reflow");
-
-  ctx.boardReturnTimer = 0;
-  ctx.boardFlash(["a", "b"], false);
-  assert.equal(t1.offsetReads + t2.offsetReads, 1, "batched boardFlash performs one single offsetWidth flush");
-  assert.equal(t1.classList.contains("board-fresh"), true);
-  assert.equal(t2.classList.contains("board-fresh"), true);
 });

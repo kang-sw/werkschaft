@@ -256,7 +256,6 @@ function openPreview(options = {}, agents) {
     'data-topic': 'alpha',
     'data-state': 'discussing',
     'data-size': 'open',
-    'data-board-held': '',
     _rect: { top: 20, bottom: 512, height: 492 },
   }, [
     new El('div', { class: 'tophead', id: 'th-alpha' }, [
@@ -425,7 +424,7 @@ for (const phase of ['agents exit', 'unbind preview', 'preview holds', 'preview 
     assert.ok(overview.previewNode() === topic && topic.parentNode !== board);
     assert.ok(docked.length === 2 && docked.every(el => el.inert));
     Object.assign(ctx, {
-      doc, framed: false, onSessionReset() {}, boardAfterApply: [], boardPending: {}, boardChanges: [],
+      doc, framed: false, onSessionReset() {}, boardAfterApply: [], boardRendered: null, boardPending: {}, boardReleaseFrame: null, deferred: null,
       q: (selector, box) => box.querySelectorAll(selector), boardDragHeld: null,
       boardQ: selector => board.querySelectorAll(selector), boardBoxes: () => [board],
       anchorUserScroll: 0, anchorCards: () => board.querySelectorAll('section.topic[data-topic]'),
@@ -436,7 +435,6 @@ for (const phase of ['agents exit', 'unbind preview', 'preview holds', 'preview 
     const reporter = readAssetSource('wsdashboard', 'dashboard-board.js')
       .match(/^  function boardApplyError\([\s\S]*?^  \}/m)[0];
     vm.runInContext(reporter + '\n' + readAssetSource('wsdashboard', 'dashboard-board-staging.js'), ctx);
-    ctx.boardPendingBadge();
     if (phase === 'unbind preview') win.removeEventListener = fail;
     if (phase === 'preview holds') win.WsCards.syncHoldAll = () => { delete win.WsCards.syncHoldAll; fail(); };
     if (phase === 'preview blur') { doc.activeElement = topic; topic.blur = fail; }
@@ -447,7 +445,7 @@ for (const phase of ['agents exit', 'unbind preview', 'preview holds', 'preview 
     const shell = phase === 'shell retry';
     overview.onRelease(() => events.push(['release', !!ctx.boardAfterApply[shell ? 0 : 'overviewNav']]));
     if (shell) {
-      assert.equal(win.wbPill.apply(() => {
+      assert.equal(ctx.boardApplyPending(() => {
         events.push(['shell', ctx.boardAfterApply.length]);
         fail();
       }, { lifecycle: true }), false);
@@ -476,7 +474,11 @@ test('a cancelled landing releases its preview lease and runs done despite a fai
   const errors = [], events = [];
   ctx.console = { error: (...args) => errors.push(args) };
   let cancel;
-  win.wbPill = { beforeNavigate(retry, intent) { cancel = intent.cancel; return false; } };
+  win.wbPill = { beforeNavigate(retry, intent) {
+    assert.equal(intent.reconcileOrder, true);
+    cancel = intent.cancel;
+    return false;
+  } };
   win.WsCards.syncHoldAll = () => { throw Error('SECRET'); };
   win.WsOverview.exit(body.querySelector('.d-ov-card'), () => events.push('done'));
   assert.equal(topic.parentNode, board);
@@ -599,7 +601,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   assert.equal(topicPh.classList.contains('quiet'), true);
   assert.equal(topicPh.getAttribute('data-state'), 'discussing');
   assert.equal(topicPh.getAttribute('data-size'), 'open');
-  assert.equal(topicPh.hasAttribute('data-board-held'), true);
+  assert.equal(topicPh.hasAttribute('data-board-held'), false);
   assert.equal(released.length, 1);
   assert.equal(released[0].n, topic);
   assert.equal(released[0].opts.keepCoords, true);

@@ -124,12 +124,6 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       }
       async function update(id, name, expected) {
         await action(id, name);
-        // e64fcea2d AI Context intentionally latches top-origin changes until
-        // explicit apply; unexposed content can still be admitted immediately.
-        // Verify the same exact counts after either production admission path.
-        const apply = page.locator('.wb-oq-top .oq-updates');
-        await until(async () => await apply.isVisible() || JSON.stringify(await readCounts('.board-state-radio')) === JSON.stringify(expected.map(String)), 'stream update admitted or offered for explicit apply');
-        if (await apply.isVisible()) await apply.click();
         await counts(expected);
       }
       async function counts(expected) {
@@ -488,9 +482,6 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       if (!(await page.locator('#bcol').isVisible())) await page.locator('#tabbar [data-tab="board"], #conv-right-group [data-cv-right="board"]').first().click();
       await until(async () => await page.locator('.board-state-radio[data-filter="asks"]').getAttribute('aria-checked') === 'true', 'ask filter survives reload');
       await action('filterordinary', 'answer-asks');
-      const applyAsks = page.locator('.wb-oq-top .oq-updates');
-      await until(async () => await applyAsks.isVisible() || await page.locator('.board-state-radio[data-filter="asks"] .board-state-count').textContent() === '1', 'answer update admitted or offered');
-      if (await applyAsks.isVisible()) await applyAsks.click();
       await until(async () => await page.locator('.board-state-radio[data-filter="asks"] .board-state-count').textContent() === '1', 'answered asks recount');
       await eligible('asks');
       // Wide pin column uses real production pin actions and keeps hidden nodes.

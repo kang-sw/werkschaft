@@ -172,7 +172,8 @@ function historySource(on) {
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
     var rollingHosts = new Map();
     var resume = function () {}, fillLater = function () {};
-    function trackRolling() {} function rollingSweep() {}
+    function trackRolling() {} function restoreUnfolded() {} function rollingSweep() {}
+    function pagePaused() { return false; }
     function queueRolling() {} function releasePending() {}
     var topicVisible = function () { return true; };
     ${shipped(WSW, 'stream-navigation.js', 'init')}
@@ -286,6 +287,7 @@ function boundarySource(opts = {}) {
     var deferred=null,boardOverviewHeld=null,boardDragHeld=null,ctext=null,mpend=null;
     var TAB={},TL_REGIONS={},mountList=[],mountTask=false;
     window.WsCards={
+      toolbar:function(){return $("btoolbar");},
       docked:function(){return [];}, isDocked:function(n){return !!n.closest('.bgal');},
       weave:function(want){return {board:want,pins:[]};},
       settle:function(el,plan){

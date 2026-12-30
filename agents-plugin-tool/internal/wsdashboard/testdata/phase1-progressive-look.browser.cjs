@@ -9,7 +9,7 @@ const [base] = process.argv.slice(2);
 (async () => {
   const browser = await chromium.launch({ headless: true });
   let stage = 'initial frame';
-  let lookFrame, servedBoardHTML;
+  let lookFrame, servedBoardHTML, shell;
   const routeErrors = [];
   try {
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
@@ -17,7 +17,16 @@ const [base] = process.argv.slice(2);
       const Socket = window.WebSocket;
       window.pageSockets = [];
       window.WebSocket = class extends Socket {
-        constructor(...args) { super(...args); window.pageSockets.push(this); }
+        constructor(...args) {
+          super(...args);
+          window.pageSockets.push(this);
+          if (new URL(this.url).pathname === '/rail/events') {
+            this.addEventListener('message', event => {
+              const { event: kind, data } = JSON.parse(event.data);
+              if (kind === 'region' && data.name === 'rail' || kind === 'rail-rows') this.railHash = data.hash;
+            });
+          }
+        }
       };
     });
     const tab = await context.newPage(), errors = [];
@@ -100,13 +109,6 @@ const [base] = process.argv.slice(2);
       return 8;
     }, servedBoardHTML);
     assert.equal(boardDelivered, 8);
-    // Exposed panels deliberately stage incoming revisions. Acknowledge through
-    // the same real control as a reader, rather than bypassing that ownership.
-    await f.waitForFunction(() => document.querySelector('#look-anchor')?.textContent === 'board burst 7' ||
-      [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(button => !button.hidden &&
-        button.getClientRects().length && getComputedStyle(button).visibility !== 'hidden'));
-    const pending = f.locator('.wb-oq-top .oq-updates:visible');
-    if (await pending.count()) await pending.first().click();
     await f.waitForFunction(() => document.querySelector('#look-anchor')?.textContent === 'board burst 7' &&
       document.querySelector('#look-diagram[data-loading] > .spin'));
     // Start after the burst has mounted the final nodes. Sample actual frame
@@ -145,19 +147,24 @@ const [base] = process.argv.slice(2);
       assert.ok(Math.abs(sample.height - loading.height) <= 1, 'reserved diagram box stays stable');
     }
     stage = 'shell rail burst';
-    const shell = await context.newPage();
+    shell = await context.newPage();
     shell.on('pageerror', error => errors.push(error.message));
     await shell.goto(base + '/s/livepeer');
-    await shell.waitForFunction(() => document.getElementById('r-rail') &&
-      window.pageSockets.some(socket => socket.url.includes('/rail/events') && socket.readyState === 1));
-    const railDelivered = await shell.evaluate(() => {
+    // The opening stream sends a full rail even when SSR has the same hash.
+    // Wait for that delivery and its applied rows before injecting the burst.
+    const railSocket = await shell.waitForFunction(() => {
       const rail = document.getElementById('r-rail');
-      if (!rail) throw Error('shell has no rail region');
-      const socket = window.pageSockets.filter(socket => socket.url.includes('/rail/events') && socket.readyState === 1).pop();
+      const frame = document.querySelector('iframe.sframe.on');
+      if (!frame || frame.inert || !rail?.querySelector('.rs[data-rid="livepeer"]')) return false;
+      return window.pageSockets.find(socket => socket.readyState === WebSocket.OPEN &&
+        socket.railHash && socket.railHash === rail.dataset.h);
+    });
+    const railDelivered = await railSocket.evaluate(socket => {
+      const rail = document.getElementById('r-rail');
       const railHTML = rail.innerHTML;
       for (let i = 0; i < 8; i++) {
         const r = document.createElement('template'); r.innerHTML = railHTML;
-        const row = r.content.querySelector('.rs[data-rid]');
+        const row = r.content.querySelector('.rs[data-rid="livepeer"]');
         if (!row) throw Error('shell fixture has no rail row');
         const marker = document.createElement('span'); marker.id = 'look-rail'; marker.textContent = 'rail burst ' + i;
         row.append(marker);
@@ -166,7 +173,8 @@ const [base] = process.argv.slice(2);
       return 8;
     });
     assert.equal(railDelivered, 8);
-    await shell.waitForFunction(() => document.querySelector('#r-rail #look-rail')?.textContent === 'rail burst 7');
+    await shell.waitForFunction(() => document.querySelector('#r-rail')?.dataset.h === 'look-rail-7' &&
+      document.querySelector('#r-rail .rs[data-rid="livepeer"] #look-rail')?.textContent === 'rail burst 7');
     assert.equal(boardDelivered + railDelivered, 16);
     assert.equal(await f.locator('#look-anchor').textContent(), 'board burst 7');
     assert.equal(await shell.locator('#r-rail #look-rail').textContent(), 'rail burst 7');
@@ -175,6 +183,14 @@ const [base] = process.argv.slice(2);
     console.log('PASS Phase1 LOOK: swapped frame keeps final board after 8 messages; actual shell keeps final rail after 8 messages; real Mermaid spinner -> SVG with reserved box, visible marker and board scroll stable across ' + samples.length + ' frames');
   } catch (error) {
     console.error('Phase1 LOOK failed during ' + stage + (routeErrors.length ? '\nfragment route errors:\n' + routeErrors.join('\n') : ''));
+    if (shell) {
+      console.error('LOOK rail state', await shell.evaluate(() => ({
+        hash: document.getElementById('r-rail')?.dataset.h,
+        marker: document.getElementById('look-rail')?.textContent,
+        sockets: window.pageSockets.filter(socket => new URL(socket.url).pathname === '/rail/events')
+          .map(socket => ({ state: socket.readyState, wireHash: socket.railHash })),
+      })).catch(String));
+    }
     if (lookFrame) {
       const state = await lookFrame.evaluate(() => {
         const board = document.getElementById('r-board'), pre = document.getElementById('look-diagram');
@@ -183,11 +199,9 @@ const [base] = process.argv.slice(2);
           marker: document.getElementById('look-anchor')?.textContent?.slice(0, 120),
           diagram: pre && { loading: pre.hasAttribute('data-loading'), spinner: !!pre.querySelector('.spin'),
             processed: pre.getAttribute('data-processed'), reserved: pre.style.minHeight, source: pre.getAttribute('data-wb-src')?.slice(0, 120) },
-          pending: window.wbPill?.pending, burst: window.lookBurst,
-          pills: [...document.querySelectorAll('.wb-oq-top .oq-updates')].map(button => ({ hidden: button.hidden,
-            visible: !!button.getClientRects().length, text: button.textContent?.slice(0, 120) })),
+          boardState: window.WsBoardState?.(), burst: window.lookBurst,
           topics: [...(board?.querySelectorAll('section.topic') || [])].slice(0, 3).map(topic => ({
-            hash: topic.getAttribute('data-th'), held: topic.getAttribute('data-board-held'), virtual: topic.hasAttribute('data-wb-virtual') })) };
+            hash: topic.getAttribute('data-th'), virtual: topic.hasAttribute('data-wb-virtual') })) };
       }).catch(diagnosticError => ({ diagnosticError: String(diagnosticError) }));
       console.error('LOOK state ' + JSON.stringify({ servedBoardBytes: servedBoardHTML?.length, ...state }));
     }

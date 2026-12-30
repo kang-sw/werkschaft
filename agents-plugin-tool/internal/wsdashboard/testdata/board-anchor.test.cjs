@@ -40,10 +40,9 @@ function vars(source, names) {
   }).join('');
 }
 const shipped = anchorSrc + '\n' +
-  vars(boardSrc, ['boardSeen', 'boardOwn', 'boardChanges', 'boardPaged', 'boardUserCloses']) +
-  funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardWithSnap', 'boardExposed', 'boardLivePanels', 'boardPanelNodes', 'boardPanelKey', 'boardPanelMap',
-    'boardFullscreenPanel', 'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
-    'boardSwapIsolated', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
+  vars(boardSrc, ['boardSeen', 'boardOwn', 'boardReleaseFrame', 'boardPaged', 'boardUserCloses']) +
+  funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardBindNavigation', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardPresentation', 'boardOrderRetain', 'boardOrderWatch',
+    'boardSwapIsolated', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardOrderBatch', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
   vars(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingGuard']) +
   funcs(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingRelease', 'boardLandingDrain', 'boardLandingRetire', 'boardLandingMeasured']) +
   vars(framesSrc, ['frameSizes']) + funcs(framesSrc, ['queueFrameHeight', 'applyFrameHeights']);
@@ -69,7 +68,7 @@ function world(spec, opt = {}) {
     constructor(tag, o = {}) {
       this.tagName = tag.toUpperCase(); this.nodeType = 1; this.children = []; this.parentNode = null; this.attrs = Object.assign({}, o.attrs);
       this.cls = new Set(o.cls || []); this.hidden = !!o.hidden; this.name = o.name || tag; this.listeners = {}; this.st = 0;
-      this.scrollHeight = 0; this.clientHeight = 0; this.clientTop = 0; this.disabled = false;
+      this.scrollHeight = 0; this.clientHeight = 0; this.clientWidth = 800; this.clientTop = 0; this.disabled = false;
       this.props = new Map();
       this.style = {
         setProperty: (k, v) => { C.d.ops++; this.props.set(k, String(v)); },
@@ -142,7 +141,7 @@ function world(spec, opt = {}) {
   const g = {
     console, Map, Set, WeakMap, WeakSet, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
     window: { sessionStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
-      WsGallery: G, WsCards: { toolbar: () => bar }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
+      WsGallery: G, WsCards: { toolbar: () => bar, docked: () => [] }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
     doc: { body: new El('body'), elementsFromPoint: () => [], documentElement: html, scrollingElement: html, activeElement: null, createElement: t => new El(t), addEventListener() {} },
     region: n => n === 'board' ? board : null, $: id => id === 'bcol' ? bcol : null,
     q: (s, box) => {
@@ -163,7 +162,9 @@ function world(spec, opt = {}) {
         if (live && src && live.attrs['data-th'] !== src.attrs['data-th']) { live.replaceWith(topic(k, src.attrs['data-th'])); }
       });
     },
-    boardJsonActive: false,
+    boardJsonActive: false, pageHidden: () => false, pendingRegions: new Map(),
+    wsWritePhase(fn) { g.raf.push(fn); return { cancel() { g.cancelAnimationFrame(fn); } }; },
+    queueRegionApply(ev) { c.swap(ev.name, ev.hash, ev.html); },
     prepareSwap(...args) {
       const apply = () => { c.swap(...args); return true; };
       apply.dispose = () => {};
@@ -171,19 +172,18 @@ function world(spec, opt = {}) {
     },
     swap(name, hash, h) {
       if (g.boardDragHeld) { g.heldSwap = { hash, html: h }; return; }
-      c.boardOffered = !c.boardLatest || c.boardLatest.hash !== hash ? { hash, previous: c.boardLatest ? c.boardLatest.html : c.boardRendered, input: h } : null;
       c.boardLatest = { hash, html: h };
       const staged = c.boardStageInput(h), before = c.anchorCards(), kept = c.boardKeep();
       g.applyBoard(staged);
       c.anchorSettle(before);
       if (kept) { kept.h.apply(); kept.h.end(); }
-      c.boardRecordPending(); c.boardPendingBadge(); c.boardApplied();
+      c.boardApplied();
     },
   };
-  Object.assign(g.window, { requestAnimationFrame: g.requestAnimationFrame, cancelAnimationFrame: g.cancelAnimationFrame });
+  Object.assign(g.window, { getComputedStyle: g.getComputedStyle, requestAnimationFrame: g.requestAnimationFrame, cancelAnimationFrame: g.cancelAnimationFrame });
   c = vm.createContext(g);
   c.root = root;
-  vm.runInContext(shipped, c);
+  vm.runInContext(shipped + '\nboardBindNavigation();', c);
   c.BoardViewport.bind(bcol);
   const srcs = {};
   walk(board, n => { if (n.attrs['data-topic'] !== undefined) srcs[n.attrs['data-topic']] = topic(n.attrs['data-topic'], n.attrs['data-th']); });
@@ -356,20 +356,16 @@ test('restore: key-only sessionStorage for a topic and an unpinned card; first c
   w.select('t:B'); assert.equal(w.store.get(key), 't:B', 'selection persists the key only');
 });
 
-test('staging: other card admitted, current card staged, leaving applies the newest revision', () => {
+test('reading the current card does not stage revisions or wait for navigation', () => {
   const w = world([T('A'), T('B'), T('C')]);
   w.select('t:B');
-  w.update({ A: 'a2' });
-  assert.equal(w.node('t:A').attrs['data-th'], 'a2', 'update to another card is admitted');
-  assert.equal(Object.keys(w.c.boardPending).length, 0); assert.equal(w.g.window.wbPill.pending, 0);
-  w.update({ B: 'b2' });
-  assert.equal(w.node('t:B').attrs['data-th'], 'r1', 'update to the current card stages');
-  assert.deepEqual(Object.keys(w.c.boardPending), ['B']); assert.equal(w.g.window.wbPill.pending, 1);
+  w.update({ A: 'a2', B: 'b2' });
+  assert.equal(w.node('t:A').attrs['data-th'], 'a2');
+  assert.equal(w.node('t:B').attrs['data-th'], 'b2');
   w.update({ B: 'b3' });
-  assert.equal(w.g.window.wbPill.pending, 1, 'repeated revisions count once'); assert.equal(w.node('t:B').attrs['data-th'], 'r1');
-  w.c.anchorSelect(w.node('t:C'), { still: true });
-  assert.equal(w.cur(), 't:C'); assert.equal(w.node('t:B').attrs['data-th'], 'b3', 'newest revision applied on leaving');
-  assert.equal(w.g.window.wbPill.pending, 0); assert.equal(Object.keys(w.c.boardPending).length, 0);
+  assert.equal(w.node('t:B').attrs['data-th'], 'b3');
+  assert.equal(w.g.window.wbPill.pending, undefined);
+  assert.deepEqual(Object.keys(w.c.boardPending), []);
 });
 
 test('selection release flushes a held topic after its frame loses ownership', () => {
@@ -382,23 +378,33 @@ test('selection release flushes a held topic after its frame loses ownership', (
   assert.equal(w.node('t:B').attrs['data-th'], 'b2', 'safe sibling applies live');
   assert.equal(w.c.boardPending.A, 'selection');
   w.c.boardSelectionReleased(w.node('t:B'));
-  assert.equal(w.c.boardReleaseFrame, 0, 'releasing an unrelated frame keeps the selection hold');
+  assert.equal(w.c.boardReleaseFrame, null, 'releasing an unrelated frame keeps the selection hold');
   assert.equal(w.node('t:A').attrs['data-th'], 'r1');
   w.g.window.WsBoardSelection = { activeIn: () => false };
   w.c.boardSelectionReleased(held);
   assert.ok(w.c.boardReleaseFrame, 'release schedules the deferred flush');
   while (w.g.raf.length) w.g.raf.shift()();
   assert.equal(w.node('t:A').attrs['data-th'], 'a2', 'deferred newest revision lands after release');
-  assert.equal(w.c.boardReleaseFrame, 0);
+  assert.equal(w.c.boardReleaseFrame, null);
   assert.equal(Object.keys(w.c.boardPending).length, 0);
+});
+
+test('a missed selection release is rechecked on the next event', () => {
+  const w = world([T('A'), T('B')]);
+  w.g.window.WsBoardSelection = { activeIn: node => node === w.board || node === w.node('t:A') };
+  w.update({ A: 'a2' });
+  assert.equal(w.c.boardPending.A, 'selection');
+  w.g.window.WsBoardSelection = { activeIn: () => false };
+  w.update({ B: 'b2' });
+  assert.equal(w.node('t:A').attrs['data-th'], 'a2');
+  assert.deepEqual(Object.keys(w.c.boardPending), []);
 });
 
 test('home: apply then select the first eligible topic; skips filtered and docked, keeps the card when none', () => {
   let w = world([{ t: 'D', docked: true }, { t: 'X', filtered: true }, T('A'), T('B')]);
   w.select('t:B'); w.update({ B: 'b2' });
-  assert.equal(w.g.window.wbPill.pending, 1);
   w.g.window.wbPill.home();
-  assert.equal(w.node('t:B').attrs['data-th'], 'b2'); assert.equal(w.g.window.wbPill.pending, 0); assert.equal(w.cur(), 't:A');
+  assert.equal(w.node('t:B').attrs['data-th'], 'b2'); assert.equal(w.cur(), 't:A');
   w = world([Cd('u1'), Cd('u2'), T('A')]); w.select('c:u2'); w.c.boardHome();
   assert.equal(w.cur(), 't:A', 'earlier unpinned cards do not stop the climb to the first topic');
   w = world([Cd('u1'), Cd('u2'), { t: 'A', filtered: true }]); w.select('c:u2'); w.c.boardHome();
@@ -411,16 +417,17 @@ test('home selects immediately while a deferred swap is held', () => {
   const warnings = [];
   w.c.console = { ...console, warn: (...args) => warnings.push(args) };
   w.g.boardDragHeld = {};
+  w.update({ B: 'b3' });
   w.c.boardHome();
-  assert.deepEqual(warnings.map(args => args[1]), ['read', 'drag']);
+  assert.deepEqual(warnings.map(args => args[1]), []);
   assert.ok(w.g.heldSwap, 'the background swap remains deferred');
   assert.equal(w.cur(), 't:A', 'user home navigation is not held by the swap');
   assert.equal(w.c.boardAfterApply.length, 0);
   w.g.boardDragHeld = null;
   const h = w.g.heldSwap; w.g.heldSwap = null;
   w.c.swap('board', h.hash, h.html);
-  assert.equal(w.node('t:B').attrs['data-th'], 'b2', 'the applied revision is on the board');
-  assert.equal(w.cur(), 't:A', 'selected after the revision landed'); assert.equal(w.c.boardAfterApply.length, 0); assert.equal(w.g.window.wbPill.pending, 0);
+  assert.equal(w.node('t:B').attrs['data-th'], 'b3', 'the applied revision is on the board');
+  assert.equal(w.cur(), 't:A', 'selected after the revision landed'); assert.equal(w.c.boardAfterApply.length, 0);
 });
 
 test('counts: board updates read nothing outside the current card', () => {
@@ -455,12 +462,13 @@ test('counts: board updates read nothing outside the current card', () => {
   assert.deepEqual([w.C.d.rect.outer, w.C.d.top.outer, w.C.d.vis, w.C.d.rect.other, w.C.d.rect.cur], [0, 0, 0, 0, 0]);
   assert.equal(w.C.d.keep.length, 0, 'frames of other cards are never captured'); assert.equal(w.C.d.rendered.length, 0);
   row('(b) size-only, above/below');
-  // (c) update to the current topic: staged, reads bounded to the current card
+  // (c) update to the current topic: live, reads bounded to the current card
+  const prior = w.node('t:T20');
   w.update({ T20: 'r2' });
-  assert.equal(w.cur(), 't:T20'); assert.equal(w.node('t:T20').attrs['data-th'], 'r1', 'staged');
+  assert.equal(w.cur(), 't:T20'); assert.equal(w.node('t:T20').attrs['data-th'], 'r2', 'applied while reading');
   assert.equal(w.C.d.rect.other, 0); assert.equal(w.C.d.vis, 0); assert.ok(w.C.d.rect.outer <= 1, 'one board rect for the usable view');
-  assert.ok(w.C.d.rect.cur <= 2); assert.ok(w.C.d.rendered.every(n => w.node('t:T20').contains(n)));
-  row('(c) content, current (staged)');
+  assert.ok(w.C.d.rect.cur <= 2); assert.ok(w.C.d.rendered.every(n => prior.contains(n)));
+  row('(c) content, current (live)');
   // (d) late frame height inside the current card
   w.c.queueFrameHeight(frame('t:T20'), 500); w.g.raf.shift()();
   assert.equal(w.C.d.rect.other, 0); assert.equal(w.C.d.rect.outer, 0); assert.equal(w.C.d.vis, 0);
@@ -491,25 +499,6 @@ test('native scroll updates reading card via BoardViewport flush', () => {
   w.bcol.listeners.scroll({ target: w.bcol });
   while (w.g.raf.length) w.g.raf.shift()();
   assert.equal(w.cur(), 't:B'); assert.ok(w.node('t:B').hasAttribute('data-current')); assert.ok(!w.node('t:A').hasAttribute('data-current'));
-});
-
-test('staging: an exposed row the incoming window folds into a history gap blocks; a row that stays shown admits', () => {
-  const w = world([T('A')]);
-  const El = w.board.constructor;
-  const row = (id, th) => new El('div', { cls: ['entry-panel'], attrs: { id, 'data-th': th || id } });
-  const card = (folded, shown) => {
-    const t = new El('section', { cls: ['topic'] }), tpl = new El('template'), gap = new El('div', { cls: ['history-gap'] });
-    tpl.content = new El('fragment'); folded.forEach(r => tpl.content.appendChild(r)); gap.appendChild(tpl); t.appendChild(gap);
-    shown.forEach(r => t.appendChild(r));
-    return t;
-  };
-  const old = card([], [row('e1'), row('e2')]), incoming = card([row('e1')], [row('e2'), row('e3')]);
-  let seen = 'e1';
-  w.c.boardExposed = n => n.id === seen;
-  assert.deepEqual(w.c.boardRenderBlockers(old, old, incoming).map(n => n.id), ['e1'], 'the read row leaving the shown rows is a change');
-  seen = 'e2';
-  assert.deepEqual(w.c.boardRenderBlockers(old, old, incoming).length, 0, 'an append below a shown row admits; the center anchor holds the fold above it');
-  assert.equal(w.c.boardPanelNodes(incoming).length, 3, 'owner snapshots still read the folded bytes');
 });
 
 test('boardKeep without a current card keeps nothing of the main board (its #bcol center anchor holds it); with one it keeps that card', () => {
@@ -561,41 +550,14 @@ test('anchorSlotCaps isolates data-anchor-last to the trailing non-rail .bcard',
   assert.equal(w.node('t:B').getAttribute('data-anchor-last'), '1');
 });
 
-test('free-canvas viewport-wide boardGuards and anchorExposed hold updates for all visible cards and flush on scroll-out', () => {
+test('visible and offscreen updates apply together without a scroll callback', () => {
   const w = world([T('A'), T('B'), T('C'), T('D'), T('E'), T('F')]);
-  w.bcol.overflowY = 'auto';
-  w.bcol.clientHeight = 700;
-  w.bcol.getBoundingClientRect = () => ({ top: 0, bottom: 700, left: 0, right: 800, height: 700, width: 800 });
-  const heights = { 't:A': 250, 't:B': 250, 't:C': 250, 't:D': 250, 't:E': 250, 't:F': 250 };
-  for (const [k, h] of Object.entries(heights)) {
-    const node = w.node(k);
-    node.offsetHeight = h;
-    node.getBoundingClientRect = () => {
-      const y = w.c.BoardViewport.windowInfo().posOf(node) || 0;
-      return { top: y - w.bcol.st, bottom: y + h - w.bcol.st, left: 0, right: 800, height: h, width: 800 };
-    };
-  }
   w.c.anchorInit();
-  w.bcol.st = 0;
-  // At scrollTop=0 with 700px viewport: A (0..250), B (266..516), C (532..782) all intersect viewport; D (798..1048) is below.
-  assert.deepEqual(Array.from(w.c.boardGuards()), ['A', 'B', 'C']);
-  assert.equal(w.c.anchorExposed(w.node('t:B')), true, 'non-anchor visible card B is exposed');
-  assert.equal(w.c.anchorExposed(w.node('t:D')), false, 'below-viewport buffer card D is not exposed');
-
-  // Updates to visible non-anchor card B are staged, while off-viewport buffer card D applies immediately.
-  w.update({ B: 'b2', D: 'd2' });
-  assert.equal(w.node('t:B').attrs['data-th'], 'r1', 'visible card B held');
-  assert.equal(w.node('t:D').attrs['data-th'], 'd2', 'below-viewport buffer card D admitted immediately');
-  assert.deepEqual(Object.keys(w.c.boardPending), ['B']);
-
-  // Scrolling past B so B leaves the visible viewport triggers freeFlushScrolledOutHeld -> boardFlushViewed(false).
-  w.bcol.st = 600;
-  w.c.BoardViewport.flush();
-  w.c.freeFlushScrolledOutHeld();
-  assert.equal(w.node('t:B').attrs['data-th'], 'b2', 'held update on B flushed once B scrolled out of viewport');
-  assert.equal(Object.keys(w.c.boardPending).length, 0);
+  w.update({ B: 'b2', F: 'f2' });
+  assert.equal(w.node('t:B').attrs['data-th'], 'b2');
+  assert.equal(w.node('t:F').attrs['data-th'], 'f2');
+  assert.deepEqual(Object.keys(w.c.boardPending), []);
 });
-
 
 test('off-DOM popup and stored notes guard their topic while preserving independent updates', () => {
   const w = world([T('A'), T('B'), T('C')]);
@@ -607,7 +569,6 @@ test('off-DOM popup and stored notes guard their topic while preserving independ
   const b = w.node('t:B');
   b.querySelectorAll = () => [];
   assert.equal(w.c.virtualHasActiveEdit(b), true, 'body popup protects its topic from collapse');
-  assert.ok(w.c.boardGuards().includes('B'));
   w.update({ B:'popup-held', C:'independent' });
   assert.equal(w.node('t:B').attrs['data-th'], 'r1');
   assert.equal(w.node('t:C').attrs['data-th'], 'independent');

@@ -29,20 +29,20 @@
     }
     if (attempt.cancelled || boardJump.attempt !== attempt) return;
     if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
+    var isTopic = id.indexOf("topic-") === 0;
     var gate = window.wbPill && window.wbPill.beforeNavigate;
-    if (gate) {
-      if (!gate(function () { boardJump(id, opts, attempt); }, { keep: attempt.gated, cancel: function () { attempt.cancelled = true; } })) return true;
-      attempt.gated = true;
-    }
-    if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
-    // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
-    var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
-    if (grid && !tabShown("board") && !held($(id))) setTab("board");
-    // Hydration can reconcile the viewport. Keep the destination mounted
-    // until history navigation has selected its owning card.
-    var jumpBatch = BoardViewport.beginUpdate("board-jump");
+    var jumpBatch = gate && isTopic && !attempt.gated && boardOrderBatch();
     try {
-      var isTopic = id.indexOf("topic-") === 0;
+      if (gate) {
+        if (!gate(function () { boardJump(id, opts, attempt); }, { keep: attempt.gated, reconcileOrder: isTopic, cancel: function () { attempt.cancelled = true; } })) return true;
+        attempt.gated = true;
+      }
+      if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
+      // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
+      var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
+      if (grid && !tabShown("board") && !held($(id))) setTab("board");
+      // Keep the destination mounted through hydration and history selection.
+      if (!jumpBatch) jumpBatch = BoardViewport.beginUpdate("board-jump");
       var quiet = !!(opts && opts.quiet), lopts = quiet ? { quiet: true } : undefined;
       if (attempt.gated) lopts = { quiet: quiet, keep: true };
       var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
@@ -146,7 +146,7 @@
         } catch (err) { dropHold(); throw err; }
       } else reveal();
       return target;
-    } finally { BoardViewport.commitUpdate(jumpBatch); }
+    } finally { if (jumpBatch) BoardViewport.commitUpdate(jumpBatch); }
   }
   function cancelBoardJump() {
     var attempt = boardJump.attempt;
@@ -190,7 +190,6 @@
   doc.addEventListener("wbhistoryload", function (e) {
     var el = e.detail && e.detail.root;
     if (!el || !inBoard(el)) return;
-    watchBoard(el);
     restoreOpen(el);
     mountFrames(el);
     fmtTimes(el);

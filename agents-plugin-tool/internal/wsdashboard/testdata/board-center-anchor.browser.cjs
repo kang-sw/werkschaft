@@ -19,9 +19,7 @@ function installProbe() {
   const col=document.getElementById('bcol');
   const P=window.__probe={mode:null,sel:null,node:null,base:null,y0:null,queue:[],until:null,done:null,
     samples:0,bad:[],rev:[],dir:0,label:'',hook:null,user:0,top:null};
-  // The held card's nudge (a deliberate 3px transform cue) is not scrolling.
-  const nudge=n=>{const c=n.closest('.topic.board-hold-nudge');return c?new DOMMatrix(getComputedStyle(c).transform).m42:0;};
-  const yOf=n=>n&&n.isConnected&&n.getClientRects().length?n.getBoundingClientRect().top-nudge(n):null;
+  const yOf=n=>n&&n.isConnected&&n.getClientRects().length?n.getBoundingClientRect().top:null;
   const center=()=>{const c=__fixture.capture();return c&&c.chain[0].node;};
   const motion=v=>{
     if(Math.abs(v)<=1)return;
@@ -180,7 +178,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       await clean(page,'5 post-landing growth',30);
 
       // 6. An owner load in J, the fold once J leaves view, then a wb:log
-      // arrival in K, held while viewed and applied on demand.
+      // arrival applied immediately in the viewed HTML window of K.
       await page.evaluate(j=>WsBoardAnchor.select(document.getElementById('topic-'+j),{smooth:false}),J);
       await settled(page);
       const history='#topic-'+J+' .wb-history';
@@ -220,21 +218,19 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       assert.ok(folded.height>0&&Math.abs(folded.height-admitted.height)<=1,'spacer preserves the live height');
       await clean(page,'6 auto-fold above',10);
 
-      await track(page,'#e'+(K*100+8),'6 wb:log held then applied');
+      await track(page,'#e'+(K*100+8),'6 live wb:log');
       await keyed(page,K,'log-1',`
         const live=n.querySelector('.history-live'),gap=n.querySelector('.history-gap'),row=n.querySelector('[data-row="${K}-5"]');
         gap.querySelector('template').content.appendChild(row);gap.setAttribute('data-to','5');
         live.insertAdjacentHTML('beforeend',${JSON.stringify(logRow(K,10))});`);
-      await idle(page,8);
-      const held=await page.evaluate(k=>({fresh:!!document.getElementById('e'+(k*100+10)),old:!!document.getElementById('e'+(k*100+5)),
-        held:document.getElementById('topic-'+k).getAttribute('data-board-held')}),K);
-      assert.deepEqual({fresh:held.fresh,old:held.old},{fresh:false,old:true},'the viewed card holds the log arrival '+JSON.stringify(held));
-      assert.ok(held.held,'held card is marked');
-      assert.equal(await page.evaluate(()=>window.wbPill.apply()),true,'explicit apply');
-      await idle(page,20);
-      const applied=await page.evaluate(k=>({fresh:!!document.getElementById('e'+(k*100+10)),old:!!document.getElementById('e'+(k*100+5))}),K);
-      assert.deepEqual(applied,{fresh:true,old:false},'applied: the window slid over row 5');
-      await clean(page,'6 wb:log held then applied',20);
+      await page.waitForFunction(()=>__probe.samples>=20&&!WsBoardScroll.keeping()&&!WsBoardScroll.scrolling());
+      const applied=await page.evaluate(k=>({
+        fresh:!!document.getElementById('e'+(k*100+10)),
+        old:!!document.getElementById('e'+(k*100+5)),
+        badge:!!document.querySelector('[data-board-held],.oq-updates,.oq-pull')
+      }),K);
+      assert.deepEqual(applied,{fresh:true,old:true,badge:false},'the log arrives without a hold or re-folding the viewed row');
+      await clean(page,'6 live wb:log',20);
 
       await integrity(page);
       assert.deepEqual(fixture.errors,[],'page and ResizeObserver errors');

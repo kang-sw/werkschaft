@@ -473,7 +473,6 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     convoSwapping: 0,
     deferred: null,
     boardReturnTimer: 0,
-    boardRelease: false,
     boardRendered: null,
     boardLatest: null,
     boardPending: {},
@@ -509,7 +508,6 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     boardStageInput: h => h,
     morphBoard: () => [t0, t1],
     bandBoard() {},
-    watchBoard() {},
     restoreOpen() {},
     fmtTimes() {},
     sweepOutImgs() {},
@@ -532,9 +530,6 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     syncBadge() {},
     convMotionSync() {},
     syncChead() {},
-    boardRecordPending() {},
-    boardPendingBadge() {},
-    boardHoldIndicators() {},
     boardReturnApply() {},
     boardApplied() {},
   });
@@ -562,7 +557,7 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
   assert.equal(boardScanCount, 1, 'swap("board") must coalesce all writeAnswers/syncChips/applySent/tail syncs to 1 pass');
 });
 
-test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout and prevents double-flush', () => {
+test('P0-3: outboxAcked defers boardFlushViewed until visible and prevents double-flush', () => {
   const deliverySection = deliverySrc.match(/\n  \/\/ --- outbox [^]*?\n  function outboxSync\([^]*?\n  \}\n/)[0];
   const flushFn = extractFn(boardSrc, 'boardScheduleFlushViewed') + extractFn(boardSrc, 'boardFlushViewed');
   const timers = makeTimerHarness();
@@ -596,13 +591,13 @@ test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout an
       topicNotes: () => [],
       wsT: x => x,
       boardOwn: {},
-      boardPending: { t1: true },
+      boardRendered: null, boardPending: { t1: "edit" },
       boardLatest: { hash: 'h1', html: '<div></div>' },
-      boardRelease: false,
       boardReleaseFrame: 0,
-      boardReleaseTimer: 0,
+      boardJsonActive: false, pendingRegions: new Map(),
+      wsWritePhase(fn) { const id = timers.requestAnimationFrame(fn); return { cancel: () => timers.cancelAnimationFrame(id) }; },
+      queueRegionApply(ev) { flushes.push(ev); },
       pageHidden: () => hidden,
-      boardPendingBadge() {},
       boardFailed: null, boardDragHeld: null,
       boardSwapIsolated: (...args) => flushes.push(args),
       draftDetached: false,
@@ -625,7 +620,7 @@ test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout an
   assert.equal(timers.timerCount, 0);
   timers.flushRaf();
   assert.equal(vis.flushes.length, 1, 'rAF callback must flush once');
-  assert.equal(vis.flushes[0][2], true, 'deferred flush lands still');
+  assert.equal(vis.flushes[0].hash, 'h1');
 
   // Explicit flush before scheduled rAF cancels the rAF (no double-flush).
   const cancelCase = runCase({ hidden: false });
@@ -639,15 +634,17 @@ test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout an
   timers.flushRaf();
   assert.equal(cancelCase.flushes.length, 1, 'no double flush after explicit flush');
 
-  // Hidden case: uses setTimeout(..., 0) fallback instead of stalled rAF.
+  // Hidden tabs resume through the visibility listener.
   const hid = runCase({ hidden: true });
   const mh = hid.msg('u1');
   hid.ctx.outbox.push(mh);
   hid.ctx.outboxAcked(mh, 'e1');
   assert.equal(hid.flushes.length, 0);
-  assert.equal(timers.rafCount, 0, 'hidden frame must fall back to timer instead of stalled rAF');
-  assert.equal(timers.timerCount, 1);
-  timers.flushTimers();
+  assert.equal(timers.rafCount, 0, 'hidden frame does not schedule a write');
+  assert.equal(timers.timerCount, 0);
+  hid.ctx.pageHidden = () => false;
+  hid.ctx.boardScheduleFlushViewed();
+  timers.flushRaf();
   assert.equal(hid.flushes.length, 1);
 });
 
@@ -703,7 +700,6 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
     convoSwapping: 0,
     deferred: null,
     boardReturnTimer: 0,
-    boardRelease: false,
     boardRendered: null,
     boardLatest: null,
     boardPending: {},
@@ -742,9 +738,6 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
     syncBadge() {},
     convMotionSync() {},
     syncChead() {},
-    boardRecordPending() {},
-    boardPendingBadge() {},
-    boardHoldIndicators() {},
     boardReturnApply() {},
     boardApplied() {},
     indexFrames() {},
@@ -970,7 +963,7 @@ test('board JSON negotiation falls back for a cached module missing either proje
   // Supply only the dynamic import result. Run the actual initialization,
   // controller creation, capability checks and query selection in the adapter.
   const src = readAssetSource('wsdashboard', 'dashboard-board-json.js').replace('import(url)', 'Promise.resolve(cached)');
-  for (const missing of [null, 'historyOrderChanged', 'appliedItemsChanged', 'resetProjection']) {
+  for (const missing of [null, 'patchEntryDerived', 'historyOrderChanged', 'appliedItemsChanged', 'resetProjection']) {
     const cached = { ...current };
     if (missing === 'resetProjection') {
       cached.createBoardJson = opts => {
@@ -1017,20 +1010,18 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
     onSessionReset: fn => { listeners.reset = fn; },
     inBoard: target => target === section || target === other,
     pageHidden: () => false, queueRegionApply: count('queue'),
-    boardPending: {}, boardRendered: null, boardLatest: null,
+    boardPending: {}, boardOwn: {}, boardRendered: null, boardLatest: null,
     boardAdmitUserCloses() {}, boardSeen: {},
     anchorNode: () => section, region: () => el,
     indexFrames: count('frames'), bindCapsuleNotes: count('notes'),
     applySent: count('sent'), syncChips: count('chips'), syncWbUpdateItems: count('updates'),
-    boardPendingNames: () => Object.keys(ctx.boardPending),
-    boardRecordPending: count('record'), boardPendingBadge: count('badge'),
-    boardHoldIndicators: count('hold'), boardApplied: count('applied'),
+    boardApplied: count('applied'),
   });
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), ctx);
   const input = { boardJson: true, order: ['alpha'], hashes: { alpha: 'th' }, topics: { alpha: section }, rev: 'rev', shellHTML: '' };
   ctx.boardJsonActive = true;
   ctx.boardJsonInput = input;
-  ctx.boardJsonSlow = false;
+  ctx.BoardScroll = { beginUpdate: () => ({ gen: 1 }), generation: () => 1, commitUpdate: count("commit") };
   ctx.boardJsonModule = { ...require('../../../frontend/src/board-json.ts'), patchBoardShell: () => true };
   const topic = { th: 'th', entries_order: [], items_order: [], items: {}, settled_items: [] };
   ctx.boardJsonCtrl = {
@@ -1058,9 +1049,10 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   assert.equal(ctx.boardJsonRetryPending, false);
   assert.equal(Object.keys(ctx.boardPending).length, 0);
   for (const name of ['frames', 'form', 'notes', 'sent', 'chips', 'updates']) assert.equal(calls[name] || 0, 0, name);
-  for (const name of ['record', 'badge', 'hold', 'applied']) assert.equal(calls[name], 1, name);
+  for (const name of ['applied']) assert.equal(calls[name], 1, name);
   listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { topic: 'alpha' } });
   assert.equal(calls.queue, 2, 'successful apply clears outstanding work');
+  ctx.boardJsonDirty.add('alpha');
   ctx.boardJsonCtrl.patchTopic = () => ({ status: 'deferred', mutations: 0, inserted: [] });
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(ctx.boardPending.alpha, 'edit', 'deferred work remains classified');
@@ -1194,11 +1186,13 @@ test('setCheckNo reports exactly its state changes', () => {
 test('JSON retry listeners admit board, dock, popup and reply targets, with direct conflict and delivery retries', () => {
   const { makeEl } = makeDom(), listeners = {}, queued = [];
   const board = makeEl('div'), dock = makeEl('div'), popup = makeEl('div'), reply = makeEl('div');
+  board._connected = true;
   const targets = [board, dock, popup, reply].map(root => root.appendChild(makeEl('textarea')));
   const composer = makeEl('textarea');
   const ctx = vm.createContext({
     wsT: key => key,
-    window: { BoardPopupComposer: { shared: () => ({ getElement: () => popup }) }, WsTopicReply: { activeBar: () => reply } },
+    anchorNode: () => board,
+    window: { BoardPopupComposer: { shared: () => ({ getElement: () => popup, isOpen: () => false }) }, WsTopicReply: { activeBar: () => reply } },
     doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
     onSessionReset() {}, inBoard: target => board.contains(target) || dock.contains(target),
     pageHidden: () => false, queueRegionApply: event => queued.push(event), boardPending: { alpha: true },
@@ -1221,7 +1215,7 @@ test('JSON retry listeners admit board, dock, popup and reply targets, with dire
   ctx.boardJsonRetryPending = false;
   let options;
   ctx.boardJsonComposition = { isComposing: () => false };
-  ctx.boardJsonModule = { createBoardJson: value => { options = value; return {}; } };
+  ctx.boardJsonModule = { createBoardJson: value => { options = value; return { topic: name => ({ name }) }; } };
   ctx.boardJsonCreate(); ctx.boardPending = {};
   options.onConflictDismissed('alpha', 'item', { status: 'patched', mutations: 1, inserted: [] });
   assert.equal(ctx.boardJsonRetryPending, true, 'conflict dismissal retries from dirty work without an event');
@@ -1240,13 +1234,12 @@ test('JSON retry listeners admit board, dock, popup and reply targets, with dire
 function lazyStageHarness() {
   const { makeEl } = makeDom(), reads = {}, writes = {};
   const ctx = vm.createContext({ window: { WsCards: { docked: () => [] } }, doc: { activeElement: null },
-    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {}, boardLone: Object.create(null), boardRelease: false,
-    boardAdmitUserCloses() {}, boardGuards: () => [], boardRenderBlockers: () => [],
-    boardExposed: () => true, editing: () => false, boardSeen: {},
+    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {}, boardLone: Object.create(null),
+    boardAdmitUserCloses() {}, boardGuards() {},
+    editing: () => false, boardSeen: {},
     topicSeen: n => n.getAttribute('data-th'), topicKey: n => n.getAttribute('data-topic'),
   });
-  vm.runInContext(['boardStageSnap'].map(n => extractFn(boardSrc, n)).join('\n') + extractFn(boardSrc, 'boardNodes'), ctx);
-  ctx.boardWithSnap = fn => fn();
+  vm.runInContext(['boardStageInput', 'boardPresentation'].map(n => extractFn(boardSrc, n)).join('\n') + extractFn(boardSrc, 'boardNodes'), ctx);
   const node = (key, hash) => {
     const n = makeEl('section', { className: 'topic', attrs: { 'data-topic': key, 'data-th': hash } });
     n.cloneNode = () => node(key, hash); return n;
@@ -1269,10 +1262,9 @@ test('staging preserves lazy descriptors, displayed override hashes and canonica
   const old = Object.fromEntries(canonical.order.map(k => [k, node(k, k === 'cold' ? 'new' : 'old')]));
   ctx.anchorNode = key => old[key.slice(2)];
   ctx.boardRendered = { topics: old, hashes: Object.fromEntries(canonical.order.map(k => [k, k === 'cold' ? 'new' : 'old'])) };
-  ctx.boardOwn = { owner: true }; ctx.boardOwnerSnapshot = () => ({ source: old.owner, external: true });
-  ctx.boardGuards = () => ['held']; ctx.boardRenderBlockers = live => [live];
+  ctx.boardGuards = holds => Object.assign(holds, { owner: 'edit', held: 'selection', dock: 'edit' });
   ctx.window.WsCards.docked = () => [old.dock];
-  const staged = ctx.boardStageSnap(canonical);
+  const staged = ctx.boardStageInput(canonical);
   assert.equal(staged.staged, true);
   for (const key of ['owner', 'held', 'dock']) {
     assert.equal(Object.getOwnPropertyDescriptor(staged.topics, key).value, old[key]);
@@ -1289,8 +1281,8 @@ test('staging preserves lazy descriptors, displayed override hashes and canonica
   assert.equal(reads.cold, undefined, 'full projection reuses by hash before lazy access');
   assert.equal(reads.changed, 1, 'changed topic alone materializes');
   assert.equal(projected[3], old.cold);
-  ctx.boardRelease = true;
-  const released = ctx.boardStageSnap(canonical);
+  ctx.boardGuards = () => {};
+  const released = ctx.boardStageInput(canonical);
   assert.equal(Object.keys(ctx.boardPending).length, 0);
   assert.equal(released.topics.held, canonical.topics.held, 'release admits the retained incoming revision');
   assert.equal(released.hashes.held, 'new');
@@ -1300,9 +1292,8 @@ test('keyed held staging ignores inherited incoming hashes and legacy inputs fal
   const {ctx, node, input} = lazyStageHarness(), canonical = input(['held']);
   const displayed = node('held', 'old');
   ctx.boardRendered = Object.assign(Object.create(canonical), { topics: {held: displayed} });
-  ctx.boardGuards = () => ['held']; ctx.anchorNode = () => displayed;
-  ctx.boardRenderBlockers = () => [displayed];
-  const staged = ctx.boardStageSnap(canonical);
+  ctx.boardGuards = holds => { holds.held = 'edit'; };
+  const staged = ctx.boardStageInput(canonical);
   assert.equal(staged.hashes.held, 'old');
   assert.equal(staged.topics.held, displayed);
   ctx.boardSeen['t:held'] = 'old';
@@ -1394,7 +1385,7 @@ test('one-argument staged Overview preview compares prior items before skipping 
   };
   ctx.boardRendered = { staged: true, topics: { held: previous }, hashes: { held: 'old' } };
   ctx.boardSeen['t:held'] = 'old';
-  ctx.boardPending = { held: 'read' };
+  ctx.boardPending = {};
   let heldArgs, resetArgs, writeArgs;
   ctx.holdEcho = (old, prev, next) => { heldArgs = { old, prev, next }; return false; };
   ctx.readAnswers = () => ({ 'item-1': { pick: 'kind|stale' } });
@@ -1407,7 +1398,7 @@ test('one-argument staged Overview preview compares prior items before skipping 
   ctx.writeAnswers = (target, saved, resets) => { writeArgs = { target, saved, resets }; };
   Object.assign(ctx, {
     capturePreviewFocus: () => null, frameHeights: () => null, frameGraftable: () => null,
-    frameKeep: () => null, frameKept() {}, frameGraft() {}, bandBoard() {}, watchBoard() {},
+    frameKeep: () => null, frameKept() {}, frameGraft() {}, bandBoard() {},
     restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, setFrameHeights() {}, mountFrames() {},
     indexFrames() {}, mermaid() {}, math() {}, applySent() {}, restorePreviewFocus() {},
     q: () => [],
@@ -1466,8 +1457,8 @@ test('full morph of staged unchanged topics reuses live sections without evaluat
   ctx.boardRendered = {topics:{},hashes:{main:'new',docked:'new',cold:'new'}};
   for (const k of canonical.order) ctx.boardSeen['t:'+k]='new';
   Object.assign(ctx,{boardSwapGen:0, frameKeep:()=>null, frameKept() {}, frameGrafts:()=>[], keepTopicHead() {}});
-  vm.runInContext(extractFn(boardSrc,'morphBoard'),ctx);
-  const staged = ctx.boardStageSnap(canonical);
+  vm.runInContext(['boardOrderClose', 'boardOrderFreeze', 'morphBoard'].map(name => extractFn(boardSrc, name)).join('\n'), ctx);
+  const staged = ctx.boardStageInput(canonical);
   const inserted = ctx.morphBoard(board,staged,canonical);
   assert.equal(inserted.length,0); assert.deepEqual(reads,{});
   assert.equal(board.children[0],live[0]); assert.equal(board.children[1],live[2]);

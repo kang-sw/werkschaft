@@ -10,7 +10,6 @@
     return marker && marker.getAttribute('data-history-images');
   }
   function decorateClosed(scope) {
-    watchBoard(scope);
     bandBoard(scope);
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(scope);
     restoreOpen(scope);

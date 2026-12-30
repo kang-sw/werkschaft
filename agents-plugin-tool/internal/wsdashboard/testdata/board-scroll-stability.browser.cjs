@@ -57,7 +57,7 @@ function bootstrap() {
     function region(name) { return doc.querySelector('[data-region="' + name + '"]'); }
     function topicKey(n) { return n && n.getAttribute ? n.getAttribute("data-topic") : null; }
     function reducedMotion() { return false; }
-    var boardPending = {}, boardSnap = null;
+    var boardRendered = null, boardPending = {}, boardSnap = null;
     function boardFlushViewed() {}
     function wsT(k) { return k; }
     var resets = []; function onSessionReset(f) { resets.push(f); }
@@ -73,7 +73,8 @@ function bootstrap() {
     var resume = function () {}, bandBoard = function () {};
     // History residency is outside this board ownership fixture.
     var rollingHosts = new Map();
-    function trackRolling() {} function rollingSweep() {}
+    function trackRolling() {} function restoreUnfolded() {} function rollingSweep() {}
+    function pagePaused() { return false; }
     function queueRolling() {} function releasePending() {}
     var topicVisible = function () { return true; }, fillLater = function () {};
     var fill = function () {}, progressBatch = function () {}, arm = function () {};

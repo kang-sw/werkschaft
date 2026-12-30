@@ -5,7 +5,7 @@
   // to 18 slotted items (card-kind icons for active & +/-1..+/-2, graduated
   // vernier ticks for outer items). Freezes the sliding window during pointer
   // scrub so pointer capture never breaks, throttles scrub aligns to at most
-  // 1 rAF/frame (zero idle rAF), and defers boardFlushViewed until pointerup.
+  // 1 rAF/frame (zero idle rAF).
   var DIAL_MAX = 18;
   var DIAL_SLOT = 22;
   var DIAL_SCRUB_STEP = 16;
@@ -237,18 +237,12 @@
         sb.textContent = badge.text;
         tip.appendChild(sb);
       }
-      var asks = dialCardHasAsks(card), held = card.hasAttribute("data-board-held");
+      var asks = dialCardHasAsks(card);
       if (asks) {
         var ab = doc.createElement("span");
         ab.className = "d-board-dial-tip-badge d-board-dial-tip-ask";
         ab.textContent = wsT("js.board.dial.asks");
         tip.appendChild(ab);
-      }
-      if (held) {
-        var hb = doc.createElement("span");
-        hb.className = "d-board-dial-tip-badge d-board-dial-tip-held";
-        hb.textContent = wsT("js.board.dial.held");
-        tip.appendChild(hb);
       }
       tip.hidden = false;
     }
@@ -289,7 +283,6 @@
     var vtier = boardDialVtier(idx - active);
     var title = dialCardTitle(card);
     var asks = dialCardHasAsks(card);
-    var held = card.hasAttribute("data-board-held");
     var closed = card.classList.contains("closed");
     var isCard = card.hasAttribute("data-card");
     var iconKind = dialCardIconKind(card);
@@ -310,7 +303,6 @@
     dialSetAttr(btn, "data-vtier", String(vtier));
     dialSetAttr(btn, "data-edge", (isFirstEdge || isLastEdge) ? "1" : null);
     dialSetAttr(btn, "data-ask", asks ? "1" : null);
-    dialSetAttr(btn, "data-held", held ? "1" : null);
     dialSetAttr(btn, "data-closed", closed ? "1" : null);
     dialSetAttr(btn, "data-kind", isCard ? "card" : "topic");
     dialSetAttr(btn, "data-icon", iconKind);
@@ -477,9 +469,6 @@
       if (commit && finalIdx >= 0 && finalIdx < dialCards.length) {
         anchorSelect(dialCards[finalIdx], { smooth: false, keep: true });
       }
-      if (commit && Object.keys(boardPending).length) {
-        boardFlushViewed(true);
-      }
       if (typeof virtualReconcile === "function") virtualReconcile();
       boardDialSync();
     }
@@ -487,13 +476,37 @@
   }
 
   function dialBindEvents(el) {
+    function pick(index, key) {
+      // A click belongs to the topic shown on that dot. Resolve its identity
+      // again after admission, since the index may now name another topic.
+      var topic = dialCards[index].getAttribute("data-topic");
+      var gate = window.wbPill && window.wbPill.beforeNavigate;
+      function land() {
+        var batch = topic !== null && gate && boardOrderBatch();
+        try {
+          var list = dialCards;
+          if (topic !== null && gate) {
+            if (!gate(land, { reconcileOrder: true })) return;
+            list = anchorCards();
+            if (key === "Home") index = 0;
+            else if (key === "End") index = list.length - 1;
+            else index = list.findIndex(function (n) { return n.getAttribute("data-topic") === topic; });
+          }
+          if (!list[index]) return;
+          anchorSelect(list[index], { smooth: false });
+        } finally { if (batch) BoardViewport.commitUpdate(batch); }
+        var dot = key && dialDots[index - dialWinStart];
+        if (dot) { dot.focus({ preventScroll: true }); dialShowTip(dot, index); }
+      }
+      land();
+    }
     el.addEventListener("click", function (e) {
       if (dialSwallowClick) { dialSwallowClick = false; return; }
       var btn = e.target && e.target.closest && e.target.closest(".d-board-dial-dot");
       if (!btn) return;
       var idx = parseInt(btn.getAttribute("data-idx"), 10);
       if (isNaN(idx) || !dialCards[idx]) return;
-      anchorSelect(dialCards[idx], { smooth: false });
+      pick(idx);
     });
 
     el.addEventListener("pointerover", function (e) {
@@ -529,11 +542,7 @@
       else if (k === "Escape") { dialHideTip(); return; }
       else return;
       e.preventDefault();
-      if (next !== dialActive && dialCards[next]) {
-        anchorSelect(dialCards[next], { smooth: false });
-        var dot = dialDots[next - dialWinStart];
-        if (dot) { dot.focus({ preventScroll: true }); dialShowTip(dot, next); }
-      }
+      if ((next !== dialActive || k === "Home" || k === "End") && dialCards[next]) pick(next, k);
     });
 
     el.addEventListener("wheel", function (e) {

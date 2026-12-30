@@ -133,7 +133,7 @@
       var onBoard = box === board;
       Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (n) {
         var closed = n.classList.contains("closed"), state = n.getAttribute("data-state"), name = n.getAttribute("data-topic"), asks = n.getAttribute("data-open-asks") === "true", tickets = n.getAttribute("data-open-tickets") === "true";
-        filtered(n, onBoard && topicHidden(closed, state, asks, tickets));
+        filtered(n, onBoard && !n.hasAttribute("data-wb-delay-fold") && topicHidden(closed, state, asks, tickets));
         if (seen.has(name)) return;
         seen.add(name);
         totals.all++;

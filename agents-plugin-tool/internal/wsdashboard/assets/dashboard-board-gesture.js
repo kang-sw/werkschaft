@@ -7,6 +7,16 @@ function vpElH(e) { return e && !e.hidden && typeof e.offsetHeight === "number" 
 function vpTop(e) { return e && e.getBoundingClientRect ? e.getBoundingClientRect().top : null; }
 function vpHas(e, a) { return !!(e && e.hasAttribute && e.hasAttribute(a)); }
 
+// A synchronous swap cannot leave its old-layout read queued after the
+// mutation. Give a capture one more bounded pass if earlier reads spent
+// the first pass, then retire even a superseded or cancelled request.
+function boardFlushCapture(read, captured) {
+  try {
+    window.wsLayoutScheduler.flush();
+    if (!captured()) window.wsLayoutScheduler.flush();
+  } finally { read.cancel(); }
+}
+
 var { viewport: BoardViewport, scroll: BoardScroll } = (function () {
 const EPS = VP_RESIZE_EPS, IDLE_MS = 280, DEADMAN_MS = 2000, ECHO_MS = 450;
 const { order: ORDER, sizes: SIZES, scroll: SCROLLED, viewport: VIEWPORT, nav: NAV, geometry: GEOMETRY } = VP_DIRTY;
@@ -21,9 +31,7 @@ var selected = null, reading = null, held = null, jump = null, dest = null, land
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
 var frameQueued = false, batchTask = null, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
-// Only the viewport can decide when an arrival has actually been seen.
-// Unread includes in-flight arrivals until a glide lands or is interrupted.
-var unread = 0, tailTop = null;
+var unread = 0, extraKeeps = [];
 var keysDown = new Set(), pointersIn = new Set(), pointersAll = new Set(), touching = false;
 
 const isNum = v => typeof v === "number" && isFinite(v);
@@ -60,7 +68,15 @@ const flushNow = () => {
 };
 // A batch is synchronous: one still open at a navigation, user input or the
 // next animation frame leaked. It closes; its late commit is inert.
-const closeLeaked = () => { if (depth) { depth = 0; epoch++; remeasure = true; } };
+function takeExtraKeeps() {
+  var keeps = extraKeeps;
+  extraKeeps = [];
+  return keeps;
+}
+function cancelExtraKeeps() {
+  for (var keep of takeExtraKeeps()) keep.end();
+}
+const closeLeaked = () => { if (depth) { depth = 0; epoch++; remeasure = true; cancelExtraKeeps(); } };
 const navNow = () => { if (phase === READY) closeLeaked(); flushNow(); };
 const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
 const dropDest = () => { dest = null; if (typeof boardLandingEnd === "function") boardLandingEnd(); };
@@ -99,6 +115,7 @@ function resolveTarget(d, card) {
 const frameOwner = "board-viewport";
 function frameJob() { return { owner: frameOwner, key: "frame", gen: epoch }; }
 function cancelFrame() {
+  cancelExtraKeeps();
   window.wsLayoutScheduler.cancelOwner(frameOwner);
   epoch++;
   frameQueued = inFlush = settling = false;
@@ -158,7 +175,6 @@ function armIdle() {
     idleTimer = 0;
     if (g !== gen || inputHeld()) return;
     mode = READING;
-    freeFlushScrolledOutHeld();
     if (typeof CustomEvent === "function") doc.dispatchEvent(new CustomEvent("ws-board-scroll-idle"));
     try { if (window.parent !== window) window.parent.wsBoardScrollIdle?.(); } catch (e) { /* cross-origin parent */ }
   }, IDLE_MS);
@@ -190,7 +206,6 @@ function onInput(e) {
     if (type === "touchstart") touching = true; else { pointersIn.add(pointerId(e)); pointersAll.add(pointerId(e)); }
     armDeadman();
   }
-  tailTop = null;
   intent++; anchorUserScroll++; closeLeaked();
   var wasSmooth = !!jump?.smooth;
   forgetEcho();
@@ -232,16 +247,26 @@ function showUnread(count) {
   pill.unread = count;
   pill.showUnread?.();
 }
-function tailJump(smooth) {
-  // vpComputeFrame clamps against the new prefix sums, including any late
-  // heights delivered under a glide. Never compute a destination in a writer.
-  return { rawTop: Number.MAX_SAFE_INTEGER, smooth, why: "tail" };
+function documentBoard() {
+  return col && col.parentElement?.classList.contains("dgrid") && col.parentElement.classList.contains("board");
+}
+function readingOwner(scroller) {
+  if (!col || isDead(true) || !scroller) return false;
+  return scroller === (doc.scrollingElement || doc.documentElement) ? !!documentBoard() :
+    !!(scroller.classList?.contains("gal-pbody") && scroller.parentElement && topicKey(scroller.parentElement) !== null);
 }
 function goToTail() {
-  if (!col || isDead(true) || pageHidden() || !freeBoard()) return false;
+  if (!col || isDead(true) || pageHidden()) return false;
+  if (documentBoard()) {
+    var s = doc.scrollingElement || doc.documentElement;
+    window.wbHistory.jump(region("board"), { scroller: s, top: s.scrollHeight, behavior: "instant" });
+    unread = 0; showUnread(0);
+    return true;
+  }
+  if (!freeBoard()) return false;
   intent++; dropDest(); dropJump();
-  held = landedKey = glideTail = tailTop = null;
-  jump = tailJump(false);
+  held = landedKey = glideTail = null;
+  jump = { rawTop: Number.MAX_SAFE_INTEGER, smooth: false, why: "tail" };
   dirty |= NAV; navNow();
   return true;
 }
@@ -343,16 +368,15 @@ function pickHeld(at, includeTop) {
   if (!freeBoard() || (!includeTop && !((isNum(at) ? at : col.scrollTop) > EPS))) return null;
   var a = boardReadingCapture(col), i = a ? keyIndex(a.key) : -1;
   if (i < 0) return null;
-  a.cardY = model.cardY(i); a.scrollTop = isNum(at) ? at : col.scrollTop;
-  return a;
+  return Object.assign(a, { order: model.keys, cardY: model.cardY(i), scrollTop: isNum(at) ? at : col.scrollTop });
 }
 // Its shift since the last frame: its card's model move plus its own move inside the card.
 function measureHeld() {
-  var index = keyIndex(held.key), found = index >= 0 ? boardReadingResolve(held, col) : null;
+  var found = boardReadingResolve(held, col), index = keyIndex(found ? keyOf(found.card) : held.key);
   if (index < 0) return null;
   var cardTop = found ? vpTop(found.card) : 0;
   var shift = found ? vpTop(found.node) - cardTop - found.entry.rel +
-    (found.entry !== held.chain[0] ? Math.max(0, Math.min(found.node.getBoundingClientRect().height, found.entry.offset)) - found.entry.offset : 0) : 0;
+    boardReadingClamp(held, found) : 0;
   var parents = found && !found.fallback ? held.chain.slice(1).map(e => {
     var top = e.card ? cardTop : e.node && found.card.contains(e.node) && (!e.node.getClientRects || e.node.getClientRects().length > 0) ? vpTop(e.node) : null;
     return isNum(top) ? { entry: e, rel: e.card ? 0 : top - cardTop } : null;

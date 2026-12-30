@@ -32,17 +32,6 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       });
       try {
       const waitForLiveSSEState = async expected => {
-        const updatePill = frame.locator('.wb-oq-top .oq-updates');
-        await frame.waitForFunction(state => {
-          const txt = document.querySelector('.topic[data-topic="work"] .tsub .rtext')?.textContent || '';
-          if (txt.includes('agent state: ' + state)) return true;
-          const pill = document.querySelector('.wb-oq-top .oq-updates');
-          return !!(pill && !pill.hidden && pill.offsetParent !== null);
-        }, expected);
-        const already = await frame.evaluate(state => (document.querySelector('.topic[data-topic="work"] .tsub .rtext')?.textContent || '').includes('agent state: ' + state), expected);
-        if (!already && await updatePill.isVisible()) {
-          await updatePill.click();
-        }
         await frame.waitForFunction(state => (document.querySelector('.topic[data-topic="work"] .tsub .rtext')?.textContent || '').includes('agent state: ' + state), expected);
       };
       await page.request.get(process.argv[3] + '/?value=running');

@@ -108,7 +108,7 @@ const glides = w => w.events.filter(e => e[0] === 'scrollTo' && e[2] === 'smooth
 
 for (const gesture of ['wheel', 'drag']) {
   for (const stage of ['before capture', 'before patch', 'before scroll write']) {
-    test(gesture + ' ' + stage + ' invalidates tail intent while preserving unread arrivals', () => {
+    test(gesture + ' ' + stage + ' leaves scrolling to the reader while preserving unread arrivals', () => {
       const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
       const target = w.top - 120;
       function interrupt() {
@@ -122,12 +122,12 @@ for (const gesture of ['wheel', 'drag']) {
       }
       if (stage === 'before capture') interrupt();
       const token = b.beginUpdate('board');
-      assert.equal(token.follow, stage !== 'before capture');
+      assert.equal('follow' in token, false);
       if (stage === 'before patch') interrupt();
       w.nodes.at(-1).h += 112;
       token.arrivals = 2;
       if (stage === 'before scroll write') {
-        // The first read plans a tail glide, then the second read delivers
+        // The first read measures the update, then the second read delivers
         // the competing input before the scheduler drains either write.
         w.c.wsReadPhase(() => b.commitUpdate(token));
         w.c.wsReadPhase(interrupt);
@@ -151,37 +151,38 @@ for (const gesture of ['wheel', 'drag']) {
   }
 }
 
-test('a live glide retargets late panel growth and interrupted arrivals stay unread until explicit navigation', () => {
+test('at exact bottom arrivals and late growth stay unread until explicit navigation', () => {
   const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
   const token = b.beginUpdate('board'), last = w.nodes.at(-1), start = w.top;
   last.h += 125;
   token.arrivals = 3;
   b.commitUpdate(token);
   w.drain();
-  assert.deepEqual(glides(w), [start + 125]);
-  w.native(start + 50);
-  w.drain();
+  assert.equal(w.top, start);
+  assert.equal(pill.unread, 3);
   last.h += 80;
   w.resize(last);
   w.drain();
-  assert.deepEqual(glides(w), [start + 125, start + 205]);
-  w.fire('wheel', { deltaY: -90 });
-  w.native(start - 40);
-  w.fire('scrollend');
-  w.drain();
-  assert.equal(w.top, start - 40);
+  assert.deepEqual(glides(w), []);
+  assert.equal(w.top, start);
+  assert.equal(w.writes.length, 0);
   assert.equal(pill.unread, 3);
   assert.equal(pill.tail(), true);
   w.drain();
   assert.equal(w.top, b.model().maxScroll());
   assert.equal(pill.unread, 0);
   assert.equal(b.active(), false);
+  const landed = w.top;
+  last.h += 60;
+  w.resize(last);
+  w.drain();
+  assert.equal(w.top, landed, 'explicit tail landing does not follow a later resize');
   b.reset();
   assert.equal(pill.tail, null);
   assert.equal(pill.unread, 0);
 });
 
-test('drag after a followed arrival uses the current board extent even after a native pill echo', () => {
+test('explicit tail jump after an arrival uses the current board extent despite a native pill echo', () => {
   const w = createWorld(8), b = w.c.BoardScroll;
   w.select(6);
   assert.equal(w.c.wbPill.tail(), true);
@@ -194,6 +195,10 @@ test('drag after a followed arrival uses the current board extent even after a n
   w.nodes.at(-1).h += 128;
   token.arrivals = 2;
   b.commitUpdate(token);
+  w.drain();
+  assert.equal(w.top, previous);
+  assert.equal(w.c.wbPill.unread, 2);
+  assert.equal(w.c.wbPill.tail(), true);
   w.drain();
   assert.equal(w.top, previous + 128);
   assert.equal(w.top, b.model().maxScroll());
@@ -303,14 +308,15 @@ test('a new visible topic is admitted and positioned in place during momentum', 
   w.advance(281); w.drain(); stable(w);
 });
 
-test('explicit staged visible replacement gets in-place coordinates without dropping latest content', () => {
+test('live visible replacement gets in-place coordinates without dropping latest content', () => {
   const w = reading(), c = w.c;
   w.swap(w.input()); w.drain(); w.resetStats();
   w.fire('wheel', { deltaY: 10 });
   w.swap(w.input({ t3: w.createCard('t3', false, 'replace-visible') }));
-  assert.ok(c.boardPending.t3, 'visible external update is staged first');
-  c.boardFlushViewed(true); w.drain();
+  assert.equal(c.boardPending.t3, undefined);
+  w.drain();
   const live = w.board.querySelector('[data-topic="t3"]');
+  assert.equal(live, w.nodes[3]);
   assert.equal(live.getAttribute('data-th'), 'replace-visible');
   assert.ok(Number.isFinite(placedTop(w, live)), 'admitted replacement is positioned in place');
   w.advance(281); w.drain(); stable(w, live.querySelector('p'));
@@ -414,6 +420,156 @@ for (const o of ORIGINS) for (const fallback of ['exact', 'id', 'data-entry', 't
   });
 }
 
+test('a vanished ask falls directly to its topic even when a history row inherits its id', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll;
+  w.ref.classList.add('card');
+  w.ref.setAttribute('data-id', 'ask');
+  centered(w);
+  const before = w.offset(w.card), token = b.beginUpdate('board');
+  const settled = w.ref.cloneNode(true);
+  settled.classList.remove('card');
+  settled.classList.add('timeline-ask');
+  w.ref.replaceWith(settled);
+  beforeNode(w).h += 97;
+  w.nodes[1].h += 31;
+  b.commitUpdate(token);
+  w.drain();
+  stable(w, w.card, before);
+  assert.equal(w.offset(settled), w.before + 97);
+});
+
+test('nearest surviving topic uses pre-update order despite a simultaneous reorder', () => {
+  const w = centered(reading()), b = w.c.BoardScroll;
+  const before = w.offset(w.card), token = b.beginUpdate('board');
+  w.card.remove();
+  w.board.insertBefore(w.nodes[6], w.nodes[4]);
+  w.c.anchorCache = null;
+  dirty(w, 'removed-topic', true);
+  b.commitUpdate(token);
+  w.drain();
+  stable(w, w.nodes[4], before);
+});
+
+test('shrinking the board naturally clamps the held center to the new extent', () => {
+  const w = tailWorld(), b = w.c.BoardScroll;
+  const token = b.beginUpdate('board'), old = w.top;
+  w.nodes.at(-1).querySelector('[data-after]').h -= 100;
+  b.commitUpdate(token);
+  w.drain();
+  assert.equal(b.model().maxScroll(), old - 100);
+  assert.equal(w.top, old - 100);
+  assert.ok(w.writes.length <= 1);
+});
+
+function secondaryScroller(kind) {
+  const w = createWorld(5), { c, html, body, bcol, nodes } = w;
+  let topic = nodes[0], scroller = html;
+  if (kind === 'document') {
+    body.classList.add('dgrid', 'board');
+    bcol.oy = 'visible';
+    c.BoardScroll.invalidate(c.VP_DIRTY.geometry, true);
+    w.drain();
+    assert.equal(c.BoardScroll.free(), false);
+    scroller.clientHeight = 800;
+  } else {
+    topic = w.createCard('docked');
+    body.appendChild(topic);
+    scroller = topic.firstElementChild;
+    scroller.classList.add('gal-pbody');
+    scroller.oy = 'auto';
+    scroller.clientHeight = 500;
+    scroller.getBoundingClientRect = () => ({ left: -80, right: 920, top: 100, bottom: 600, height: 500 });
+    c.WsCards.docked = () => [topic];
+  }
+  const entry = topic.querySelector('p');
+  scroller.scrollHeight = 3000;
+  scroller.scrollTop = 300;
+  let y = 330;
+  entry.getBoundingClientRect = () => ({ top: y, bottom: y + 100, height: 100 });
+  c.innerWidth = 760;
+  c.doc.elementsFromPoint = () => [entry];
+  w.resetStats();
+  return { ...w, entry, scroller, move(d) { y += d; } };
+}
+
+test('document centerline excludes the visible toolbar and bottom reply', () => {
+  const w = secondaryScroller('document'), { c, entry, scroller } = w;
+  const toolbar = w.el('div'), reply = w.el('div', { cls: ['reply'] });
+  w.body.appendChild(toolbar);
+  w.board.appendChild(reply);
+  c.WsCards.toolbar = () => toolbar;
+  toolbar.getBoundingClientRect = () => ({ top: 0, bottom: 60 });
+  reply.getBoundingClientRect = () => ({ top: 680, bottom: 800 });
+  let point;
+  c.doc.elementsFromPoint = (x, y) => { point = [x, y]; return [entry]; };
+  const kept = c.kit.keep(entry);
+  assert.equal(kept.scroller, scroller);
+  assert.deepEqual(point, [380, 370]);
+  kept.end();
+});
+
+test('a board capture survives a busy read phase without running again after mutation', () => {
+  const w = secondaryScroller('pane'), { c, scroller } = w;
+  let now = 0;
+  c.performance.now = () => now;
+  c.wsReadPhase(() => { now += 100; });
+  const token = c.BoardScroll.beginUpdate('board');
+  w.move(35);
+  c.BoardScroll.commitUpdate(token);
+  w.drain();
+  assert.equal(scroller.scrollTop, 335);
+  assert.equal(c.kit.keeping(scroller), null);
+});
+
+for (const kind of ['document', 'pane']) {
+  test(kind + ' combines the board transaction and nested history at one clipped centerline', () => {
+    const w = secondaryScroller(kind), { c, entry, scroller } = w, b = c.BoardScroll;
+    const band = c.boardReadingBand(scroller);
+    assert.deepEqual([band.left, band.right, band.top, band.bot], kind === 'pane' ? [0, 760, 100, 600] : [0, 760, 0, 800]);
+    const captures = [], capture = c.boardReadingCapture;
+    c.boardReadingCapture = s => {
+      if (s === scroller) captures.push(c.wsLayoutScheduler.phase());
+      return capture(s);
+    };
+    const token = b.beginUpdate('board');
+    token.arrivals = 1;
+    w.move(40);
+    const kept = c.kit.keep(entry);
+    assert.equal(kept.scroller, scroller);
+    assert.equal(c.kit.pin(entry).done, true);
+    w.move(35);
+    kept.apply();
+    b.commitUpdate(token);
+    w.drain();
+    assert.deepEqual(captures, ['read']);
+    assert.deepEqual(w.log.filter(v => v.startsWith('inner:')), ['inner:375']);
+    assert.equal(c.kit.keeping(scroller), null);
+    assert.equal(c.wbPill.unread, 1);
+    const later = c.kit.keep(entry);
+    w.move(54);
+    later.apply();
+    w.drain();
+    assert.equal(scroller.scrollTop, 429);
+  });
+
+  for (const reason of ['input', 'jump', 'reset']) {
+    test(kind + ' cancels a measured history correction on ' + reason, () => {
+      const w = secondaryScroller(kind), { c, entry, scroller } = w;
+      const kept = c.kit.keep(entry);
+      w.move(70);
+      const apply = kept.measure();
+      assert.equal(typeof apply, 'function');
+      assert.equal(c.kit.keeping(scroller), null, 'dropping this write cannot leak a range keep');
+      if (reason === 'input') w.fire('wheel', { deltaY: 20 }, scroller);
+      if (reason === 'jump') c.kit.jump(entry, { scroller, top: 650, behavior: 'instant' });
+      if (reason === 'reset') c.BoardScroll.reset();
+      apply();
+      assert.equal(scroller.scrollTop, reason === 'jump' ? 650 : 300);
+      c.kit.dispose();
+    });
+  }
+}
+
 for (const o of ORIGINS) test('a removed held topic hands the line to the card below; later growth above holds it' + at(o), () => {
   const w = centered(reading(24, 3, o)), c = w.c, b = c.BoardScroll, next = c.anchorCards()[4], top = w.top;
   const token = b.beginUpdate('removed-topic');
@@ -505,7 +661,7 @@ for (const warm of [false, true]) test((warm ? 'warm' : 'cold') + ' lifecycle/hi
   history.appendChild(live); w.nodes[0].appendChild(history);
   let rollingQueued = 0;
   Object.assign(c, {
-    histories: () => [history], gaps: () => [], syncGapAttrs() {}, trackRolling() {}, rollingSweep() {}, rollingHosts: new Map(), queueRolling() { rollingQueued++; }, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
+    histories: () => [history], gaps: () => [], syncGapAttrs() {}, trackRolling() {}, restoreUnfolded() {}, pagePaused() { return false; }, rollingSweep() {}, rollingHosts: new Map(), queueRolling() { rollingQueued++; }, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
     cardBoard: null, swapStep: (_op, f) => f(), bootingPanes: false, live: false, worktree: false, gmenu: null,
     boardRestoreReload: c.anchorInit, startDraftRecovery() {}, tlCount() {}, apScan() {}, hostedPage: false, handedPage: false,
     syncBadge() {}, ConvoScroll: { pinPhased() {} }, pinConvo() {}, restoreSessionView() {}, nearTop() {}, swapBoot: true,
@@ -736,8 +892,6 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   c.boardApplyPending = () => {};
   c.boardApplied = () => {};
   c.boardPending = Object.create(null);
-  c.boardOffered = null;
-  c.boardChanges = [];
   c.boardRendered = null;
   c.boardLatest = null;
   c.syncWbUpdateItems = () => {};
@@ -749,23 +903,15 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   c.wbForm = () => { calls.wbForm++; };
   c.wbAgo = root => { calls.ago.push(root); };
   c.indexFrames = () => { calls.indexFrames++; };
-  c.wbPill = { pending: 0, home: c.boardHome, apply: c.boardApplyPending, update() { calls.pillUpdate++; } };
+  c.wbPill = { home: c.boardHome, update() { calls.pillUpdate++; } };
   c.WsTopicReply = { isOpen: () => false, activeTopic: () => '', activeBar: () => null, bind(root) { calls.replyBind.push(root); } };
+  const refreshes = [];
   c.wbHistory = {
     ...c.kit,
+    refreshEntries(sec, after, patch) { refreshes.push({ sec, after, patch, bound: calls.bind.includes(sec) }); },
     init(root) { calls.historyInit.push(root); },
     capture(sec) { calls.historyCapture.push(sec); return []; },
   };
-  c.boardPendingNames = () => Object.keys(c.boardPending);
-  c.boardRecordPending = () => { c.boardChanges = Object.keys(c.boardPending).map(k => ({ names: [k] })); };
-  c.boardPendingBadge = () => {
-    c.wbPill.pending = c.boardPendingNames().length;
-    c.wbPill.home = c.boardHome;
-    c.wbPill.apply = c.boardApplyPending;
-    c.wbPill.beforeNavigate = c.boardBeforeNavigate;
-    c.wbPill.update();
-  };
-
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c, { filename: 'dashboard-board-json.js' });
 
   const applied = new Map(), topics = new Map();
@@ -793,7 +939,6 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   c.boardJsonComposition = c.boardJsonModule.createCompositionTracker();
   c.boardJsonCreate();
   c.boardJsonActive = true;
-  c.boardJsonSlow = false;
   c.boardJsonAppliedShell = 'shell-v1';
 
   const sec0 = w.board.querySelector('[data-topic="t0"]');
@@ -805,7 +950,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   sec0.appendChild(asks);
 
   const makeTopic = (name, th, entries = ['e1'], itemsOrder = ['i1'], status = 'open') => ({
-    name, th, after: '',
+    name, th, after: '', nodes: {},
     entries_order: entries.slice(),
     entries: Object.fromEntries(entries.map(e => [e, { node: e, kind: 'entry' }])),
     items_order: itemsOrder.slice(),
@@ -815,7 +960,8 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   const makeInput = (rev, t0, t1) => {
     const tMap = Object.create(null);
     tMap.t0 = sec0.cloneNode(true); tMap.t1 = sec1.cloneNode(true);
-    return { boardJson: true, order: ['t0', 't1'], topics: tMap, hashes: { t0: t0.th, t1: t1.th }, rev, shellHTML: 'shell-v1', before: [], after: [] };
+    c.boardJsonDirty.add('t0');
+    return { boardJson: true, projections: { t0, t1 }, order: ['t0', 't1'], topics: tMap, hashes: { t0: t0.th, t1: t1.th }, rev, shellHTML: 'shell-v1', before: [], after: [] };
   };
 
   applied.set('t0', makeTopic('t0', 'th0-a'));
@@ -896,7 +1042,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   assert.equal(calls.bind.length, 0);
   assert.equal(calls.wbForm, 0);
 
-  // 5. History membership change captures history and binds section.
+  // 5. History membership change binds the section before refreshing derived rows.
   resetCalls();
   topics.set('t0', makeTopic('t0', 'th0-f', ['e1', 'e2'], ['i1', 'i2']));
   nextPatch = (_sec, name) => name === 't0'
@@ -905,11 +1051,14 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   inp = makeInput('r6', topics.get('t0'), topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r6', inp)();
-  assert.deepEqual(calls.historyCapture, [sec0]);
+  assert.deepEqual(calls.historyCapture, []);
   assert.deepEqual(calls.bind, [sec0]);
   assert.deepEqual(calls.historyInit, [sec0]);
   assert.equal(calls.pillUpdate, 1);
 
+  assert.equal(refreshes.at(-1).bound, true);
+  assert.equal(refreshes.at(-1).after, topics.get('t0'));
+  assert.equal(refreshes[0].patch, refreshes.at(-1).patch);
   // 6. Conflict dismissal binds inserted replacement safely and marks reconciliation dirty.
   resetCalls();
   const corrWrap = w.el('div', { cls: ['timeline-ask'] });
@@ -920,7 +1069,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   assert.deepEqual(calls.bind, [corrWrap]);
   assert.equal(calls.bind.includes(sec0), false);
 
-  // 7. Pending badge updates both when deferred appears and when it clears back to 0.
+  // 7. Conflict reconciliation refreshes navigation once. Clearing a guard alone does not.
   resetCalls();
   topics.set('t0', makeTopic('t0', 'th0-g', ['e1', 'e2'], ['i1', 'i2']));
   nextPatch = (_sec, name) => name === 't0'
@@ -929,7 +1078,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   inp = makeInput('r7', topics.get('t0'), topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r7', inp)();
-  assert.equal(c.wbPill.pending, 1);
+  assert.equal(c.boardPending.t0, 'edit');
   assert.equal(calls.pillUpdate, 1);
 
   resetCalls();
@@ -939,10 +1088,10 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   inp = makeInput('r8', topics.get('t0'), topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r8', inp)();
-  assert.equal(c.wbPill.pending, 0);
-  assert.equal(calls.pillUpdate, 1);
+  assert.equal(c.boardPending.t0, undefined);
+  assert.equal(calls.pillUpdate, 0);
 
-  // 8. Capture the incoming order before patching. Only rebind the form
+  // 8. Refresh even a partial patch. Only rebind the form
   // when a change actually reaches the applied projection on release.
   resetCalls();
   const prior = applied.get('t0');
@@ -951,13 +1100,14 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   topics.set('t0', incoming);
   nextPatch = (_sec, name) => {
     if (name !== 't0') return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
-    assert.deepEqual(calls.historyCapture, [sec0]);
+    assert.deepEqual(calls.historyCapture, []);
     applied.set(name, { ...incoming, th: prior.th, items: prior.items });
     return { status: 'deferred', deferred: ['i1'], conflicts: [], inserted: [], mutations: 1 };
   };
   inp = makeInput('r9', incoming, topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r9', inp)();
+  assert.equal(refreshes.at(-1).after, incoming);
   assert.equal(calls.wbForm, 0);
   resetCalls();
   nextPatch = (_sec, name) => {

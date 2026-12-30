@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, updates] = process.argv.slice(2);
-const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 10000;
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -27,13 +27,17 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
       for (const outcome of ['found-log', 'found-panel', 'absent', 'failure', 'deleted', 'unrelated', 'release', 'epoch', 'nonlazy', 'changed', 'recap-only']) {
         await publish(initial);
         const tab = await request.newPage({ viewport: { width: 1440, height: 950 }, reducedMotion: 'reduce' });
-        tab.setDefaultTimeout(budget);
+        applyDefaultTimeouts(tab);
         const errors = [];
         tab.on('pageerror', e => errors.push(e.message));
         await tab.goto(base + '/s/livesession');
         const active = tab.locator('iframe.sframe.on'); await active.waitFor();
         const page = await (await active.elementHandle()).contentFrame();
         await page.waitForFunction(() => window.WsBoardAnchor?.free());
+        if (outcome === 'deleted') {
+          // Provide enough reading content to scroll the departing topic fully out.
+          await page.addStyleTag({ content: 'section[data-topic="unrelated"] { min-height: 200vh; }' });
+        }
         await page.locator('section.topic[data-topic="held-panel"]').evaluate(el => window.WsBoardAnchor.select(el, { smooth: false }));
         const id = historical ? 'e1' : 'p2';
         const key = historical ? 'entry:e1:history' : 'entry:e2';
@@ -83,7 +87,10 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
           });
           const full = snapshot.outerHTML;
           if (outcome === 'unrelated') other.dataset.th = String(revision);
-          else if (outcome === 'deleted') sec.remove();
+          else if (outcome === 'deleted') {
+            other.dataset.th = String(revision);
+            sec.remove();
+          }
           else {
             sec.dataset.th = String(revision);
             const gap = document.createElement('div');
@@ -114,7 +121,28 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
         }, { html: initial, key, outcome, revision: ++revision });
         await publish(change.html);
         if (outcome === 'deleted') {
-          await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
+          await page.waitForFunction(v => document.querySelector('section[data-topic="unrelated"]').dataset.th === String(v), revision);
+          const retained = await page.evaluate(() => {
+            const p = holdProbe;
+            return {
+              owner: WsBoardAnchor.captureOrder().get('held-panel') === p.section,
+              sheet: p.section.isConnected && p.section.contains(p.shell) && p.shell.hasAttribute('data-max'),
+              frame: p.frame === p.shell.querySelector('iframe') && p.frame.isConnected,
+              overlay: !p.scrim.hidden && document.documentElement.hasAttribute('data-board-max'),
+              uninterrupted: p.samples.every(Boolean),
+            };
+          });
+          assert.deepEqual(retained, { owner: true, sheet: true, frame: true, overlay: true, uninterrupted: true });
+          await panel.locator('.entry-panel-tools > .d-min').click();
+          await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max') &&
+            !holdProbe.shell.hasAttribute('data-max') && holdProbe.scrim.hidden);
+          await page.evaluate(() => {
+            const other = document.querySelector('section[data-topic="unrelated"]');
+            const below = holdProbe.section.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING;
+            WsBoardScroll.jump(below ? document.getElementById('bcol').scrollHeight : 0, { behavior: 'instant', force: true });
+          });
+          await page.waitForFunction(() => !holdProbe.section.isConnected && !holdProbe.frame.isConnected);
+          assert.equal(await page.locator('section[data-topic="held-panel"], #r-board [data-max]').count(), 0);
         } else if (outcome === 'unrelated') {
           await page.waitForFunction(v => document.querySelector('section[data-topic="unrelated"]').dataset.th === String(v), revision);
           assert.deepEqual(await page.evaluate(() => ({ same: holdProbe.shell === document.querySelector('#p2') || holdProbe.shell.dataset.key === 'entry:e1:history' && holdProbe.shell.isConnected, frame: holdProbe.frame === holdProbe.shell.querySelector('iframe'), queries: holdProbe.queries })), { same: true, frame: true, queries: [] });
@@ -125,7 +153,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
           assert.equal(await panel.locator('iframe').count(), 1);
         } else {
           await page.waitForFunction(() => holdProbe.resolve && holdProbe.row.hasAttribute('data-wb-held')).catch(async e => {
-            console.error('hold state', await page.evaluate(() => ({ calls: holdProbe.calls, queries: holdProbe.queries, connected: holdProbe.shell.isConnected, row: holdProbe.row.outerHTML.slice(0, 600), topic: holdProbe.section.dataset.th, live: holdProbe.section.querySelector('.history-live')?.innerHTML.slice(0, 1500), max: document.querySelectorAll('[data-max]').length, pending: window.wbPill?.pending })), errors); throw e;
+            console.error('hold state', await page.evaluate(() => ({ calls: holdProbe.calls, queries: holdProbe.queries, connected: holdProbe.shell.isConnected, row: holdProbe.row.outerHTML.slice(0, 600), topic: holdProbe.section.dataset.th, live: holdProbe.section.querySelector('.history-live')?.innerHTML.slice(0, 1500), max: document.querySelectorAll('[data-max]').length, pending: window.WsBoardState?.().pending })), errors); throw e;
           });
           assert.equal(await page.evaluate(() => holdProbe.queries.filter(q => q === 'target=' + holdProbe.id).length), 1, 'one confirming fetch per hold');
           assert.equal(await page.evaluate(() => holdProbe.shell.isConnected && holdProbe.frame === holdProbe.shell.querySelector('iframe') && !holdProbe.scrim.hidden), true, outcome + ' keeps nodes through pending lookup');

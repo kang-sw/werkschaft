@@ -37,7 +37,17 @@ function foldOf(r){var f=r.querySelector('details.system-run');return [r.getAttr
 function heldRows(g){var t=g.querySelector('template');return t?Array.from(t.content.children):[];}
 var api=window.rangeTest, warnings=[];
 console.warn=function(){warnings.push(Array.from(arguments).join(' '));};
-function setup(after,before,count,rows){root=templates(parse(lsec('a',after,before,count,rows)));window.wbHistory.init(root);var h=root.querySelector('.wb-history');h._wbRangeAuto=true;h._wbHistoryFilling=false;return [h,h.querySelector('.history-gap')];}
+// Each independent click fixture starts a session. Otherwise the last
+// fixture's admitted IDs can start a restore before this click.
+function freshHistory(html){
+  window.wbHistory.reset();
+  root=templates(parse(html));
+  window.wbHistory.init(root);
+  var h=root.querySelector('.wb-history');
+  h._wbRangeAuto=true;h._wbHistoryFilling=false;
+  return [h,h.querySelector('.history-gap')];
+}
+function setup(after,before,count,rows){return freshHistory(lsec('a',after,before,count,rows));}
 function answer(html,first,last,remaining){return {topic:'a',rows_html:html,first_seq:first,last_seq:last,remaining:remaining,incarnation:document.documentElement.getAttribute('data-board-incarnation')||''};}
 function done(){scriptDone=true;if(bad.length)throw Error(bad.join('\\n'));}
 `;
@@ -230,7 +240,7 @@ test('rangeHold uses scrolling injected scroller without getComputedStyle and fa
   var ownerSet=null;
   window.WsBoardScroll={owns:function(el){return el===injected;},set:function(v,reason,opt){ownerSet=[v,reason,opt];}};
   hold(anchor,100,injected);
-  check('WsBoardScroll owner routing preserved',[styleCalls,ownerSet],[0,[90,'geometry',{force:true}]]);
+  check('dashboard has no residual row writer',[styleCalls,ownerSet,injected.scrollTop],[0,null,70]);
   window.WsBoardScroll=null;
   var nonScrolling={scrollHeight:400,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
   styleCalls=0;
@@ -244,28 +254,15 @@ test('rangeHold uses scrolling injected scroller without getComputedStyle and fa
   done();`);
 });
 
-test('board pageSettle measures only and hands its frame and document hold to one later write', () => {
-  runCase('board-settle-doc-hold', `(async function(){
-  globalThis.getComputedStyle=window.getComputedStyle=function(el){return {overflowY:el&&el._oy||'visible'};};
-  var doc=document.scrollingElement||document.documentElement;
-  doc.scrollTop=0;doc.scrollHeight=2000;doc.clientHeight=800;
-  // A board-only page: #bcol does not scroll, the document does.
-  var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
-  var anchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
-  var dest=null,sets=0,frames=0;
-  window.WsBoardScroll={owns:function(el){return el===bcol;},set:function(){sets++;},destination:function(){return dest;}};
-  window.historyKit.keep=function(){return {apply:function(){frames++;}};};
-  function held(){return {board:true,inspect:{scroller:bcol},from:0,anchor:anchor,top:100};}
-  var w=api.pageSettle(held(),{});
-  check('board settle returns its writes unapplied',[typeof w,doc.scrollTop,sets,frames],['function',0,0,0]);
-  w();
-  check('the write closes the board batch and scrolls the document by the residual',[frames,doc.scrollTop,sets],[1,20,0]);
-  dest={key:'t:landed'};doc.scrollTop=0;
-  w=api.pageSettle(held(),{});w();
-  check('a landing destination keeps the board frame and skips the row hold',[frames,doc.scrollTop],[2,0]);
-  dest=null;w=api.pageSettle(held(),{});bcol.scrollTop=40;w();
-  check('a later writer of the same flush owns the place',[frames,doc.scrollTop],[2,0]);
-  check('a board moved before the settle owes nothing',api.pageSettle(held(),{})===null,true);
+test('board pageSettle closes only the captured batch and never opens a second keep', () => {
+  runCase('board-settle-single-owner', `(async function(){
+  var frames=0;
+  window.historyKit.keep=function(){throw Error('unexpected second keep');};
+  var held={board:true,kept:{apply:function(){frames++;}}};
+  var write=api.pageSettle(held);
+  check('no write during measurement',[typeof write,frames],['function',0]);
+  write();
+  check('one board frame',frames,1);
   done();`);
 });
 
@@ -321,7 +318,33 @@ test('a growing mounted page settles keep, pin and row hold through scheduler ph
   done();`);
 });
 
-test('a growing board page runs its frame and board hold outside scheduler phases', () => {
+test('only the completed gap press releases document input suppression', () => {
+  const source = fs.readFileSync(path.join(wb, 'view_kit_test.go'), 'utf8').split('const viewKitPrelude = `')[1].split('`')[0];
+  const view = readAssetSource('wswhiteboard', 'stream-view.js');
+  require('node:vm').runInNewContext(source + view + `
+    win.WsBoardScroll = { owns: () => false, readingOwner: s => s === html };
+    const kit = viewKit(win), owner = kit.owner(html);
+    const gap = { closest: selector => selector === '.history-gap' ? gap : bcol };
+    const press = type => winFire(type, { type, target: gap });
+    press('pointerdown');
+    assert.equal(owner.ready(), false);
+    press('click');
+    assert.equal(owner.ready(), true);
+    for (const event of ['wheel', 'touchmove', 'scroll', 'keydown']) {
+      press('pointerdown');
+      winFire(event, { type: event, target: gap, key: 'PageDown' });
+      press('click');
+      advance(199);
+      assert.equal(owner.ready(), false, event);
+      advance(1);
+      assert.equal(owner.ready(), true, event);
+    }
+    owner.off();
+    assert.equal(winOn.click.length, 0);
+  `, { assert });
+});
+
+test('a growing dashboard page runs one board frame or one split document keep', () => {
   runCase('phased-board-settle', `(async function(){` + phasePrelude + `
   var [h,g]=setup(0,10,9);await drain();
   var S=probeScroller({},100,2000,500), anchor=growingAnchor(h), sets=[], frames=0;
@@ -331,33 +354,28 @@ test('a growing board page runs its frame and board hold outside scheduler phase
   window.historyKit.pin=function(){return {measure:function(){return null;},end:function(){}};};
   api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
   check('page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
-  check('one board frame, then the board writer holds the row',[frames,sets],[1,[[130,'geometry',{force:false}]]]);
+  check('one board frame without a residual set',[frames,sets],[1,[]]);
   check('phases clean',phaseBad,[]);
-  // A board-only page: #bcol does not scroll and the document holds the row.
+  // A document-flow board discovers the document, with no row writer.
   [h,g]=setup(0,10,9);await drain();ranges=[];phaseBad=[];sets=[];frames=0;
   var doc=document.scrollingElement||document.documentElement;
-  var B=probeScroller({parentElement:doc},0,400,400);probeScroller(doc,15,2000,800);anchor=growingAnchor(h);anchor.parentElement=B;
-  window.WsBoardScroll.owns=function(el){return el===B;};
-  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:B,visible:function(x){return x===anchor;}};
-    return {apply:function(){rec('board','frame');frames++;},end:function(){}};};
+  probeScroller(doc,15,2000,800);
+  window.WsBoardScroll.readingOwner=function(el){return el===doc;};
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:doc};
+    rec('read','capture');
+    return {measure:function(){rec('read','measure');var top=doc.scrollTop+70;
+      return function(){frames++;doc.scrollTop=top;};},end:function(){}};};
+  window.historyKit.pin=function(){throw Error('unexpected document pin');};
   api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
-  check('document hold after the board frame',[!!root.querySelector('[id="e2"]'),frames,sets.length,doc._top],[true,1,0,45]);
+  check('document center shift only',[!!root.querySelector('[id="e2"]'),frames,sets.length,doc._top],[true,1,0,85]);
   check('document hold phases clean',phaseBad,[]);
   done();`);
 });
 
-// A middle gap on a scrolled free board: rows land between the first
-// visible row (stationary) and the center reading entry below it, and the
-// board's frame follows that entry. The row hold measured before the frame
-// brings the board back to the row's place; when the center moved exactly
-// as far as the row, the frame already holds it and the unforced set writes
-// nothing. The board double models setTop: an unforced set at the board's
-// own top is a no-op.
-test('a middle-gap board page keeps the first visible row through a frame that follows the center entry', () => {
+test('a middle-gap page follows the center entry even when the first visible row stays put', () => {
   runCase('middle-gap-board-hold', `(async function(){` + phasePrelude + `
   function middle(rowShift,centerShift){
-    root=templates(parse(full('a',row(1)+lgap(1,10,8)+row(10))));window.wbHistory.init(root);
-    var h=root.querySelector('.wb-history'),g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;
+    var [h,g]=freshHistory(full('a',row(1)+lgap(1,10,8)+row(10)));
     var S=probeScroller({},500,4000,600), sampled=500, top0=50, st={frames:0,calls:[],writes:[]};
     var first=h.querySelector('[data-row="e1"]');
     // The first visible row sits above the gap: it moves by rowShift only
@@ -374,14 +392,14 @@ test('a middle-gap board page keeps the first visible row through a frame that f
   var st=middle(0,120);ranges=[];
   api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
   check('middle page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(st.g)],[true,false]);
-  check('the frame followed the center, the row hold brought the board back',[st.frames,st.writes,st.S._top],[1,[500],500]);
-  check('the first visible row keeps its place',st.first.getBoundingClientRect().top,50);
+  check('only the frame follows the center',[st.frames,st.calls,st.S._top],[1,[],620]);
+  check('the first visible row moved with the scroller',st.first.getBoundingClientRect().top,-70);
   check('middle-gap phases clean',phaseBad,[]);
   // The center moved exactly as far as the row: the frame holds both and
   // the board writer writes nothing more.
   phaseBad=[];st=middle(120,120);ranges=[];
   api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
-  check('matching shifts: one frame write, the row hold set is a no-op',[st.frames,st.writes,st.calls,st.S._top],[1,[],[[620,'geometry',{force:false}]],620]);
+  check('matching shifts still use only the frame',[st.frames,st.calls,st.S._top],[1,[],620]);
   check('matching shifts keep the row in place',st.first.getBoundingClientRect().top,50);
   check('matching-shift phases clean',phaseBad,[]);
   done();`);
@@ -593,9 +611,9 @@ test('serialized history measures once in the rolling read and cancels on collap
     must('partial page measured once',[phases.splice(0),partial._wbHistoryHeight,reads()],[['read'],211,[before(10)]]);
     collapse();
     hydrateNow();
-    must('one coalesced host read',window.wsLayoutScheduler.pending().reads,1);
+    must('one rolling read and one membership check',window.wsLayoutScheduler.pending().reads,2);
     collapse();
-    must('collapse cancels the host read',window.wsLayoutScheduler.pending().reads,0);
+    must('collapse cancels both host reads',window.wsLayoutScheduler.pending().reads,0);
     await settle();
     must('no detached measurement',phases,[]);
     await hydrate();
@@ -737,16 +755,69 @@ for(const stale of [false,true]){
       const response=answer(lrows(8,9),8,9,7);
       if(${stale})document.documentElement.setAttribute('data-board-incarnation','other');
       else document.documentElement.setAttribute('data-animation-paused','');
-      visible=false;
+      visible=!${stale};
+      const rect=E.prototype.getBoundingClientRect;
+      let measurements=0;
+      E.prototype.getBoundingClientRect=function(){measurements++;return rect.call(this);};
       const live=replaceStream();
       ranges[1].resolve(response);await settle();
       must('retired without a reveal',[flightState(h,g),api.parked(),history.capture(sec)[0].rows],
         [[false,false,false,false],0,['e10']]);
       must('neither stream receives the stale page',[entryIds(h),entryIds(live),reads()],
         [['e10'],['e10'],[before(10),before(10)]]);
+      if(!${stale}){
+        must('paused replacement reads no geometry',measurements,0);
+        document.documentElement.removeAttribute('data-animation-paused');
+        document.on['ws-page-visibility'].forEach(fn=>fn());
+        document.on.visibilitychange.forEach(fn=>fn());
+        await settle();
+        must('one replacement request after reveal',reads(),[before(10),before(10),before(10)]);
+        // One row fills the viewport, but e8 was also previously admitted.
+        ranges[2].resolve(answer(row(9),9,9,8));await settle();
+        must('resumed membership goes beyond the initial fill',reads().slice(3),[before(9)]);
+        ranges[3].resolve(answer(row(8),8,8,7));await settle();
+        must('only the replacement restores',[entryIds(h),entryIds(live),api.parked(),reads().length],
+          [['e10'],['e8','e9','e10'],0,4]);
+      }
     `);
   });
 }
+
+test('a board change retires a paused membership restore before reveal',()=>{
+  restoreCase('paused board change',`
+    await admit();
+    visible=false;
+    document.documentElement.setAttribute('data-animation-paused','');
+    const live=replaceStream();await settle();
+    document.documentElement.setAttribute('data-board-incarnation','other');
+    document.documentElement.removeAttribute('data-animation-paused');
+    document.on.visibilitychange.forEach(fn=>fn());
+    await settle();
+    must('no restore on another board',[entryIds(live),reads(),api.parked()],[['e10'],[before(10)],0]);
+  `);
+});
+
+test('visibility resumes only the current history and leaves paused clicks independent',()=>{
+  restoreCase('paused membership',`
+    await admit();
+    visible=false;
+    const old=replaceStream();
+    // Pause after the restore read was queued, then retire its host.
+    document.documentElement.setAttribute('data-animation-paused','');
+    await settle();
+    const live=replaceStream();
+    await settle();
+    must('no automatic page while paused',[reads(),api.parked()],[[before(10)],0]);
+    older(live);
+    must('explicit input asks immediately',reads(),[before(10),before(10)]);
+    ranges[1].resolve(answer(lrows(8,9),8,9,7));await settle();
+    must('explicit input completed while paused',entryIds(live),['e8','e9','e10']);
+    document.documentElement.removeAttribute('data-animation-paused');
+    document.on.visibilitychange.forEach(fn=>fn());
+    await settle();
+    must('no stale or duplicate read',[entryIds(old),reads(),api.parked()],[['e10'],[before(10),before(10)],0]);
+  `);
+});
 
 for(const mode of ['explicit','queued click','stale board']){
   test('detached '+mode+' hands off only live user input on the same board',()=>{
@@ -1438,7 +1509,7 @@ test('item, check and entry jumps expand the stub that routes them and never rea
   stubCase('stub-jump', `
   const o={logs:[64],items:{31:[3],70:[7]}};
   for(const [id,member] of [['item-7','item-7'],['check-7','item-7'],['e64','e64'],['e70','e70']]){
-    api.reset();jumps.length=0;
+    jumps.length=0;
     const [h,g]=setup(0,100,40);await drain();ranges=[];
     await page(h,g,stub([61,64,70],o),61,99,60);await page(h,g,stub([31,35],o),31,60,30);
     must(id+' starts from the bar',[window.wbHistory.loadTarget(root,id),jumps],[null,[]]);
@@ -1475,9 +1546,11 @@ test('a restored page reopens cut and split stubs once, the oldest overlapping r
   const ids=[31,35,58,61,64,70],o={logs:[35,64]};
   // The page cut the older end: neither the key nor the first row matches.
   let list=await restored(ids,[state(31,70,true,true)],stub([58,61,64,70],o),58);
-  must('older end cut',[list.map(shown),asked(1)],[[['system:e58',true,true]],[foldQuery(58,70)]]);
+  must('older end cut',[list.map(shown),asked(1)],[[['system:e58',true,true]],[foldQuery(58,70),pageQuery(58)]]);
   await send(1,expansion([58,61,64,70],o));
-  must('no second restore page',[mounted(list[0]),asked().length],[eids([58,61,64,70]),2]);
+  await send(2,answer(row(31)+row(35),31,57,30));
+  must('restore stops at the oldest admitted entry',[mounted(list[0]),entryIds(root),asked().length],
+    [eids([58,61,64,70]),eids(ids.concat(100)),3]);
   list=await restored(ids,[state(31,70,true,true)],stub([31,35],o)+row(58)+stub([61,64,70],o),31);
   must('every split part reopens',[list.map(shown),asked(1)],[[['system:e31',true,true],['system:e61',true,true]],[foldQuery(31,35),foldQuery(61,70)]]);
   await send(1,expansion([31,35],o));await send(2,expansion([61,64,70],o));
@@ -1486,7 +1559,9 @@ test('a restored page reopens cut and split stubs once, the oldest overlapping r
   list=await restored(ids,[state(61,70,true,true),state(31,58,false,false)],stub(ids,o),31);
   must('oldest range wins a merge',[list.map(shown),asked().length],[[['system:e31',false,false]],1]);
   list=await restored(ids,[state(61,70,true,true),state(31,58,false,false)],stub([58,61,64,70],o),58);
-  must('oldest range wins a cut merge',[list.map(shown),asked().length],[[['system:e58',false,false]],1]);
+  must('oldest range wins a cut merge',[list.map(shown),asked(1)],[[['system:e58',false,false]],[pageQuery(58)]]);
+  await send(1,answer(row(31)+row(35),31,57,30));
+  must('closed fold stays closed',[list.map(shown),asked().length],[[['system:e58',false,false]],2]);
   list=await restored(ids,[state(61,70,false,false),state(31,58,true,true)],stub(ids,o),31);
   must('oldest open range wins too',[list.map(shown),asked(1)],[[['system:e31',true,true]],[foldQuery(31,70)]]);
   await send(1,null);

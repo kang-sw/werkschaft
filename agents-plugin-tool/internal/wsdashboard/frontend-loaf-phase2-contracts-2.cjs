@@ -190,15 +190,15 @@ test('inserted section init re-arms retained trailing lazy templates on its new 
 
 test('inserted inert templates skip all board decoration and restoration passes', () => {
   const source = readAssetSource('wsdashboard', 'dashboard-board.js');
-  const start = source.indexOf('ins.forEach(function (n) {', source.indexOf('ins = morphBoard'));
-  const end = source.indexOf('// The morph retains unchanged', start);
+  const loop = source.slice(source.indexOf('ins = morphBoard')).match(/^([ \t]*)ins\.forEach\(function \(n\) \{[\s\S]*?^\1\}\);/m);
+  assert.ok(loop, 'inserted node loop');
   const calls = [];
   const c = vm.createContext({ ins: [], stageJank: null, window: { wbHistory: { init: n => calls.push(n) } } });
   const lazy = {tagName: 'TEMPLATE', hasAttribute: () => true};
   const inert = {tagName: 'TEMPLATE', hasAttribute: () => false};
   c.ins = [lazy, inert];
   // All later passes are deliberately absent: reaching one fails this test.
-  vm.runInContext(source.slice(start, end), c);
+  vm.runInContext(loop[0], c);
   assert.deepEqual(calls, [lazy]);
 });
 

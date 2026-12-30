@@ -9,6 +9,7 @@ const [base, controls] = process.argv.slice(2);
     const errors = [], consoleErrors = [];
     tab.on('pageerror', e => { errors.push(e.stack || e.message); console.error('pageerror',e.stack || e.message); });
     tab.on('console', m => { if (m.type() === 'error') { consoleErrors.push({text:m.text(),location:m.location()}); console.error('console error',m.text(),m.location()); } });
+    await tab.addInitScript(require('./board-json-retained.browser.cjs').boardProbe, false);
     await tab.addInitScript(() => {
       const Native = window.WebSocket;
       window.__richQueries = []; window.__richMessages = [];
@@ -44,17 +45,11 @@ const [base, controls] = process.argv.slice(2);
         throw error;
       }
     }
-    async function delta(op, release = true) {
-      const before = await page.evaluate(() => window.__wsBoardJsonStats.deltas);
+    async function delta(op) {
+      const before = await page.evaluate(() => __wsBoardJsonStats.deltas);
       await update(op);
-      await page.waitForFunction(n => window.__wsBoardJsonStats.deltas > n, before);
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      // Rich transitions may change exposed bytes; acknowledge their read
-      // staging before checking keyed identity and rich-content behavior.
-      if (release) {
-        await page.evaluate(() => { if (window.wbPill?.pending) window.wbPill.apply(); });
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      }
+      await page.waitForFunction(n => __wsBoardJsonStats.deltas > n &&
+        WsBoardState().renderedHash === __richMessages.findLast(m => m.event === 'board-json-delta')?.rev, before);
     }
     const unique = async () => assert.deepEqual(await page.evaluate(() => {
       const ids = [...document.querySelectorAll('[id]')].map(el => el.id).filter(id => /^[ep]\d+$/.test(id));
@@ -62,7 +57,6 @@ const [base, controls] = process.argv.slice(2);
     }), [], 'entry and panel anchors are unique');
 
     // Version skew and initialization failures must preserve the legacy stream.
-    const legacyModes = [];
     await tab.goto(base);
     for (const moduleBody of [
       null, // Identical setup, established opt-out is the behavioral baseline.
@@ -84,16 +78,6 @@ const [base, controls] = process.argv.slice(2);
       await page.locator('section.topic[data-topic="alpha"]').evaluate(el => WsBoardAnchor.select(el,{smooth:false}));
       await update('append');
       try {
-        await page.waitForFunction(() => document.querySelector('section.topic[data-topic="alpha"]')?.textContent.includes('Append') ||
-          [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(el => el.getClientRects().length));
-        legacyModes.push(await page.evaluate(() => ({
-          staged:[...document.querySelectorAll('.wb-oq-top .oq-updates')].some(el => el.getClientRects().length),
-          boardHash:document.querySelector('#r-board')?.dataset.h,
-          pending:[...document.querySelectorAll('[data-board-pending],.wb-pending,.oq-updates')].map(el => ({class:el.className,hidden:el.hidden,text:el.textContent})),
-          last:[...document.querySelectorAll('section.topic[data-topic="alpha"] .wb-entry')].at(-1)?.id
-        })));
-        const release = page.locator('.wb-oq-top .oq-updates');
-        if (await release.isVisible()) await release.click();
         // The appended log lands folded in a 1-line fold run; its visible
         // witness is the run's summary preview.
         await page.locator('details.wb-lfold .wb-fpv').filter({hasText:'Append'}).waitFor();
@@ -106,8 +90,6 @@ const [base, controls] = process.argv.slice(2);
       assert.equal(await page.evaluate(() => __wsBoardJsonStats.snapshots), 0);
       await tab.unroute('**/board-json*.mjs');
     }
-    console.log('legacy opt-out/module comparison',JSON.stringify(legacyModes));
-    assert(legacyModes.every(mode => mode.staged === legacyModes[0].staged), 'invalid-module fallback stages identically to opt-out');
     console.log('module skew: empty and throwing modules keep legacy updates streaming');
 
     // Drag across real glyphs. The panel's sandbox reports the selection to
@@ -156,25 +138,25 @@ const [base, controls] = process.argv.slice(2);
         return [s.isCollapsed, s.toString(), s.anchorNode === endpoints[0], s.focusNode === endpoints[1]];
       });
       assert.deepEqual(await selection(), [false,expected,true,true]);
-      // Both fixtures start at Seq=1. Each publication replaces e1 and
-      // appends a numbered log. Only the latter may appear before collapse.
+      // Only the panel changes under selection. The immutable reply has no
+      // hold and the sibling lands immediately in either case.
       const last = 6;
       for (let i=2;i<=last;i++) {
-        await delta('selection', false);
+        await delta(panel ? 'selection-panel' : 'selection');
         await page.waitForFunction(i => held.section.textContent.includes('Sibling '+i+'.'), i);
         assert.deepEqual(await selection(), [false,expected,true,true], 'original text and endpoints survive '+i);
         assert.deepEqual(await page.evaluate(() => [
           document.querySelector('section.topic[data-topic="alpha"]') === held.section,
           document.querySelector('#e1') === held.entry, held.section.dataset.th === held.th,
           document.querySelector('#p1 iframe') === held.frame, !!document.querySelector('.doc-frame-next,.wb-csr-conflict'),
-          __wsBoardJsonStats.slow-held.slow, __wsBoardJsonStats.deferred-held.deferred, wbPill.pending
-        ]), [true,true,true,true,false,0,i-1,1], 'one held topic, immediate sibling, no replacement or draft');
+          __wsBoardJsonStats.slow-held.slow, WsBoardState().pending
+        ]), [true,true,panel,true,false,0,panel ? [{key:'alpha',reason:'selection'}] : []]);
       }
       const shots = process.env.WS_BOARD_HOLD_SHOTS;
       if (shots) await tab.screenshot({path:require('node:path').join(shots, panel?'board-panel-selection.png':'board-host-selection.png')});
       // No new event or pill action may be needed to flush the newest body.
       await reader.evaluate(() => getSelection().collapseToEnd());
-      await page.waitForFunction(() => !wbPill.pending && held.section.dataset.th !== held.th);
+      await page.waitForFunction(() => !WsBoardState().pending.length && held.section.dataset.th !== held.th);
       if (panel) {
         await page.waitForFunction(() => held.report === '' && !held.frame.isConnected && !document.querySelector('.doc-frame-next'));
         // data-srcdoc retains the published document even when the host inlines frame assets.
@@ -187,74 +169,91 @@ const [base, controls] = process.argv.slice(2);
         assert.equal(await host.getAttribute('data-srcdoc'), published, 'the replacement frame uses the latest published source');
         const current = await (await host.elementHandle()).contentFrame();
         const paragraphs = current.locator('.doc-body p');
-        assert.equal(await paragraphs.first().textContent(), 'Replacement '+last+'.');
+        assert.equal(await paragraphs.first().evaluate(p => {
+          const current = p.cloneNode(true);
+          current.querySelectorAll('del.pdg-w').forEach(n => n.remove());
+          return current.textContent;
+        }), 'Replacement '+last+'.');
         assert.equal(await paragraphs.count(), 16, 'the full sheet survives replacement');
       } else {
-        assert((await page.locator('#e1').textContent()).includes('Replacement '+last+'.'));
+        assert.equal(await page.locator('#e1 strong').textContent(),'reply');
       }
       assert.deepEqual(await page.evaluate(() => [__wsBoardJsonStats.slow-held.slow, held.advances]),
-        [0,1], 'collapse advances directly to the latest revision once');
+        [0,panel ? 1 : last-1], 'only the selected panel waits for collapse before advancing');
       await unique();
     }
     await selectedUpdate(false);
     await selectedUpdate(true);
 
-    // With no selection, even consecutive rewrites of an exposed row are immediate.
+    // A new current line changes only the previous log's derived tag.
+    // Keep the reader's system events unfolded through successive edits.
     await open('reset');
-    // The system row e2 lands in a closed 1-line fold run beside the log
-    // ((7595)=a), where system events stay hidden until shown; the reader
-    // expands the run and shows its system events so the row is exposed.
-    const e2fold = page.locator('details.wb-lfold:has(#e2)');
+    const e2fold = page.locator('details.wb-lfold').filter({has:page.locator('#e2')});
     await e2fold.locator(':scope > summary').click();
     await e2fold.locator('.wb-fsys').click();
     await page.locator('#e2').scrollIntoViewIfNeeded();
-    for (let i=0;i<2;i++) {
+    for (let i=2;i<=3;i++) {
       await page.evaluate(() => {
         const section = document.querySelector('section.topic[data-topic="alpha"]');
-        window.exposed = {section,th:section.dataset.th,text:document.querySelector('#e2').textContent,
+        const entry = section.querySelector('.wb-entry.current');
+        if (!entry.querySelector('.ptag')) throw Error('missing current tag');
+        window.exposed = {section,entry,body:entry.querySelector('.entry-text'),th:section.dataset.th,
           sibling:document.querySelector('#e1 strong'),slow:__wsBoardJsonStats.slow,patched:__wsBoardJsonStats.patched};
       });
-      await delta('rewrite', false);
-      await page.waitForFunction(() => {
-        const text = document.querySelector('#e2')?.textContent;
-        return text !== exposed.text && text?.includes('Rewritten exposed row');
-      });
-      assert.deepEqual(await page.evaluate(() => [
+      await delta('rewrite');
+      assert.deepEqual(await page.evaluate(i => [
         exposed.section === document.querySelector('section.topic[data-topic="alpha"]'),
         exposed.section.dataset.th !== exposed.th, exposed.sibling === document.querySelector('#e1 strong'),
-        __wsBoardJsonStats.slow === exposed.slow, __wsBoardJsonStats.patched > exposed.patched, wbPill.pending
-      ]), [true,true,true,true,true,0], 'exposed rewrite advances in place without the pill');
+        exposed.entry === document.getElementById(exposed.entry.id),
+        exposed.body === exposed.entry.querySelector('.entry-text'), exposed.entry.classList.contains('current'),
+        !!exposed.entry.querySelector('.ptag'), exposed.section.querySelectorAll('.wb-entry.current .ptag').length,
+        exposed.section.querySelector('.wb-entry.current')?.textContent.includes('New current line '+i),
+        __wsBoardJsonStats.slow === exposed.slow, __wsBoardJsonStats.patched > exposed.patched, WsBoardState().pending
+      ],i), [true,true,true,true,true,false,false,1,true,true,true,[]], 'exposed current tag advances in place');
+      assert(await page.locator('#e2').isVisible());
     }
-    console.log('host and frame selection held through churn, latest release and immediate unselected rewrites');
+    console.log('host and frame selection, latest release and immediate current tag changes');
     await open('reset');
     await page.evaluate(() => window.replyBody = document.querySelector('#e1 strong'));
     await delta('repeat');
     assert.equal(await page.evaluate(() => replyBody === document.querySelector('#e1 strong')),true,
       'deduplicated body fragments never steal a surviving entry body');
     assert.equal(await page.locator('.wb-entry.agent strong').count(),2);
+    await open('pair-start');
+    await page.evaluate(() => {
+      const body = document.querySelector('.wb-rbody');
+      window.pair = {reply:body.closest('.wb-entry'),body,word:body.querySelector('strong')};
+    });
     await delta('pair');
     await page.locator('.wb-pair-reply').waitFor();
-    assert.equal(await page.evaluate(() => window.replyBody === document.querySelector('.wb-pair-reply strong')), true, 'pair reuses reply body');
+    assert.deepEqual(await page.evaluate(() => {
+      const shell = document.querySelector('#p1');
+      pair.panel = shell.closest('.wb-entry');
+      pair.panelBody = shell.querySelector('.entry-body');
+      return [pair.reply === shell.querySelector('.wb-pair-reply'),pair.body === shell.querySelector('.wb-rbody'),
+        pair.word === shell.querySelector('.wb-rbody strong'),!!pair.panelBody];
+    }), [true,true,true,true], 'pairing reuses the dangling entry and reply body');
     await unique();
-    await page.evaluate(() => window.panelBody = document.querySelector('#p1 .entry-body').firstElementChild);
-    await delta('unpair');
-    const unpair = await page.evaluate(() => ({
-      same:replyBody === document.querySelector('#e1 strong'),originalConnected:replyBody.isConnected,
-      original:replyBody.parentElement?.outerHTML,actual:document.querySelector('#e1')?.outerHTML,
-      stats:__wsBoardJsonStats,panels:[...document.querySelectorAll('.wb-pair')].map(el=>el.outerHTML)
-    }));
-    if (!unpair.same) console.error('unpair retention diagnostics',JSON.stringify(unpair));
-    assert.equal(unpair.same, true, 'unpair reuses reply body');
-    assert.equal(await page.evaluate(() => window.panelBody === document.querySelector('#p1 .entry-body').firstElementChild), true, 'unpair reuses panel body');
+    // An immutable reply stays bound to the first matching panel version.
+    await delta('version');
+    assert.deepEqual(await page.evaluate(() => [
+      pair.panel === document.getElementById(pair.panel.id), pair.panel.classList.contains('historical'),
+      pair.panelBody === pair.panel.querySelector('.entry-body'),
+      pair.reply === pair.panel.querySelector('.wb-pair-reply'), pair.body === pair.reply.querySelector('.wb-rbody'),
+      pair.word === pair.body.querySelector('strong'), document.querySelector('#p1').closest('.wb-entry') !== pair.panel,
+      !!document.querySelector('#p1 .wb-pair-reply'), __wsBoardJsonStats.slow, __wsBoardJsonStats.fallback
+    ]), [true,true,true,true,true,true,true,false,0,0], 'the paired reply and old body stay with the historical version');
     await unique();
-    assert.equal(await page.evaluate(() => window.__wsBoardJsonStats.slow), 0, 'pairing uses keyed path');
-    console.log('pair/unpair: reused reply/panel bodies; unique eN/pN; keyed path');
+    console.log('pair and revised panel retained unique reply and panel bodies');
 
     await open('sheet');
     const panel = page.locator('#p1');
     await panel.locator('iframe').waitFor();
     await panel.locator('.entry-panel-tools > .d-max').click();
-    await page.waitForFunction(() => document.querySelector('#p1')?.hasAttribute('data-max'));
+    // The shell maximizes the session iframe after the panel sets data-max.
+    // Its viewport must finish resizing before we sample sheet dimensions.
+    await page.waitForFunction(() => document.querySelector('#p1')?.hasAttribute('data-max') &&
+      innerWidth === top.innerWidth && innerHeight === top.innerHeight);
     await page.evaluate(() => {
       const shell = document.querySelector('#p1'), frame = shell.querySelector('iframe');
       const b = shell.getBoundingClientRect();
@@ -280,7 +279,7 @@ const [base, controls] = process.argv.slice(2);
         return revealGate.timer.call(window,fn,ms,...args);
       };
     });
-    await delta('version', false);
+    await delta('version');
     await page.waitForFunction(() => document.querySelector('#p1 .doc-frame-next')?.wbShowing);
     assert.deepEqual(await page.evaluate(() => {
       const panel = document.querySelector('#p1'), next = panel.querySelector('.doc-frame-next');
@@ -293,7 +292,7 @@ const [base, controls] = process.argv.slice(2);
       sheet.nextView = sheet.next.contentWindow;
       return {slow:s.slow,fallback:s.fallback,reason:s.slowReasons.panelVersion,
         patched:s.patched-sheet.stats.patched,mutations:s.mutations-sheet.stats.mutations,
-        pending:wbPill.pending,loads:sheet.loads,entry:sheet.shell.closest('[data-entry]').id,
+        loads:sheet.loads,entry:sheet.shell.closest('[data-entry]').id,
         retained:sheet.shell.closest('section.topic') === sheet.section &&
           sheet.max === sheet.shell.querySelector('.entry-panel-tools > .d-max') &&
           sheet.next.wbOld === sheet.frame && sheet.view === sheet.frame.contentWindow};
@@ -305,12 +304,13 @@ const [base, controls] = process.argv.slice(2);
     assert.notEqual(currentEntry, 'e1');
     assert(version.mutations > 0);
     assert.deepEqual(version, {slow:0,fallback:0,reason:0,patched:1,mutations:version.mutations,
-      pending:0,loads:0,entry:currentEntry,retained:true}, 'keyed version retains the outgoing browsing context until paint');
+      loads:0,entry:currentEntry,retained:true}, 'keyed version retains the outgoing browsing context until paint');
     await page.evaluate(() => {
       window.requestAnimationFrame = revealGate.raf; window.setTimeout = revealGate.timer;
       revealGate.callbacks.splice(0).forEach(fn => fn());
     });
     await page.waitForFunction(() => !sheet.frame.isConnected && !document.querySelector('#p1 .doc-frame-next'));
+    assert.equal(await page.locator('#e1 .entry-panel').evaluate(el => el.hasAttribute('data-open')), false);
     await page.evaluate(() => { location.hash = '#e1'; });
     await page.locator('#e1').waitFor({state:'attached'});
     await page.locator('#e1 .entry-body iframe').waitFor({state:'attached'});
@@ -324,6 +324,8 @@ const [base, controls] = process.argv.slice(2);
       sheet.next.contentWindow === sheet.nextView, sheet.next.wbOld, !!sheet.next.wbCancelReveal,
       document.querySelector('#e1 iframe') !== sheet.next, sheet.loads
     ]), [true,true,true,null,false,true,0], 'history opens independently of the promoted document');
+    const historical = await (await page.locator('#e1 .entry-body iframe').elementHandle()).contentFrame();
+    assert.equal(await historical.locator('.doc-body p').first().textContent(), 'Version one.');
     const promoted = await (await panel.locator('iframe').elementHandle()).contentFrame();
     assert.equal(await promoted.locator('.doc-body p').first().evaluate(p => {
       // The diff keeps the previous word in a deletion alongside the inserted one.
@@ -349,7 +351,9 @@ const [base, controls] = process.argv.slice(2);
       orderProbe.observer = observer;
     });
     assert.deepEqual(await page.evaluate(() => orderProbe.sections.map(n => n.dataset.topic)), ['beta','alpha']);
-    await delta('reverse', false);
+    await delta('reverse');
+    // Explicit Home reconciles any visible topics frozen at their reading positions.
+    await page.evaluate(() => wbPill.home());
     await page.waitForFunction(() => document.querySelector('#r-board > section.topic')?.dataset.topic === 'alpha');
     assert.deepEqual(await page.evaluate(() => {
       const s = __wsBoardJsonStats, probe = orderProbe;
@@ -357,30 +361,39 @@ const [base, controls] = process.argv.slice(2);
       const sections = document.querySelectorAll('#r-board > section.topic');
       return [sections[0] === probe.sections[1], sections[1] === probe.sections[0], probe.moves,
         document.querySelector('#p1 iframe') === probe.frame, probe.frame.contentWindow === probe.view,
-        probe.loads,s.slow,s.fallback,s.slowReasons.order,s.mutations-probe.mutations,wbPill.pending];
+        probe.loads,s.slow,s.fallback,s.slowReasons.order,s.mutations-probe.mutations,WsBoardState().pending.length];
     }), [true,true,1,true,true,0,0,0,0,0,0], 'one connected topic move without rewriting either topic');
 
-    // Invalidate just beta's live projection. A real legacy pass must leave
-    // the successfully keyed alpha alone even though both headers changed.
+    // Simulate a missing beta header on the first patch. Restore the
+    // fixture on the error signal so the immediate keyed resync can locate
+    // it again. Alpha must keep its original frame and its applied revision.
     await page.evaluate(() => {
       const [beta, alpha] = orderProbe.sections;
-      beta.querySelector(':scope > .tophead').remove();
+      const header = beta.querySelector(':scope > .tophead');
+      header.remove();
+      const report = console.error;
+      console.error = function(...args) {
+        report.apply(this,args);
+        if (!__wsBoardJsonStats.fallback) return;
+        console.error = report;
+        beta.prepend(header);
+      };
       orderProbe.advances = 0;
       new MutationObserver(rs => orderProbe.advances += rs.length)
         .observe(alpha,{attributes:true,attributeFilter:['data-th']});
       orderProbe.patched = __wsBoardJsonStats.patched;
     });
-    await delta('both-headers', false);
+    await delta('both-headers');
     await page.waitForFunction(() => ['alpha','beta'].every(name =>
       document.querySelector('section.topic[data-topic="'+name+'"] > .tophead')?.textContent.includes('Updated '+name)));
     assert.deepEqual(await page.evaluate(() => {
       const s = __wsBoardJsonStats, [beta, alpha] = orderProbe.sections;
-      return [s.slow,s.fallback,s.slowReasons.history+s.slowReasons.projection,s.patched-orderProbe.patched,
+      return [s.slow,s.fallback,s.slowReasons.history+s.slowReasons.projection,s.patched>orderProbe.patched,
         orderProbe.advances,alpha.isConnected,beta.isConnected,document.querySelector('#p1 iframe') === orderProbe.frame,
-        orderProbe.frame.contentWindow === orderProbe.view,orderProbe.loads,wbPill.pending];
-    }), [1,1,1,1,1,true,false,true,true,0,0], 'only the malformed topic falls back');
+        orderProbe.frame.contentWindow === orderProbe.view,orderProbe.loads,WsBoardState().pending.length];
+    }), [0,1,0,true,1,true,true,true,true,0,0], 'resync recovers beta and preserves the applied alpha');
     await unique();
-    console.log('order moved one connected topic, mixed fallback replaced only beta');
+    console.log('order reconciled, keyed resync recovered the missing header');
 
     await open('reset');
     await delta('rich');
@@ -461,12 +474,10 @@ const [base, controls] = process.argv.slice(2);
         __wsBoardJsonStats.patched > historyBefore.patched,historyBefore.reads];
     }),[true,true,true,0,true,0], 'metadata skips hydrated history and all board layout reads');
     await delta('append');
-    await page.evaluate(() => window.wbHistory.loadTarget(document,'e1'));
-    await page.locator('#e1').waitFor({state:'attached'});
-    assert.equal(await page.evaluate(() => {
-      const s = __wsBoardJsonStats;
-      return s.patched > 0 && (s.slow === 0 || s.slowReasons.history > 0);
-    }), true, 'history uses keyed patches or an explicitly counted history fallback');
+    assert.deepEqual(await page.evaluate(() => [
+      historyNode === document.querySelector('#e1'), !!historyNode.closest('details[open]'),
+      __wsBoardJsonStats.slow, __wsBoardJsonStats.fallback
+    ]), [true,true,0,0], 'history remains open on the keyed path without another load');
     console.log('history target: lazy hydration survives JSON delta');
 
     await open('reset');

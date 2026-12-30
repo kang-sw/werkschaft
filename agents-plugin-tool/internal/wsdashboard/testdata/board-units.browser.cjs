@@ -35,13 +35,11 @@ const [base, updates] = process.argv.slice(2);
     });
     if (output) fs.mkdirSync(output, { recursive: true });
     await capture(tab, 'browser-before.png');
+    await page.waitForFunction(() => {
+      const doc = document.querySelector('section.topic[data-topic="topic-000"] .doc-frame');
+      return (doc?.getAttribute('data-srcdoc') || doc?.getAttribute('srcdoc'))?.includes('Original body 0');
+    });
     await fetch(updates);
-    // The existing reader-anchor gate deliberately holds an exposed topic.
-    // Release it through its UI instead of weakening the product's gate.
-    const pending = page.locator('.wb-oq-top .oq-updates');
-    await pending.waitFor({ state: 'visible' });
-    assert((await page.locator('section.topic[data-topic="topic-000"] .doc-frame').first().getAttribute('data-srcdoc')).includes('Original body 0'), 'visible body is held until release');
-    await pending.click();
     await page.waitForFunction(() => {
       const doc = document.querySelector('section.topic[data-topic="topic-000"] .doc-frame');
       return (doc?.getAttribute('data-srcdoc') || doc?.getAttribute('srcdoc'))?.includes('Edited body marker');

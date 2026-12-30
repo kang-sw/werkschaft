@@ -113,13 +113,8 @@ async function assertDashboardPairedLongNote(page, card) {
         };
       }, card);
     }
-    // admit waits for a live update to reach the shown topic. The update pill
-    // holds a change to an exposed topic; apply it as the reader would.
     async function admit(page, marker) {
-      const admitted = m => !!document.querySelector('section.topic[data-topic="pair"]')?.textContent.includes(m);
-      await page.waitForFunction(m => window.wbPill?.pending > 0 || !!document.querySelector('section.topic[data-topic="pair"]')?.textContent.includes(m), marker);
-      if (!(await page.evaluate(admitted, marker))) assert.equal(await page.evaluate(() => window.wbPill.apply()), true, 'the pill applies the held update');
-      await page.waitForFunction(admitted, marker);
+      await page.waitForFunction(m => document.querySelector('section.topic[data-topic="pair"]')?.textContent.includes(m), marker);
     }
     async function plainOpen(page) { return page.locator(plain).evaluate(d => d.hasAttribute('data-open')); }
 

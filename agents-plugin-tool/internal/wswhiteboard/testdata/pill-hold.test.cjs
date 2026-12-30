@@ -539,6 +539,18 @@ function renderedTopic(held, opts = {}) {
     item(1), item(2));
 }
 
+test('holdOnly compares inert history even when the visible tail matches', () => {
+  const { holdOnly } = makePillHarness([]).win.wbPill;
+  const topic = (held, title) => {
+    const gap = tree('template', { 'data-history-gap': '' });
+    gap.content = { title, isEqualNode(other) { return this.title === other.title; } };
+    return renderedTopic(held, { body: gap });
+  };
+  const prev = topic([], 'Original');
+  assert.equal(holdOnly(prev, topic([1], 'Original')), true);
+  assert.equal(holdOnly(prev, topic([1], 'Revised')), false);
+});
+
 test('holdOnly tells a hold-only topic echo from any other change, and adoptHolds takes the item markers in place', () => {
   const h = makePillHarness([{ id: 1, dataId: '1', top: -100 }]);
   const { holdOnly, adoptHolds } = h.win.wbPill;

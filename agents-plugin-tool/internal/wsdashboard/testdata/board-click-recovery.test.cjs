@@ -7,7 +7,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 function clickWorld() {
   const w = createWorld(4), { c, board, aux, nodes } = w;
-  const errors = [], warnings = [], attempts = [], badges = [];
+  const errors = [], warnings = [], attempts = [];
   c.console = { error: (...args) => errors.push(args), warn: (...args) => warnings.push(args) };
   c.grid = null;
   c.entriesBox = () => aux;
@@ -27,11 +27,12 @@ function clickWorld() {
   }
   identifyEntry(nodes[0]);
   c.boardSeed();
-  c.boardPendingBadge();
-  c.wbPill.update = () => badges.push(c.wbPill.pending);
+  function retry() {
+    c.applyRegions([{ name: 'board', hash: 'b2', html: c.boardLatest.html }]);
+  }
   const prepare = c.prepareSwap;
   c.prepareSwap = (...args) => {
-    if (args[0] === 'board') attempts.push([args[1], c.boardRelease]);
+    if (args[0] === 'board') attempts.push(args[1]);
     return prepare(...args);
   };
   const card = w.el('div', { cls: ['wbupdate-topic'], attrs: { 'data-wb-topic': 'topic-aa' } });
@@ -57,11 +58,16 @@ function clickWorld() {
       selectText(nodes[2].querySelector('p'));
       for (const key of ['t1', 't2']) changes[key] = w.createCard(key, false, 'r2');
     }
+    // Navigation arrives between blur and the queued release of this editor.
+    const active = w.el('textarea');
+    nodes[0].appendChild(active);
+    c.doc.activeElement = active;
     c.applyRegions([{ name: 'board', hash: 'b2', html: w.input(changes) }]);
-    assert.deepEqual({ ...c.boardPending }, hard ? { t0: 'read', t1: 'edit', t2: 'selection' } : { t0: 'read' });
-    assert.deepEqual(badges, [hard ? 3 : 1]);
+    c.doc.activeElement = null;
+    active.remove();
+    assert.deepEqual({ ...c.boardPending }, hard ? { t0: 'edit', t1: 'edit', t2: 'selection' } : { t0: 'edit' });
     assert.deepEqual(warnings, []);
-    attempts.length = badges.length = 0;
+    attempts.length = 0;
   }
   function click(target) {
     const event = { target, type: 'click', button: 0, preventDefault() { this.defaultPrevented = true; } };
@@ -81,24 +87,23 @@ function clickWorld() {
     };
     return failures;
   }
-  return { ...w, card, chip, stage, click, selectText, inject, attempts, badges, errors, warnings };
+  return { ...w, card, chip, stage, click, selectText, inject, attempts, retry, errors, warnings };
 }
 
 function checkTopics(w, revision, pending) {
   const { c, board } = w;
   assert.deepEqual({ ...c.boardPending }, pending);
-  assert.equal(c.wbPill.pending, Object.keys(pending).length);
-  assert.equal(c.boardRelease, false);
+  assert.equal(c.wbPill.pending, undefined);
   for (const [key, rev] of Object.entries({ t0: revision, t1: 'r1', t2: 'r1' })) {
     const section = board.querySelector('[data-topic="' + key + '"]');
     assert.equal(section.querySelector('p').getAttribute('data-revision'), rev);
     assert.equal(c.boardRendered.topics[key].getAttribute('data-th'), rev);
-    if (key !== 't0') assert.ok(section === w.nodes[Number(key[1])], 'protected live ' + key);
+    assert.ok(section === w.nodes[Number(key[1])] && section.isConnected, 'retained live topic ' + key);
     if (key !== 't0' || revision === 'r2') assert.equal(c.boardSeen['t:' + key], rev);
   }
 }
 
-for (const action of ['boardHome', 'wbPill.apply', 'effectJumpClick']) {
+for (const action of ['boardHome', 'effectJumpClick']) {
   for (const [phase, count] of [['prepare', 1], ['morph', 1], ['hash write', 1], ['morph', 2]]) {
     test(action + ' recovers after ' + phase + ' failure x' + count + ' with active edit and selection', () => {
       const w = clickWorld(), { c } = w;
@@ -106,13 +111,12 @@ for (const action of ['boardHome', 'wbPill.apply', 'effectJumpClick']) {
       if (action === 'boardHome') w.select(1, { keep: true });
       const failures = w.inject(phase, count);
       if (action === 'boardHome') c.boardHome();
-      if (action === 'wbPill.apply') assert.equal(c.wbPill.apply(), false);
       if (action === 'effectJumpClick') {
         assert.equal(w.click(w.card), true);
         assert.ok(c.doc.activeElement === w.board.querySelector('#topic-aa'));
       }
       assert.equal(c.BoardViewport.selectedKey(), 't:t0');
-      assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+      assert.deepEqual(w.attempts, ['b2', 'b2']);
       const fault = { prepare: ['r2', 'r1', 'r1', 'b2'], morph: ['r2', 'r2', 'r1', 'b2'],
         'hash write': ['r2', 'r2', 'r2', 'b2'] }[phase];
       assert.deepEqual(failures, Array(count).fill(fault));
@@ -122,14 +126,12 @@ for (const action of ['boardHome', 'wbPill.apply', 'effectJumpClick']) {
       assert.doesNotMatch(JSON.stringify(w.errors), /SECRET/);
       const held = { t1: 'edit', t2: 'selection' };
       if (count === 2) {
-        checkTopics(w, 'r1', { t0: 'read', ...held });
+        checkTopics(w, 'r1', { t0: 'failed', ...held });
         assert.notEqual(c.boardSeen['t:t0'], 'r2');
-        assert.deepEqual(w.badges, [3]);
-        assert.equal(c.wbPill.apply(), false);
+        w.retry();
         assert.equal(w.attempts.length, 3);
       }
       checkTopics(w, 'r2', held);
-      assert.equal(w.badges.at(-1), 2);
       assert.equal(c.boardFailed, null);
       assert.equal(w.nodes[1].querySelector('textarea').value, 'unsent draft');
       assert.equal(c.hostSelectionHeld, true);
@@ -160,48 +162,35 @@ for (const kind of ['card', 'chip']) {
 }
 
 for (const reason of ['edit', 'selection']) {
-  test('a lone ' + reason + ' hold prevents pull success and logs only on explicit action', () => {
+  test('a lone ' + reason + ' guard stays protected during navigation', () => {
     const w = clickWorld(), { c } = w;
     w.stage(true);
     if (reason === 'edit') c.getSelection = () => ({ isCollapsed: true });
     else w.nodes[1].querySelector('textarea').remove();
-    assert.equal(c.wbPill.apply(null, { lifecycle: true }), false);
+    assert.equal(c.boardApplyPending(), false);
     assert.deepEqual(w.warnings, []);
-    assert.equal(c.wbPill.apply(), false);
+    assert.equal(c.wbPill.beforeNavigate(), true);
     const key = reason === 'edit' ? 't1' : 't2';
     assert.deepEqual({ ...c.boardPending }, { [key]: reason });
-    assert.equal(c.wbPill.pending, 1);
+    assert.equal(c.wbPill.pending, undefined);
     assert.equal(w.board.querySelector('[data-topic="' + key + '"] p').getAttribute('data-revision'), 'r1');
-    assert.deepEqual(w.warnings, [['Board apply skipped', reason]]);
+    assert.deepEqual(w.warnings, []);
     assert.deepEqual(w.errors, []);
   });
 }
 
-test('summary click across topics focuses the replacement after successful resync', () => {
+test('summary click across topics focuses the retained topic after successful resync', () => {
   const w = clickWorld(), { c } = w;
   w.stage(false);
   w.select(1, { keep: true });
   assert.equal(c.BoardViewport.selectedKey(), 't:t1');
   w.inject('morph', 1);
   assert.equal(w.click(w.card), true);
-  assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+  assert.deepEqual(w.attempts, ['b2', 'b2']);
   assert.equal(w.errors.length, 1);
   assert.equal(c.BoardViewport.selectedKey(), 't:t0');
   assert.ok(c.doc.activeElement === w.board.querySelector('#topic-aa'));
   checkTopics(w, 'r2', {});
-  assert.deepEqual(w.badges, [0]);
-});
-
-test('explicit pull clears a sole read hold after a morph failure and returns success', () => {
-  const w = clickWorld();
-  w.stage(false);
-  const failures = w.inject('morph', 1);
-  assert.equal(w.c.wbPill.apply(), true);
-  assert.deepEqual(failures, [['r2', 'r2', 'r1', 'b2']]);
-  checkTopics(w, 'r2', {});
-  assert.deepEqual(w.badges, [0]);
-  assert.deepEqual(w.warnings, []);
-  assert.equal(w.errors.length, 1);
 });
 
 for (const history of [true, false]) {
@@ -213,13 +202,13 @@ for (const history of [true, false]) {
     if (!history) delete c.wbHistory.navigate;
     const failures = w.inject('morph', 2);
     assert.equal(w.click(w.card), true);
-    assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+    assert.deepEqual(w.attempts, ['b2', 'b2']);
     assert.equal(failures.length, 2);
     assert.equal(w.errors.length, 2);
     assert.equal(c.BoardViewport.selectedKey(), 't:t0');
     assert.ok(c.doc.activeElement === w.board.querySelector('#topic-aa'));
-    checkTopics(w, 'r1', { t0: 'read' });
-    assert.deepEqual(w.badges, [1]);
+    checkTopics(w, 'r1', { t0: 'failed' });
+    w.retry();
     assert.equal(w.click(w.card), true);
     assert.equal(w.attempts.length, 3);
     checkTopics(w, 'r2', {});
@@ -240,23 +229,23 @@ test('a cross-topic chip keeps the failed update pending when loadTarget lands a
   c.wbHistory.loadTarget = c.loadTarget;
   w.inject('morph', 2);
   assert.equal(w.click(w.chip), true);
-  assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+  assert.deepEqual(w.attempts, ['b2', 'b2']);
   assert.equal(c.BoardViewport.selectedKey(), 't:t0');
   assert.ok(c.doc.activeElement === entry && entry.isConnected);
-  checkTopics(w, 'r1', { t0: 'read' });
+  checkTopics(w, 'r1', { t0: 'failed' });
 });
 
 for (const history of [true, false]) {
-  test('direct cross-topic navigation releases pending updates, history=' + history, () => {
+  test('direct cross-topic navigation leaves automatic release to its owner, history=' + history, () => {
     const w = clickWorld(), { c } = w;
     w.stage(false);
     w.select(1, { keep: true });
     const topic = w.board.querySelector('#topic-aa');
     if (history) c.wbHistory.navigate(topic);
     else c.WsBoardAnchor.select(topic);
-    assert.deepEqual(w.attempts, [['b2', true]]);
+    assert.deepEqual(w.attempts, []);
     assert.equal(c.BoardViewport.selectedKey(), 't:t0');
-    checkTopics(w, 'r2', {});
+    checkTopics(w, 'r1', { t0: 'edit' });
   });
 }
 
@@ -344,25 +333,27 @@ function landingWorld(action) {
 for (const action of ['Overview', 'Overview fallback', 'note', 'jump topic', 'jump entry',
   'jump navigate', 'jump no history', 'palette topic', 'palette entry', 'pill', 'pill gap',
   'pill no history', 'recap', 'reply']) {
-  test(action + ' lands once across topics and retries only on another click', async () => {
+  test(action + ' lands once across topics and retries only on another board event', async () => {
     const w = landingWorld(action), { c } = w;
     const weave = c.WsCards.weave;
     w.inject('morph', Infinity);
     await w.land();
-    assert.deepEqual(w.attempts, [['b2', true], ['b2', true]]);
+    assert.deepEqual(w.attempts, ['b2', 'b2']);
     const held = { t1: 'edit', t2: 'selection' };
-    checkTopics(w, 'r1', { t0: 'read', ...held });
+    checkTopics(w, 'r1', { t0: 'failed', ...held });
     w.checkLanding();
     c.WsCards.weave = weave;
-    w.inject('morph', 1);
     await w.land();
-    assert.equal(w.attempts.length, 4);
+    assert.equal(w.attempts.length, 2);
+    w.retry();
+    assert.equal(w.attempts.length, 3);
     checkTopics(w, 'r2', held);
-    assert.equal(w.nodes[0].isConnected, false);
+    assert.equal(w.nodes[0].querySelector('#e7').getAttribute('data-revision'), 'r2');
+    await w.land();
     w.checkLanding();
     assert.equal(c.hostSelectionHeld, true);
     assert.equal(w.nodes[1].querySelector('textarea').value, 'unsent draft');
-    assert.equal(w.errors.length, 3);
+    assert.equal(w.errors.length, 2);
     assert.doesNotMatch(JSON.stringify([w.errors, w.warnings]), /SECRET|unsent draft/);
   });
 }
@@ -392,10 +383,10 @@ for (const source of ['jump', 'effect']) {
       holding = false;
       resume();
       assert.equal(c.boardAfterApply.overviewNav, null);
-      assert.equal(w.attempts.length, supersede ? 3 : 2);
+      assert.equal(w.attempts.length, 2);
       assert.equal(c.BoardViewport.selectedKey(), supersede ? 't:t3' : 't:t0');
       if (supersede) assert.ok(c.doc.activeElement === w.nodes[3]);
-      else assert.equal(c.boardPending.t0, 'read');
+      else assert.equal(c.boardPending.t0, 'failed');
     });
   }
 }
@@ -412,7 +403,7 @@ test('palette exit rechecks Overview without repeating the failed apply', async 
   await pick;
   assert.equal(exits, 1);
   assert.equal(w.attempts.length, 2);
-  assert.equal(c.boardPending.t0, 'read');
+  assert.equal(c.boardPending.t0, 'failed');
   w.checkLanding();
 });
 
@@ -433,11 +424,11 @@ for (const action of ['home', 'pill without ID']) {
 }
 
 for (const action of ['jump entry', 'palette entry', 'pill', 'reply']) {
-  test(action + ' without a gate leaves release to the anchor', async () => {
+  test(action + ' without a gate never forces a release', async () => {
     const w = landingWorld(action);
     delete w.c.wbPill.beforeNavigate;
     await w.land();
-    assert.deepEqual(w.attempts, [['b2', true]]);
-    checkTopics(w, 'r2', { t1: 'edit', t2: 'selection' });
+    assert.deepEqual(w.attempts, []);
+    checkTopics(w, 'r1', { t0: 'edit', t1: 'edit', t2: 'selection' });
   });
 }

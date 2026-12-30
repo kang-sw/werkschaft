@@ -35,7 +35,7 @@ test('watchBoard subscriptions defer visibility and scroller probes into one rea
   const context = { window }; vm.createContext(context);
   // The same viewKit cut as runViewKit in view_kit_test.go.
   vm.runInContext(scheduler + asset.match(/\n  function viewKit\(win\) \{[^]*?\n  \}\n/)[0] + '\nthis.kit = viewKit(window);', context);
-  const parent = { parentElement: body, scrollHeight: 1000, clientHeight: 100 };
+  const parent = { parentElement: body, scrollHeight: 1000, clientHeight: 100, classList: { contains: () => false } };
   for (let i = 0; i < 27; i++) context.kit.watch({ isConnected: true, parentElement: parent, checkVisibility() { order.push('read:visibility'); return true; } });
   assert.deepEqual(order, []);
   assert.equal(frames.length, 1);

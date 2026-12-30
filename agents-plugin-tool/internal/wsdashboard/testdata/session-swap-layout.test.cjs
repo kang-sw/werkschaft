@@ -604,6 +604,7 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
   const w = world(), c = w.ctx;
   const col = w.node('bcol'), board = w.node('r-board');
   board.parentNode = col; col.clientHeight = 600; col.clientWidth = 800;
+  col.classList.contains = name => name === 'bcol';
   col.getBoundingClientRect = () => { w.read('bcol:rect'); return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 }; };
   board.getBoundingClientRect = () => { w.read('board:rect'); return { top: 0, bottom: 1200, left: 0, right: 800, width: 800, height: 1200 }; };
   // Real topic shape (a .tophead plus body) on a board taller than the band, so
@@ -634,7 +635,7 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
   c.swapBoot = false;
   c.wsLayoutFlush();
   const lastWrite = w.log.findLastIndex(x => x.startsWith('w:'));
-  assert.ok(lastWrite >= 0, 'apply wrote layout/scroll');
+  assert.equal(w.log.filter(x => x === 'w:bcol:scrollTop').length, 1, 'APPLY writes scrollTop once');
   assert.ok(w.log.slice(lastWrite + 1).every(x => !x.startsWith('r:')), 'zero geometry reads after APPLY writes');
   assert.equal(c.BoardViewport.free(), true, 'the board is in free mode, so PUBLISH runs its free branch');
   assert.ok(dial.length > 0 && dial.every(Number.isFinite), 'PUBLISH syncs the dial: ' + dial);

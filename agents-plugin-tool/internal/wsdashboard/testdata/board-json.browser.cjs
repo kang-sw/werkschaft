@@ -88,6 +88,7 @@ const [baseUrl, modulePath] = process.argv.slice(2);
       }
 
       const replaceSlotCalls = [];
+      const panelFrames = [];
       const dismissEvents = [];
       const tracker = mod.createCompositionTracker(document);
 
@@ -95,6 +96,11 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         hydrate,
         composing: tracker.isComposing,
         wsT,
+        replacePanelFrame(outgoing, incoming) {
+          // The harness has placeholders only. Observe the handoff before the
+          // patcher returns the old body to its lazy historical state.
+          panelFrames.push({ outgoing, incoming });
+        },
         replaceSlot(host, newFrag, oldFrag, defaultReplace) {
           replaceSlotCalls.push({
             hostClass: host.className,
@@ -182,7 +188,9 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         const el = node;
         const attrs = {};
         for (const name of Array.from(el.getAttributeNames()).sort()) {
-          attrs[name] = el.getAttribute(name);
+          const value = el.getAttribute(name);
+          // A keyed morph can append a new class after a retained one.
+          attrs[name] = name === 'class' ? value.trim().split(/\s+/).sort().join(' ') : value;
         }
         const children = [];
         for (const child of Array.from(el.childNodes)) {
@@ -240,6 +248,18 @@ const [baseUrl, modulePath] = process.argv.slice(2);
 
       const stepSummaries = [];
       const headBefore = alphaSection.querySelector('.tophead');
+      const panel = alphaSection.querySelector('.entry-panel[id]');
+      const previousVersion = panel.closest('.wb-entry');
+      const previousBody = panel.querySelector('.entry-body');
+      const previousFrame = previousBody.querySelector('.doc-frame');
+      const pairedReply = panel.querySelector('.wb-pair-reply');
+      const replyBody = pairedReply.querySelector('.wb-rbody');
+      const currentLog = alphaSection.querySelector('.wb-entry.agent.current');
+      const logBody = currentLog.querySelector('.entry-text');
+      expect(logBody.querySelector('.ptag'), 'initial current log must have a tag');
+      const historyAsk = alphaSection.querySelector('.timeline-ask[data-entry^="e"] .wb-hitem.policy');
+      const askEntry = historyAsk.closest('.wb-entry');
+      expect(historyAsk.dataset.state === 'ask', 'initial policy question must be open');
 
       // Apply steps 1..4: log_append, meta_relations, sibling_item_status, panel_version_update.
       for (let i = 1; i <= 4; i++) {
@@ -260,6 +280,9 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         expect(savedCard.querySelector('textarea.wb-test-note') === savedInput, `${step.name}: note input identity lost`);
         expect(savedCard.querySelector('.opt[data-opt="a"]') === savedOptA, `${step.name}: draft option identity lost`);
         expect(savedSection.querySelector('.tdoc iframe.doc-frame') === liveIframe, `${step.name}: framed-doc iframe identity lost`);
+
+        expect(alphaSection.querySelector('#' + currentLog.id) === currentLog &&
+          currentLog.querySelector('.entry-text') === logBody, step.name + ': historical log or body replaced');
 
         // Focus, selection range, IME composition, draft option, unsent text preserved.
         expect(document.activeElement === savedInput, `${step.name}: focus lost`);
@@ -282,6 +305,9 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         // Step-specific invariants.
         if (step.name === 'log_append') {
           expect(pRes.inserted.length >= 1, 'log_append must insert at least one new root');
+          expect(!currentLog.classList.contains('current') && !logBody.querySelector('.ptag'),
+            'log_append must retire the previous current tag');
+          expect(alphaSection.querySelector('.wb-entry.agent.current .ptag'), 'appended log must be current');
         }
         if (step.name === 'meta_relations') {
           expect(alphaSection.querySelector('.tophead') === headBefore, 'meta_relations must morph .tophead in place');
@@ -291,10 +317,17 @@ const [baseUrl, modulePath] = process.argv.slice(2);
             pRes.inserted.some((el) => el.matches && el.matches('.timeline-row')),
             'panel_version_update must insert the new panel version row',
           );
-          expect(
-            replaceSlotCalls.length > slotCallsBefore,
-            'panel_version_update must invoke replaceSlot for updated headline slot',
-          );
+          const nextVersion = step.delta.topic_upserts.alpha.entries[panel.id].node;
+          expect(panel.parentElement === document.getElementById(nextVersion) && panel.parentElement !== previousVersion,
+            'panel shell must transfer to its new version');
+          expect(document.getElementById(previousVersion.id) === previousVersion &&
+            previousVersion.classList.contains('historical') && previousVersion.querySelector('.entry-body') === previousBody,
+            'previous panel article and body must remain in place');
+          expect(previousVersion.querySelector('.wb-pair-reply') === pairedReply &&
+            pairedReply.querySelector('.wb-rbody') === replyBody, 'historical paired reply and body must survive');
+          expect(panelFrames.length === 1 && panelFrames[0].outgoing === previousFrame &&
+            panelFrames[0].incoming === panel.querySelector('.entry-body .doc-frame'),
+            'panel_version_update must hand off the changed panel frame once');
           expect(
             replaceSlotCalls.slice(slotCallsBefore).every((c) => c.kind !== 'framed_doc'),
             'panel_version_update must not replace framed_doc slot',
@@ -360,6 +393,9 @@ const [baseUrl, modulePath] = process.argv.slice(2);
       expect(alphaSection.querySelector('.wb-csr-conflict') === null, 'conflict banner must be gone after dismiss');
       expect(alphaSection.getAttribute('data-th') === step5.delta.topic_upserts.alpha.th, 'data-th must advance after dismiss');
       expect(savedSection.querySelector('.tdoc iframe.doc-frame') === liveIframe, 'iframe identity must survive dismiss');
+      expect(alphaSection.querySelector('#' + askEntry.id) === askEntry &&
+        askEntry.querySelector('.wb-hitem') === historyAsk && historyAsk.classList.contains('original-question') &&
+        historyAsk.id === policyKey, 'settlement must transfer the item ID to the retained historical question');
       assertTopicParity('focused_item_settle_after_dismiss', alphaSection, step5.expected_topic_html.alpha, false);
 
       // An open, empty pen holds a deletion until closed. There is no draft to discard.
@@ -447,7 +483,11 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         `expected replaceSlot framed_doc call (${oldDocRef} -> ${newDocSlotRef}), got ${JSON.stringify(replaceSlotCalls.slice(docSlotBefore))}`,
       );
 
-      // Test fallback signal when live DOM is missing an expected server child.
+      // A missing keyed child invalidates the adopted baseline. Recovery must
+      // inspect the mounted section and repair the header without replacing history.
+      const betaHistory = betaSection.querySelector('.wb-history');
+      const betaEntry = betaHistory.querySelector('.wb-entry');
+      expect(betaEntry, 'beta history must contain a live entry');
       const betaHead = betaSection.querySelector('.tophead');
       expect(betaHead, 'beta .tophead must exist');
       betaHead.remove();
@@ -473,6 +513,16 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         pFallback.status === 'fallback' && pFallback.mutations === 0,
         `expected fallback with 0 mutations, got ${JSON.stringify(pFallback)}`,
       );
+
+      expect(ctrl.forgetApplied('beta'), 'retire the invalid beta baseline');
+      const repaired = withNoLayoutReads('patchTopic(recovery)', () => ctrl.patchTopic(betaSection, 'beta'));
+      expect(repaired.status === 'patched' && betaSection.dataset.th === mutatedBeta.th,
+        `beta recovery failed: ${JSON.stringify(repaired)}`);
+      expect(betaSection.querySelectorAll('.tophead').length === 1 &&
+        betaSection.querySelector('.tophead').textContent === 'Beta v2', 'beta header must be repaired once');
+      expect(board.querySelector('section.topic[data-topic="beta"]') === betaSection &&
+        betaSection.querySelector('.wb-history') === betaHistory && betaHistory.contains(betaEntry),
+        'beta recovery must preserve the mounted section and history');
 
       tracker.dispose();
       return {

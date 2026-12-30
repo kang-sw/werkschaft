@@ -130,7 +130,7 @@ function dashboard() {
     requestAnimationFrame: fn => queue(frames, fn), cancelAnimationFrame: key => frames.delete(key),
     setTimeout: fn => queue(timers, fn), clearTimeout: key => timers.delete(key),
     wsLayoutScheduler: scheduler, wsWritePhase: scheduler.writePhase, performance: { now: () => 0 },
-    boardSwapGen: 0, boardReleaseFrame: 0, swapDotFrame: 0, boardReleaseTimer: 0, swapDotTimer: 0, boardReturnTimer: 0,
+    boardSwapGen: 0, boardReleaseFrame: null, swapDotFrame: 0, swapDotTimer: 0, boardReturnTimer: 0,
     mountList: [], mountTask: false, shHidden: false, mpend: null, topicRO: null, topicNear: {}, NEAR: '100%', FAR: '300%',
     convoFrame: () => false, convoFrameSwap() {}, convoFramesSync() { paced++; },
     postDoc: (f, msg) => posts.push([f, msg.wbDoc, msg.paused]),

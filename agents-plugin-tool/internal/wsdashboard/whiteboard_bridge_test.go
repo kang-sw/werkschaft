@@ -343,8 +343,8 @@ function boardBoxes(){return boxes;}
 function region(name){return name==="board"?boardEl:treeEl;}
 function $(){return main;}
 function q(){return [];}
-var boardPending={}, boardFrozen=[], boardPagedEdits=["paged"], boardLatest=null, boardRendered=null, boardOffered=null;
-var boardRelease=false, boardReturnTimer=0, boardReturnFresh=false;
+var boardPending={}, boardFrozen=[], boardPagedEdits=["paged"], boardLatest=null, boardRendered=null;
+var boardReturnTimer=0, boardReturnFresh=false;
 var boardHomeWrites=new WeakSet(), ctext=null, mpend=null, live=false, TL_REGIONS={}, convo=null, stick=false;
 var treeRendered={html:"previous"}, mergeRows=true;
 function editing(){return false;}
@@ -359,7 +359,6 @@ function morphBoard(el,html,frozen,paged){
   check("morph receives the current board input",[el===boardEl,html,frozen,paged],[true,"board-html",null,null]);
   main.scrollTop=pins.scrollTop=outer.scrollTop=0;log.push("morph");return [topic,pinTopic];
 }
-function watchBoard(n){log.push("watch:"+n.name);}
 function bandBoard(n){log.push("band:"+n.name);}
 function restoreOpen(n){log.push("open:"+n.name);}
 function fmtTimes(n){log.push("times:"+n.name);}
@@ -369,8 +368,6 @@ function setFrameHeights(n,h){check("captured heights",h,"heights");log.push("he
 function mountFrames(n){log.push("frames:"+n.name);}
 function writeAnswers(n,a){check("captured answers",a,"answers");log.push("answers:"+n.name);}
 function indexFrames(){} function bindCapsuleNotes(){} function mermaid(){} function math(){} function syncChips(){} function applySent(){}
-function boardRecordPending(){log.push("pending");}
-function boardPendingBadge(){} function boardHoldIndicators(){}
 function treeInputFull(html){log.push("tree-full");return {html:html,rows:{}};}
 function treeInputHTML(input){return input.html;}
 function mergeTreeRows(el,previous,next){
@@ -385,10 +382,10 @@ treeEl.replaceChildren=function(){log.push("tree-replace");};
 var numericRestore=restoreScroll;
 restoreScroll=function(s){log.push("scroll");numericRestore(s);};
 swap("board","new-board","board-html",true);
-var prepared=function(name){return ["init:","history:","watch:","open:","times:","images:","heights:","frames:","answers:"].map(function(s){return s+name;});};
+var prepared=function(name){return ["init:","history:","open:","times:","images:","heights:","frames:","answers:"].map(function(s){return s+name;});};
 check("board lifecycle ordering and exactly-once owner corrections",log,
   ["capture:board","capture:pins","keep:old-main","keep:old-pin","morph","sweep","band:topic","band:pin-topic"]
-  .concat(prepared("topic"),prepared("pin-topic"),["hash:board","scroll","pending","apply:old-main","apply:old-pin"]));
+  .concat(prepared("topic"),prepared("pin-topic"),["hash:board","scroll","apply:old-main","apply:old-pin"]));
 check("owner captures apply before the batched numeric restore",[main.scrollTop,pins.scrollTop,outer.scrollTop],[400,500,0]);
 flushAnimationFrames();
 check("both reader owners survive numeric restoration",[main.scrollTop,pins.scrollTop,outer.scrollTop],[400,500,40]);

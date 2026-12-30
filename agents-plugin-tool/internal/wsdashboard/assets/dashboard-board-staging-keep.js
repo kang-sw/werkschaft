@@ -234,3 +234,133 @@
       pending.delete(nf);
     };
   }
+
+  // A projection owns the server order. Only its displayed copy may retain
+  // a departure, an unfolded close, or a permutation the reader still sees.
+  function boardPresentation() {
+    return { visible: window.WsBoardAnchor?.captureOrder() || new Map(), watch: new Map(),
+      paged: new Set(), missing: new Set(), folds: new Set(), saved: new Map(), reorder: false };
+  }
+  function boardOrderWatch(view, key, node) {
+    view.watch.set(key, new WeakRef(node));
+  }
+  function boardOrderRetain(view, key, node) {
+    if (!view.visible.has(key) || boardImmediate[key]) return false;
+    boardOrderWatch(view, key, node);
+    view.missing.add(key);
+    return true;
+  }
+  // A page is itself a placement unit. Promoting one of its visible children
+  // into the main list would detach that child before settle can protect it.
+  function boardOrderPages(view, pages, live) {
+    view.visible.forEach(function (node, key) {
+      if (!pages.some(function (page) { return page.contains(node); })) return;
+      view.paged.add(key);
+      boardOrderWatch(view, key, node);
+      if (live) live["t:" + key] = node;
+    });
+  }
+  function boardOrderClose(view, key, node, closed, held) {
+    var delayed = node.hasAttribute("data-wb-delay-fold");
+    if (!closed) {
+      if (delayed) node.removeAttribute("data-wb-delay-fold");
+      return;
+    }
+    if (!delayed && node.classList.contains("closed")) return;
+    if (!boardImmediate[key] && (view.visible.has(key) || held())) {
+      if (view.visible.has(key)) boardOrderWatch(view, key, node);
+      view.folds.add(key);
+      view.saved.set(key, virtualCaptureOpen(node));
+      node.setAttribute("data-wb-delay-fold", "");
+      return;
+    }
+    node.removeAttribute("data-wb-delay-fold");
+    forgetOpen(node);
+    // The virtualizer may have parked this body between the scroll and
+    // its queued release. A later hydrate must not reopen its saved folds.
+    if (delayed && node.hasAttribute("data-wb-virtual")) {
+      var rec = virtualStore.get(key) || virtualEvictedMeta.get(key);
+      (rec?.openDetails || rec?.disclosureState || []).forEach(function (d) { if (d.key) d.open = false; });
+    }
+    // The morph can replace the panel in a retained section, then restore
+    // its pre-swap history. Apply the fold to the final mounted disclosures.
+    view.saved.set(key, null);
+  }
+  function boardOrderFinish(view, displayed) {
+    view.saved.forEach(function (saved, key) {
+      var section = window.WsOverview?.previewNode?.();
+      if (!section || topicKey(section) !== key) section = view.visible.get(key) || boardJsonSection(key);
+      if (!section) return;
+      if (!saved) {
+        q("details[data-key], div.entry-panel[data-key]", section).forEach(function (d) { setFoldOpen(d, false); });
+        return;
+      }
+      section.setAttribute("data-wb-delay-fold", "");
+      virtualRestoreOpen(section, saved);
+      if (view.watch.has(key)) boardOrderWatch(view, key, section);
+    });
+    view.saved.clear();
+    view.visible.clear();
+    delete view.holds;
+    delete view.reconcileOrder;
+    if (view.watch.size || view.folds.size) displayed.presentation = view;
+  }
+  // Cards and the toolbar are already immovable. Keep their relative order
+  // with the visible roots, including any cards between two visible topics.
+  // Only the offscreen prefix and suffix may be permuted by settle.
+  function boardOrderFreeze(el, plan, view) {
+    var fixed = new Set(view.visible.values()), want = plan.board;
+    // A jump releases only the order constraint for this placement. Keep the
+    // real overlap snapshot for delayed closes, departures and page ownership.
+    if (view.reconcileOrder) {
+      fixed.clear();
+      if (!el.moveBefore) {
+        var composing = virtualComposing?.deref();
+        want.forEach(function (n) {
+          if (n.parentNode !== el || topicKey(n) === null) return;
+          if (n.contains(doc.activeElement) || (composing && n.contains(composing)) ||
+              window.WsBoardSelection?.activeIn(n)) fixed.add(n);
+        });
+      }
+    }
+    view.paged.forEach(function (key) {
+      var page = view.visible.get(key);
+      while (page && page.parentNode !== el) page = page.parentNode;
+      if (page) fixed.add(page);
+    });
+    var first = want.findIndex(function (n) { return fixed.has(n); });
+    if (first < 0) return;
+    var keep = new Set(want);
+    var current = Array.from(el.childNodes).filter(function (n) { return keep.has(n); });
+    var start = current.findIndex(function (n) { return fixed.has(n); });
+    if (start < 0) return;
+    var end = current.length - 1;
+    while (!fixed.has(current[end])) end--;
+    var block = current.slice(start, end + 1), inside = new Set(block);
+    var before = new Set(current.slice(0, start)), left = [], right = [];
+    var toolbar = window.WsCards.toolbar();
+    want.forEach(function (n, i) {
+      if (inside.has(n)) return;
+      var card = n === toolbar || n.nodeType === 1 && n.hasAttribute("data-card");
+      var above = card && n.parentNode === el ? before.has(n) : i < first;
+      (above ? left : right).push(n);
+    });
+    plan.fixed = fixed;
+    plan.board = left.concat(block, right);
+    if (want.some(function (n, i) { return n !== plan.board[i]; })) {
+      view.reorder = true;
+      view.visible.forEach(function (n, key) { if (inside.has(n)) boardOrderWatch(view, key, n); });
+    }
+  }
+  // Reuse the mounted section even when the new subtree has no graftable
+  // document frame. The old header already carries its rail-owned geometry.
+  function boardOrderMorph(c, plan, ins) {
+    var old = c.old, next = c.n;
+    if (old.hasAttribute("style")) next.setAttribute("style", old.getAttribute("style"));
+    if (old.hasAttribute("data-wb-delay-fold")) next.setAttribute("data-wb-delay-fold", "");
+    virtualSyncAttrs(old, next);
+    old.replaceChildren.apply(old, Array.from(next.childNodes));
+    var list = plan.board.includes(next) ? plan.board : plan.pins;
+    list[list.indexOf(next)] = old;
+    ins[ins.indexOf(next)] = old;
+  }

@@ -389,7 +389,7 @@ test('board-only resync uses real held hashes and arms single-flight after stopM
   assert.equal(c.streamBaselines.board, undefined);
   assert.ok(c.streamBaselines.rail);
   assert.equal(c.boardJsonStats.rejections, 1);
-  assert.equal(c.boardJsonSlow, true);
+  assert.equal(c.boardJsonRejected, true);
   assert.equal(c.boardResyncEpoch, c.mainEpoch);
   assert.equal(w.key(w.bcol), true);
   assert.equal(w.streams.length, 1);
@@ -481,17 +481,16 @@ function boardApplyWorld() {
     reanchor(el) { assert.equal(el, w.boardEl); restored.push('popup'); } };
   const answers = { answer: 'expanded' }, heights = { frame: '450px' }, history = { page: 'lazy hydrated content' };
   const anchor = { topic: 'other', offset: 75 }, scroller = { scrollTop: 240 };
-  let mounted, releaseDuringStage;
+  let mounted;
   Object.assign(c, {
-    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {}, boardRelease: false,
+    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {},
     boardRendered: { topics: oldTopics, order: Object.keys(oldTopics), hashes: {} },
     boardLatest: { hash: 'before', html: { topics: oldTopics } },
     boardReturnTimer: 0, deferred: null, ctext: null, mpend: null, live: false, TL_REGIONS: {},
     root: w.root,
     topicKey: n => n.getAttribute('data-topic'), topicSeen: n => n === oldTopics[n.getAttribute('data-topic')] ? 'old' : 'new',
-    boardBoxes: () => [w.boardEl], anchorVisibleCards: () => [changed],
-    boardAdmitUserCloses() {}, boardRenderBlockers: () => ['changed'],
-    boardWithSnap: fn => fn(),
+    boardBoxes: () => [w.boardEl],
+    boardAdmitUserCloses() {},
     streamInputResolve: (name, hash, html) => html,
     boardRead: fn => fn(w.boardEl), readAnswers: () => answers, frameHeights: () => heights,
     captureBoardHistory: () => history, anchorCards: () => anchor,
@@ -503,7 +502,7 @@ function boardApplyWorld() {
       assert.equal(el, w.boardEl); mounted = staged;
       assert.equal(staged.topics.composer, composer, 'open composer owner survives');
       assert.equal(staged.topics.notes, note, 'unfocused stored note owner survives');
-      assert.equal(staged.topics.other, nextTopics.other, 'force bypasses read-only visible latch');
+      assert.equal(staged.topics.other, nextTopics.other, 'visible topic updates alongside guarded editors');
       scroller.scrollTop = 999;
       return [staged.topics.other];
     },
@@ -521,20 +520,19 @@ function boardApplyWorld() {
     }
   });
   Object.assign(w.window, {
+    WsBoardAnchor: { captureOrder: () => new Map([['other', c.boardRendered.topics.other]]) },
     BoardPopupComposer: { shared: () => popup },
     WsBoardNotes: { entries: () => [noteDraft], syncPills() { restored.push('notes'); } },
     wbHistory: { init() {}, restore(n, saved) { assert.equal(saved, history); restored.push('history'); } }
   });
-  for (const name of ['bandBoard', 'watchBoard', 'restoreOpen', 'fmtTimes', 'sweepOutImgs', 'mountFrames',
+  for (const name of ['bandBoard', 'restoreOpen', 'fmtTimes', 'sweepOutImgs', 'mountFrames',
     'syncSpinnerPhases', 'indexFrames', 'bindCapsuleNotes', 'mermaid', 'math', 'syncChips', 'applySent',
-    'boardRecordPending', 'boardPendingBadge', 'boardHoldIndicators', 'boardReturnApply', 'boardApplied']) c[name] = () => {};
-  run(c, functions('dashboard-board-staging.js', ['boardGuards', 'boardStageSnap', 'boardStageInput']) +
+    'boardReturnApply', 'boardApplied']) c[name] = () => {};
+  run(c, functions('dashboard-board-staging.js', ['boardPresentation', 'boardOrderFinish', 'boardGuards', 'boardStageInput']) +
     functions('dashboard-board.js', ['prepareSwap']));
-  const originalSnap = c.boardStageSnap;
-  c.boardStageSnap = input => { releaseDuringStage = c.boardRelease; return originalSnap(input); };
   w.doc.activeElement = element('button', {}, w.convo);
   return { ...w, restored, input, popup, noteDraft, scroller, note, nextTopics,
-    mounted: () => mounted, releaseDuringStage: () => releaseDuringStage };
+    mounted: () => mounted };
 }
 
 function coalescedBoardWorld() {
@@ -555,7 +553,6 @@ function coalescedBoardWorld() {
       return { childNodes: nodes, firstElementChild: nodes[0] || null };
     },
     topicSeen: n => n.getAttribute('data-th'),
-    anchorVisibleCards: () => [c.boardRendered.topics.other],
     anchorNode: key => c.boardRendered.topics[key.slice(2)],
     boardMotionDelta() {},
     morphBoard(el, staged) {
@@ -579,9 +576,9 @@ function coalescedBoardWorld() {
   run(c, stream.slice(stream.indexOf('  var pendingRegions ='), stream.indexOf('  var lastBootId =')) +
     functions('dashboard-session-swap.js', ['showRegions']));
   const stage = c.boardStageInput;
-  c.boardStageInput = (input, force) => {
+  c.boardStageInput = (input, force, blocked) => {
     stagedForce.push(!!(force || input.forced));
-    return stage(input, force);
+    return stage(input, force, blocked);
   };
   const frame = () => { assert.ok(frames.length, 'scheduled frame'); frames.shift()(); };
   return { ...w, frames, resets, applied, stagedForce, snapshot, topicHTML, frame };
@@ -607,9 +604,8 @@ for (const successor of ['delta', 'full']) {
       }
       while (w.frames.length) w.frame();
       assert.equal(w.applied.length, 1, 'only newest coalesced input installs');
-      assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'latest', 'soft visible hold bypassed');
+      assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'latest', 'visible topic updated');
       assert.deepEqual(w.stagedForce, [true]);
-      assert.equal(c.boardRelease, false);
       assert.equal(c.boardPending.composer, 'edit'); assert.equal(c.boardPending.notes, 'edit');
       assert.equal(w.input.value, 'unfocused textarea draft');
       assert.equal(w.noteDraft.text, 'unfocused board note');
@@ -619,8 +615,8 @@ for (const successor of ['delta', 'full']) {
         topics: [{ key: 'other', hash: 'ordinary', html: w.topicHTML('other', 'ordinary') }] });
       w.frame();
       assert.deepEqual(w.stagedForce, [true, false], 'ordinary successor stays unforced');
-      assert.equal(w.applied[1].topics.other, w.applied[0].topics.other, 'ordinary visible hold restored');
-      assert.equal(c.boardPending.other, 'read');
+      assert.equal(w.applied[1].topics.other.getAttribute('data-th'), 'ordinary');
+      assert.equal(c.boardPending.other, undefined);
     });
   }
 }
@@ -635,13 +631,16 @@ test('ordinary board recovery does not acquire manual refresh intent', () => {
     topics: [{ key: 'other', hash: 'latest', html: w.topicHTML('other', 'latest') }] });
   w.frame();
   assert.deepEqual(w.stagedForce, [false]);
-  assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'old');
-  assert.equal(c.boardPending.other, 'read');
+  assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'latest');
+  assert.equal(c.boardPending.other, undefined);
 });
 
 function jsonCoalescedWorld() {
   const w = coalescedBoardWorld(), c = w.c;
   let revision, projections = {}, adoptions = 0;
+  const live = c.boardRendered.topics;
+  run(c, source('dashboard-board-json.js'));
+  c.boardJsonReady = true;
   const order = ['composer', 'notes', 'other'];
   const apply = (ev, snapshot) => {
     revision = ev.rev;
@@ -651,22 +650,26 @@ function jsonCoalescedWorld() {
     return { ok: true, topics: order, changedTopics: names, orderChanged: snapshot, removedTopics: [] };
   };
   Object.assign(c, {
-    boardJsonInput: null, boardJsonLegacyApply: null, boardJsonShell: '', boardJsonShellRef: null,
-    boardJsonSlow: true, boardJsonOrderDirty: false, boardJsonFramePending: {},
-    boardJsonStats: { snapshots: 0, deltas: 0, slow: 0, rejections: 0, downgrades: 0, slowReasons: { coalesced: 0 } },
-    boardJsonSection: name => c.boardRendered.topics[name],
-    boardJsonAdoptAll() { adoptions++; },
+    BoardScroll: { beginUpdate: () => ({ gen: 1 }), generation: () => 1, commitUpdate() {} },
+    boardApplied() { w.applied.push(c.boardRendered); },
+    boardJsonSection: name => live[name],
+    boardJsonModule: {
+      boardUpdateFacts: () => ({ arrivals: [], layout: true }),
+      historyOrderChanged: () => false, appliedItemsChanged: () => false,
+    },
     boardJsonCtrl: {
+      adopt() { adoptions++; return false; },
+      patchTopic(section, name) {
+        const held = name !== 'other' && section.getAttribute('data-th') !== projections[name].th;
+        if (!held) section.setAttribute('data-th', projections[name].th);
+        return { status: held ? 'deferred' : 'patched', inserted: [], mutations: held ? 0 : 1 };
+      },
       applySnapshot: ev => apply(ev, true), applyDelta: ev => apply(ev, false),
       resetProjection() {}, shell: () => ({ ref: 'shell' }), assembleShell: () => '',
       order: () => order, topic: name => projections[name], applied: () => null, rev: () => revision,
       captureTopic(name) { const html = w.topicHTML(name, projections[name].th); return () => html; }
     }
   });
-  run(c, functions('dashboard-board-json.js',
-    ['boardJsonLazyTopic', 'boardJsonLazyAfter', 'boardJsonReceive', 'boardJsonPrepare']));
-  // Keep this host on its legacy fallback: it has no keyed DOM patch adapter.
-  // The real prepare still decides whether matching initial SSR may be adopted.
   return { ...w, adoptions: () => adoptions };
 }
 for (const successor of ['initial', 'revision', 'topic']) {
@@ -684,8 +687,8 @@ for (const successor of ['initial', 'revision', 'topic']) {
       if (hidden) { w.doc.hidden = false; c.showRegions(); }
       while (w.frames.length) w.frame();
       assert.equal(w.applied.length, 1);
-      assert.equal(w.adoptions(), 0, 'manual matching snapshot reaches guarded staging');
-      assert.deepEqual(w.stagedForce, [true]);
+      assert.equal(w.adoptions(), 0, 'manual matching snapshot reaches the keyed patcher');
+      assert.deepEqual(w.stagedForce, []);
       assert.equal(w.applied[0].topics.other.getAttribute('data-th'), successor === 'topic' ? 'latest' : 'old');
       assert.equal(c.boardJsonInput.forced, false);
       if (successor === 'topic') {
@@ -695,9 +698,10 @@ for (const successor of ['initial', 'revision', 'topic']) {
       assert.equal(w.noteDraft.text, 'unfocused board note');
       events['board-json-delta']({ rev: 'ordinary', changed: { other: 'ordinary' } });
       w.frame();
-      assert.deepEqual(w.stagedForce, [true, false], 'ordinary JSON update stays unforced');
-      assert.equal(w.applied[1].topics.other, w.applied[0].topics.other);
-      assert.equal(c.boardPending.other, 'read');
+      assert.deepEqual(w.stagedForce, [], 'JSON never enters HTML staging');
+      assert.ok(w.adoptions() > 0, 'ordinary JSON update permits adoption');
+      assert.equal(w.applied[1].topics.other.getAttribute('data-th'), 'ordinary');
+      assert.equal(c.boardPending.other, undefined);
     });
   }
 }
@@ -708,8 +712,6 @@ test('stream force-resync preserves unfocused drafts, answers, heights, lazy his
   w.streams[0].handlers.events.region({ name: 'board', hash: 'after', html: {
     topics: nextTopics, order: Object.keys(nextTopics), hashes: {}
   } });
-  assert.equal(w.releaseDuringStage(), true);
-  assert.equal(c.boardRelease, false, 'temporary release restored');
   assert.equal(c.boardPending.composer, 'edit'); assert.equal(c.boardPending.notes, 'edit');
   assert.equal(input.value, 'unfocused textarea draft'); assert.equal(popup.text, 'popup draft');
   assert.equal(noteDraft.text, 'unfocused board note'); assert.equal(scroller.scrollTop, 240);

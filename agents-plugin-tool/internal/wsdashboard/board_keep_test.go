@@ -18,17 +18,16 @@ func TestBoardKeepWiring(t *testing.T) {
 	swap := dashboardFuncs(t, "prepareSwap")
 	order := []string{
 		"boardUpdate = BoardScroll.beginUpdate(\"board\");",
-		"var staged = boardStageInput(boardLatest.html || html, forceBoard);",
+		"var staged = boardStageInput(boardLatest.html || html, forceBoard, blocked);",
 		"html = staged;",
 		"var anchored = board ? anchorCards() : null;",
 		"kept = board ? boardKeep() : null",
 		"ins = morphBoard(el, html, boardPrev);",
 		"window.wbHistory.sweep();",
 		"window.wbHistory.restore(n, history);",
-		"watchBoard(n);",
 		"restoreScroll(scroll);",
 		"anchorSettle(anchored);",
-		"boardRecordPending(); boardPendingBadge(); boardHoldIndicators();",
+		"window.wbPill?.update?.();",
 		"if (kept) kept.h.apply();",
 	}
 	at := 0
@@ -39,12 +38,8 @@ func TestBoardKeepWiring(t *testing.T) {
 		}
 		at += i + len(s)
 	}
-	if !regexp.MustCompile(`(?s)var staged = boardStageInput\(boardLatest\.html \|\| html, forceBoard\);\s*if \(staged === null && typeof html === "string"\) \{[^{}]*boardLatest\.raw = html;[^{}]*boardRecordPending\(\); boardPendingBadge\(\);[^{}]*finish\(\);[^{}]*return;[^{}]*\}\s*html = staged;`).MatchString(swap) {
-		t.Error("swap must preserve an unkeyable raw snapshot and record it pending before returning, then commit staged html")
-	}
-	stageInput := dashboardFuncs(t, "boardStageInput")
-	if !regexp.MustCompile(`(?s)if \(forced && input && typeof input === "object" && input\.forced\) input\.forced = false;.*var prevBoardRelease = boardRelease;\s*boardRelease = true;\s*try \{\s*return boardWithSnap\(function \(\) \{ return boardStageSnap\(input\); \}\);\s*\}\s*finally \{\s*boardRelease = prevBoardRelease;\s*\}`).MatchString(stageInput) {
-		t.Error("boardStageInput must consume forced flag and save/restore boardRelease in try/finally")
+	if !regexp.MustCompile(`(?s)var staged = boardStageInput\(boardLatest\.html \|\| html, forceBoard, blocked\);\s*if \(staged === null && typeof html === "string"\) \{[^{}]*boardLatest\.raw = html;[^{}]*finish\(\);[^{}]*return;[^{}]*\}\s*html = staged;`).MatchString(swap) {
+		t.Error("swap must preserve an unkeyable raw snapshot before returning, then commit staged html")
 	}
 	for _, finalizer := range []string{"if (kept && kept.h.end) kept.h.end();", "if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);"} {
 		if !strings.Contains(swap, finalizer) {
@@ -54,16 +49,16 @@ func TestBoardKeepWiring(t *testing.T) {
 	if strings.Count(swap, "kept.h.apply()") != 1 {
 		t.Error("swap must apply its owner captures exactly once, outside animation setup")
 	}
-	for _, retired := range []string{"function boardAnchor(", "function boardKeepSettle(", "function boardView(", "function boardKept("} {
+	for _, retired := range []string{"function boardStageSnap(", "function boardPendingBadge(", "function watchBoard(", "function boardAnchor(", "function boardKeepSettle(", "function boardView(", "function boardKept("} {
 		if strings.Contains(js, retired) {
 			t.Errorf("retired ordinary target selection remains: %s", retired)
 		}
 	}
-	if !strings.Contains(js, "\n  boardBoxes().forEach(watchBoard);\n") ||
-		!strings.Contains(js, "function decorateClosed(scope) {\n    watchBoard(scope);") ||
+	if !strings.Contains(js, "boardBoxes().forEach(bandBoard);") ||
+		!strings.Contains(js, "function decorateClosed(scope) {\n    bandBoard(scope);") ||
 		!strings.Contains(js, "btn.parentNode.replaceChild(page, btn);") ||
 		!strings.Contains(js, "scopes.forEach(decorateClosed);") {
-		t.Error("initial and fetched board sections must remain watched")
+		t.Error("initial and fetched board sections must remain banded")
 	}
 	for _, re := range []string{
 		`(?s)\n  var modeHash = "", hiddenRegions = \{\}, treeRendered = null, entryRendered = null, panelRendered = null;\n.*?\n  function pageHidden\(\) \{ return docHidden\(\) \|\| shHidden; \}\n`,

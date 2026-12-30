@@ -38,7 +38,15 @@ function foldOf(r){var f=r.querySelector('details.system-run');return [r.getAttr
 function heldRows(g){var t=g.querySelector('template');return t?Array.from(t.content.children):[];}
 var api=window.rangeTest, warnings=[];
 console.warn=function(){warnings.push(Array.from(arguments).join(' '));};
-function setup(after,before,count,rows){root=templates(parse(lsec('a',after,before,count,rows)));window.wbHistory.init(root);var h=root.querySelector('.wb-history');h._wbRangeAuto=true;h._wbHistoryFilling=false;return [h,h.querySelector('.history-gap')];}
+function setup(after,before,count,rows){
+  // Independent boards reuse topic "a". Keep admitted rows only across replacements within a case.
+  window.wbHistory.reset();
+  root=templates(parse(lsec('a',after,before,count,rows)));
+  window.wbHistory.init(root);
+  var h=root.querySelector('.wb-history');
+  h._wbRangeAuto=true;h._wbHistoryFilling=false;
+  return [h,h.querySelector('.history-gap')];
+}
 function answer(html,first,last,remaining){return {topic:'a',rows_html:html,first_seq:first,last_seq:last,remaining:remaining,incarnation:document.documentElement.getAttribute('data-board-incarnation')||''};}
 function done(){scriptDone=true;if(bad.length)throw Error(bad.join('\\n'));}
 `;

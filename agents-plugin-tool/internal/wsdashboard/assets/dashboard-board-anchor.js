@@ -13,7 +13,7 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       if (p.hidden || (p.hasAttribute && (p.hasAttribute("data-state-filtered") || p.hasAttribute("data-max") || p.hasAttribute("data-wb-offwindow") || (p.hasAttribute("inert") && !(p.hasAttribute("data-overview-placeholder") && (!card || p === card)))))) return false;
       if (p !== n && p.tagName === "DETAILS" && !p.open && !(n.closest?.("summary") && p.contains(n.closest("summary")))) return false;
       if (typeof getComputedStyle === "function") {
-        var cs = pr ? pr.style(p) : getComputedStyle(p);
+        var cs = pr ? pr.style(p) : window.getComputedStyle(p);
         if (cs.display === "none" || cs.visibility === "hidden" || (card && p !== card && /^(sticky|fixed|absolute)$/.test(cs.position))) return false;
       }
     }
@@ -27,22 +27,126 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
   function anchorBand(col, c) {
     return { top: c.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(), bot: Math.min(c.bottom - anchorBotReserve(), window.innerHeight || Infinity) };
   }
+  // Client coordinates of the actual reading surface. In document flow
+  // #bcol moves with the page, while the toolbar and reply stick to it.
+  function boardReadingBand(scroller) {
+    var main = scroller === (doc.scrollingElement || doc.documentElement);
+    var box = main ? $("bcol") : scroller, r = box.getBoundingClientRect();
+    var x = r.left + (box.clientLeft || 0), y = r.top + (box.clientTop || 0);
+    var left = Math.max(0, x), right = Math.min(r.right, x + box.clientWidth, window.innerWidth || Infinity);
+    var top = Math.max(0, y), bot = Math.min(r.bottom, y + box.clientHeight, window.innerHeight || Infinity);
+    if (main) {
+      var bar = anchorToolbarFace(), reply = region("board").querySelector(":scope > .reply");
+      if (bar && bar.getClientRects().length) top = Math.max(top, bar.getBoundingClientRect().bottom);
+      if (reply && reply.getClientRects().length) bot = Math.min(bot, reply.getBoundingClientRect().top);
+      bot -= anchorSized.dock || 0;
+    } else if (box.id === "bcol") {
+      var band = anchorBand(box, r);
+      top = Math.max(top, band.top);
+      bot = Math.min(bot, band.bot);
+    }
+    return { top, bot: Math.max(top, bot), left, right: Math.max(left, right) };
+  }
+  // Read the real band even when the free canvas is inactive. On a scroll
+  // recheck, only the handful of previously intersecting roots need a probe.
+  function boardOrderVisible(probes) {
+    var visible = new Map(), ov = window.WsOverview;
+    if (ov?.holding()) {
+      var live = ov.previewNode?.();
+      if (live && live.isConnected && topicKey(live) !== null) visible.set(topicKey(live), live);
+      return visible;
+    }
+    var col = $("bcol"), board = region("board"), bands = new Map();
+    var main = col.closest(".dgrid.board") ? doc.scrollingElement || doc.documentElement : col;
+    function inspectTopic(n) {
+      if (!n || !n.isConnected || n.hidden || n.hasAttribute("data-state-filtered") || n.hasAttribute("data-wb-offwindow")) return;
+      var name = topicKey(n);
+      if (name === null) return;
+      // The fixed sheet stays visible even when its owner scrolls out of
+      // the board band. Its host marker lasts until the sheet is dismissed.
+      if (n.hasAttribute("data-has-panel-max")) { visible.set(name, n); return; }
+      var box = board.contains(n) ? main : n.querySelector(":scope > .gal-pbody");
+      if (!box) return;
+      if (!bands.has(box)) bands.set(box, boardReadingBand(box));
+      var b = bands.get(box);
+      if (b.bot <= b.top || b.right <= b.left) return;
+      var r = n.getBoundingClientRect();
+      if (r.bottom > b.top && r.top < b.bot && r.right > b.left && r.left < b.right &&
+          r.bottom > r.top && r.right > r.left && window.getComputedStyle(n).visibility !== "hidden") visible.set(name, n);
+    }
+    if (probes) probes.forEach(ref => inspectTopic(ref.deref()));
+    else {
+      (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(inspectTopic);
+      if (BoardViewport.free() && doc.documentElement.hasAttribute("data-board-max")) {
+        inspectTopic(board.querySelector("section.topic[data-has-panel-max]"));
+      }
+      window.WsCards.docked().forEach(inspectTopic);
+    }
+    return visible;
+  }
+  function boardOrderCapture() {
+    var scheduler = window.wsLayoutScheduler, visible;
+    if (window.WsOverview?.holding()) return boardOrderVisible();
+    if (!scheduler.phase()) {
+      function capture() { visible = boardOrderVisible(); }
+      boardFlushCapture(wsReadPhase(capture), () => !!visible);
+      if (visible) return visible;
+    } else if (scheduler.phase() !== "write") return boardOrderVisible();
+    // A nested write or sustained read backlog cannot probe geometry.
+    // Pin mounted roots until a later read can recheck their actual overlap.
+    visible = new Map();
+    function pin(n) { if (topicKey(n) !== null) visible.set(topicKey(n), n); }
+    (BoardViewport.free() ? BoardViewport.mountedSet() : anchorCards()).forEach(pin);
+    if (BoardViewport.free() && doc.documentElement.hasAttribute("data-board-max")) {
+      var sheet = region("board").querySelector("section.topic[data-has-panel-max]");
+      if (sheet) pin(sheet);
+    }
+    window.WsCards.docked().forEach(pin);
+    wsReadPhase(boardOrderCheck, { owner: "board-order", key: "recheck" });
+    return visible;
+  }
+  function boardOrderCheck() {
+    var view = boardRendered?.presentation;
+    if (!view?.watch.size || pageHidden()) return;
+    var job = { owner: "board-order", key: "release" };
+    function current() {
+      return boardRendered?.presentation === view && !boardFailed && !boardDragHeld &&
+        !pendingRegions.has("board") && !pageHidden();
+    }
+    wsReadPhase(function measure() {
+      if (!current()) return;
+      var now = boardOrderVisible(view.watch);
+      if (now.size === view.watch.size && Array.from(now.keys()).every(k => view.watch.has(k))) return;
+      wsWritePhase(function release() {
+        if (!current()) return;
+        var next = boardLatest;
+        if (next?.html) queueRegionApply({ name: "board", hash: next.hash, html: next.html });
+      }, job);
+    }, job);
+  }
+  function boardReadingAsk(n) {
+    return n?.closest?.(".card[data-id], .arow[data-id], .ckrow[data-id]:not([data-assumed])");
+  }
   function boardReadingCapture(col) {
     if (!col) return null;
-    var pr = boardReadingProbe(), cr = pr.rect(col), card = null, node = null, { top, bot } = anchorBand(col, cr);
-    var mid = top + Math.max(0, bot - top) / 2, x = Math.max(cr.left + 8, Math.min(cr.right - 8, cr.left + cr.width / 2));
+    var pr = boardReadingProbe(), card = null, node = null, { top, bot, left, right } = boardReadingBand(col);
+    if (bot <= top || right <= left) return null;
+    var mid = (top + bot) / 2, x = (left + right) / 2;
+    var pane = col.classList.contains("gal-pbody"), main = col === (doc.scrollingElement || doc.documentElement);
+    var topic = pane && col.closest("section.topic[data-topic]");
     for (var h of doc.elementsFromPoint(x, mid)) {
       if (h.closest?.(".tophead")) continue;
-      var c = anchorOwner(h);
+      if (pane && (h === col || !col.contains(h))) continue;
+      var c = pane ? topic : anchorOwner(h);
       if (c && boardReadingEligible(h, col, c, pr)) { card = c; node = h; break; }
     }
     // Off any card (a gap, a card not yet drawn): the visible card nearest the line.
     if (!card) {
       var best = Infinity;
-      for (var v of BoardViewport.visibleNodes()) {
+      for (var v of pane ? col.children : main ? anchorCards() : BoardViewport.visibleNodes()) {
         if (!boardReadingEligible(v, col, null, pr)) continue;
         var r = pr.rect(v), d = r.top > mid ? r.top - mid : r.bottom < mid ? mid - r.bottom : 0;
-        if (r.height > 0 && d < best) { best = d; card = node = v; }
+        if (r.height > 0 && r.top < bot && r.bottom > top && d < best) { best = d; card = pane ? topic : v; node = v; }
       }
     }
     if (!card) return null;
@@ -57,28 +161,74 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       }
       if (near) node = near;
     }
-    var cardTop = pr.rect(card).top, chain = [];
+    // The pane is inside its topic. Its topic origin is the start of the
+    // scrollable content, independent of the pinned header outside it.
+    var cardTop = pane ? pr.rect(col).top + (col.clientTop || 0) - col.scrollTop : pr.rect(card).top, chain = [];
     const named = n => n !== card && !!(n.id || n.getAttribute?.("data-entry"));
-    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, offset: mid - pr.rect(n).top, rel: n === card ? 0 : pr.rect(n).top - cardTop });
+    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, offset: mid - (n === card ? cardTop : pr.rect(n).top), rel: n === card ? 0 : pr.rect(n).top - cardTop });
     chain.push(entry(node));
     if (node !== card && !named(node)) for (var p = node.parentElement; p && p !== card; p = p.parentElement) if (named(p)) { chain.push(entry(p)); break; }
     if (node !== card) chain.push(entry(card));
-    return { key: anchorId(card), chain };
+    var ask = boardReadingAsk(node);
+    return { key: anchorId(card), chain, pane, ask: ask && ask.getAttribute("data-id"),
+      order: main ? anchorCards().map(anchorId) : null };
   }
   // Re-find a held anchor: the first chain entry still drawn in its card, by
   // its live node or else its id, then its data-entry. `fallback`: not the picked node.
   function boardReadingResolve(a, col) {
-    var card = a && anchorNode(a.key);
-    if (!card || !col.contains(card) || vpHas(card, "data-wb-offwindow")) return null;
+    if (!a) return null;
+    var card = a.pane ? col.closest("section.topic[data-topic]") : anchorNode(a.key);
+    if (a.pane && (!card || anchorId(card) !== a.key)) return null;
+    var last = a.chain[a.chain.length - 1];
+    // Search the pre-update order, nearest first, preferring the successor
+    // on ties. An incoming reorder must not change which neighbor survives.
+    if (!a.pane && (!card || !col.contains(card) || card.hidden || vpHas(card, "data-state-filtered") || vpHas(card, "data-wb-offwindow"))) {
+      var pos = a.order ? a.order.indexOf(a.key) : -1;
+      if (pos < 0 || !a.key?.startsWith("t:")) return null;
+      anchorCards(true);
+      for (var d = 1; d < a.order.length; d++) {
+        for (var key of [a.order[pos + d], a.order[pos - d]]) {
+          var next = key?.startsWith("t:") && anchorCache.byKey.get(key);
+          if (next && boardReadingEligible(next, col, null)) return { node: next, card: next, entry: last, fallback: true };
+        }
+      }
+      return null;
+    }
     // Drawn: what capture would pick, by the same eligibility (a closed
     // <details> still lays its content out).
     const drawn = n => card.contains(n) && boardReadingEligible(n, col, card);
     const find = (attr, v) => { if (v) for (var el of card.querySelectorAll("[" + attr + "]")) if (el.getAttribute(attr) === v && drawn(el)) return el; return null; };
+    // A settled history row can inherit the open ask's DOM id. Only
+    // another open ask in the same topic is a valid replacement.
+    if (a.ask != null) {
+      var ask = boardReadingAsk(a.chain[0].node);
+      if (!ask || !drawn(ask) || ask.getAttribute("data-id") !== a.ask) {
+        ask = Array.from(card.querySelectorAll("[data-id]")).find(n =>
+          n.getAttribute("data-id") === a.ask && boardReadingAsk(n) === n && drawn(n));
+        if (!ask) return { node: card, card, entry: last, fallback: true };
+      }
+    }
     for (var i = 0; i < a.chain.length; i++) {
       var e = a.chain[i], n = e.card ? card : drawn(e.node) ? e.node : find("id", e.id) || find("data-entry", e.entry);
-      if (n) return { node: n, card, entry: e, fallback: i > 0 || n !== e.node };
+      if (n && (!ask || e.card || ask.contains(n))) return { node: n, card, entry: e, fallback: i > 0 || n !== e.node };
     }
     return null;
+  }
+
+  function boardReadingClamp(a, found) {
+    if (!found.fallback) return 0;
+    if (found.entry === a.chain[0] && !found.entry.card) return 0;
+    var offset = found.entry.offset;
+    return Math.max(0, Math.min(found.node.getBoundingClientRect().height, offset)) - offset;
+  }
+  function boardReadingDelta(a, col) {
+    var found = boardReadingResolve(a, col);
+    // The pane's topic starts at scroll offset zero. Falling back to it
+    // keeps the current offset, including the browser's natural clamp.
+    if (!found || (a.pane && found.node === found.card)) return 0;
+    var { top, bot } = boardReadingBand(col);
+    if (bot <= top) return 0;
+    return found.node.getBoundingClientRect().top + found.entry.offset + boardReadingClamp(a, found) - (top + bot) / 2;
   }
 
 // Tab-local reading positions survive repeated swaps; DOM references never do.
@@ -171,12 +321,6 @@ function anchorApplySizes(col) {
   anchorSetVar(s, "--board-usable", Math.max(120, anchorSized.h - ins - anchorBotReserve()) + "px");
 }
 function anchorVisibleCards() { return BoardViewport.visibleNodes(); }
-function freeFlushScrolledOutHeld() {
-  if (typeof boardPending === "undefined" || !boardPending) return;
-  var ks = Object.keys(boardPending); if (!ks.length) return;
-  var vis = new Set(BoardViewport.visibleNodes());
-  for (var k of ks) { var n = anchorNode("t:" + k); if (!n || !vis.has(n)) { if (typeof boardFlushViewed === AF) boardFlushViewed(false); return; } }
-}
 function anchorId(n) {
   if (!n || n.nodeType !== 1) return null;
   if (n.hasAttribute("data-overview-placeholder")) {
@@ -193,6 +337,7 @@ function anchorRecordsChanged(recs) {
   var board = region("board"), order = false;
   for (var r of recs) {
     var t = r.target, name = r.attributeName;
+    if (name === "data-has-panel-max" && !t.hasAttribute(name)) boardOrderCheck();
     if (r.type === "attributes" && /^(data-max|data-has-panel-max|data-overview-live|aria-pressed|data-no)$/.test(name)) virtualMarkExemptDirty(t);
     if (r.type === "childList" ? t === board || aCls(t, "closed-page") : /^(hidden|data-(state-filtered|card|topic|rail|max|has-panel-max|overview-live))$/.test(name)) order = true;
   }
@@ -269,14 +414,10 @@ function anchorOwner(n) {
 function anchorSelect(t, o) {
   var n = typeof t === "string" ? anchorNode(t) : t;
   if (!n || !anchorId(n)) return false;
-  // One batch: the hydrate, the released updates and the jump land in one frame.
+  // One batch: the hydrate and the jump land in one frame.
   var batch = BoardViewport.beginUpdate("select");
   try {
     if (vpHas(n, "data-wb-virtual") && !(typeof dialScrubbing !== "undefined" && dialScrubbing)) virtualHydrate(n, { immediate: true });
-    // Leaving another card releases held updates before the jump; a keep caller
-    // (the dial scrub) releases them itself.
-    var key = anchorId(n), sel = BoardViewport.selectedKey();
-    if (sel !== null && sel !== key && !o?.keep && Object.keys(boardPending).length) { boardFlushViewed(true); n = anchorNode(key) || n; }
     return BoardViewport.select(n, o || {});
   } finally { BoardViewport.commitUpdate(batch); }
 }
@@ -308,26 +449,6 @@ function anchorSettle(before) {
   }
   anchorRelayout(true);
 }
-function anchorView() {
-  var sn = typeof boardSnap !== "undefined" ? boardSnap : null;
-  if (sn && sn.anchorView !== undefined) return sn.anchorView;
-  var col = $("bcol"), v = null;
-  if (col) {
-    var c = col.getBoundingClientRect(), { top, bot } = anchorBand(col, c);
-    if (BoardViewport.free()) v = { card: null, free: true, top, bottom: bot, left: c.left, right: c.right };
-    else { var cur = anchorCurrent(), r = cur?.getBoundingClientRect(); if (r) v = { card: cur, top: Math.max(top, r.top), bottom: Math.min(bot, r.bottom), left: Math.max(c.left, r.left), right: Math.min(c.right, r.right) }; }
-  }
-  if (sn) sn.anchorView = v;
-  return v;
-}
-function anchorExposed(n) {
-  var v = anchorView(), w = window.wbHistory; if (!v) return false;
-  if (v.free) { var c = anchorOwner(n); if (!c || vpHas(c, "data-wb-offwindow")) return false; }
-  else if (!v.card || !(n === v.card || v.card.contains(n))) return false;
-  if (w?.rendered && !(typeof boardSnap !== "undefined" && boardSnap?.rendered ? boardSnap.rendered(n) : w.rendered(n))) return false;
-  var r = n.getBoundingClientRect();
-  return r.height > 0 && Math.min(v.bottom, r.bottom) - Math.max(v.top, r.top) >= 1 && Math.min(v.right, r.right) - Math.max(v.left, r.left) >= 1;
-}
 function anchorInit() {
   var col = $("bcol"), bEl = region("board");
   if (!col || !bEl) return;
@@ -351,6 +472,13 @@ function anchorInit() {
     anchorBoardMO?.disconnect(); anchorBoardMO = null; vpDisconnectObservers();
   });
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();
+  if (typeof sessionScoped === AF) sessionScoped(() => window.wsLayoutScheduler.cancelOwner("board-order"));
+  doc.addEventListener("scroll", boardOrderCheck, { passive: true, capture: true });
+  if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener("scroll", boardOrderCheck, true));
+  for (let event of ["ws-board-scroll-idle", "ws-page-visibility", "visibilitychange"]) {
+    doc.addEventListener(event, boardOrderCheck, { passive: true, capture: true });
+    if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener(event, boardOrderCheck, true));
+  }
   doc.addEventListener("ws-board-scroll-idle", boardReadingSave);
   if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener("ws-board-scroll-idle", boardReadingSave));
   // History setup may already publish a default reading card before this
@@ -361,7 +489,7 @@ function anchorInit() {
   window.WsBoardAnchor = {
     restore: bv.restore, disposeGesture: boardGestureDispose, select: anchorSelect, land: freeLandTarget,
     step: anchorStep, owner: anchorOwner, cards: anchorCards, bounded: bv.bounded, free: bv.free, windowInfo: bv.windowInfo,
-    visibleCards: anchorVisibleCards, releaseNode: bv.releaseNode,
+    captureOrder: boardOrderCapture, visibleCards: anchorVisibleCards, releaseNode: bv.releaseNode,
     key: () => bv.selectedKey() || bv.reading()?.key || null,
     settle: o => { anchorSettle(); if (!bv.free() && !o?.skipVirtual) fr({ full: true }); if (typeof boardDialSync === AF) boardDialSync(); },
     reveal: typeof boardRevealSchedule === AF ? boardRevealSchedule : null, scrubbing: () => typeof dialScrubbing !== "undefined" && !!dialScrubbing,

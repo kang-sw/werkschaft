@@ -46,7 +46,6 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
         if (doubleInstall) (0, eval)(phase);
         (0, eval)(pill);
         (0, eval)(rail);
-        window.wbPill.pending = 2;
         const board = document.getElementById('bcol');
         board.scrollTop = 130;
         const pump = scroll => {
@@ -62,6 +61,7 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
           second: second.classList.contains('wb-panel-stuck'),
           comp: panel.style.getPropertyValue('--wb-stuck-comp'),
           clearance: pillNode.parentElement.style.getPropertyValue('--wb-rail-h'),
+          open: pillNode.querySelector('.oq-seg[data-k="open"]:not([hidden]) .n')?.textContent,
           pillVisible: !pillNode.hidden && pillNode.isConnected});
         const initial = state();
         let reads = 0, probeReads = 0;
@@ -116,6 +116,7 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
       assert.equal(result.initial.comp, '6px');
       assert.notEqual(result.initial.clearance, '');
       assert.equal(result.initial.pillVisible, true);
+      assert.equal(result.initial.open, '1', 'the question above the viewport is counted');
       function checkCached(f) {
         assert.deepEqual(f.probes, [], 'cached frame inserts no probes');
         assert.equal(f.live, 0);

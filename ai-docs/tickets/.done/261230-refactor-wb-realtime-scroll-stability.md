@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 96bfcea48d3f9c52
 sage-review-completeness-reviewed: 96bfcea48d3f9c52
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Whiteboard Real-Time Update Scroll Stability & Update Badge Retirement
@@ -183,3 +184,17 @@ Unify whiteboard real-time updates onto a single canonical client projection sto
   6. In-place updates of derived parts inside a retained `eN` node (same node identity, current values), and offscreen release then restore of a viewed topic with the same unfolded entries.
   7. A visible topic that the agent closes, and one that leaves the projection: nothing being read folds or disappears until it is fully offscreen, the view does not jump, and an offscreen topic with an unsent answer is not removed.
 - Targeted non-browser tests covering: HTML delivery with a draft, IME composition, or selection present (guarded, no badge, applied on release); a thrown apply followed by a failed resync (automatic retry, no loop, no badge); and a missed selection release recovered on the next board event.
+
+### Result (e8d9817e1b) - 2026-12-30
+
+The dashboard now patches live JSON topics by key and tracks loaded history independently of mounted nodes and the server tail. The reading hold and update badge are gone. The separate connection alert, back-to-top title and hold-all translations remain. The client keeps unsent answers and shows their conflict notice, protects editors and selected text even during HTML fallback, and retries a failed revision once. Compatibility remains T0 against v0.57.1.
+
+Visible topics keep their relative order until they leave the viewport or the user explicitly navigates. Overview tiles still reorder live. The board column, docked pane and document anchor at the center of the visible reading area, fall back to the topic on ask removal and clamp at the bottom. New entries at the bottom increase the unread count. For (10728), the range test checks the exact derived target at request dispatch and again at settlement if its history host remains mounted. The trace showed that a virtualized panel can release the entire host in flight.
+
+- The frontend build produced 109 bundles. Frontend verification passed type checking and 11,904 tests. Three conditional Chromium cases passed separately. Package assets, 11 locale tables, 72 targeted Go tests, 24 frontend contract tests, static guards, both wait ratchets and vet on Darwin, Linux and Windows passed. No new wait baselines or `:has()` selectors.
+- 43 selected headless browser tests passed across the seven scenarios, including ask removal in all three scrollers and 1,344 transport updates. One extra package had no matching tests in the 34-test run. Its waterfall test passed separately.
+- After integrating `ca915cbeb0` into the implementation branch, all 42 locale tests passed, including the previously failing English usage check. All 18 Overview cases, the frontend source contract, the JS wait ratchet and diff checks passed. The Overview fixture samples retry state when the shared request settles.
+- Base `2c69a409dc` reproduces four unrelated browser failures (pinned cards, topic units, paired overlay and session swap) and four supplemental composer-bang failures.
+- Review led to an explicit scroll adapter and targeted history requests. A single remembered reply now takes one request at tails of 1,000 and 1,000,000, and a 251-entry run takes two. The first repair treated a gap in board-wide IDs as a break in one topic. Checking the rendered topic order preserved the leading fold in the unchanged waterfall case.
+- At `e8d9817e1b`, 306 Node tests, 24 frontend contract tests and six headless browser tests passed with zero warnings or skips. Coverage includes all ten gap cases, retained history, the waterfall and center anchoring.
+- Four independent reviewers covered `ca915cbeb0..9cfcb07966`. Four fresh reviewers checked the repairs in `9cfcb07966..e8d9817e1b` and recorded clean receipts for the full candidate. Both Important findings are resolved. The lead deferred two Minor cleanups, consolidating repeated node moves and removing unused test stubs.

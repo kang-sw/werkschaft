@@ -106,8 +106,8 @@ export function defaultIsProtected(el: Element, composing?: (within?: Element) =
   return el.matches(TRANSIENT_SELECTOR) || el.querySelector(TRANSIENT_SELECTOR) !== null;
 }
 
-export function selectionIn(el: Element): boolean {
-  const selection = el.ownerDocument.defaultView?.getSelection?.();
+export function selectionIn(el: Node): boolean {
+  const selection = el.ownerDocument?.defaultView?.getSelection?.();
   if (!selection || selection.isCollapsed) return false;
   for (let i = 0; i < selection.rangeCount; i++) {
     const range = selection.getRangeAt(i);

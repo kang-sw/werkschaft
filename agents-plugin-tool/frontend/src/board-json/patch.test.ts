@@ -190,7 +190,7 @@ test("expanded and draft-preview wb-treply stay protected across keyed CSR patch
   assert.equal(section.children[section.children.length - 1], treply, "live treply DOM node preserved");
   assert.equal((ta as unknown as { value: string }).value, "in-progress draft");
 
-  // 2) Label change touching treply ref while expanded defers treply without falling back.
+  // Label metadata can advance independently of the active editor.
   const nextRenamed = structuredClone(f.next);
   nextRenamed.th = "2222222222222222";
   nextRenamed.nodes.treply = { kind: "static", ref: "treply-v2", match: ".wb-treply" };
@@ -198,8 +198,10 @@ test("expanded and draft-preview wb-treply stay protected across keyed CSR patch
     isProtected: (el) => defaultIsProtected(el),
     wsT: (k) => k,
   });
-  assert.equal(res2.status, "deferred");
-  assert.ok(res2.deferred.includes("treply"));
+  assert.equal(res2.status, "patched");
+  assert.equal(treply.getAttribute("data-treply-label"), "Renamed");
+  assert.equal(treply.getAttribute("data-treply-open"), "1");
+  assert.equal(treply.firstElementChild, ta);
   assert.equal(section.children[section.children.length - 1], treply, "live treply DOM node preserved across ref change");
   assert.equal((ta as unknown as { value: string }).value, "in-progress draft");
 });
@@ -234,9 +236,16 @@ function patcherDocument() {
       const body = el.children.length ? el.children.map(child => child.dom.outerHTML).join("") : el.textContent;
       return `<${tag}${attributes}>${body}</${tag}>`;
     } });
+    const clone = el.cloneNode.bind(el);
+    el.cloneNode = deep => adapt(clone(deep));
     const baseMatches = el.matches.bind(el);
     el.matches = (selector: string): boolean => selector.split(",").some(raw => {
       let s = raw.trim();
+      const not = /:not\(([^)]+)\)/.exec(s);
+      if (not) {
+        if (baseMatches(not[1]!)) return false;
+        s = s.replace(not[0], "");
+      }
       const nth = /:nth-child\((\d+)\)$/.exec(s);
       if (nth) {
         if (el.parentNode?.children.indexOf(el) !== Number(nth[1]) - 1) return false;
@@ -880,6 +889,40 @@ test("draft-free reset does not clear a typed conflict or its copyable state", (
   assert.equal(resets, 0);
 });
 
+test("a static reply label update skips layout only for an unchanged reply bar and placement", () => {
+  const { prev } = boardFixture([]);
+  prev.nodes.topic!.children = ["head", "live", "treply"];
+  prev.nodes.head = { kind: "head", ref: "title", match: ".tophead" };
+  prev.nodes.treply = { kind: "static", ref: "bar", match: ".wb-treply" };
+  const renamed = structuredClone(prev);
+  renamed.th = "0000000000000002";
+  renamed.label = "Revised title";
+  renamed.nodes.head!.ref = "new-title";
+  renamed.nodes.treply!.ref = "new-bar";
+  assert.deepEqual(boardJson.boardUpdateFacts(prev, renamed), { layout: false, arrivals: [] });
+
+  function requiresLayout(change: (topic: TopicProjection) => void) {
+    const next = structuredClone(renamed);
+    change(next);
+    assert.equal(boardJson.boardUpdateFacts(prev, next).layout, true);
+  }
+  requiresLayout(t => { t.label = prev.label; });
+  requiresLayout(t => { t.name = "another"; });
+  requiresLayout(t => { t.closed = true; });
+  requiresLayout(t => { t.nodes.treply!.match = ".other"; });
+  requiresLayout(t => { t.nodes.treply!.kind = "input"; });
+  requiresLayout(t => { t.nodes.treply!.children = ["preview"]; });
+  requiresLayout(t => { t.nodes.treply!.slots = ["body"]; });
+  requiresLayout(t => { t.nodes.topic!.children = ["head", "treply", "live"]; });
+  requiresLayout(t => { t.nodes.topic!.ref = "updated-shell"; });
+  requiresLayout(t => { t.nodes.live!.ref = "changed-sibling"; });
+  const missing = structuredClone(prev);
+  missing.nodes.topic!.children!.pop();
+  delete missing.nodes.treply;
+  assert.equal(boardJson.boardUpdateFacts(missing, renamed).layout, true);
+  assert.equal(boardJson.boardUpdateFacts(renamed, missing).layout, true);
+});
+
 test("history order changes affect layout independently of applied items", () => {
   const { prev } = boardFixture([]);
   prev.entries_order = ["e1", "e2"];
@@ -999,13 +1042,21 @@ test("a changed view document replaces only its own frame with the placeholder",
   assert.deepEqual(r.inserted, [after[1]]);
 });
 
-// Drive real keyed admission and legacy staging. Only the host placement and
+// Drive real keyed admission and explicit conflict release. Only the host placement and
 // region/frame queues are synchronous test doubles, drained at causal barriers.
 function retainedDraftFixture() {
   const f = boardFixture(["1", "2"].map(id => ({
     key: "item-" + id, id: "item-" + id, html: leafMarkup("item-" + id, "v1"),
   })));
   const { doc, section, prev, dict } = f;
+  // Use the production ask group so a failed locate can recover its
+  // mounted keys after the conflict retires the old applied projection.
+  f.host.className = "wb-asks";
+  prev.nodes.topic!.children = ["asks"];
+  prev.nodes.asks = { ...prev.nodes.live!, kind: "asks", ref: "asks", match: ".wb-asks" };
+  delete prev.nodes.live;
+  for (const key of prev.items_order) prev.nodes[key]!.kind = "card";
+  putFragment(dict, "asks", '<div class="wb-asks"><wb-children></wb-children></div>');
   const card = f.byKey.get("item-1")!, sibling = f.byKey.get("item-2")!;
   card.setAttribute("data-id", "1");
   const field = card.querySelector("textarea")!;
@@ -1031,7 +1082,11 @@ function retainedDraftFixture() {
   const noop = () => {};
   const queued: Array<() => void> = [], reset: Array<() => void> = [];
   const ctx: vm.Context = vm.createContext({
-    doc, framed: false, deferred: null, boardDragHeld: null,
+    doc, framed: false, deferred: null, boardDragHeld: null, boardFailed: null,
+    virtualDropCollapsed: noop, virtualPrune: noop, anchorRelayout: noop, vpBindSec: noop,
+    math: noop, mermaid: noop, restoreOpen: noop, fmtTimes: noop, sweepOutImgs: noop, mountFrames: noop,
+    WsCards: { toolbar: () => null, docked: () => [], weave: (board: Node[]) => ({ board }), settle: noop },
+    virtualFindTopic: () => null, editing: () => false,
     onSessionReset: (fn: () => void) => reset.push(fn),
     wsT: (key: string) => key, pageHidden: () => false, boardBoxes: () => [doc.body],
     inBoard: (el: TestElement) => doc.body.contains(el), region: () => doc.body,
@@ -1044,15 +1099,16 @@ function retainedDraftFixture() {
     syncBoardNote: noop, indexFrames: noop, bindCapsuleNotes: noop, applySent: noop, syncChips: noop,
     requestAnimationFrame: (fn: () => void) => queued.push(fn),
     queueRegionApply: (ev: { hash: string; html: unknown }) => queued.push(() => ctx.swap("board", ev.hash, ev.html)),
-    boardSwapIsolated(hash: string, html: unknown, _still: boolean, explicit: boolean) {
-      const previous = ctx.boardRelease;
-      ctx.boardRelease = explicit;
-      try { ctx.swap("board", hash, html); } finally { ctx.boardRelease = previous; }
+    pendingRegions: new Map(),
+    wsWritePhase(fn: () => void) {
+      queued.push(fn);
+      return { cancel() { const i = queued.indexOf(fn); if (i >= 0) queued.splice(i, 1); } };
     },
+    boardSwapIsolated(hash: string, html: unknown) { ctx.swap("board", hash, html); },
     swap(_region: string, hash: string, html: unknown) {
       const apply = ctx.boardJsonPrepare(hash, html);
       if (apply) return apply();
-      const before = ctx.boardRendered;
+      assert.equal(ctx.boardJsonActive, false);
       ctx.boardLatest = { hash, html };
       const staged = ctx.boardStageInput(html);
       const [next] = ctx.boardNodes(staged, { "t:alpha": doc.body.firstElementChild });
@@ -1061,9 +1117,7 @@ function retainedDraftFixture() {
         section.isConnected = false;
         if (next) doc.body.appendChild(next);
       }
-      ctx.boardRecordPending();
-      ctx.boardPendingBadge();
-      ctx.boardJsonApplied(html, before);
+
     },
   });
   ctx.window = ctx;
@@ -1122,7 +1176,13 @@ function retainedDraftFixture() {
     assert.equal(conflictBars(card)[0], bar);
   }
   function click(action: string) { bar.querySelector(".wb-csr-conflict-" + action)!.emit("click"); }
-  function drain() { for (const fn of queued.splice(0)) fn(); assert.equal(queued.length, 0); }
+  function drain() {
+    // Let the failed locator recover before the queued retry. Dismissal
+    // must have cleared the live draft even while the group was malformed.
+    if (f.host.className === "unexpected") f.host.className = "wb-asks";
+    for (let i = 0; i < 2; i++) for (const fn of queued.splice(0)) fn();
+    assert.equal(queued.length, 0);
+  }
   function startCopy() {
     let resolve!: () => void;
     write = new Promise<void>(done => { resolve = done; });
@@ -1153,8 +1213,8 @@ for (const kind of ["delta", "snapshot", "fallback", "downgrade"]) {
       assert.equal(conflictBars(f.card).length, 0);
       f.drain();
       assert.deepEqual(Object.keys(f.ctx.boardPending), []);
-      assert.equal(f.ctx.wbPill.pending, 0);
-      assert.equal(f.section.isConnected, false);
+      assert.equal(f.ctx.wbPill.pending, undefined);
+      assert.equal(f.section.parentNode === f.doc.body, kind === "fallback");
       const active = f.doc.querySelectorAll('[id="item-1"]');
       assert.equal(active.length, kind === "fallback" ? 1 : 0);
       if (kind === "fallback") assert.equal(active[0]!.getAttribute("data-rev"), "v3");
@@ -1184,7 +1244,7 @@ test("retained draft release preserves sibling controls, selection and IME until
   f.ctx.virtualComposing = null;
   f.doc.emit("compositionend", { target: other });
   f.drain();
-  assert.equal(f.ctx.wbPill.pending, 0);
+  assert.equal(f.ctx.wbPill.pending, undefined);
   assert.equal(f.doc.body.children.length, 0);
 });
 
@@ -1224,7 +1284,8 @@ function transitionFixture() {
   function panel(id: string, current: boolean, open = true) {
     return `<article id="${id}" data-entry="${id}" data-panel="p1"><div class="entry-panel" ${current ? 'id="p1"' : ""}${open ? ' data-open=""' : ""}>` +
       `<button type="button" class="entry-panel-head" data-version="${id}" aria-expanded="${open}"></button>` +
-      `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button></span>` +
+      `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button>` +
+      (current ? '<button class="pfmention" data-bpc-key="panel:alpha:p1" data-bpc-trigger=""></button>' : "") + "</span>" +
       `<div class="doc-body entry-body"${open ? "" : ' hidden=""'}></div></div></article>`;
   }
   const { section, prev, doc, dict } = boardFixture([{ key: "e1", id: "e1", html: panel("e1", true) }]);
@@ -1267,25 +1328,30 @@ function transitionFixture() {
   };
   const noop = () => {};
   Object.assign(ctx, {
-    boardLatest: null, boardRendered: null, boardSeen: {}, boardHome: noop, boardApplyPending: noop,
+    boardLatest: null, boardRendered: null, boardSeen: {}, boardSwapGen: 0, boardHome: noop, boardApplyPending: noop,
     onSessionReset: noop, wsT: (key: string) => key, math: noop, bindCapsuleNotes: noop, syncChips: noop,
-    boardAdmitUserCloses: noop, boardRecordPending: noop, boardPendingBadge: noop, boardHoldIndicators: noop,
-    boardApplied: noop, boardPendingNames: () => Object.keys(ctx.boardPending), pageHidden: () => false,
+    frag: (html: string) => ({ firstElementChild: parseRoot(doc, html) }), editing: () => false,
+    boardOwn: {}, boardAdmitUserCloses: noop,
+    boardApplied: noop, pageHidden: () => false,
     anchorRelayout: noop, anchorNode: (key: string) => key === "t:alpha" ? section : beta,
     q: (sel: string, root: Element) => root.querySelectorAll(sel),
     swap: (_region: string, hash: string) => swaps.push(hash),
     queueRegionApply: ({ hash, html }: { hash: string; html: unknown }) => ctx.boardJsonPrepare(hash, html)(),
   });
   ctx.doc.addEventListener = noop;
+  ctx.wbHistory.evictedEntries = () => [];
   ctx.wbHistory.capture = () => [{ loaded: ["e1"], pending: [], rows: ["e1", "e2", "e3"] }];
   board.moveBefore = board.insertBefore;
   Object.assign(ctx.WsCards, {
-    toolbar: () => null, docked: () => [], weave: (nodes: Node[]) => nodes,
-    settle: (_board: Element, nodes: Node[]) => placements.push(nodes),
+    toolbar: () => null, docked: () => [], weave: (nodes: Node[]) => ({ board: nodes, pins: [] }),
+    settle: (_board: Element, plan: { board: Node[] }) => placements.push(plan.board),
   });
-  vm.runInContext(createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs").readAssetSource("wsdashboard", "dashboard-board-json.js"), ctx);
+  const assets = createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs");
+  for (const name of ["dashboard-board-staging-keep.js", "dashboard-board-json.js"]) {
+    vm.runInContext(assets.readAssetSource("wsdashboard", name), ctx);
+  }
   ctx.boardJsonModule = boardJson;
-  ctx.boardJsonComposition = boardJson.createCompositionTracker();
+  ctx.boardJsonComposition = boardJson.createCompositionTracker(doc.doc);
   ctx.boardJsonCreate();
   const ctrl = ctx.boardJsonCtrl as boardJson.BoardJsonController;
   const initial = ctx.boardJsonReceive({
@@ -1307,7 +1373,7 @@ function transitionFixture() {
     next.nodes.e1!.ref = "historical";
     next.nodes.e2 = { kind: "entry", ref: "current", match: "#e2" };
     next.nodes.e3 = { kind: "entry", ref: "log", match: "#e3" };
-    putFragment(dict, "historical", panel("e1", false));
+    putFragment(dict, "historical", panel("e1", false, false));
     putFragment(dict, "current", panel("e2", true, open));
     putFragment(dict, "log", '<article id="e3" data-entry="e3">safe</article>');
     return next;
@@ -1390,15 +1456,66 @@ test("adapter patches a panel version and historical alias without legacy replac
   const { section, stats, receive, version, ctrl, swaps } = transitionFixture();
   const shell = elementById(section, "p1");
   const next = version();
+  const article = elementById(section, "e1"), body = article.querySelector(".entry-body");
   receive({ topic_upserts: { alpha: next } }).write();
+  assert.equal(elementById(section, "e1"), article);
+  assert.equal(article.querySelector(".entry-body"), body);
   assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, swaps.length], [0, 0, 0, 0]);
-  assert.deepEqual([stats.patched, stats.inserted, stats.mutations], [1, 3, 4]);
+  assert.deepEqual([stats.patched, stats.inserted, stats.mutations], [1, 2, 4]);
   assert.equal(elementById(section, "p1"), shell);
   assert.equal(shell.parentNode?.id, "e2");
   assert.equal(shell.firstElementChild?.getAttribute("data-version"), "e2");
   assert.equal(elementById(section, "e1").querySelector("#p1"), null);
   assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
   assert.equal(section.getAttribute("data-th"), next.th);
+});
+
+test("an open panel note follows its key in the loaded Overview preview without blocking a version", () => {
+  const { ctx, section, receive, version, doc, swaps } = transitionFixture();
+  const shell = elementById(section, "p1"), pen = shell.querySelector(".pfmention")!;
+  pen.setAttribute("aria-expanded", "true");
+  const target = { key: "panel:alpha:p1", anchorEl: pen, anchorSelector: 'button[data-bpc-key="panel:alpha:p1"]' };
+  const popup = { isOpen: () => true, currentTarget: () => target, getValue: () => "unsent",
+    _scheduleRepositionOnFrame() { positions++; } };
+  let positions = 0, syncs = 0;
+  ctx.BoardPopupComposer = { shared: () => popup };
+  ctx.WsOverview = { holding: () => true, previewNode: () => section,
+    syncPlaceholder(node: TestElement) { assert.equal(node, section); syncs++; } };
+  ctx.doc.getElementById = (id: string) => elementById(section, id);
+  const editor = doc.createElement("textarea");
+  doc.body.appendChild(editor);
+  setActiveElement(doc, editor);
+  receive({ topic_upserts: { alpha: version() } }).write();
+  assert.equal(shell.parentNode?.id, "e2");
+  assert.notEqual(target.anchorEl, pen);
+  assert.equal(target.anchorEl, shell.querySelector(".pfmention"));
+  assert.equal(target.anchorEl.getAttribute("aria-expanded"), "true");
+  assert.equal(doc.doc.activeElement, editor.dom);
+  assert.deepEqual([positions, syncs, swaps.length], [1, 1, 0]);
+});
+
+test("a later revision-only event rechecks a held panel after missed frame, IME or draft release", () => {
+  for (const source of ["frame", "ime", "draft"]) {
+    const { ctx, section, receive, version, doc, commits } = transitionFixture();
+    const shell = elementById(section, "p1");
+    const field = doc.createElement("textarea");
+    shell.appendChild(field);
+    let held = true;
+    ctx.WsBoardSelection = { frameIn: (el: TestElement) => source === "frame" && held && el === shell,
+      activeIn: () => source === "frame" && held };
+    if (source === "ime") doc.emit("compositionstart", { target: field });
+    if (source === "draft") setDraft(field, "local");
+    receive({ topic_upserts: { alpha: version() } }).write();
+    assert.equal(shell.parentNode?.id, "e1", source);
+    assert.equal(ctx.boardPending.alpha, source === "frame" ? "selection" : "edit");
+    held = false;
+    if (source === "ime") doc.emit("compositionend", { target: field });
+    setDraft(field, "");
+    receive({}).write();
+    assert.equal(shell.parentNode?.id, "e2", source);
+    assert.deepEqual(Object.keys(ctx.boardPending), []);
+    assert.deepEqual(commits, [2, 0]);
+  }
 });
 
 test("a transferred panel keeps the reader's fold on its header, chevron and body", () => {
@@ -1416,6 +1533,73 @@ test("a transferred panel keeps the reader's fold on its header, chevron and bod
       assert.equal(shell.querySelector(button)?.getAttribute("aria-expanded"), String(open), button);
     }
     assert.equal(shell.querySelector(":scope > .entry-body")?.hasAttribute("hidden"), !open);
+  }
+});
+
+test("a newly historical panel starts closed whether projected or outside the tail", () => {
+  for (const projected of [true, false]) {
+    const { section, stats, receive, version } = transitionFixture();
+    const current = elementById(section, "p1"), article = elementById(section, "e1");
+    const body = current.querySelector(".entry-body")!;
+    const next = version();
+    if (!projected) {
+      delete next.nodes.e1;
+      delete next.entries.e1;
+      next.entries_order.shift();
+    }
+    receive({ topic_upserts: { alpha: next } }).write();
+    assert.deepEqual([stats.slow, stats.fallback], [0, 0]);
+    assert.equal(elementById(section, "e1"), article);
+    assert.equal(elementById(section, "p1"), current);
+    assert.equal(current.parentNode?.id, "e2");
+    const history = article.querySelector(".entry-panel")!;
+    assert.equal(history.querySelector(".entry-body"), body);
+    for (const shell of [current, history]) {
+      const open = shell === current;
+      assert.equal(shell.hasAttribute("data-open"), open);
+      assert.equal(shell.querySelector(".entry-body")?.hasAttribute("hidden"), !open);
+      assert.equal(shell.querySelector(".entry-panel-head")?.getAttribute("aria-expanded"), String(open));
+      assert.equal(shell.querySelector(".pchev")?.getAttribute("aria-expanded"), String(open));
+    }
+  }
+});
+
+test("adapter keeps a departing visible topic separate from the latest projection until it returns", () => {
+  const { ctx, receive, initial, section, beta, placements, ctrl } = transitionFixture();
+  const visible = new Map([["alpha", section], ["beta", beta]]);
+  ctx.window.WsBoardAnchor = { captureOrder: () => new Map(visible) };
+  const departure = receive({ topic_order: ["beta"], topic_removes: ["alpha"] });
+  departure.write();
+  assert.deepEqual(ctrl.order(), ["beta"]);
+  assert.equal(departure.input.topics.alpha, undefined);
+  assert.equal(ctx.boardRendered.projections.alpha, initial.projections.alpha);
+  assert.ok(ctx.boardRendered.presentation.missing.has("alpha"));
+  assert.equal(placements[0]![0], section.dom);
+  const back = receive({ topic_order: ["alpha", "beta"], topic_upserts: { alpha: initial.projections.alpha } });
+  back.write();
+  assert.equal(ctx.boardRendered, back.input);
+  assert.equal(ctx.boardRendered.presentation, undefined);
+  assert.equal(ctx.boardJsonStats.fallback, 0);
+});
+
+test("adapter retains visible roots in both placement modes and releases against the latest revision", () => {
+  for (const connectedMove of [false, true]) {
+    const { ctx, receive, section, beta, placements, ctrl } = transitionFixture();
+    const visible = new Map([["alpha", section], ["beta", beta]]);
+    ctx.window.WsBoardAnchor = { captureOrder: () => new Map(visible) };
+    if (!connectedMove) ctx.region("board").moveBefore = undefined;
+    const latest = receive({ topic_order: ["beta", "alpha"] });
+    latest.write();
+    assert.deepEqual(ctrl.order(), ["beta", "alpha"]);
+    assert.equal(placements[0]![0], section.dom);
+    assert.equal(placements[0]![1], beta);
+    assert.equal(ctx.boardRendered.presentation.watch.size, 2);
+    assert.equal(latest.input.presentation, undefined);
+    visible.delete("alpha");
+    ctx.boardJsonPrepare(latest.input.rev, latest.input)();
+    assert.equal(placements[1]![0], beta);
+    assert.equal(placements[1]![1], section.dom);
+    assert.equal(ctx.boardRendered, latest.input);
   }
 });
 
@@ -1485,6 +1669,8 @@ test("held panel keeps its alias while the log and virtual header advance, then 
   assert.deepEqual(Object.keys(ctx.boardPending), ["alpha"]);
   assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
   assert.equal(ctx.boardRendered.projections.alpha.entries.p1.node, "e1");
+  assert.equal(ctrl.applied("alpha")!.nodes.e2, undefined);
+  assert.deepEqual(ctrl.applied("alpha")!.nodes.live!.children, ["e1", "e3"]);
   assert.equal(input.projections.alpha.entries.p1.node, "e2");
   assert.equal(ctx.boardLatest.html.projections.alpha, input.projections.alpha);
   assert.deepEqual(commits, [2]);
@@ -1499,7 +1685,7 @@ test("held panel keeps its alias while the log and virtual header advance, then 
   assert.equal(elementById(section, "e3"), safe);
   assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
   assert.deepEqual(Object.keys(ctx.boardPending), []);
-  assert.deepEqual(commits, [2], "releasing a held leaf never replays arrivals");
+  assert.deepEqual(commits, [2, 0], "releasing a held leaf never replays arrivals");
   assert.deepEqual([stats.retries, stats.mutations, stats.slow, stats.fallback, swaps.length], [1, 5, 0, 0, 0]);
 });
 
@@ -1509,16 +1695,16 @@ test("adapter rejects ambiguous panel identity before touching the live article 
   shell.id = "wrong-panel";
   const before = section.dom.outerHTML;
   const { input, write } = receive({ topic_upserts: { alpha: version() } });
-  write();
-  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, stats.mutations], [1, 1, 1, 0]);
-  assert.deepEqual(swaps, [input.rev]);
+  assert.throws(write, /keyed surface/);
+  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, stats.mutations], [0, 0, 1, 0]);
+  assert.deepEqual(swaps, []);
   assert.equal(section.dom.outerHTML, before);
   assert.equal(ctx.boardRendered.hashes.alpha, initial.hashes.alpha);
   assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
   assert.notEqual(ctx.boardRendered.hashes.alpha, ctrl.topic("alpha")!.th);
 });
 
-test("a protected virtual head retries against its displayed revision and refuses changed body bytes", () => {
+test("a protected virtual head retries against its displayed revision and stashes changed body bytes", () => {
   const { ctx, ctrl, doc, beta, head, header, receive, stats, initial, swaps } = transitionFixture();
   assert.equal(ctx.virtualCollapse(beta), true);
   const selection = setSelection(doc, head);
@@ -1537,13 +1723,14 @@ test("a protected virtual head retries against its displayed revision and refuse
   const changed = structuredClone(next);
   changed.th = "0000000000000004";
   changed.nodes.body!.ref = "replacement";
+  ctx.virtualIsNearNode = () => false;
   const fault = receive({ topic_upserts: { beta: changed },
     content_dict: { replacement: { hash: "replacement", kind: "node", html: '<div class="tdoc">new</div>' } } });
   fault.write();
-  assert.deepEqual(swaps, [fault.input.rev]);
-  assert.deepEqual([stats.slowReasons.virtual, stats.mutations], [1, 1]);
-  assert.equal(ctx.boardRendered.projections.beta, input.projections.beta);
-  assert.equal(ctx.boardBodyCache.get("beta").revision, next.th);
+  assert.deepEqual(swaps, []);
+  assert.deepEqual([stats.slowReasons.virtual, stats.mutations], [0, 2]);
+  assert.equal(ctx.boardRendered.projections.beta, changed);
+  assert.equal(ctx.boardBodyCache.get("beta").revision, changed.th);
 });
 
 test("motion offers only modified live leaves and stops collecting after a second edit", () => {
@@ -1621,4 +1808,268 @@ test("a burst retires its first observer and a missed intersection cannot replay
   assert.equal(disconnected, 2);
   assert.equal(ctx.boardMotionActive, null);
   assert.equal(row.hasAttribute("data-wb-motion"), false);
+});
+
+const liveOptions = { isProtected: defaultIsProtected, wsT: (key: string) => key };
+
+function mountedTimeline() {
+  const { section, host, doc, prev, dict } = boardFixture([]);
+  section.className = "topic docked";
+  const wrapper = doc.createElement("div");
+  wrapper.className = "gal-pbody";
+  section.appendChild(wrapper);
+  const stream = parseRoot(doc, '<div class="topic-stream"><div class="wb-history"><div class="mhead"><span class="n">1</span></div></div></div>');
+  wrapper.appendChild(stream);
+  stream.firstElementChild!.appendChild(host);
+  const next = structuredClone(prev);
+  next.th = "0000000000000002";
+  next.nodes.topic!.children = ["stream"];
+  next.nodes.stream = { kind: "stream", ref: "stream", match: ".topic-stream", children: ["history"] };
+  next.nodes.history = { kind: "stream", ref: "history", match: ".wb-history", children: ["live"] };
+  putFragment(dict, "root", '<section class="topic" data-topic="alpha" data-state="ready"><wb-children></wb-children></section>');
+  putFragment(dict, "stream", '<div class="topic-stream"><wb-children></wb-children></div>');
+  putFragment(dict, "history", '<div class="wb-history"><div class="mhead"><span class="n">2</span></div><wb-children></wb-children></div>');
+  function row(id: string, html: string) {
+    next.nodes.live!.children!.push("row:" + id);
+    next.nodes["row:" + id] = { kind: "row", ref: "row:" + id, match: '.timeline-row[data-row="' + id + '"]', children: [id] };
+    putFragment(dict, "row:" + id, '<div class="timeline-row" data-row="' + id + '"><wb-children></wb-children></div>');
+    next.nodes[id] = { kind: "entry", ref: id, match: "#" + id };
+    next.entries_order.push(id);
+    next.entries[id] = { node: id, kind: "log" };
+    putFragment(dict, id, html);
+  }
+  function mount(id: string, html: string) {
+    const root = parseRoot(doc, '<div class="timeline-row" data-row="' + id + '">' + html + '</div>');
+    host.appendChild(root);
+    return root;
+  }
+  return { section, doc, wrapper, host, next, dict, row, mount };
+}
+
+test("unadopted docked shell retries only selected header text and preserves the reply editor", () => {
+  const { section, doc, wrapper, next, dict } = mountedTimeline();
+  const header = (name: string, eta: string) =>
+    '<div class="tophead"><div class="tbar"><span class="tname">' + name + '</span><span class="eta">' + eta + '</span></div></div>';
+  const head = parseRoot(doc, header("old", "10"));
+  section.insertBefore(head, wrapper);
+  const editor = parseRoot(doc, '<div class="wb-treply"><textarea class="wb-treply-input"></textarea></div>');
+  wrapper.appendChild(editor);
+  const input = editor.firstElementChild!;
+  setDraft(input, "unfinished");
+  next.nodes.topic!.children = ["head", "stream", "treply"];
+  next.nodes.head = { kind: "head", ref: "head", match: ".tophead" };
+  next.nodes.treply = { kind: "static", ref: "treply", match: ".wb-treply" };
+  putFragment(dict, "head", header("new", "5"));
+  putFragment(dict, "treply", '<div class="wb-treply" data-treply-label="updated"></div>');
+  const title = head.querySelector(".tname")!, selection = setSelection(doc, title);
+  const first = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+  assert.deepEqual(first.deferred, ["head"]);
+  assert.equal(title.textContent, "old");
+  assert.equal(head.querySelector(".eta")!.textContent, "5");
+  assert.equal(section.getAttribute("data-state"), "ready");
+  assert.ok(section.classList.contains("docked"));
+  assert.equal(section.querySelector(".n")!.textContent, "2");
+  selection.collapse();
+  assert.equal(patchTopicDOM(section.dom, first.appliedProjection!, next, dict, liveOptions).status, "patched");
+  assert.equal(title.textContent, "new");
+  assert.equal(section.querySelector(".wb-treply-input"), input);
+  assert.equal(fieldValue(input), "unfinished");
+});
+
+test("unadopted duplicate shells fail before insertion or hydration", () => {
+  const { section, doc, wrapper, row, next, dict } = mountedTimeline();
+  row("e1", '<article data-entry="e1" id="e1"></article>');
+  wrapper.appendChild(parseRoot(doc, '<div class="topic-stream"></div>'));
+  const before = section.dom.outerHTML;
+  const result = patchTopicDOM(section.dom, undefined, next, dict, { ...liveOptions, hydrate: () => assert.fail("unexpected insertion") });
+  assert.equal(result.status, "fallback");
+  assert.equal(result.mutations, 0);
+  assert.equal(section.dom.outerHTML, before);
+});
+
+test("sliding tail retains range cursors, merged folds, spacer membership and selected derived parts", () => {
+  const { section, doc, host, row, mount, next, dict } = mountedTimeline();
+  const gap = parseRoot(doc, '<div class="history-gap" data-after="0" data-before="17" data-count="2"></div>');
+  host.appendChild(gap);
+  const spacer = doc.createElement("div");
+  spacer.className = "wb-history-spacer";
+  host.appendChild(spacer);
+  const article = (id: string, ref: string) => '<article class="wb-entry" id="' + id + '" data-entry="' + id +
+    '"><div class="entry-text"><a class="wbref" href="#' + ref + '">' + ref + '</a><time class="entry-at">' + ref + '</time></div></article>';
+  const fold = mount("e28", '<details class="system-run" open="">' + article("e28", "old") + article("e40", "old") + '</details>');
+  const body = elementById(fold, "e40").firstElementChild!, link = body.querySelector(".wbref")!;
+  const selection = setSelection(doc, link);
+  next.nodes.live!.children = ["gap:0:40"];
+  next.nodes["gap:0:40"] = { kind: "gap", match: ".history-gap", ref: "gap" };
+  putFragment(dict, "gap", '<div class="history-gap" data-after="0" data-before="40" data-count="4"></div>');
+  row("e40", article("e40", "new"));
+  row("e53", article("e53", "new"));
+  const opts = { ...liveOptions, evictedEntries: () => ["e17"] };
+  const first = patchTopicDOM(section.dom, undefined, next, dict, opts);
+  assert.deepEqual(first.deferred, ["e40"]);
+  assert.equal(link.getAttribute("href"), "#old");
+  assert.equal(body.querySelector("time")!.textContent, "new");
+  const newest = elementById(host, "e53");
+  assert.deepEqual(host.children.map(el => el.getAttribute("data-row")), [null, null, "e28", "e53"]);
+  selection.collapse();
+  assert.equal(patchTopicDOM(section.dom, first.appliedProjection!, next, dict, opts).status, "patched");
+  assert.equal(link.getAttribute("href"), "#new");
+  const later = structuredClone(next);
+  later.th = "0000000000000003";
+  later.nodes.live!.children = ["gap:0:53", "row:e53"];
+  later.nodes["gap:0:53"] = { kind: "gap", match: ".history-gap", ref: "later" };
+  putFragment(dict, "later", '<div class="history-gap" data-after="0" data-before="53" data-count="5"></div>');
+  delete later.nodes["gap:0:40"];
+  delete later.nodes["row:e40"];
+  delete later.nodes.e40;
+  delete later.entries.e40;
+  later.entries_order = ["e53"];
+  const result = patchTopicDOM(section.dom, next, later, dict, opts);
+  assert.equal(result.appliedProjection, later);
+  assert.deepEqual(host.children, [gap, spacer, fold, newest.parentNode]);
+  assert.equal(gap.getAttribute("data-before"), "17");
+  assert.equal(elementById(host, "e40").firstElementChild, body);
+  assert.ok(fold.firstElementChild!.hasAttribute("open"));
+  assert.equal(host.querySelectorAll("#e53").length, 1);
+});
+
+test("unadopted panel advance keeps the historical article and body through frame handoff", () => {
+  const { section, row, mount, next, dict } = mountedTimeline();
+  const panel = (id: string, current: boolean) =>
+    '<article class="wb-entry" data-panel="p2" id="' + id + '" data-entry="' + id + '"><div class="entry-panel"' +
+    (current ? ' id="p2" data-open=""' : "") + '><div class="entry-body"><div class="doc-frame" data-srcdoc="' + id + '"></div></div></div></article>';
+  const old = mount("e2", panel("e2", true)).firstElementChild!;
+  const shell = old.firstElementChild!, body = shell.firstElementChild!, frame = body.firstElementChild!;
+  row("e2", panel("e2", false));
+  row("e9", panel("e9", true));
+  next.entries.e2 = { node: "e2", kind: "panel", panel: "p2", historical: true };
+  next.entries.p2 = next.entries.e9 = { node: "e9", kind: "panel", panel: "p2" };
+  let transfers = 0;
+  const result = patchTopicDOM(section.dom, undefined, next, dict, { ...liveOptions, replacePanelFrame(outgoing, incoming) {
+    ++transfers;
+    assert.equal(outgoing, frame.dom);
+    assert.equal(incoming.getAttribute("data-srcdoc"), "e9");
+    incoming.parentElement!.moveBefore(outgoing, incoming);
+  } });
+  assert.equal(result.status, "patched");
+  assert.equal(transfers, 1);
+  assert.equal(elementById(section, "e2"), old);
+  assert.equal(old.querySelector(".entry-body"), body);
+  assert.equal(elementById(section, "p2"), shell);
+  assert.equal(shell.parentElement?.id, "e9");
+  assert.equal(shell.querySelector(".doc-frame"), frame);
+});
+
+test("range derived refresh expires only the mockup frame, with selection release and one handoff", () => {
+  const doc = patcherDocument();
+  const markup = (body: string) => '<article data-entry="e6"><div class="entry-panel"><div class="entry-body">' + body + '</div></div></article>';
+  const live = parseRoot(doc, markup('<div class="mockup-wrap"><div class="doc-frame mockup-frame" data-mockup-src="old"></div></div>'));
+  const incoming = () => parseRoot(doc, markup('<div class="doc-frame" data-srcdoc="expired"></div>'));
+  const body = live.querySelector(".entry-body")!, frame = body.querySelector(".doc-frame")!;
+  const selection = setSelection(doc, frame);
+  let transfers = 0;
+  const patch = () => boardJson.patchEntryDerived(live.dom, incoming().dom, { replacePanelFrame(old, fresh) {
+    ++transfers;
+    fresh.parentElement!.moveBefore(old, fresh);
+    fresh.classList.add("doc-frame-next");
+  } });
+  assert.ok(patch().deferred);
+  assert.equal(transfers, 0);
+  selection.collapse();
+  assert.equal(patch().deferred, false);
+  assert.equal(transfers, 1);
+  assert.equal(live.querySelector(".entry-body"), body);
+  assert.equal(frame.parentElement, body);
+  assert.equal(body.querySelector(".mockup-wrap"), null);
+  assert.equal(patch().mutations, 0);
+});
+
+test("pairing and unpairing move the original reply and its hydrated body after selection release", () => {
+  const { doc, section, host, row, mount, next, dict } = mountedTimeline();
+  const standalone = '<article class="wb-entry" data-entry="e4" id="e4"><div class="wb-rcard"><div class="wb-rbody">reply</div></div></article>';
+  const reply = mount("e4", standalone).firstElementChild!, body = reply.querySelector(".wb-rbody")!;
+  const panel = (paired: boolean) => '<article class="wb-entry" id="e5" data-entry="e5" data-panel="p1"' +
+    (paired ? ' data-reply-entry="e4"' : '') + '><div class="entry-panel" id="p1">' +
+    (paired ? '<div class="wb-pair-reply" id="e4" data-entry="e4"><div class="wb-rbody">reply</div></div>' : '') + '</div></article>';
+  row("e5", panel(true));
+  next.entries.p1 = next.entries.e5 = { node: "e5", kind: "panel", panel: "p1" };
+  next.entries.e4 = { node: "e5", kind: "reply", parent: "e5" };
+  const selection = setSelection(doc, body);
+  const held = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+  assert.deepEqual(held.deferred, ["e5"]);
+  assert.equal(host.querySelectorAll("#e4").length, 1);
+  assert.equal(reply.parentElement?.getAttribute("data-row"), "e4");
+  selection.collapse();
+  assert.equal(patchTopicDOM(section.dom, held.appliedProjection!, next, dict, liveOptions).status, "patched");
+  assert.equal(reply.parentElement?.id, "p1");
+  assert.equal(reply.querySelector(".wb-rbody"), body);
+  assert.equal(host.children.length, 1);
+  const paired = structuredClone(next);
+  row("e4", standalone);
+  next.nodes.live!.children!.reverse();
+  next.nodes.e5!.ref = "separate";
+  putFragment(dict, "separate", panel(false));
+  next.th = "0000000000000003";
+  assert.equal(patchTopicDOM(section.dom, paired, next, dict, liveOptions).status, "patched");
+  assert.deepEqual(host.children.map(e => e.getAttribute("data-row")), ["e4", "e5"]);
+  assert.equal(elementById(host, "e4"), reply);
+  assert.equal(reply.querySelector(".wb-rbody"), body);
+  assert.equal(host.querySelectorAll("#e4").length, 1);
+});
+
+test("settlement waits for explicit draft resolution without duplicating the mounted history item", () => {
+  const { doc, section, wrapper, row, mount, next, dict } = mountedTimeline();
+  const asks = parseRoot(doc, '<div class="wb-asks"><div class="card policy" id="item-7" data-id="7"><textarea></textarea></div></div>');
+  wrapper.appendChild(asks);
+  const card = asks.firstElementChild!, field = card.querySelector("textarea")!;
+  setDraft(field, "answer");
+  const question = (state: string) => '<article class="wb-entry timeline-ask" data-entry="e8" data-history-item="7" id="e8">' +
+    '<div class="wb-hitem" data-state="' + state + '"' + (state === "settled" ? ' id="item-7"' : '') + '>' + state + '</div></article>';
+  const original = mount("e8", question("open")).firstElementChild!;
+  row("e8", question("settled"));
+  next.nodes["row:e8"]!.children = ["ask:7"];
+  next.nodes["ask:7"] = { kind: "ask", ref: "e8", match: '[data-history-item="7"]' };
+  delete next.nodes.e8;
+  next.entries.e8 = { node: "ask:7", kind: "system", item: "item-7" };
+  next.settled_items = [{ id: "item-7", class: "policy", status: "answered", node: "ask:7" }];
+  row("e9", '<article class="wb-entry" id="e9" data-entry="e9">safe</article>');
+  const first = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+  assert.deepEqual(first.conflicts.map(c => c.kind), ["settled"]);
+  assert.equal(fieldValue(field), "answer");
+  assert.equal(elementById(section, "e9").textContent, "safe");
+  assert.equal(original.firstElementChild?.getAttribute("data-state"), "open");
+  assert.equal(section.querySelectorAll("#item-7").length, 1);
+  const retry = patchTopicDOM(section.dom, first.appliedProjection!, next, dict, liveOptions);
+  assert.equal(retry.status, "deferred");
+  assert.equal(conflictBars(card).length, 1);
+  const resolved = patchTopicDOM(section.dom, retry.appliedProjection!, next, dict, { ...liveOptions, forceKeys: new Set(["item-7"]) });
+  assert.equal(resolved.status, "patched");
+  assert.equal(elementById(section, "e8"), original);
+  assert.equal(elementById(section, "item-7").parentNode, original);
+  assert.equal(section.querySelectorAll("#item-7").length, 1);
+});
+
+test("closing and reopening retain the loaded timeline even when the closed projection omits it", () => {
+  const { section, mount, host, row, next, dict } = mountedTimeline();
+  const entry = '<article class="wb-entry" data-entry="e8" id="e8"><details open=""><p>read</p></details></article>';
+  const loaded = mount("e3", '<article class="wb-entry" data-entry="e3" id="e3"></article>');
+  const tail = mount("e8", entry), details = tail.querySelector("details")!;
+  row("e8", entry);
+  const closed = structuredClone(next);
+  closed.closed = true;
+  closed.th = "0000000000000003";
+  closed.nodes = { topic: { ...next.nodes.topic!, ref: "closed", children: [] } };
+  closed.entries = {};
+  closed.entries_order = [];
+  putFragment(dict, "closed", '<section class="topic closed" data-topic="alpha"><wb-children></wb-children></section>');
+  const result = patchTopicDOM(section.dom, next, closed, dict, liveOptions);
+  assert.equal(result.status, "patched");
+  assert.equal(section.querySelector(".history-live"), host);
+  assert.ok(section.classList.contains("closed"));
+  assert.ok(details.hasAttribute("open"));
+  assert.equal(patchTopicDOM(section.dom, closed, next, dict, liveOptions).status, "patched");
+  assert.deepEqual(host.children, [loaded, tail]);
+  assert.equal(tail.querySelector("details"), details);
+  assert.equal(section.querySelectorAll(".history-live").length, 1);
+  assert.ok(!section.classList.contains("closed"));
 });

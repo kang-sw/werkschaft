@@ -19,6 +19,21 @@ export const DEFAULT_UNPROTECTED_MAX_ENTRIES = 512;
 
 export const TOPIC_HASH_PATTERN = /^[0-9a-f]{16}$/;
 
+// The static reply bar is keyed by topic name and label. patchLeafNode
+// copies only the two label attributes onto the persistent editor.
+function replyLabelOnly(previous: TopicProjection, next: TopicProjection): boolean {
+  const before = previous.nodes.treply, after = next.nodes.treply;
+  if (previous.name !== next.name || previous.label === next.label || previous.closed || next.closed ||
+      before?.kind !== "static" || after?.kind !== "static" ||
+      before.match !== ".wb-treply" || after.match !== before.match ||
+      before.children || after.children || before.slots || after.slots) return false;
+  const root = previous.nodes[previous.root], target = next.nodes[next.root];
+  return previous.root === next.root && root?.kind === "topic" && target?.kind === "topic" &&
+    root.ref === target.ref && root.match === target.match && !!root.children?.includes("treply") &&
+    root.children.length === target.children?.length &&
+    root.children.every((key, i) => key === target.children?.[i]);
+}
+
 // Compare canonical projections, independent of held leaves or mounted ranges.
 // A paired reply can live inside the panel node and be absent from entries_order.
 // Panel aliases, system folds and historical versions are not new messages.
@@ -63,6 +78,7 @@ export function boardUpdateFacts(
           !after.slots?.some((id, i) => before.slots?.[i] !== id) &&
           before.children?.length === after.children?.length &&
           !after.children?.some((id, i) => before.children?.[i] !== id)) continue;
+      if (key === "treply" && replyLabelOnly(previous, next)) continue;
       layout = true;
       if (!modified) break;
       const id = modifiedCard(previous, next, key);

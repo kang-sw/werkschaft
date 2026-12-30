@@ -50,6 +50,7 @@ export interface PatchTopicOptions extends ConflictActions {
   readonly replaceSlot?: ReplaceSlotFn;
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
   readonly isPanelProtected?: IsProtectedFn;
+  readonly evictedEntries?: (history: Element) => Iterable<string>;
   readonly forceKeys?: ReadonlySet<string>;
 }
 
@@ -273,6 +274,7 @@ export function locatePrevTree(
   prev: TopicProjection,
   dict: FragmentLookup,
   unchanged: ReadonlySet<string>,
+  historyKey?: string,
 ): { nodes: Map<string, Element>; shells: Map<string, LocatedShell> } | null {
   const doc = section.ownerDocument;
   const rootNode = prev.nodes[prev.root];
@@ -288,9 +290,11 @@ export function locatePrevTree(
     nodes.set(key, liveEl);
     if (!isShellKind(node.kind) || unchanged.has(key)) return true;
 
-    const frag = dict.get(node.ref);
-    if (!frag) return false;
-    const structure = inspectShellFragment(doc, frag.html ?? "");
+    if (key === historyKey) return true;
+    // An unadopted SSR section has no fragment hashes. All of its keyed
+    // children are direct children, apart from the dock wrapper below.
+    const structure = node.ref ? inspectShellFragment(doc, dict.get(node.ref)?.html ?? "")
+      : { hostPath: [], prefixElements: 0 };
     if (!structure) return false;
     const host = resolveLiveShellHost(liveEl, structure.hostPath);
     if (!host) return false;

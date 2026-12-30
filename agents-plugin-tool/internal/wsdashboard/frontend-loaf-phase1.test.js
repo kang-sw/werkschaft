@@ -125,16 +125,15 @@ test("burst keeps latest per region and preserves last-arrival order across task
 });
 test("board math hydrates inserted roots during apply, after all region preparations",()=>{
   const w=queueWorld(),c=w.c,log=[],inserted=[{}];
-  Object.assign(c,{boardLatest:null,boardRendered:null,boardOffered:null,boardRelease:false,ctext:null,mpend:null,
+  Object.assign(c,{boardLatest:null,boardRendered:null,ctext:null,mpend:null,
     boardInputFull:html=>html,boardStageInput:html=>html,
     readAnswers:()=>null,frameHeights:()=>null,captureBoardHistory:()=>null,anchorCards:()=>[],
     boardKeep:()=>({h:{apply:()=>log.push("keep"),end:()=>log.push("end")}}),
     morphBoard:()=>{log.push("morph");return inserted;},q:()=>[],
     mermaid:roots=>{assert.equal(roots,inserted);log.push("mermaid");},
     math:roots=>{assert.equal(roots,inserted);log.push("math");}});
-  for(const n of ["bandBoard","watchBoard","setFrameHeights","mountFrames","writeAnswers","indexFrames",
-    "bindCapsuleNotes","syncChips","applySent","anchorSettle","boardRecordPending","boardPendingBadge",
-    "boardHoldIndicators","boardReturnApply","boardApplied"])c[n]=()=>{};
+  for(const n of ["bandBoard","setFrameHeights","mountFrames","writeAnswers","indexFrames",
+    "bindCapsuleNotes","syncChips","applySent","anchorSettle","boardReturnApply","boardApplied"])c[n]=()=>{};
   const apply=c.prepareSwap("board","b1","incoming");
   c.prepareSwap("sessions","s1","session");
   assert.deepEqual(log,[],"preparation never morphs or hydrates math");
@@ -218,13 +217,13 @@ test("deferred tasks suspend while hidden or paused, resume on signals, and leav
 });
 // The capture's center line: band top 20 (padTop) to bottom 900, so y = 460.
 function captureWorld(cards,hits,styles){
-  const col={contains:()=>true,clientTop:0,getBoundingClientRect:()=>({top:0,bottom:900,left:0,right:500,width:500})};
+  const col={id:"bcol",classList:{contains:()=>false},contains:()=>true,clientWidth:500,clientHeight:900,clientTop:0,getBoundingClientRect:()=>({top:0,bottom:900,left:0,right:500,width:500})};
   const c={anchorSized:{padTop:20},anchorRailInset:()=>0,anchorBotReserve:()=>0,window:{innerHeight:0},
     BoardViewport:{visibleNodes:()=>cards.slice(40,50)},doc:{elementsFromPoint:()=>hits},
     anchorOwner(n){for(let p=n;p;p=p.parentElement)if(cards.includes(p))return p;return null;},
     anchorId:n=>String(cards.indexOf(n)),
     getComputedStyle(n){if(styles)styles.set(n,(styles.get(n)||0)+1);return {display:"block",visibility:"visible",position:"static"};}};
-  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","anchorBand","boardReadingCapture"])vm.runInContext(fn("dashboard-board-anchor.js",n),c);
+  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","anchorBand","boardReadingBand","boardReadingAsk","boardReadingCapture"])vm.runInContext(fn("dashboard-board-anchor.js",n),c);
   return {c,col};
 }
 test("reading capture off any card takes the nearest drawn card and memoizes ancestor probes",()=>{
@@ -583,7 +582,7 @@ test("board stage crumbs accumulate per node without changing reads or call orde
     const frames = nodes.map(() => ({}));
     Object.assign(c, {
       performance: {now: () => clock}, Date, boardLatest: null, boardRendered: null,
-      boardOffered: null, boardRelease: false, ctext: {}, mpend: null,
+      ctext: {}, mpend: null,
       boardInputFull: x => x, boardStageInput: x => x,
       readAnswers: call("readAnswers"), frameHeights: call("frameHeights"),
       captureBoardHistory: call("captureBoardHistory"), anchorCards: call("anchorCards"),
@@ -593,12 +592,12 @@ test("board stage crumbs accumulate per node without changing reads or call orde
       wbHistory: Object.fromEntries(["sweep","init","restore","refreshImages"].map(n => [n, call("history."+n)])),
       WsCards: {decorate: call("decorate")},
       WsPanelCard: {sync: call("panel.sync")}, wbForm: call("form"),
-      WsOverview: {refresh: call("overview.refresh")}
+      wbPill: {update: call("pill.update")}, WsOverview: {refresh: call("overview.refresh")}
     });
-    for (const n of ["bandBoard","watchBoard","virtualRestoreOpen","restoreOpen","fmtTimes","sweepOutImgs",
+    for (const n of ["bandBoard","virtualRestoreOpen","restoreOpen","fmtTimes","sweepOutImgs",
       "setFrameHeights","mountFrames","writeAnswers","indexFrames","bindCapsuleNotes","mermaid","math",
       "syncChips","syncMarkers","renderImgs","applySent","syncWbUpdateItems","anchorSettle",
-      "boardRecordPending","boardPendingBadge","boardHoldIndicators","boardReturnApply","boardApplied",
+      "boardReturnApply","boardApplied",
       "restoreScroll"]) c[n] = call(n);
     if (instrumented) { vm.runInContext(source("dashboard-jank.js"), c); c.WsJank.start(); }
     else c.performance.now = () => { throw Error("absent recorder must never read the clock"); };
@@ -617,7 +616,7 @@ test("board stage crumbs accumulate per node without changing reads or call orde
   assert.ok(measured.frames.slice(1).every(f => f.wbKeep));
   const crumbs = Array.from(measured.c.WsJank.getCrumbs()).filter(c => c.op === "apply");
   assert.deepEqual(crumbs.map(c => c.phase), ["capture","morph","history","disclosure","frames","answers","decoration","post","settle"]);
-  const expected = {capture:15, morph:15, history:18, disclosure:27, frames:15, answers:9, decoration:6, post:36, settle:27};
+  const expected = {capture:15, morph:15, history:18, disclosure:21, frames:15, answers:9, decoration:6, post:36, settle:18};
   for (const crumb of crumbs) {
     assert.equal(crumb.kind, "board");
     assert.equal(crumb.region, "board");
@@ -645,15 +644,14 @@ test("board region incarnation is current before history restore and older marke
   const w=queueWorld(),c=w.c,restored=[];
   let incarnation="old", incoming="new", marker=null;
   c.root.setAttribute=(k,v)=>{if(k==="data-board-incarnation")incarnation=v;};
-  Object.assign(c,{boardLatest:null,boardRendered:null,boardOffered:null,boardRelease:false,ctext:null,mpend:null,
+  Object.assign(c,{boardLatest:null,boardRendered:null,ctext:null,mpend:null,
     boardInputFull:x=>x,boardStageInput:x=>x,
     readAnswers:()=>null,frameHeights:()=>null,captureBoardHistory:()=>null,anchorCards:()=>[],
     boardKeep:()=>({h:{apply(){},end(){}}}),q:()=>[],
     morphBoard:()=>{marker=incoming===null?null:{getAttribute:()=>incoming};return [{tagName:"SECTION"}];},
     wbHistory:{sweep(){},init(){},restore(){restored.push(incarnation);},refreshImages(){}}});
-  for(const n of ["bandBoard","watchBoard","setFrameHeights","mountFrames","writeAnswers","indexFrames",
-    "bindCapsuleNotes","syncChips","applySent","anchorSettle","boardRecordPending","boardPendingBadge",
-    "boardHoldIndicators","boardReturnApply","boardApplied","mermaid","math"])c[n]=()=>{};
+  for(const n of ["bandBoard","setFrameHeights","mountFrames","writeAnswers","indexFrames",
+    "bindCapsuleNotes","syncChips","applySent","anchorSettle","boardReturnApply","boardApplied","mermaid","math"])c[n]=()=>{};
   c.region("board").querySelector=sel=>{assert.equal(sel,'template[data-history-images][data-board-incarnation]');return marker;};
   c.applyRegions([{name:"board",hash:"one",html:"incoming"}]);
   assert.equal(incarnation,"new");assert.deepEqual(restored,["new"]);
