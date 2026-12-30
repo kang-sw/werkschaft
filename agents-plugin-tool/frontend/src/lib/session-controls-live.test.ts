@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test, { afterEach } from 'node:test';
+import test, { afterEach, type TestContext } from 'node:test';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { composer, ownerFor, rail } from './session-controls-live.ts';
@@ -1258,6 +1258,295 @@ test('released state is bounded and evicts the oldest session', () => {
   assert.equal(ownerFor('live-cap-7').info().rev, 0);
   assert.equal(ownerFor('live-cap-8').info().rev, 1, 'the most recent 32 survive');
   assert.equal(ownerFor('live-cap-39').info().rev, 1);
+});
+
+function addSessionGear(dom: any, id: string, worktree?: string) {
+  let root = dom.body.querySelector('#rail');
+  if (!root) {
+    root = dom.document.createElement('aside');
+    root.id = 'rail';
+    dom.body.appendChild(root);
+  }
+  const gear = dom.document.createElement('button');
+  gear.className = 'r-config-gear';
+  gear.dataset.scopeEntry = 'session';
+  gear.dataset.settingsTarget = id;
+  if (worktree !== undefined) gear.dataset.settingsWorktree = worktree;
+  root.appendChild(gear);
+  return gear;
+}
+
+function prepareEntry(value: string, source_scope = 'session', source_inherited?: boolean) {
+  return { key: 'prepare.mode', value, source_scope, ...(source_inherited === undefined ? {} : { source_inherited }) };
+}
+
+function prepareLive(t: TestContext, surface: 'composer' | 'rail', id: string, replies: unknown[]) {
+  const env = setupLive({
+    id, model: false,
+    fetchImpl(url: string, _init: unknown, call: any) {
+      if (!url.startsWith('/api/config/')) return env.dom.route(call);
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+  });
+  const { dom, hooks } = env;
+  addSessionGear(dom, id + '-other', 'wrong-worktree');
+  const host = dom.document.createElement('div');
+  dom.body.appendChild(host);
+  const control = surface === 'rail'
+    ? rail(hooks, host, () => {}, () => {})
+    : composer(hooks, dom.trigger, { on: false, rev: 0 });
+  t.after(() => control.destroy());
+  const owner = ownerFor(id);
+  const calls = () => dom.fetchCalls.filter((c: any) => c.url.startsWith('/api/config/'));
+  async function open(agent = dom.agent) {
+    control.sync(agent);
+    if (surface === 'composer') return openPanel(dom);
+    await flush();
+    return host;
+  }
+  return { ...env, owner, control, calls, open };
+}
+
+function assertPrepareRead(call: any, session: string, worktree: string) {
+  assert.equal(call.method, 'GET');
+  const url = new URL(call.url, 'http://localhost');
+  assert.equal(url.pathname, '/api/config/snapshot');
+  assert.equal(url.searchParams.size, 4);
+  assert.deepEqual(Object.fromEntries(url.searchParams), { scope: 'session', target: session, session, worktree });
+}
+
+for (const surface of ['composer', 'rail'] as const) {
+  test(surface + ' prepare mode binds exact session metadata, sets and resets to an ancestor override', async t => {
+    const id = 'prepare-' + surface;
+    const worktree = surface === 'rail' ? 'folder:plain+one' : 'git:branch&two';
+    const context = { session: id, worktree };
+    const { dom, open, owner, calls, hookState } = prepareLive(t, surface, id, [
+      { scope: 'session', target: id, context, entries: [
+        { key: 'workflow.mode', value: 'wsflow' }, prepareEntry('warn'),
+      ] },
+      { entry: prepareEntry('enforce', 'session', false) },
+      { entry: prepareEntry('shadow', 'session', true) },
+    ]);
+    addSessionGear(dom, id, worktree);
+    const pop = await open();
+    assertPrepareRead(calls()[0], id, worktree);
+    const group = rowIn(pop, 'prepareMode');
+    const reset = group.querySelector('[data-prepare-reset]');
+    assert.equal(reset.hidden, false, 'session source with omitted false is an own override');
+    assert.deepEqual(owner.view(tr).prepare, { mode: 'warn', overridden: true });
+    group.querySelector('[data-prepare-mode="enforce"]').click();
+    await flush();
+    assert.deepEqual(owner.view(tr).prepare, { mode: 'enforce', overridden: true, changed: true });
+    reset.click();
+    await flush();
+    assert.deepEqual(owner.view(tr).prepare, { mode: 'shadow', overridden: false, changed: true });
+    assert.equal(group.querySelector('[data-prepare-mode="shadow"]').getAttribute('aria-checked'), 'true');
+    assert.equal(reset.hidden, true);
+    owner.prepare('');
+    owner.prepare('shadow');
+    const body = { scope: 'session', target: id, context, key: 'prepare.mode' };
+    assert.deepEqual(calls().slice(1).map((c: any) => [c.method, c.url, c.body]), [
+      ['POST', '/api/config/set', { ...body, value: 'enforce' }],
+      ['POST', '/api/config/reset', body],
+    ]);
+    assert.deepEqual(hookState.warn, []);
+  });
+
+  test(surface + ' prepare mode waits for exact late rail metadata and retires a missing gear', async t => {
+    const id = 'late-' + surface;
+    const { dom, open, owner, calls, control, hookState } = prepareLive(t, surface, id, [
+      { entries: [prepareEntry('off', 'builtin')] },
+    ]);
+    const pop = await open();
+    const gear = addSessionGear(dom, id);
+    control.sync(dom.agent);
+    owner.prepare('warn');
+    assert.equal(calls().length, 0);
+    assert.equal(pop.querySelector('[data-control="prepareMode"]'), null);
+    gear.dataset.settingsWorktree = 'late-folder';
+    control.sync(dom.agent);
+    await flush();
+    assertPrepareRead(calls()[0], id, 'late-folder');
+    const group = rowIn(pop, 'prepareMode');
+    assert.equal(group.hidden, false);
+    assert.equal(group.querySelector('[data-prepare-reset]').hidden, true);
+    gear.remove();
+    group.querySelector('[data-prepare-mode="warn"]').click();
+    assert.equal(group.hidden, true);
+    assert.equal(owner.view(tr).prepare, undefined);
+    assert.equal(calls().length, 1);
+    assert.deepEqual(hookState.warn, []);
+  });
+
+  test(surface + ' prepare mode skips read-only viewers, child, companion and inactive sessions', async t => {
+    const id = 'ineligible-' + surface;
+    const { dom, open, owner, calls, control } = prepareLive(t, surface, id, []);
+    addSessionGear(dom, id, 'listed');
+    const pop = await open({ ...dom.agent, can_control: false });
+    for (const change of [
+      { can_control: false }, { lead: false }, { is_child: true }, { parent: {} }, { parent_id: 'parent' },
+      { companion_role: 'sidecar' }, { status: 'closed' }, { status: 'handed_off' },
+    ]) {
+      control.sync({ ...dom.agent, ...change });
+      owner.prepare('warn');
+      assert.equal(pop.querySelector('[data-control="prepareMode"]'), null);
+    }
+    assert.equal(calls().length, 0);
+  });
+
+  for (const [reason, reply, warn] of [
+    ['missing entry', { entries: [{ key: 'workflow.mode', value: 'off' }] }, false],
+    ['404', { status: 404 }, false],
+    ['400', { status: 400 }, true],
+    ['503', { status: 503 }, true],
+    ['transport error', new Error('offline'), true],
+    ['invalid mode', { entries: [prepareEntry('unknown')] }, true],
+    ['mismatched target', { target: 'other', entries: [prepareEntry('warn')] }, true],
+  ] as const) {
+    test(surface + ' prepare mode stays unavailable on snapshot ' + reason, async t => {
+      const id = 'snapshot-' + surface + '-' + reason;
+      const { dom, open, owner, calls, control, hookState } = prepareLive(t, surface, id, [reply]);
+      addSessionGear(dom, id, 'listed');
+      const pop = await open();
+      control.sync({ ...dom.agent });
+      owner.prepare('enforce');
+      owner.prepare('');
+      assert.equal(pop.querySelector('[data-control="prepareMode"]'), null);
+      assert.equal(calls().length, 1, 'no writes or retry on ordinary agent polls');
+      assertPrepareRead(calls()[0], id, 'listed');
+      assert.deepEqual(hookState.warn, warn ? ['js.controls.prepare.read_error'] : []);
+      if (warn) assert.equal(pop.querySelector('.d-sc-notice').textContent, hookState.warn[0]);
+    });
+  }
+
+  test(surface + ' prepare mode rolls back refused set and reset with readable diagnostics', async t => {
+    const id = 'refused-' + surface;
+    const refusal = (message: string) => ({ status: 400, body: { error: { code: 'invalid', message } } });
+    const { dom, open, owner, calls, hookState } = prepareLive(t, surface, id, [
+      { entries: [prepareEntry('off', 'project')] },
+      refusal('Cannot set'), { entry: prepareEntry('warn') }, refusal('Cannot reset'),
+      { status: 502, body: '<html>gateway</html>' }, new Error('offline'),
+    ]);
+    addSessionGear(dom, id, 'listed');
+    const group = rowIn(await open(), 'prepareMode');
+    const warn = group.querySelector('[data-prepare-mode="warn"]');
+    const reset = group.querySelector('[data-prepare-reset]');
+    warn.click();
+    assert.equal(warn.getAttribute('aria-checked'), 'true');
+    assert.equal(warn.getAttribute('aria-disabled'), 'true');
+    reset.click();
+    owner.prepare('shadow');
+    await flush();
+    assert.equal(calls().length, 2, 'pending set suppresses duplicate actions');
+    assert.equal(warn.getAttribute('aria-checked'), 'false');
+    assert.equal(warn.getAttribute('aria-disabled'), 'false');
+    assert.equal(reset.hidden, true);
+    assert.deepEqual(owner.view(tr).prepare, { mode: 'off', overridden: false });
+    assert.deepEqual(hookState.warn, ['Cannot set']);
+    warn.click();
+    await flush();
+    for (const diagnostic of ['Cannot reset', 'js.controls.prepare.write_error', 'js.controls.prepare.write_error']) {
+      reset.click();
+      assert.equal(reset.getAttribute('aria-disabled'), 'true');
+      await flush();
+      assert.equal(reset.hidden, false);
+      assert.equal(reset.getAttribute('aria-disabled'), 'false');
+      assert.equal(hookState.warn.at(-1), diagnostic);
+      assert.deepEqual(owner.view(tr).prepare, { mode: 'warn', overridden: true, changed: true });
+    }
+    assert.equal(hookState.warn.length, 4);
+    assert.equal(calls().length, 6);
+  });
+
+  test(surface + ' prepare mode ignores a late snapshot after the gear changes', async t => {
+    let finish!: (data: unknown) => void;
+    const late = new Promise(resolve => { finish = resolve; });
+    const id = 'stale-read-' + surface;
+    const { dom, open, owner, calls, control, hookState } = prepareLive(t, surface, id, [
+      late, { entries: [prepareEntry('shadow', 'global')] },
+    ]);
+    const gear = addSessionGear(dom, id, 'old');
+    const pop = await open();
+    owner.prepare('warn');
+    assert.equal(calls().length, 1);
+    assert.equal(pop.querySelector('[data-control="prepareMode"]'), null);
+    gear.dataset.settingsWorktree = 'current';
+    control.sync(dom.agent);
+    await flush();
+    assertPrepareRead(calls()[1], id, 'current');
+    assert.equal(calls()[0].init.signal.aborted, true);
+    finish({ entries: [prepareEntry('enforce')] });
+    await flush();
+    assert.deepEqual(owner.view(tr).prepare, { mode: 'shadow', overridden: false });
+    assert.deepEqual(hookState.warn, []);
+  });
+
+  test(surface + ' prepare mode reads fresh state after control returns during a pending write', async t => {
+    let finish!: (data: unknown) => void;
+    const late = new Promise(resolve => { finish = resolve; });
+    const id = 'stale-write-' + surface;
+    const { dom, open, owner, calls, control, hookState } = prepareLive(t, surface, id, [
+      { entries: [prepareEntry('warn')] }, late, { entries: [prepareEntry('off', 'project')] },
+    ]);
+    addSessionGear(dom, id, 'listed');
+    const pop = await open();
+    rowIn(pop, 'prepareMode').querySelector('[data-prepare-mode="enforce"]').click();
+    control.sync({ ...dom.agent, can_control: false });
+    control.sync(dom.agent);
+    await flush();
+    assert.equal(owner.view(tr).prepare, undefined);
+    assert.equal(calls().length, 2, 'a new read must wait for the old write');
+    finish({ status: 500, body: { error: { message: 'stale warning' } } });
+    await flush();
+    assertPrepareRead(calls()[2], id, 'listed');
+    assert.deepEqual(owner.view(tr).prepare, { mode: 'off', overridden: false });
+    assert.deepEqual(hookState.warn, []);
+  });
+}
+
+test('composer prepare mode reopens against the same-origin shell owner and ignores frame gears', async t => {
+  const id = 'prepare-frame';
+  const shell = fixture.createDom();
+  shell.root.dataset.mode = 'shell';
+  const gear = addSessionGear(shell, id, 'shell-folder');
+  let finish!: (data: unknown) => void;
+  const late = new Promise(resolve => { finish = resolve; });
+  const replies = [{ entries: [prepareEntry('warn')] }, late];
+  const { dom, hooks, hookState } = setupLive({
+    id, model: false,
+    fetchImpl: (url: string, _init: unknown, call: any) => url.startsWith('/api/config/')
+      ? replies.shift() : dom.route(call),
+  });
+  addSessionGear(dom, id, 'frame-folder');
+  const owner = ownerFor(id);
+  const lookups: string[] = [];
+  shell.window.WsSessionControls = {
+    ownerFor(target: string) { lookups.push(target); return owner; },
+  };
+  dom.window.parent = shell.window;
+  const control = composer(hooks, dom.trigger, { on: false, rev: 0 });
+  t.after(() => control.destroy());
+  control.sync(dom.agent);
+  assert.deepEqual(lookups, [id]);
+  const reads = () => dom.fetchCalls.filter((c: any) => c.url.startsWith('/api/config/'));
+  assert.equal(reads().length, 0);
+  await openPanel(dom);
+  assertPrepareRead(reads()[0], id, 'shell-folder');
+  assert.equal(owner.view(tr).prepare?.mode, 'warn');
+  dom.trigger.click();
+  gear.dataset.settingsWorktree = 'moved';
+  const reopened = await openPanel(dom);
+  assertPrepareRead(reads()[1], id, 'moved');
+  assert.equal(reopened.querySelector('[data-control="prepareMode"]'), null);
+  dom.trigger.click();
+  assert.equal(reads()[1].init.signal.aborted, true);
+  finish({ status: 500 });
+  await flush();
+  assert.equal(owner.view(tr).prepare, undefined);
+  assert.deepEqual(hookState.warn, []);
+  assert.equal(reads().length, 2);
 });
 
 const workflowHarness = {

@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func settingsTestBackend(t *testing.T) *ConfigBackend {
@@ -51,6 +53,17 @@ func settingsTestBackend(t *testing.T) *ConfigBackend {
 	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{
 		{Key: "workflow.profile", Default: "direct", Harnesses: []string{"codex", "*"}},
 		{Key: "global.test", Default: "a", GlobalOnly: true},
+		{Key: wsconfig.ItemPrepareMode, Type: "enum", Default: "off", NoRepo: true,
+			Enum: []string{"off", "shadow", "warn", "enforce"},
+			Normalize: func(value string) (string, error) {
+				value = strings.ToLower(strings.TrimSpace(value))
+				switch value {
+				case "off", "shadow", "warn", "enforce":
+					return value, nil
+				default:
+					return "", wsconfigservice.ErrInvalid
+				}
+			}},
 		{Key: "agents.tier", Harnesses: []string{"codex", "default"}},
 		{Key: "agent.profile.*", Structured: true, ValidateName: func(string) error { return nil },
 			NormalizeObject: func(any, wsconfig.Scope) (json.RawMessage, error) { return nil, wsconfigservice.ErrInvalid }},
@@ -386,6 +399,378 @@ func TestSettingsSessionGearBindsContainingFolder(t *testing.T) {
 	stale := settingsID("worktree", sub)
 	if result := settingsRequest(t, f.d, http.MethodGet, "/api/config/snapshot?scope=builtin&worktree="+stale+"&session=subsession", "", ""); result.Code != 400 || !strings.Contains(result.Body.String(), "invalid_context") {
 		t.Fatalf("unindexed project worktree = %d %s, want 400 invalid_context", result.Code, result.Body)
+	}
+}
+
+// The route and config service stay real; only the daemon-owned session
+// store is replaced so ancestor inheritance and writer errors are deterministic.
+type settingsPrepareStore struct {
+	own      map[string]map[string]string
+	parents  map[string]string
+	writeErr error
+	writes   int
+	changed  []string
+}
+
+type settingsPrepareWriter struct {
+	store   *settingsPrepareStore
+	replyID string
+}
+
+func (w settingsPrepareWriter) SetOverride(sessionKey, itemKey, value string) error {
+	return w.write(sessionKey, itemKey, value, false)
+}
+
+func (w settingsPrepareWriter) DeleteOverride(sessionKey, itemKey string) error {
+	return w.write(sessionKey, itemKey, "", true)
+}
+
+func (w settingsPrepareWriter) write(sessionKey, itemKey, value string, reset bool) error {
+	if sessionKey != "prepare-test-key-"+w.replyID || itemKey != wsconfig.ItemPrepareMode {
+		return fmt.Errorf("unexpected session write target")
+	}
+	w.store.writes++
+	if w.store.writeErr != nil {
+		return w.store.writeErr
+	}
+	if reset {
+		delete(w.store.own[w.replyID], itemKey)
+	} else {
+		if w.store.own[w.replyID] == nil {
+			w.store.own[w.replyID] = make(map[string]string)
+		}
+		w.store.own[w.replyID][itemKey] = value
+	}
+	return nil
+}
+
+func settingsPrepareFixture(t *testing.T, git bool) (*pageFixture, *settingsPrepareStore, string) {
+	t.Helper()
+	backend := settingsTestBackend(t)
+	store := &settingsPrepareStore{own: make(map[string]map[string]string), parents: make(map[string]string)}
+	backend.Session = func(reg Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool) {
+		effective := make(map[string]string)
+		maps.Copy(effective, store.own[store.parents[reg.ReplyID]])
+		maps.Copy(effective, store.own[reg.ReplyID])
+		return wsconfigservice.SessionLayer{Effective: effective, Own: maps.Clone(store.own[reg.ReplyID])},
+			settingsPrepareWriter{store: store, replyID: reg.ReplyID}, "prepare-test-key-" + reg.ReplyID, true
+	}
+	backend.Changed = func(key string) { store.changed = append(store.changed, key) }
+	f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) {
+		o.Config = backend
+		if git {
+			o.Worktrees = gitWorktreeSource{}
+		}
+	})
+	root := mkDir(t, filepath.Join(f.project, "stored"))
+	if git {
+		_, root = worktreeRepo(t)
+	}
+	if _, err := f.d.workspaces.add(root, git); err != nil {
+		t.Fatal(err)
+	}
+	f.addSession(t, "preparesession", mkDir(t, filepath.Join(root, "nested", "dir")), "selected")
+	f.addSession(t, "prepareancestor", root, "ancestor")
+	f.addSession(t, "preparepeer", root, "peer")
+	if git {
+		// Production registrations carry the common directory even when the
+		// session starts below the worktree root. The rail never probes parents.
+		for _, id := range []string{"preparesession", "prepareancestor", "preparepeer"} {
+			reg, err := ReadRegistration(f.dir, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg.GitCommonDir = filepath.Join(root, ".git")
+			if err := WriteRegistration(f.dir, reg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.d.Index().Refresh()
+		// The production worktree lister reads only while a viewer is present.
+		t.Cleanup(f.d.rail.watch())
+	}
+	worktree := settingsID("worktree", root)
+	wstestutil.Wait(t, "selected session bound to its containing workspace", func() (bool, string) {
+		_, _, sessions := f.d.settingsTargets()
+		return sessions["preparesession"] == worktree, fmt.Sprintf("bound=%q, want=%q", sessions["preparesession"], worktree)
+	})
+	_, worktrees, sessions := f.d.settingsTargets()
+	if _, ok := worktrees[settingsID("worktree", f.project)]; !ok {
+		t.Fatal("fixture must include another valid worktree to test exact membership")
+	}
+	if target, ok := worktrees[worktree]; !ok || target.repo != git || sessions["preparesession"] != worktree {
+		t.Fatalf("session gear membership = %+v, %q; want root %q, repo=%v", target, sessions["preparesession"], root, git)
+	}
+	return f, store, root
+}
+
+func settingsPrepareQuery(target, worktree, session string) string {
+	return "/api/config/snapshot?" + url.Values{
+		"scope": {"session"}, "target": {target}, "worktree": {worktree}, "session": {session},
+	}.Encode()
+}
+
+func settingsPreparePayload(t *testing.T, target, worktree, session string, extra map[string]any) string {
+	t.Helper()
+	body := map[string]any{
+		"scope": "session", "target": target, "key": "prepare.mode",
+		"context": map[string]string{"session": session, "worktree": worktree},
+	}
+	maps.Copy(body, extra)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func settingsPrepareEntry(t *testing.T, raw json.RawMessage, value string, scope wsconfig.Scope, inherited bool) {
+	t.Helper()
+	var entry wsconfigservice.Entry
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Key != "prepare.mode" || entry.Value != value || entry.SourceScope != scope || entry.SourceInherited != inherited || !entry.Editable || entry.Conditional {
+		t.Fatalf("prepare entry = %+v, want %s from %s, inherited=%v", entry, value, scope, inherited)
+	}
+	if entry.Default != "off" || !reflect.DeepEqual(entry.Enum, []string{"off", "shadow", "warn", "enforce"}) {
+		t.Fatalf("prepare default/choices = %v/%v", entry.Default, entry.Enum)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if flag, present := fields["source_inherited"]; present != inherited || (present && string(flag) != "true") {
+		t.Fatalf("source_inherited = %s (present=%v), want true only when inherited", flag, present)
+	}
+	foundSession := false
+	for _, layer := range entry.Layers {
+		if layer.Scope == wsconfig.ScopeSession {
+			foundSession = true
+			if !layer.Evaluated || layer.Present == nil || *layer.Present != (scope == wsconfig.ScopeSession) || layer.Inherited != inherited {
+				t.Fatalf("session layer = %+v", layer)
+			}
+			if scope == wsconfig.ScopeSession {
+				if layer.Value != value || (!inherited && layer.Selected != value) || (inherited && layer.Selected != nil) {
+					t.Fatalf("own/inherited session selection = %+v", layer)
+				}
+			} else if layer.Selected != nil {
+				t.Fatalf("reset left a selected session override: %+v", layer)
+			}
+		}
+	}
+	if !foundSession {
+		t.Fatal("prepare entry omitted the session layer")
+	}
+}
+
+func settingsPrepareSnapshot(t *testing.T, d *Daemon, target, worktree, value string, scope wsconfig.Scope, inherited bool) {
+	t.Helper()
+	got := settingsRequest(t, d, http.MethodGet, settingsPrepareQuery(target, worktree, target), "", "")
+	if got.Code != http.StatusOK {
+		t.Fatalf("prepare snapshot = %d %s", got.Code, got.Body)
+	}
+	var view struct {
+		Entries []json.RawMessage `json:"entries"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, raw := range view.Entries {
+		var key struct {
+			Key string `json:"key"`
+		}
+		if err := json.Unmarshal(raw, &key); err != nil {
+			t.Fatal(err)
+		}
+		if key.Key == "prepare.mode" {
+			found++
+			settingsPrepareEntry(t, raw, value, scope, inherited)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("snapshot has %d prepare.mode entries, want 1", found)
+	}
+}
+
+func settingsPrepareMutation(t *testing.T, d *Daemon, action, body, value string, scope wsconfig.Scope, inherited bool) {
+	t.Helper()
+	got := settingsRequest(t, d, http.MethodPost, "/api/config/"+action, body, "http://127.0.0.1:43210")
+	if got.Code != http.StatusOK {
+		t.Fatalf("prepare %s = %d %s", action, got.Code, got.Body)
+	}
+	var result struct {
+		Entry    json.RawMessage   `json:"entry"`
+		Affected []json.RawMessage `json:"affected_entries"`
+		Warnings []configWarning   `json:"warnings"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	settingsPrepareEntry(t, result.Entry, value, scope, inherited)
+	if len(result.Affected) != 1 || result.Warnings == nil || len(result.Warnings) != 0 {
+		t.Fatalf("prepare %s affected/warnings = %s/%+v", action, result.Affected, result.Warnings)
+	}
+	settingsPrepareEntry(t, result.Affected[0], value, scope, inherited)
+}
+
+func TestSettingsSessionPrepareRoutes(t *testing.T) {
+	for _, git := range []bool{true, false} {
+		t.Run(map[bool]string{true: "git", false: "plain-folder"}[git], func(t *testing.T) {
+			f, store, root := settingsPrepareFixture(t, git)
+			worktree := settingsID("worktree", root)
+			settingsPrepareSnapshot(t, f.d, "preparesession", worktree, "off", wsconfig.ScopeBuiltin, false)
+			opts := f.d.config.Options
+			opts.ProjectRoot, opts.RepoRoot = root, root
+			resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+			for scope, value := range map[wsconfig.Scope]string{wsconfig.ScopeGlobal: "shadow", wsconfig.ScopeProject: "warn"} {
+				if err := resolver.Set("prepare.mode", value, wsconfig.SetOptions{ExplicitScope: scope}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settingsPrepareSnapshot(t, f.d, "preparesession", worktree, "warn", wsconfig.ScopeProject, false)
+			store.own["preparesession"] = map[string]string{"preference.keep": "selected"}
+			store.own["preparepeer"] = map[string]string{"prepare.mode": "shadow"}
+			for _, mode := range []string{"off", "shadow", "warn", "enforce"} {
+				body := settingsPreparePayload(t, "preparesession", worktree, "preparesession", map[string]any{"value": mode})
+				settingsPrepareMutation(t, f.d, "set", body, mode, wsconfig.ScopeSession, false)
+				settingsPrepareSnapshot(t, f.d, "preparesession", worktree, mode, wsconfig.ScopeSession, false)
+				settingsPrepareSnapshot(t, f.d, "preparepeer", worktree, "shadow", wsconfig.ScopeSession, false)
+			}
+			reset := settingsPreparePayload(t, "preparesession", worktree, "preparesession", nil)
+			settingsPrepareMutation(t, f.d, "reset", reset, "warn", wsconfig.ScopeProject, false)
+			settingsPrepareSnapshot(t, f.d, "preparesession", worktree, "warn", wsconfig.ScopeProject, false)
+
+			store.parents["preparesession"] = "prepareancestor"
+			store.own["prepareancestor"] = map[string]string{"prepare.mode": "enforce"}
+			settingsPrepareSnapshot(t, f.d, "preparesession", worktree, "enforce", wsconfig.ScopeSession, true)
+			body := settingsPreparePayload(t, "preparesession", worktree, "preparesession", map[string]any{"value": "off"})
+			settingsPrepareMutation(t, f.d, "set", body, "off", wsconfig.ScopeSession, false)
+			settingsPrepareMutation(t, f.d, "reset", reset, "enforce", wsconfig.ScopeSession, true)
+			settingsPrepareSnapshot(t, f.d, "preparesession", worktree, "enforce", wsconfig.ScopeSession, true)
+			settingsPrepareSnapshot(t, f.d, "prepareancestor", worktree, "enforce", wsconfig.ScopeSession, false)
+			settingsPrepareSnapshot(t, f.d, "preparepeer", worktree, "shadow", wsconfig.ScopeSession, false)
+			if !reflect.DeepEqual(store.own["preparesession"], map[string]string{"preference.keep": "selected"}) || store.writes != 7 || len(store.changed) != 7 {
+				t.Fatalf("reset/writes/notifications = %+v/%d/%v", store.own, store.writes, store.changed)
+			}
+			for _, key := range store.changed {
+				if key != "prepare.mode" {
+					t.Fatalf("changed wrong key %q", key)
+				}
+			}
+			for scope, value := range map[wsconfig.Scope]string{wsconfig.ScopeGlobal: "shadow", wsconfig.ScopeProject: "warn"} {
+				stored, _, err := wsconfig.ReadStoredConfig(opts, scope)
+				if err != nil || stored.Overrides["prepare.mode"] != value {
+					t.Fatalf("session writes changed %s: %+v, %v", scope, stored, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSettingsSessionPrepareRejectedWrites(t *testing.T) {
+	for _, git := range []bool{true, false} {
+		t.Run(map[bool]string{true: "git", false: "plain-folder"}[git], func(t *testing.T) {
+			f, store, root := settingsPrepareFixture(t, git)
+			worktree := settingsID("worktree", root)
+			store.own["preparesession"] = map[string]string{"prepare.mode": "enforce"}
+			store.own["preparepeer"] = map[string]string{"prepare.mode": "shadow"}
+			before, err := json.Marshal(store.own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				name, target, worktree, session string
+				status                          int
+				code                            string
+			}{
+				{"other-worktree", "preparesession", settingsID("worktree", f.project), "preparesession", 400, "invalid_context"},
+				{"unlisted-nested-folder", "preparesession", settingsID("worktree", filepath.Join(root, "nested", "dir")), "preparesession", 400, "invalid_context"},
+				{"stale-worktree", "preparesession", "stale", "preparesession", 400, "invalid_context"},
+				{"mismatched-session", "preparesession", worktree, "preparepeer", 400, "invalid_context"},
+				{"missing-worktree", "preparesession", "", "preparesession", 400, "invalid_context"},
+				{"missing-session", "preparesession", worktree, "", 400, "invalid_context"},
+				{"expired-target", "expired", worktree, "expired", 404, "target_not_found"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					for _, action := range []string{"snapshot", "set", "reset"} {
+						method, path, body := http.MethodGet, settingsPrepareQuery(tc.target, tc.worktree, tc.session), ""
+						if action != "snapshot" {
+							extra := map[string]any{}
+							if action == "set" {
+								extra["value"] = "off"
+							}
+							method, path = http.MethodPost, "/api/config/"+action
+							body = settingsPreparePayload(t, tc.target, tc.worktree, tc.session, extra)
+						}
+						got := settingsRequest(t, f.d, method, path, body, "http://127.0.0.1:43210")
+						settingsPrepareError(t, got, tc.status, tc.code)
+					}
+				})
+			}
+			for _, tc := range []struct {
+				action string
+				extra  map[string]any
+			}{
+				{"set", map[string]any{"value": "invalid"}},
+				{"set", map[string]any{"value": false}},
+				{"set", map[string]any{"value": nil}},
+				{"set", map[string]any{}},
+				{"set", map[string]any{"value": "off", "selectors": map[string]string{"harness": "codex"}}},
+				{"reset", map[string]any{"value": nil}},
+				{"reset", map[string]any{"value": "off"}},
+			} {
+				body := settingsPreparePayload(t, "preparesession", worktree, "preparesession", tc.extra)
+				got := settingsRequest(t, f.d, http.MethodPost, "/api/config/"+tc.action, body, "http://127.0.0.1:43210")
+				settingsPrepareError(t, got, 400, "invalid_request")
+			}
+			for _, action := range []string{"set", "reset"} {
+				extra := map[string]any{}
+				if action == "set" {
+					extra["value"] = "off"
+				}
+				body := settingsPreparePayload(t, "preparesession", worktree, "preparesession", extra)
+				for _, origin := range []string{"", "http://evil.example"} {
+					got := settingsRequest(t, f.d, http.MethodPost, "/api/config/"+action, body, origin)
+					settingsPrepareError(t, got, 403, "forbidden")
+				}
+			}
+			if store.writes != 0 || len(store.changed) != 0 {
+				t.Fatalf("refused requests reached writer/Changed: %d/%v", store.writes, store.changed)
+			}
+			store.writeErr = fmt.Errorf("injected session store failure")
+			for _, action := range []string{"set", "reset"} {
+				extra := map[string]any{}
+				if action == "set" {
+					extra["value"] = "off"
+				}
+				body := settingsPreparePayload(t, "preparesession", worktree, "preparesession", extra)
+				got := settingsRequest(t, f.d, http.MethodPost, "/api/config/"+action, body, "http://127.0.0.1:43210")
+				settingsPrepareError(t, got, 500, "config_error")
+				settingsPrepareSnapshot(t, f.d, "preparesession", worktree, "enforce", wsconfig.ScopeSession, false)
+			}
+			after, err := json.Marshal(store.own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != string(before) || store.writes != 2 || len(store.changed) != 0 {
+				t.Fatalf("failed writes changed state/notifications: %s -> %s, writes=%d, Changed=%v", before, after, store.writes, store.changed)
+			}
+		})
+	}
+}
+
+func settingsPrepareError(t *testing.T, got *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	var result struct {
+		Error configWarning `json:"error"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if got.Code != status || result.Error.Code != code || result.Error.Message == "" {
+		t.Fatalf("prepare request = %d %s, want %d %s with readable message", got.Code, got.Body, status, code)
 	}
 }
 

@@ -2,7 +2,7 @@ import type { ToggleView } from "../session-hire-model.ts";
 import { layoutSchedulerFor } from "./layout-scheduler.ts";
 import { curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from "./session-controls-panel.ts";
 import { remoteProfiles } from "./session-controls.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, CurlSlotsStatus, PanelOptions, PanelState, RemoteProfile, RestartKey, WorkflowMode, WorkflowPatch, WorkflowPosture } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, CurlSlotsStatus, PanelOptions, PanelState, PrepareMode, PrepareState, RemoteProfile, RestartKey, WorkflowMode, WorkflowPatch, WorkflowPosture } from "./session-controls.ts";
 
 interface Agent {
   id: string;
@@ -112,11 +112,69 @@ function ids(values?: string[]) {
   return [...new Set((Array.isArray(values) ? values : []).filter(id => typeof id === "string").map(id => id.trim()).filter(Boolean))].sort();
 }
 
-// Only an owner-controlled top-level lead may read the HTTP auth slot list
-// and change its grants; the backend refuses grants anywhere else.
-function slotEligible(st?: Agent) {
+// Session config and HTTP auth grants require an owner-controlled top-level lead.
+function controllableLead(st?: Agent) {
   return !!st?.lead && !st.is_child && !st.parent && !st.parent_id && !!st.can_control && !st.companion_role
     && st.status !== "closed" && st.status !== "handed_off";
+}
+
+// The shell normally owns both surfaces. An embedded composer without the
+// bridge can only use the same-origin shell's rail, never the frame's markup.
+function settingsWorktree(id: string) {
+  let doc = document;
+  if (window.parent !== window) {
+    try {
+      doc = window.parent.document;
+      if (doc.documentElement.dataset.mode !== "shell") return;
+    } catch { return; }
+  }
+  const rail = doc.body.querySelector("#rail");
+  if (!rail || !id) return;
+  for (const gear of rail.querySelectorAll('.r-config-gear[data-scope-entry="session"]')) {
+    if (gear.getAttribute("data-settings-target") === id) {
+      return gear.getAttribute("data-settings-worktree")?.trim() || undefined;
+    }
+  }
+}
+
+interface PrepareBinding {
+  worktree: string;
+  read: AbortController;
+  state?: PrepareState;
+  warning?: string;
+}
+
+interface ConfigSnapshot {
+  scope?: string;
+  target?: string;
+  context?: { session: string; worktree: string };
+  entries: ConfigEntry[];
+}
+
+interface ConfigEntry {
+  key: string;
+  value: unknown;
+  source_scope: string;
+  source_inherited?: boolean;
+  editable?: boolean;
+}
+
+function isPrepareMode(value: unknown): value is PrepareMode {
+  return value === "off" || value === "shadow" || value === "warn" || value === "enforce";
+}
+
+function prepareState(entry?: ConfigEntry): PrepareState | undefined {
+  if (entry?.key !== "prepare.mode" || !isPrepareMode(entry.value) || entry.editable === false
+      || !["session", "project", "global", "builtin"].includes(entry.source_scope)
+      || (entry.source_inherited !== undefined && typeof entry.source_inherited !== "boolean")) return;
+  return { mode: entry.value, overridden: entry.source_scope === "session" && entry.source_inherited !== true };
+}
+
+function configError(text: string) {
+  try {
+    const message = JSON.parse(text)?.error?.message;
+    if (typeof message === "string") return message.trim();
+  } catch { /* A non-JSON error uses the translated fallback. */ }
 }
 
 function pending(st: Agent): RestartKey[] {
@@ -212,6 +270,9 @@ class LiveOwner {
   private curlSlotsStatus: CurlSlotsStatus = "idle";
   private slotRead?: AbortController;
   private slotSeq = 0;
+  private openPanels = 0;
+  private prepareBinding?: PrepareBinding;
+  private prepareWriting = false;
   private hire?: ToggleView;
   private hireRead = 0;
   private hiringPending = false;
@@ -404,13 +465,90 @@ class LiveOwner {
     // The board-work bit is only projected by the individual GET.
     this.agent = st ? { ...st, whiteboard_sidecar_busy: read ? st.whiteboard_sidecar_busy : this.agent?.whiteboard_sidecar_busy } : undefined;
     if (st?.lead && !st.is_child && st.can_control && !this.hireRead) void this.hiring();
+    this.syncPrepare();
     this.syncSlots();
     this.probeComputer();
     this.draw();
   }
 
+  panelOpen(open: boolean) {
+    this.openPanels += open ? 1 : -1;
+    this.syncPrepare(open);
+  }
+
+  // A binding is one open's read generation, even after a missing entry or
+  // failed request. Agent polls can supply late eligibility or a changed gear
+  // without retrying the same snapshot on every sync.
+  syncPrepare(reload = false) {
+    const worktree = this.openPanels && controllableLead(this.agent) ? settingsWorktree(this.id) : undefined;
+    if (!reload && this.prepareBinding?.worktree === worktree) return;
+    const previous = this.prepareBinding;
+    if (previous?.warning === this.notice) this.notice = "";
+    previous?.read.abort();
+    this.prepareBinding = undefined;
+    // A gear can disappear on a redraw of just one surface. Retire the
+    // old controls on its peer too, even if the next read returns 404.
+    if (!reload && this.openPanels && (previous?.state || previous?.warning)) this.draw();
+    // A reopened panel must read after the old write settles.
+    if (!worktree || this.prepareWriting) return;
+    const binding: PrepareBinding = { worktree, read: new AbortController() };
+    this.prepareBinding = binding;
+    const query = new URLSearchParams({ scope: "session", target: this.id, worktree, session: this.id });
+    void request<ConfigSnapshot>("/api/config/snapshot?" + query, binding.read.signal).then(({ status, data }) => {
+      if (binding.read.signal.aborted) return;
+      this.syncPrepare();
+      if (this.prepareBinding !== binding || status === 404) return;
+      if (Array.isArray(data?.entries) && (data.scope === undefined || data.scope === "session")
+          && (data.target === undefined || data.target === this.id)
+          && (data.context === undefined || (data.context?.session === this.id && data.context.worktree === worktree))) {
+        const entry = data.entries.find(e => e?.key === "prepare.mode");
+        if (!entry) return;
+        binding.state = prepareState(entry);
+      }
+      if (!binding.state) this.prepareError(binding, this.tr("js.controls.prepare.read_error"));
+      this.draw();
+    });
+  }
+
+  private prepareError(binding: PrepareBinding, message: string) {
+    binding.warning = message;
+    this.error(message);
+  }
+
+  prepare(mode: PrepareMode | "") {
+    if (this.lifetime.signal.aborted || this.prepareWriting) return;
+    const binding = this.prepareBinding;
+    const previous = binding?.state;
+    if (!binding || !previous || this.view(this.tr.bind(this)).busy
+        || (mode === "" ? !previous.overridden : !isPrepareMode(mode) || mode === previous.mode)) return;
+    this.syncPrepare();
+    if (this.prepareBinding !== binding) return;
+
+    // Reset can reveal an ancestor session. Keep the selection until the
+    // server returns that effective value, and roll back a refused set.
+    this.prepareWriting = true;
+    this.notice = "";
+    binding.warning = undefined;
+    binding.state = { ...previous, mode: mode || previous.mode, overridden: true, pending: true };
+    this.draw();
+    const path = mode ? "/api/config/set" : "/api/config/reset";
+    void request<{ entry: ConfigEntry }>(path, this.lifetime.signal, {
+      scope: "session", target: this.id, context: { session: this.id, worktree: binding.worktree },
+      key: "prepare.mode", ...(mode ? { value: mode } : {}),
+    }).then(({ data, error }) => {
+      if (this.lifetime.signal.aborted) return;
+      this.prepareWriting = false;
+      this.syncPrepare();
+      if (this.prepareBinding !== binding) return;
+      const saved = prepareState(data?.entry);
+      binding.state = saved ? { ...saved, changed: true } : previous;
+      if (!saved) this.prepareError(binding, configError(error) || this.tr("js.controls.prepare.write_error"));
+      this.draw();
+    });
+  }
+
   private slotsSupported() {
-    return slotEligible(this.agent) && this.choices?.find(h => h.harness === this.agent?.backend)?.curl_slots === true;
+    return controllableLead(this.agent) && this.choices?.find(h => h.harness === this.agent?.backend)?.curl_slots === true;
   }
 
   private syncSlots() {
@@ -536,6 +674,7 @@ class LiveOwner {
     const workflow = eligible && !st.companion_role && h?.available === true;
     return {
       capable: !st || (eligible && !st.companion_role),
+      prepare: this.prepareBinding?.state,
       whiteboardOnly: this.on, revision: this.revision,
       userMessagePreRouter: this.preRouterOn,
       preRouterRevision: this.preRouterRevision,
@@ -727,8 +866,10 @@ function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
     },
   });
   function unmount() {
-    panel?.destroy();
+    if (!panel) return;
+    panel.destroy();
     panel = undefined;
+    owner.panelOpen(false);
   }
   return {
     owner, draw, unmount,
@@ -746,7 +887,7 @@ function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
       if (previous !== st) {
         previous = st;
         owner.accept(st);
-      }
+      } else if (panel) owner.syncPrepare();
       draw();
     },
     open(host: HTMLElement, surface: "composer" | "rail", close: () => void, resize?: () => void) {
@@ -756,8 +897,10 @@ function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
         change: (key, value) => owner.change(key, value, tr),
         profile: name => owner.pickProfile(name, tr),
         workflow: patch => { void owner.workflow(patch, tr); },
+        prepare: mode => owner.prepare(mode),
         stop: (key, held) => owner.stop(key, held, tr),
       });
+      owner.panelOpen(true);
       owner.discover(true, surface === "rail");
     },
     support(load: boolean, rail = false) { if (panel) owner.discover(load, rail); },

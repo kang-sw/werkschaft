@@ -13,7 +13,7 @@ const SHORT = { width: 390, height: 480 };
 // Longer than the platform long-press delay (about 500ms) plus the hold itself.
 const LONG_PRESS_MS = 1200;
 
-async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase }) {
+async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase, prepareCase, browserErrors }) {
   const browser = await chromium.launch({
     headless: true, args: ['--disable-features=IsolateSandboxedIframes']
   });
@@ -33,8 +33,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase }
     await context.route('**/*', serve);
     const page = await context.newPage();
     applyDefaultTimeouts(page);
-    const errors = [];
-    page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
+    const errors = browserErrors(page);
     const cdp = await context.newCDPSession(page);
     const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', {
       type, touchPoints: point ? [{ x: point.x, y: point.y, id: 1 }] : []
@@ -263,6 +262,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase }
     const frame = await openSession();
     await tap(frame, '#session-controls-trigger');
     await frame.locator('#session-controls-popover [data-surface="composer"]').waitFor();
+    await prepareCase(frame, 'composer', selector => tap(frame, selector));
     await workflowCase(frame, S, selector => tap(frame, selector), async (selector, prior) => {
       const finish = await touchHold(frame, selector, () => S.workflowPosts, prior);
       const held = await finish();
@@ -283,6 +283,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase }
     // tap on whatever menu item opened under the finger. Cancel the touch instead.
     await touch('touchCancel');
     await tap(page, '.rmenu .lmenu-open-console');
+    await prepareCase(page, 'rail', selector => tap(page, selector));
     await sidecarCase(page, '[data-surface="rail"] [data-control="whiteboardSidecar"]', 'rail-sidecar', false);
 
     // Workflow-mode banner Apply.
@@ -335,7 +336,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase }
 
     // A late duplicate from an earlier surface would show up here.
     assert.deepEqual(sidecarPosts(), [{ whiteboard_sidecar: true }, { whiteboard_sidecar: false }], 'one Sidecar POST per held surface');
-    assert.deepEqual(errors, [], 'phone page errors');
+    assert.deepEqual(errors, [], 'phone console and page errors');
   } finally {
     await browser.close();
   }

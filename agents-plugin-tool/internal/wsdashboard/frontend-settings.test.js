@@ -159,6 +159,12 @@ test("companion director labels use key-specific translations and retain transla
     "dashboard.companion_director": {
       rules: "js.settings.key.dashboard.companion_director.rules",
       agent: "js.settings.key.dashboard.companion_director.agent"
+    },
+    "prepare.mode": {
+      off: "js.controls.prepare.off",
+      shadow: "js.controls.prepare.shadow",
+      warn: "js.controls.prepare.warn",
+      enforce: "js.controls.prepare.enforce"
     }
   }));
   assert.match(readRowsSource(), /shownValue\(choice, entry\.key\)/);

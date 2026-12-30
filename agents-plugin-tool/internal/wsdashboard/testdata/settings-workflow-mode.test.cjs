@@ -7,6 +7,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const catalog = JSON.parse(readAssetSource('wsdashboard', 'dashboard-settings-catalog.json'));
@@ -50,7 +52,10 @@ function makeEl(tag, doc) {
     disabled: false,
     hidden: false,
     value: '',
-    isConnected: true,
+    // Connected once attached, so production code that appends a detached node
+    // (the settings layer drawer) does so here too.
+    get isConnected() { return el.parentNode !== null || el.tagName === 'BODY'; },
+    set isConnected(_) {},
     parentNode: null,
     classList: {
       add(...cls) {
@@ -355,7 +360,7 @@ function mountSettings(opts) {
     WsSettingsCatalog: catalog,
     WsSettingsExtension: opts.extension || {},
     wsT(key, ...args) {
-      let s = LABELS[key] || key;
+      let s = (opts.labels && opts.labels[key]) || LABELS[key] || key;
       args.forEach((a, i) => { s = s.replace(`{${i}}`, String(a)); });
       return s;
     },
@@ -549,28 +554,46 @@ test('Settings workflow.mode supports repo proposal, project, and session scopes
 });
 
 test('Settings prepare.mode offers all four modes and selects a stored one', async () => {
-  const mountMode = async (value) => {
+  const wire = ['off', 'shadow', 'warn', 'enforce'];
+  const mountMode = async (value, table) => {
     const env = mountSettings({
+      labels: table,
       url: 'http://127.0.0.1:7777/settings?section=agents&frame=1&modal=1',
       onFetch: () => ({
         scope: 'global',
         target: '',
         context: { worktree: '', session: '' },
         modes: MODES,
-        entries: [makeEntry('prepare.mode', value, { enum: ['off', 'shadow', 'warn', 'enforce'], defaultVal: 'off', sourceScope: 'global', selectedScope: 'global' })]
+        entries: [(() => {
+          const entry = makeEntry('prepare.mode', value, { enum: wire, defaultVal: 'off', sourceScope: 'global', selectedScope: 'global' });
+          entry.layers.find(l => l.scope === 'builtin').value = 'off';
+          return entry;
+        })()]
       })
     });
     await flushMicrotasks();
-    const row = env.content.querySelector('[data-config-key="prepare.mode"]');
-    assert.ok(row, 'prepare.mode row rendered');
-    return row;
+    const find = () => env.content.querySelector('[data-config-key="prepare.mode"]');
+    assert.ok(find(), 'prepare.mode row rendered');
+    find().querySelector('.origin-pill').click();
+    await flushMicrotasks();
+    return find();
   };
 
-  for (const mode of ['warn', 'enforce']) {
-    const row = await mountMode(mode);
-    const options = row.querySelector('select').children;
-    assert.deepEqual(options.map(o => o.value), ['off', 'shadow', 'warn', 'enforce']);
-    assert.deepEqual(options.filter(o => o.disabled), []);
-    assert.deepEqual(options.filter(o => o.selected).map(o => o.value), [mode]);
+  for (const lang of ['en', 'ko']) {
+    const table = JSON.parse(readFileSync(join(__dirname, '..', '..', 'wsi18n', 'tables', `${lang}.json`), 'utf8'));
+    const stage = Object.fromEntries(wire.map(mode => [mode, table[`js.controls.prepare.${mode}`]]));
+    for (const mode of wire) assert.ok(stage[mode] && stage[mode] !== mode, `${lang}: ${mode} has a label`);
+    for (const mode of wire) {
+      const row = await mountMode(mode, table);
+      assert.equal(row.querySelector('.klabel').textContent, table['js.settings.key.prepare.mode.label']);
+      assert.equal(row.querySelector('.kdesc').textContent, table['js.settings.key.prepare.mode.description']);
+      const options = row.querySelector('select').children;
+      assert.deepEqual(options.map(o => o.value), wire);
+      assert.deepEqual(options.map(o => o.textContent), wire.map(m => stage[m]));
+      assert.deepEqual(options.filter(o => o.disabled), []);
+      assert.deepEqual(options.filter(o => o.selected).map(o => o.value), [mode]);
+      const badges = row.querySelectorAll('.lval').map(b => b.textContent).filter(text => text !== '—' && text !== table['js.settings.not_applicable']);
+      assert.deepEqual(badges, [stage[mode], stage.off], `${lang}: global then built-in layer badges`);
+    }
   }
 });
