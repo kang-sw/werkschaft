@@ -698,7 +698,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T02:54:31Z"
+        "touched_at": "2026-12-30T02:54:50Z",
+        "impl": {
+          "branch": "impl/develop/finer-foe-rind"
+        }
       }
     },
     "261230-refactor-llm-compaction-part2-b1-b3": {
