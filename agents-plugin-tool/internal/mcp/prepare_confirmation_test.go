@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -74,6 +76,57 @@ func TestPrepareConfirmMintEntryPoints(t *testing.T) {
 			key := extractSplicedKey(t, body)
 			want := !wsagent.PrepareExemptProfile(name)
 			assertPrepareConfirmed(t, s.sessions, key, want, want)
+		})
+	}
+}
+
+func TestPrepareConfirmMintOffLeavesWorkflowModePending(t *testing.T) {
+	s, parent := doTestServer(t)
+	setPrepareMode(t, s, parent, PrepareModeOff, wsconfig.ScopeSession)
+	if !s.workflowModePending || s.workflowModeSpec.ID != "" {
+		t.Fatal("expected an unresolved workflow mode before mint")
+	}
+	child, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, root: s.root, scope: roleDelegate, parent: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.workflowModePending || s.workflowModeSpec.ID != "" {
+		t.Fatalf("off-mode mint captured workflow mode %q", s.workflowModeSpec.ID)
+	}
+	assertPrepareConfirmed(t, s.sessions, child.key, false, false)
+}
+
+func TestPrepareConfirmWorktreeAcquireEnforce(t *testing.T) {
+	for _, path := range []string{"dispatch", "missing-memo", "stale-memo"} {
+		t.Run(path, func(t *testing.T) {
+			setupMailboxTestEnv(t)
+			s, _, base, parent := worktreeListServer(t)
+			enableCatalogMode(t, s, parent)
+			setPrepareMode(t, s, parent, PrepareModeEnforce, wsconfig.ScopeSession)
+			args := map[string]any{
+				"session_key": parent, "base": base, "profile": "full", "target_branch": "impl/test/prepare", "format": "json",
+			}
+			var resp response
+			if path == "dispatch" {
+				resp = prepareGateCall(s, parent, "worktree.acquire", args)
+			} else {
+				// Direct handler calls bypass prepareGate's memo refresh.
+				s.codeCatalog.mu.Lock()
+				s.codeCatalog.prepareModes = make(map[string]prepareModeMemo)
+				if path == "stale-memo" {
+					s.codeCatalog.prepareModes[parent] = prepareModeMemo{mode: PrepareModeOff, generation: webResearchConfigGeneration.Load() - 1}
+				}
+				s.codeCatalog.mu.Unlock()
+				resp = s.handleWorktreeAcquire(context.Background(), json.RawMessage("1"), args)
+			}
+			// A parent in grace can receive a warning after the JSON block.
+			blocks := prepareIntegrationBlocks(t, resp)
+			var acq worktreeAcquireResult
+			if err := json.Unmarshal([]byte(blocks[0].Text), &acq); err != nil {
+				t.Fatal(err)
+			}
+			assertPrepareConfirmed(t, s.sessions, acq.WorkerKey, true, true)
+			assertPrepareConfirmed(t, s.sessions, parent, false, false)
 		})
 	}
 }

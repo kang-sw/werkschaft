@@ -36,6 +36,7 @@ const (
 )
 
 type sessionAccess struct {
+	confirmPrepare bool   // opt in to prepare evaluation for mint-identity only
 	prepareProfile string // proven playbook name for a fresh render mint only
 	mode           sessionAccessMode
 	key            string
@@ -55,10 +56,9 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 	// or harness metadata. In particular, a missing key never adopts the host.
 	switch in.mode {
 	case sessionAccessMintIdentity:
-		// Existing identity-only mint consumers already supply the root and
-		// lineage. Preserve the store-only operation: no hosted probe, extra
-		// record read, or adoption normalization belongs to this path.
-		key, err := s.mintConfirmedSessionCwd(in.root, in.scope, in.parent, in.cwd, in.prepareProfile)
+		// The caller supplies root and lineage. Unless it requests confirmation,
+		// keep the insert store-only, without probing the host or reading a parent.
+		key, err := s.sessions.mintSessionCwdWithPrepare(in.root, in.scope, in.parent, "", "", "", in.cwd, s, in.prepareProfile, in.confirmPrepare)
 		if err != nil {
 			return sessionContext{}, err
 		}
