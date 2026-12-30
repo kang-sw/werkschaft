@@ -43,6 +43,9 @@ func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName str
 	if projection, enforce := s.connectionPrepareListing(); enforce {
 		return projection.directNames[canonicalName]
 	}
+	if canonicalName == wsagent.FSPipeTool {
+		return s.fsPipeListed()
+	}
 	if s.routerExplore {
 		return s.routerTool(canonicalName)
 	}

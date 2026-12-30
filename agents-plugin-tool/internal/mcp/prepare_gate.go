@@ -76,6 +76,12 @@ func (s *Server) prepareGate(name string, args map[string]any, key string, entry
 		modeEntry, modeFound = s.lookupSession(modeKey)
 	}
 	snapshot := s.livePrepareEligibilitySnapshot(modeKey, modeEntry, modeFound)
+	// Display memoization must never veto a pipe that this dispatch just
+	// admitted through the uncached gate. All role/profile checks still use E;
+	// the adapter independently rechecks configuration before OS access.
+	if name == wsagent.FSPipeTool && opts.fsPipeAdmitted {
+		snapshot.ck.FSPipe = true
+	}
 	mode, _ := s.effectivePrepareModeFor(snapshot, configured)
 	if mode != PrepareModeWarn && mode != PrepareModeEnforce {
 		return "", ""

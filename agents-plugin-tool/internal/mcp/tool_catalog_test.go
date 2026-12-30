@@ -159,7 +159,7 @@ func TestToolsGeneratedFreshness(t *testing.T) {
 	}
 }
 
-const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp code.symbols"
+const coreCatalogNames = "fs.pipe git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp code.symbols"
 
 // The two lead variants share one ceiling. Allow roughly 2-3% growth over
 // the measured catalogs with all 30 generic core returns projected.
@@ -212,8 +212,8 @@ func TestToolCatalogCoreReturnCoverage(t *testing.T) {
 			}
 		}
 	}
-	if core != 50 || projected != 30 {
-		t.Fatalf("core=%d generic=%d, want 50/30", core, projected)
+	if core != 51 || projected != 30 {
+		t.Fatalf("core=%d generic=%d, want 51/30", core, projected)
 	}
 
 	// Generation resolves auto to TypeScript, so verify the binding split at source.
@@ -269,7 +269,7 @@ func TestExtChatConversationKindParity(t *testing.T) {
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 190 || len(entries) != len(defs) {
+	if len(defs) != 191 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -295,7 +295,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		}
 	}
 	slices.Sort(gotCore)
-	if len(core) != 50 || !slices.Equal(gotCore, core) {
+	if len(core) != 51 || !slices.Equal(gotCore, core) {
 		t.Fatalf("core whitelist:\ngot %v\nwant %v", gotCore, core)
 	}
 	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "prepare", "whiteboard.update", "web.research")

@@ -82,6 +82,9 @@ func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
 }
 
 func (s *Server) isLegacyCodeModeTier0Tool(canonicalName string) bool {
+	if canonicalName == wsagent.FSPipeTool {
+		return s.fsPipeListed()
+	}
 	if s.routerExplore {
 		return s.routerTool(canonicalName)
 	}

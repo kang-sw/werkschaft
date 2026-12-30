@@ -1505,6 +1505,36 @@
     "name": "exec.raw.grep"
   },
   {
+    "description": "Run a bounded, read-only text pipeline in process without spawning OS commands.",
+    "inputSchema": {
+      "properties": {
+        "cwd": {
+          "description": "Directory defaults to the session root; use an absolute path when cwd differs.",
+          "type": "string"
+        },
+        "script": {
+          "description": "Read-only shell pipeline.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "Deadline in milliseconds; default 5000.",
+          "maximum": 30000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "script"
+      ],
+      "type": "object"
+    },
+    "name": "fs.pipe"
+  },
+  {
     "description": "Read-only catalog of embedded std:\u003cgroup\u003e/\u003cname\u003e clip templates. Compare duration, loop and step count before copying to a local key. Use a ref with studio.std_read or studio.unpack.",
     "inputSchema": {
       "properties": {

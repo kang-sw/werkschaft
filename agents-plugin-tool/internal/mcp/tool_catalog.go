@@ -448,6 +448,7 @@ func (s *Server) renderBriefCatalogForTools(visibleTools []map[string]any, tiers
 		aliases[canonical] = alias
 	}
 	aliases["whiteboard.update"] = "whiteboard_update"
+	aliases["fs.pipe"] = "fs_pipe"
 	return RenderBriefCatalog(visibleTools, BriefCatalogOptions{
 		Version: s.version, Tiers: tiers, Namespace: s.runtimeNamespace(),
 		Aliases: aliases,

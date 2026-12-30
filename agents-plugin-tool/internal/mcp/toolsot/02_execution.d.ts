@@ -782,3 +782,28 @@ declare namespace ws {
     }
   }
 }
+
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * Run a bounded, read-only text pipeline in process without spawning OS commands.
+     * @tier 1
+     * @brief Run a bounded, read-only text pipeline without OS commands.
+     */
+    function pipe(args: {
+      /** Read-only shell pipeline. */
+      script: string;
+      /** Directory defaults to the session root; use an absolute path when cwd differs. */
+      cwd?: string;
+      /**
+       * Deadline in milliseconds; default 5000.
+       * @minimum 1
+       * @maximum 30000
+       */
+      timeout_ms?: int;
+      /** Your ws session key. */
+      session_key?: string;
+    }): { stdout: string; stderr: string; exit_code: number; truncated?: boolean; warnings?: string[] };
+  }
+}

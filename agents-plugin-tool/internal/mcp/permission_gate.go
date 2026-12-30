@@ -50,6 +50,11 @@ func (s *Server) isNativeAuto() bool {
 // readOnlyChildSafeRefusal is shared by ws/do execution and its discovery
 // surfaces. Non-code-mode ws/call retains its existing permission contract.
 func (s *Server) readOnlyChildSafeRefusal(name string) string {
+	// Pipeline admission checks live config before this ChildSafe gate. Keep
+	// execution independent of the discovery memo.
+	if name == wsagent.FSPipeTool && s.toolAllowed(wsagent.FSPipeTool) {
+		return ""
+	}
 	// Isolated research is registered separately; its visibility and dispatch
 	// still enforce provider and activation policy. Other backends retain the
 	// native child-safe allowlist.

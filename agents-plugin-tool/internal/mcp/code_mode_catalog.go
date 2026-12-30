@@ -25,6 +25,7 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TS type annotations, `as`, or `interface`); `ws.*` calls are sync (return values/throw; use `try/catch`, not `.catch()`) per the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
+	FSPipe                                                             bool   `json:",omitempty"`
 	PrepareListing                                                     bool   `json:",omitempty"`
 	PrepareReporting                                                   bool   `json:",omitempty"`
 	PrepareListingShape                                                string `json:",omitempty"`
@@ -42,6 +43,7 @@ type codeCatalogKey struct {
 	TrackerSupportKey                                                  string
 }
 type codeSurfaceKey struct {
+	FSPipe                                                                            bool `json:",omitempty"`
 	WorkflowMode                                                                      string
 	AuthorityKey                                                                      string
 	CatalogHash                                                                       string
@@ -54,6 +56,7 @@ type codeSurfaceKey struct {
 }
 type codeCatalogValue struct{ block, hash string }
 type codeModeCatalogCache struct {
+	fsPipe       fsPipeDiscoveryMemo
 	mu           sync.RWMutex
 	catalogs     map[codeCatalogKey]codeCatalogValue
 	surfaces     map[codeSurfaceKey]string
@@ -85,6 +88,7 @@ func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
 // prepareCodeModeAuthority recovers immutable marker/profile authority once;
 // catalog and surface hashes then read only memory.
 func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
+	s.fsPipeListed()
 	s.initCodeModeConnection()
 	s.webResearchToolsForRole(entry)
 	s.prepareMode(key)
@@ -191,9 +195,15 @@ func (s *Server) codeModeCapabilityKeysFor(key string, entry sessionEntry, auth 
 			commands = host.Lead(s.conversation) == nil
 		}
 	}
+	pipeListed := s.fsPipeListed()
+	aliases := maps.Clone(descriptor.aliases.catalogAliases())
+	if !pipeListed {
+		delete(aliases, "fs.pipe")
+	}
 	ck := codeCatalogKey{
-		Board: board,
-		Role:  entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed, BoardExplorer: explorer,
+		FSPipe: pipeListed,
+		Board:  board,
+		Role:   entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed, BoardExplorer: explorer,
 		CompanionRole: entry.companionRole, CompanionPosture: posture,
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
@@ -206,12 +216,13 @@ func (s *Server) codeModeCapabilityKeysFor(key string, entry sessionEntry, auth 
 		PrepareEnabled:     auth.prepare,
 		NativeAuto:         s.isNativeAuto(),
 		ImmutableReadOnly:  s.immutableReadOnlyWorker(),
-		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
+		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(aliases),
 		ExplicitAllowedKey: stableCodeModeKey(s.explicitAllowedTools()), BuildVersion: catalogBuildVersion,
 		WorkflowMode:      string(s.workflowMode().ID),
 		TrackerSupportKey: auth.trackerSupport,
 	}
 	sk := codeSurfaceKey{
+		FSPipe:          pipeListed,
 		AuthorityKey:    stableCodeModeKey(ck),
 		PrepareEnabled:  auth.prepare,
 		CurlAccessLive:  s.curlAccessRefusal(curlTool) == "",
@@ -464,6 +475,7 @@ func (s *Server) execCatalogOptions() BriefCatalogOptions {
 		aliases[name] = alias
 	}
 	aliases["whiteboard.update"] = "whiteboard_update"
+	aliases["fs.pipe"] = "fs_pipe"
 	return BriefCatalogOptions{
 		Version: s.version, Tiers: []ToolTier{ToolTierCore}, Namespace: s.runtimeNamespace(),
 		Aliases: aliases,
