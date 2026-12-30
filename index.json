@@ -649,19 +649,6 @@
     "261229-feat-mail-extension-panel-and-protocol": {
       "registered_at": "2026-12-29T11:51:40Z"
     },
-    "261230-bug-darwin-bash32-syntax-precheck": {
-      "registered_at": "2026-12-30T01:44:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-30T02:31:02Z",
-        "impl": {
-          "branch": "impl/develop/tiny-heave-chase"
-        }
-      }
-    },
     "261230-bug-m23-prepare-mint-and-suite-regressions": {
       "registered_at": "2026-12-30T02:20:44Z"
     },
@@ -684,7 +671,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-30T02:54:50Z",
         "impl": {
           "branch": "impl/develop/finer-foe-rind"
