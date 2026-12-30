@@ -697,6 +697,12 @@ func (c *conv) letGo() {
 		// fenced without retrying or flushing the still-open in-memory record.
 		return
 	}
+	// Accepted Full Quit keeps the durable-start fence through shutdown;
+	// partial rejection removes it. Only that explicit quit withdraws B2's
+	// unfinished task here. Ordinary shutdown retains its restart receipt.
+	if c.r.stopping.Load() && c.r.durableStopping.Load() {
+		c.withdrawSessionRecovery()
+	}
 	if d := c.degeneration; d != nil {
 		d.cancelled = true
 		d.stopTimer()

@@ -229,7 +229,12 @@ func (c *conv) finishSessionRecovery(err error) error {
 	// That teardown must not leave new recovery intent for this failed turn.
 	c.clearSessionRecovery()
 	var refused *admissionRefusal
-	if errors.As(err, &refused) {
+	if checkout, ok := releasedInput(err); ok {
+		// The last automatic-input gate can refuse before startRecoveryOnSlot
+		// runs. Keep the refusal latch, but leave closure and unrelated held
+		// input to the worktree release's own close.
+		c.refuseStart(deadCheckoutRefusal(checkout))
+	} else if errors.As(err, &refused) {
 		c.refuseStart(refused)
 		c.closeDeadAfterRefusal(refused)
 	}
