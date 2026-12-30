@@ -656,7 +656,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T04:44:41Z"
+        "touched_at": "2026-12-30T04:46:56Z",
+        "impl": {
+          "branch": "impl/develop/maybe-nifty-nanny"
+        }
       }
     },
     "261230-feat-harness-cli-one-click-install": {
