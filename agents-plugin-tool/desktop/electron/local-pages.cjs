@@ -44,7 +44,6 @@ const ACTIONS = Object.freeze(['retry', 'open-logs', 'copy-diagnostics']);
 const UPDATE_COMMANDS = Object.freeze(['check', 'canary', 'stable-return', 'download', 'skip', 'restart']);
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 const CONNECT_PAGE = nodePath.join(UI_DIR, 'index.html');
-const PYTHON_PAGE = nodePath.join(UI_DIR, 'python-missing.html');
 const NOTICES = Object.freeze({
   COPIED: 'Diagnostics copied to the clipboard',
   NOT_COPIED: 'Could not copy the diagnostics',
@@ -346,7 +345,7 @@ function installLocalPages({
 }
 
 module.exports = {
-  LOCAL_CHANNELS, ACTIONS, UPDATE_COMMANDS, NOTICES, CONNECT_PAGE, PYTHON_PAGE,
+  LOCAL_CHANNELS, ACTIONS, UPDATE_COMMANDS, NOTICES, CONNECT_PAGE,
   isConnectUrl, recoveryPayload, normalizeStartupProgress, installLocalPages,
   // main.cjs takes the dashboard's daemon notice from here (daemon-notice.cjs).
   showDaemonNotice: require('./daemon-notice.cjs').showDaemonNotice,

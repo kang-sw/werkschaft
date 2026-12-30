@@ -187,10 +187,6 @@ function fallbackText(version, locale = 'en') {
 
 // shell.rs local_title.
 function localTitle(page, diagnostics = {}, locale = 'en') {
-  if (page === navigation.PYTHON_VIEW) {
-    const reason = localizeDaemonReason(diagnostics.reason || translate(locale, 'policy.pythonRequired'), locale);
-    return translate(locale, 'policy.pythonTitle', { reason });
-  }
   if (diagnostics.floor_blocked || diagnostics.floorBlocked) return translate(locale, 'policy.recoveryBlocked');
   return translate(locale, 'policy.recovery');
 }
@@ -228,12 +224,9 @@ function connectNotice(result, locale = 'en') {
   return null;
 }
 
-// shell.rs show_local: which local page a connect failure shows. Python is
-// required (macOS) => the Python view; everything else => recovery.
+// shell.rs show_local: connect failures show the recovery page.
 function failurePage(error) {
-  return error && (error.code === 'python-missing' || error.pythonRequired === true)
-    ? navigation.PYTHON_VIEW
-    : navigation.CONNECT_VIEW;
+  return navigation.CONNECT_VIEW;
 }
 
 // shell.rs attach: stay on the current page when it is already at the newly

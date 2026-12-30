@@ -31,7 +31,7 @@ for (const mode of ['normal', 'LKG']) {
     t.after(() => { resume.resolve(); arbitrate.resolve(); });
     const lc = new NativeLifecycle({ cache: world.cache, platform: 'win32', env: {},
       spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
-      python: async () => true, selectFn: () => candidate, stages: { collect() {} }, log() {} });
+      selectFn: () => candidate, stages: { collect() {} }, log() {} });
     const staged = { candidate, kept: false, keep() { this.kept = true; }, discard() { assert.fail('spawned stage discarded'); } };
     lc.stage = () => staged;
     lc.floor = () => Floor.ABSENT;
@@ -63,7 +63,7 @@ for (const mode of ['normal', 'LKG']) {
     const result = mode === 'normal' ? connectWith(lc, 'connect') : fallBack(lc, 'failed bundle', {}, null, 'launch-failed');
     await paused.promise;
     assert.equal(await lc.discover(), null);
-    // Competing Python/Go starter B publishes and becomes healthy while A is
+    // Competing Go starter B publishes and becomes healthy while A is
     // paused after its absence check, then A resumes with that stale evidence.
     fs.writeFileSync(canonical, 'newer winner B');
     world.run({ version: '0.56.0', binarySha256: hashFile(canonical) });
@@ -90,7 +90,7 @@ test('NativeLifecycle.launch forwards the boolean cutover flag only to a flagged
   world.onStart = () => ({ code: 0, stdout: JSON.stringify({ outcome: 'running' }) + '\n' });
   const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
     spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
-    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+    selectFn: () => null, stages: { collect() {} }, log() {} });
   const candidate = { root, binary, configManifests: [], version: [0, 56, 0], versionText: '0.56.0' };
   const staged = () => ({ candidate, kept: false, keep() { this.kept = true; }, discard() { assert.fail('spawned stage discarded'); } });
   await lc.launch(staged(), null, false, true);
@@ -109,7 +109,7 @@ test('NativeLifecycle.launch preserves a typed cutover reason from the starter',
   world.onStart = () => ({ code: 0, stdout: JSON.stringify({ outcome: 'unavailable', reason: 'cutover_records_unresolved' }) + '\n' });
   const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
     spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
-    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+    selectFn: () => null, stages: { collect() {} }, log() {} });
   const candidate = { root, binary, configManifests: [], version: [0, 56, 0], versionText: '0.56.0' };
   const launch = await lc.launch({ candidate, kept: false, keep() { this.kept = true; }, discard() {} }, null, false, true);
   assert.equal(launch.reason, 'cutover_records_unresolved');
@@ -127,7 +127,7 @@ test('NativeLifecycle never spawns below the floor, including a floor committed 
   const logs = [];
   const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
     spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
-    python: async () => true, selectFn: () => null, stages: { collect() {} }, log: m => logs.push(m) });
+    selectFn: () => null, stages: { collect() {} }, log: m => logs.push(m) });
   const candidate055 = { root, binary, configManifests: [], version: [0, 55, 6], versionText: '0.55.6' };
   // The floor commits after the candidate was selected.
   fs.writeFileSync(path.join(world.dashboard, 'daemon-minor-floor'), '0.56\n');
@@ -159,7 +159,7 @@ test('NativeLifecycle floor gates: trusted evidence admits, a held fence blocks,
   const candidate055 = { root, binary, configManifests: [], version: [0, 55, 6], versionText: '0.55.6' };
   const makeLc = inspect => new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
     spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
-    python: async () => true, selectFn: () => candidate055, stages: { collect() {} }, log() {},
+    selectFn: () => candidate055, stages: { collect() {} }, log() {},
     daemonRecover: { inspect } });
   // Unreadable local floor + trusted evidence 0.55: candidate admits, spawn runs.
   fs.writeFileSync(path.join(world.dashboard, 'daemon-minor-floor'), 'not-a-floor\n');
@@ -194,7 +194,7 @@ test('NativeLifecycle.launch forwards a cutover owner proof only on a flagged st
   const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin',
     env: { WS_DASHBOARD_CUTOVER_OWNER: 'inherited' }, resourcesDir: world.base,
     spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
-    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+    selectFn: () => null, stages: { collect() {} }, log() {} });
   const candidate = { root, binary, configManifests: [], version: [0, 56, 0], versionText: '0.56.0' };
   const staged = () => ({ candidate, kept: false, keep() { this.kept = true; }, discard() {} });
   await lc.launch(staged(), null, false, true, proof);
@@ -216,7 +216,7 @@ test('NativeLifecycle.became binds the settled daemon to the stage digest, not j
   const world = new World(t), clock = autoClock();
   const lc = new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
     spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
-    python: async () => true, selectFn: () => null, stages: { collect() {} }, log() {} });
+    selectFn: () => null, stages: { collect() {} }, log() {} });
   const ownerSha = 'a'.repeat(64);
   const otherSha = 'b'.repeat(64);
   const daemon = { version: '0.55.1' };

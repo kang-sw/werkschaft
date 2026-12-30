@@ -24,7 +24,7 @@ test('native drag declarations belong exclusively to the empty leaf rule', () =>
 });
 
 test('every desktop titlebar places one empty drag leaf beside its controls', () => {
-  for (const name of ['index.html', 'python-missing.html', 'strip.html']) {
+  for (const name of ['index.html', 'strip.html']) {
     const html = read(name);
     assert.match(html, /href="titlebar.css"/);
     assert.equal((html.match(/class="tb-drag"/g) || []).length, 1);

@@ -19,7 +19,7 @@ function canonical(dir) {
 
 class NativeLifecycle {
   // options: { cache, resourcesDir, development, userData, stages (LkgStore), selectFn: () => candidate,
-  //   python: () => Promise<boolean>, platform, env, spawn, fetch, timers, now, log, logPath, excludeSha: Set,
+  //   platform, env, spawn, fetch, timers, now, log, logPath, excludeSha: Set,
   //   onProgress?: (progress) => void }
   constructor(options) {
     Object.assign(this, options);
@@ -49,8 +49,6 @@ class NativeLifecycle {
   }
 
   discard(staged) { if (staged && typeof staged.discard === 'function') staged.discard(); }
-
-  pythonAvailable() { return this.python(); }
 
   stillHealthy(daemon) { return daemon.isHealthy(); }
 

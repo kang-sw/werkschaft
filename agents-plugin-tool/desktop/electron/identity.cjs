@@ -79,57 +79,7 @@ function applyAppIdentity(app, options = {}) {
   return resolved;
 }
 
-const PYTHON_PROBE_CODE = 'import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)';
-
-function pythonCandidates(env, platform) {
-  const override = env && env.WS_MCP_HOLDER_PYTHON;
-  if (override) return [[override, []]];
-  if (platform === 'win32') {
-    return [
-      ['python3', []],
-      ['python', []],
-      ['py', ['-3']],
-    ];
-  }
-  return [['python3', []]];
-}
-
-function probePythonCandidate(run, program, prefixArgs, timeoutMs) {
-  return new Promise((resolve) => {
-    let child;
-    let done = false;
-    const finish = (value) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const timer = setTimeout(() => {
-      try { child?.kill(); } catch {}
-      finish(false);
-    }, timeoutMs);
-    try {
-      child = run(program, [...prefixArgs, '-c', PYTHON_PROBE_CODE], { stdio: 'ignore', windowsHide: true });
-    } catch {
-      finish(false);
-      return;
-    }
-    child.once('error', () => finish(false));
-    child.once('exit', (code) => finish(code === 0));
-  });
-}
-
-// Bounded Python 3 availability probe honoring WS_MCP_HOLDER_PYTHON, python3,
-// and (on Windows) python and py -3, rejecting Python 2 and Store stubs.
-async function pythonAvailable({ platform = process.platform, env = process.env, spawn, timeoutMs = 2000 } = {}) {
-  const run = spawn || require('node:child_process').spawn;
-  for (const [program, prefixArgs] of pythonCandidates(env, platform)) {
-    if (await probePythonCandidate(run, program, prefixArgs, timeoutMs)) return true;
-  }
-  return false;
-}
-
 module.exports = {
   PRODUCT_NAME, APP_ID, AUMID, MAC_BUNDLE, MAC_EXECUTABLE, WINDOWS_EXE, SHELL_API_VERSION,
-  userDataDir, portableDataDir, paths, applyAppIdentity, pythonAvailable,
+  userDataDir, portableDataDir, paths, applyAppIdentity,
 };

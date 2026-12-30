@@ -41,7 +41,7 @@ test('repeated tags with one shell revision fetch signed runtime payloads and ex
   };
   const manager = new RuntimeManager({ paths, resourcesDir: fx.appRoot, apiVersion: 1, platform: PLATFORM,
     env: { HOME: world.home, WS_CACHE_HOME: world.cache }, fetch: world.fetch, spawn: world.spawn,
-    timers, now: clock.now, python: async () => true,
+    timers, now: clock.now,
   });
   await manager.connect();
   const states = [];

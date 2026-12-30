@@ -91,8 +91,9 @@ type Options struct {
 	// hosted agy lead's stall cutoff reads. Empty uses agy's own directory
 	// under the user's home.
 	AgyLogDir string
-	// WSMCP is the stdio ws-mcp command serving root, without the runner's
-	// environment; nil refuses profiles that allow ws tools.
+	// WSMCP supplies hosted MCP metadata and an optional stdio command serving
+	// root, without the runner's environment. Empty Command permits HTTP attach;
+	// a nil resolver refuses profiles that allow ws tools.
 	WSMCP func(root string) (MCPCommand, error)
 	// DaemonMCP provides hosted-package MCP environment without a launcher.
 	// Tests or standalone callers may supply the environment through WSMCP.

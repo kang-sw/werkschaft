@@ -20,10 +20,12 @@ daemon (same core)** also allows an equal-core swap. **Connection → Retry**
 (`Cmd+R` on macOS, `Ctrl+R` on Windows) repeats discovery and connection.
 Update and restart plugins on the previous minor after a cross-minor swap.
 
-macOS requires Python 3 for daemon start and replacement. Windows prefers an
-independent daemon process and retries inside the containing Windows job if
-the OS reports access denied for breakaway. A job-lifetime daemon ends when
-its containing job is torn down.
+Desktop startup and hosted sessions on macOS and Windows require no Python
+installation (optional Python extensions, standalone CLI plugins, and
+contributor scripts remain separate). Windows prefers an independent daemon
+process and retries inside the containing Windows job if the OS reports access
+denied for breakaway. A job-lifetime daemon ends when its containing job is
+torn down.
 
 Werkschaft has two lifetimes: the app, and the background (the daemon and
 every session it runs). The window's close button hides the app to the tray
@@ -148,8 +150,8 @@ python3 -m unittest discover -s scripts -p test_build_slot.py -v
   requests a machine-authenticated browser cookie, and loads the dashboard
   login gate when cookie setup fails. **Copy Browser Login Link to Clipboard**
   mints a path-scoped link and writes it directly to the system clipboard.
-- The app allows its connection and Python guide only as top-level bundled
-  documents. The preload bridge validates
+- The app allows its connection page only as a top-level bundled
+  document. The preload bridge validates
   the sender and pins dashboard requests to the verified daemon origin. Approved dashboard
   frames stay on the pinned origin or use blank/srcdoc documents. External
   HTTP(S) links open in the system browser from top-level links and popups.

@@ -98,7 +98,7 @@ function setup(t, options = {}) {
     const manager = new RuntimeManager({
       paths, resourcesDir: fx.appRoot, apiVersion: 1, shellVersion: '0.55.0', platform: PLATFORM, arch: 'arm64', env,
       fetch: world.fetch, spawn: world.spawn, now: clock.now, timers: clock.timers, random: () => 0.5,
-      log: message => logs.push(message), python: async () => options.python ?? true,
+      log: message => logs.push(message),
       daemonRecover, cutoverProcessTools: syntheticCutoverTools,
       watchDir: () => ({ close() {} }), // no real file events under a fake clock
       setCookie: async cookie => { cookies.push(cookie); return true; }, ...(options.manager || {}), ...extra,
@@ -235,9 +235,34 @@ test('a failed start throws a code and redacted diagnostics', async (t) => {
   assert.equal(manager.failure().reason, 'Could not start the dashboard daemon. Retry to reconnect.');
 });
 
-test('python missing and an unusable package carry their codes', async (t) => {
-  const noPython = setup(t, { python: false });
-  await assert.rejects(noPython.manager.connect(), error => error.code === 'python-missing' && error.pythonRequired === true);
+for (const intent of ['connect', 'replace']) {
+  test(`Go daemon ${intent} succeeds with an empty PATH and no Python override`, async t => {
+    const s = setup(t, { env: { PATH: '' } });
+    assert.equal(Object.hasOwn(s.env, 'WS_MCP_HOLDER_PYTHON'), false);
+    const old = intent === 'replace' ? s.world.run({ version: '0.49.0' }) : null;
+    const spawns = [];
+    s.manager.spawn = (binary, args, options) => {
+      spawns.push({ binary, args });
+      assert.equal(path.basename(binary), BINARY, 'only the staged Go binary may spawn');
+      assert.equal(args[0], 'daemon-start');
+      assert.equal(options.env.PATH, '');
+      assert.equal(Object.hasOwn(options.env, 'WS_MCP_HOLDER_PYTHON'), false);
+      return s.world.spawn(binary, args, options);
+    };
+    const result = await s.manager.connect(intent);
+    assert.equal(result.version, '0.50.1-dev');
+    assert.equal(result.refusal, null);
+    assert.equal(s.manager.pinned().version, result.version);
+    assert.equal(spawns.length, 1, 'no interpreter probe or other helper spawn');
+    assert.equal(s.world.starts[0].args.includes('--replace'), intent === 'replace');
+    const predecessor = JSON.parse(s.world.starts[0].input);
+    if (old) assert.equal(predecessor.pid, old.pid);
+    else assert.equal(predecessor, null);
+    assert.equal(s.cookies.length, 1, 'the daemon still authenticates the dashboard');
+  });
+}
+
+test('an unusable package carries its code', async (t) => {
   const broken = setup(t);
   fs.writeFileSync(path.join(broken.fx.bundled.root, 'rsrc', 'hello', 'hello.md'), 'tampered');
   await assert.rejects(broken.manager.connect(), error => error.code === 'no-package' && error.payload.variant === 'HashMismatch');
@@ -472,7 +497,7 @@ test('canary channel and the development override', async (t) => {
 
 function devOptions(s) {
   return { paths: s.paths, resourcesDir: s.fx.appRoot, apiVersion: 1, platform: PLATFORM, fetch: s.world.fetch, spawn: s.world.spawn,
-    now: s.clock.now, timers: s.clock.timers, python: async () => true,
+    now: s.clock.now, timers: s.clock.timers,
     daemonRecover: s.daemonRecover, cutoverProcessTools: s.syntheticCutoverTools };
 }
 
@@ -2262,10 +2287,15 @@ test('cutover hung predecessor: an unrelated launch failure never triggers conse
   await offer56(s);
   s.world.daemon = null;
   s.recoverState.handler = async () => ({ ok: true, crossing: true });
-  s.manager.python = async () => false;
+  const lifecycle = s.manager._lifecycle.bind(s.manager);
+  s.manager._lifecycle = (...args) => {
+    const lc = lifecycle(...args);
+    lc.stageRef = () => { throw new Error('synthetic stage reference failed'); };
+    return lc;
+  };
   const answer = await s.manager.applyPending();
   assert.equal(answer.ok, false);
-  assert.match(answer.error, /Python 3 is required/);
+  assert.match(answer.error, /synthetic stage reference failed/);
   assert.equal(calls.confirm, 0, 'no consent prompt for an unrelated failure');
   assert.deepEqual(calls.forceRetry, []);
   assert.equal(s.recoverState.calls.some(call => call.action === 'cutover'), false,
