@@ -57,41 +57,31 @@ func (d *Daemon) handleCardOpenConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 		id = req.RequestID
 	}
-	// Consume before approval's filesystem/runner work. Concurrent decisions
-	// have one winner, and a failed recheck cannot resurrect the request.
-	consume := wantMethod == http.MethodPost
-	closes := d.cardOpens.closeCount()
-	item, drops := d.cardOpens.confirmation(id, consume)
+	// Keep the request pending during unlocked filesystem/runner checks so
+	// its own close removes it, even if the lead reopens before we return.
+	item, drops := d.cardOpens.confirmation(id, false)
 	d.logCardOpenDiscards(drops)
 	if item == nil {
 		http.Error(w, "confirmation is no longer available", http.StatusGone)
 		return
 	}
-	if err := d.recheckCardOpen(item.outside.replyID, item); err != nil {
-		if !consume {
-			_, drops = d.cardOpens.confirmation(id, true)
-			d.logCardOpenDiscards(drops)
-		}
+	err := d.recheckCardOpen(item.outside.replyID, item)
+	// Commit only the same pending decision. POSTs and failed rechecks
+	// consume atomically; valid metadata only re-reads. An unrelated lead's
+	// close does not affect this identity, while concurrent losers return 410.
+	current, drops := d.cardOpens.confirmation(id, wantMethod == http.MethodPost || err != nil)
+	d.logCardOpenDiscards(drops)
+	if current != item {
+		http.Error(w, "confirmation is no longer available", http.StatusGone)
+		return
+	}
+	if err != nil {
 		if errors.Is(err, errCardOpenMoved) || errors.Is(err, errCardPathSymlink) {
 			http.Error(w, "confirmation target moved", http.StatusConflict)
 		} else {
 			http.Error(w, "confirmation is no longer available", http.StatusGone)
 		}
 		return
-	}
-	if d.cardOpens.closeCount() != closes {
-		http.Error(w, "confirmation is no longer available", http.StatusGone)
-		return
-	}
-	if !consume {
-		// A close, expiry or concurrent decision during the unlocked check
-		// invalidates this metadata response too.
-		current, expired := d.cardOpens.confirmation(id, false)
-		d.logCardOpenDiscards(expired)
-		if current != item {
-			http.Error(w, "confirmation is no longer available", http.StatusGone)
-			return
-		}
 	}
 	if action == cardConfirmRoute+"/dismiss" {
 		w.WriteHeader(http.StatusNoContent)

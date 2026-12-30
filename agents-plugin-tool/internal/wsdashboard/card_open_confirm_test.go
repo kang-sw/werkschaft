@@ -511,28 +511,40 @@ func TestCardOpenConfirmPerLeadBoundAndDefaultSharedSubscription(t *testing.T) {
 	}
 }
 
-func TestCardOpenConfirmDecisionInvalidatesInflightMetadata(t *testing.T) {
-	f := startCardOpenFixture(t)
-	for _, change := range []string{"consume", "close"} {
-		armed := false
-		var d *Daemon
-		var id string
-		d = f.quiet(func(*stubAgentMetaHost) {
-			if !armed {
-				return
-			}
-			armed = false
-			if change == "consume" {
-				d.cardOpens.confirmation(id, true)
-			} else {
-				d.CardOpenLeadClosed("livesession")
-			}
-		})
-		d.dir = f.dir
-		id = cardConfirmOpen(t, d, CardOpenPreview, filepath.Join(f.away, "secret.txt"), 0).RequestID
-		armed = true
-		if w := cardConfirmRequest(d, "metadata", id); w.Code != 410 {
-			t.Fatalf("metadata after %s = %d", change, w.Code)
+func TestCardOpenConfirmDecisionInvalidatesInflightRequest(t *testing.T) {
+	for _, action := range []string{"metadata", "approve", "dismiss"} {
+		for _, change := range []string{"consume", "close"} {
+			t.Run(action+"/"+change, func(t *testing.T) {
+				f := startCardOpenFixture(t)
+				armed := false
+				var d *Daemon
+				var id string
+				d = f.quiet(func(*stubAgentMetaHost) {
+					if !armed {
+						return
+					}
+					armed = false
+					if change == "consume" {
+						if w := cardConfirmRequest(d, "approve", id); w.Code != http.StatusOK {
+							t.Fatalf("winning approval = %d", w.Code)
+						}
+					} else {
+						d.CardOpenLeadClosed("livesession")
+					}
+				})
+				d.dir = f.dir
+				path := filepath.Join(f.away, "secret.txt")
+				id = cardConfirmOpen(t, d, CardOpenPreview, path, 0).RequestID
+				armed = true
+				if w := cardConfirmRequest(d, action, id); w.Code != http.StatusGone || strings.Contains(w.Body.String(), path) {
+					t.Fatalf("%s after %s = %d %s", action, change, w.Code, w.Body.String())
+				}
+				for _, retry := range []string{"metadata", "approve", "dismiss"} {
+					if w := cardConfirmRequest(d, retry, id); w.Code != http.StatusGone {
+						t.Fatalf("consumed %s = %d", retry, w.Code)
+					}
+				}
+			})
 		}
 	}
 }
@@ -565,5 +577,87 @@ func TestCardOpenConfirmStreamRechecksBeforeDelivery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCardOpenConfirmCloseDuringRecheck(t *testing.T) {
+	for _, action := range []string{"metadata", "approve", "dismiss"} {
+		for _, closedLead := range []string{"boardsession", "livesession"} {
+			for _, atLookup := range []int{1, 2} {
+				t.Run(fmt.Sprintf("%s/%s/lookup%d", action, closedLead, atLookup), func(t *testing.T) {
+					f := startCardOpenFixture(t)
+					armed, lookups := false, 0
+					var d *Daemon
+					d = f.quiet(func(host *stubAgentMetaHost) {
+						if !armed {
+							return
+						}
+						lookups++
+						if lookups != atLookup {
+							return
+						}
+						armed = false
+						host.mu.Lock()
+						host.records[closedLead] = AgentRecordSnapshot{ReplyID: closedLead, Lead: true, ClosedAt: "2026-01-02T03:04:05Z"}
+						host.mu.Unlock()
+						d.CardOpenLeadClosed(closedLead)
+						// Reopen before the recheck returns: the current record
+						// alone cannot distinguish the old pending decision.
+						host.mu.Lock()
+						host.records[closedLead] = AgentRecordSnapshot{ReplyID: closedLead, Lead: true}
+						host.mu.Unlock()
+					})
+					d.dir = f.dir
+					path := filepath.Join(f.away, "secret.txt")
+					res := cardConfirmOpen(t, d, CardOpenPreview, path, 17)
+					armed = true // Only interrupt the recheck, never queuing.
+					w := cardConfirmRequest(d, action, res.RequestID)
+					if armed {
+						t.Fatal("recheck did not reach the close hook")
+					}
+					rec, ok := d.agentRecord("livesession")
+					if !ok || !rec.Lead || rec.ClosedAt != "" {
+						t.Fatal("requesting lead is not currently open")
+					}
+					want := http.StatusOK
+					if closedLead == "livesession" {
+						want = http.StatusGone
+					} else if action == "dismiss" {
+						want = http.StatusNoContent
+					}
+					if w.Code != want {
+						t.Fatalf("decision = %d %s, want %d", w.Code, w.Body.String(), want)
+					}
+					if want == http.StatusOK {
+						var target cardOpenConfirmation
+						if err := json.Unmarshal(w.Body.Bytes(), &target); err != nil || target.RequestID != res.RequestID || target.ResolvedPath != path || target.TargetKind != "file" || target.Line != 17 {
+							t.Fatalf("confirmation = %+v (%v)", target, err)
+						}
+					} else if strings.Contains(w.Body.String(), path) || strings.Contains(w.Body.String(), f.root) {
+						t.Fatal("decision response disclosed a path")
+					}
+					if closedLead == "boardsession" && action == "metadata" {
+						if item, _ := d.cardOpens.confirmation(res.RequestID, false); item == nil {
+							t.Fatal("metadata consumed the pending decision")
+						}
+						if w := cardConfirmRequest(d, "approve", res.RequestID); w.Code != http.StatusOK {
+							t.Fatalf("approval after metadata = %d", w.Code)
+						}
+					}
+					for _, retry := range []string{"metadata", "approve", "dismiss"} {
+						w := cardConfirmRequest(d, retry, res.RequestID)
+						if w.Code != http.StatusGone || strings.Contains(w.Body.String(), path) || strings.Contains(w.Body.String(), f.root) {
+							t.Fatalf("stale %s = %d %s", retry, w.Code, w.Body.String())
+						}
+					}
+					if closedLead == "livesession" {
+						fresh := cardConfirmOpen(t, d, CardOpenPreview, path, 0)
+						if w := cardConfirmRequest(d, "approve", fresh.RequestID); w.Code != http.StatusOK {
+							t.Fatalf("new request after reopen = %d", w.Code)
+						}
+					}
+				})
+			}
+		}
 	}
 }
