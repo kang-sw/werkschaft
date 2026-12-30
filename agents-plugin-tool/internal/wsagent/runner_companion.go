@@ -41,11 +41,17 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		return "", nil, fmt.Errorf("%s is not a companion conversation", id)
 	}
 	records, tools := r.companionHandoffEvidence(id)
-	live := wsredact.LiveLookup(r.LiveTokens)
+	prior := r.loadPriorCompactionSummary(context.Background(), id)
+	in := companionHandoffInput(rec, records, tools, prior, residual, r.LiveTokens)
+	return wscompact.BuildCheckpoint(in), companionCarryHistory(records, CompanionCarryEntries, CompanionCarryBytes), nil
+}
+
+// companionHandoffInput is shared by synchronous carries and frozen pooled
+// handoffs so a failed fold retains the exact mechanical checkpoint format.
+func companionHandoffInput(rec Record, records []wslive.RingRecord, tools wscompact.ToolEvidenceSet, prior *wscompact.LeadSummary, residual string, live wsredact.LiveLookup) wscompact.CheckpointInput {
 	dialog := wscompact.BuildRingDialog(wscompact.MaskRing(records, live), "ring", rec.WSKey)
 	fields := wscompact.ProseFields()
 	prose := make([]string, len(fields))
-	prior := r.loadPriorCompactionSummary(context.Background(), id)
 	if prior != nil {
 		for i := range prose {
 			if i < len(prior.Prose) {
@@ -57,7 +63,7 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		// The Messenger digest is authored continuity prose: carried whole.
 		prose[len(prose)-1] = wscompact.Scrub(live.Mask(residual))
 	}
-	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
+	return wscompact.CheckpointInput{
 		Lead:         true,
 		OmitChildren: true,
 		Prose:        wscompact.WithCarryoverUnavailableNote(prose, wscompact.HasCarryoverUnavailableNote(prior)),
@@ -65,7 +71,7 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		FailedTools:  tools.Records,
 		Secrets:      []string{rec.WSKey},
 		LiveTokens:   live,
-	}), companionCarryHistory(records, CompanionCarryEntries, CompanionCarryBytes), nil
+	}
 }
 
 // companionCarryHistory picks the newest contiguous run of non-empty user
@@ -134,7 +140,7 @@ func (r *Runner) CompanionSessions(role string) []Record {
 	}
 	var out []Record
 	for id := range r.parked {
-		if rec, ok := r.closedRecordLocked(id); ok && r.convs[id] == nil && rec.CompanionRole == role && !rec.handedOff() {
+		if rec, ok := r.closedRecordLocked(id); ok && r.convs[id] == nil && rec.CompanionRole == role && !rec.handedOff() && rec.CompanionHandoffTarget == "" {
 			out = append(out, rec)
 		}
 	}
@@ -143,11 +149,18 @@ func (r *Runner) CompanionSessions(role string) []Record {
 		c.mu.Lock()
 		rec, closed := c.rec, c.closed
 		c.mu.Unlock()
-		if closed || rec.CompanionRole != role || rec.ClosedAt != "" || rec.handedOff() {
+		if closed || rec.CompanionRole != role || rec.ClosedAt != "" || rec.handedOff() || rec.CompanionHandoffTarget != "" {
 			continue
 		}
 		out = append(out, rec)
 	}
+	out = slices.DeleteFunc(out, func(rec Record) bool {
+		if rec.CompanionHandoffSource == "" {
+			return false
+		}
+		source, ok := r.recordOf(rec.CompanionHandoffSource)
+		return !ok || source.CompanionHandoffTarget != rec.ReplyID
+	})
 	sort.Slice(out, func(i, j int) bool {
 		if a, b := out[i].CreatedUnixNano, out[j].CreatedUnixNano; a != 0 && b != 0 && a != b {
 			return a > b
@@ -173,7 +186,7 @@ func (r *Runner) IsConversationOpen(id string) bool {
 
 // RotateCompanion rotates companion session wsKey onto a fresh harness
 // session at its next idle boundary, carrying a checkpoint rebuilt from its
-// ring dialog (no prose round trip: a companion has no ws/compact tool). The
+// ring dialog, using pooled summaries when wired and mechanical fallback. The
 // rotation does not resume the conversation; the next delivery starts the
 // fresh session.
 func (r *Runner) RotateCompanion(wsKey string) CompactResult {
@@ -184,7 +197,8 @@ func (r *Runner) RotateCompanion(wsKey string) CompactResult {
 // SwitchCompanionHarness switches the hosted session identified by wsKey onto
 // spec's target harness in place (preserving WSKey and ring dialog). Because
 // this is an in-process seam with no user authority, switches that would raise
-// a legacy-derived permission level are refused with 403.
+// a legacy-derived permission level are refused with 403. A wired summary pool
+// folds continuity off the actor before the switch, with mechanical fallback.
 func (r *Runner) SwitchCompanionHarness(ctx context.Context, wsKey string, spec HarnessSwitchSpec) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {

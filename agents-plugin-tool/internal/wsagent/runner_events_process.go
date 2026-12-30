@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,7 +29,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	// attempt, then let the normal exit settlement below run.
 	c.resetPiEffortForNewTurn()
 	c.escalationProcessEnded()
-	c.cancelSummaryRotation()
+	c.cancelSummaryRotation(errSummarySuperseded)
 	if c.turn && c.compactCommand {
 		// EOF can truncate a replay in the middle of the command turn.
 		if c.replayAbort != nil {
@@ -138,9 +139,10 @@ func (c *conv) processGone() {
 	})
 	c.clearWorkerRejoin()
 	resumeCut := c.canRecoverFrozenCut()
+	resumeRecovery := c.hasSessionRecoveryResume()
 	dropQueued := !resumeCut && c.dropFailedRejoinLeadQueuedCompaction(false)
 	// Before the record forgets the holder, which the failure names.
-	failed := !resumeCut && c.failGoneCodexTurn(proc, c.rec.HolderID)
+	failed := !resumeCut && !resumeRecovery && c.failGoneCodexTurn(proc, c.rec.HolderID)
 	c.update(func(rec *Record) {
 		rec.resetHolder("", 0)
 		if !rec.Lead {
@@ -154,6 +156,11 @@ func (c *conv) processGone() {
 	})
 	c.writeRegistration()
 	c.replaying, c.replayAsked = false, false
+	if resumeRecovery {
+		c.setStatus(func() { c.turn = false })
+		c.kick()
+		return
+	}
 	if failed {
 		return // recovery failure already ran end cleanup and queued known input
 	}
@@ -182,7 +189,7 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 		return false
 	}
 	pc := c.rec.PendingCompaction
-	if pc == nil || pc.Stage != compactStageQueued {
+	if pc == nil || pc.Recovery != nil || pc.Stage != compactStageQueued {
 		return false
 	}
 	c.compactPending = nil
@@ -311,7 +318,7 @@ func (c *conv) processEndedEvidence(parked *mcpToken) {
 	} else if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}
-	if c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
+	if !c.hasSessionRecoveryResume() && c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
 		// The steered reports the process took with it go as the next
 		// turn; nothing else would send them.
 		c.signalInbox()
@@ -422,6 +429,12 @@ func (c *conv) retiredSummaryPending() bool {
 func (c *conv) interruptRetiredSummary() {
 	interruptCut := c.compactCutAttributor() != nil && c.openCutCommand()
 	c.summaryPending.cancel(errSummaryInterrupted)
+	if c.summaryPending.recovery {
+		if c.hasSessionRecoveryResume() {
+			interruptCut = false // withdrawal settles this original task
+		}
+		c.withdrawSessionRecovery()
+	}
 	c.compactResume, c.compactResumeInternal = false, false
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired && (pc.Resume || pc.ResumeInternal) {
 		c.update(func(rec *Record) {
@@ -451,6 +464,7 @@ func (c *conv) settleInterruptedCut() {
 // instead, which lands on the deterministic fallback and respawns with no
 // continuation (interruptRetiredSummary).
 func (c *conv) requestStop(reason string) {
+	c.cancelCompanionHandoff()
 	if c.retiredSummaryPending() {
 		c.cancelPendingWSToolLoss()
 		c.interruptRetiredSummary()
@@ -492,6 +506,20 @@ func (c *conv) stopProcessEvidence(reason string) error {
 // names label (a trigger such as superseded_core) after the reason. The
 // label is never persisted: the registration records reason alone.
 func (c *conv) stopProcessLabelled(reason, label string) error {
+	return c.stopProcessCaused(reason, label, context.Canceled)
+}
+
+// stopFailedProcess drops a process that failed on its own. Nobody asked to
+// stop, so a pending executor handoff is superseded rather than aborted and
+// keeps its mechanical continuation. An unretired holder still blocks the
+// replacement launch.
+func (c *conv) stopFailedProcess() {
+	_ = c.stopProcessCaused("", "", errSummarySuperseded)
+}
+
+// stopProcessCaused is stopProcessLabelled with the cause that ends a pending
+// compaction summary.
+func (c *conv) stopProcessCaused(reason, label string, summaryCause error) error {
 	// Superseded Core recycling also records idle_timeout, but must
 	// revoke the old bearer and resume on a fresh host. Only the idle
 	// timer may park or defer a stop for an admitted tools/call.
@@ -509,7 +537,7 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 		return errTreeRetainedSummary
 	}
 	c.escalationProcessEnded()
-	c.cancelSummaryRotation()
+	c.cancelSummaryRotation(summaryCause)
 	if c.openCutCommand() && !c.closedMirror.Load() && !c.quitting {
 		c.abandonStandaloneCut(compactStopProcessText(reason))
 	}
@@ -656,6 +684,7 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 // restore bundle with its input. The check runs here, after finishLine and
 // persistSeq, where the turn state is the loop's own.
 func (c *conv) letGo() {
+	c.cancelCompanionHandoff()
 	c.disarmWrapHoldCancelGrace()
 	// Removal publishes its obligation under this same lock before notifying
 	// the loop. Shutdown must consume it even if that notification is delayed.
@@ -669,6 +698,12 @@ func (c *conv) letGo() {
 		// A successful close is already durable; an exhausted batch must stay
 		// fenced without retrying or flushing the still-open in-memory record.
 		return
+	}
+	// Accepted Full Quit keeps the durable-start fence through shutdown;
+	// partial rejection removes it. Only that explicit quit withdraws B2's
+	// unfinished task here. Ordinary shutdown retains its restart receipt.
+	if c.r.stopping.Load() && c.r.durableStopping.Load() {
+		c.withdrawSessionRecovery()
 	}
 	if d := c.degeneration; d != nil {
 		d.cancelled = true
@@ -870,6 +905,9 @@ func (c *conv) checkInterrupt() {
 		if !c.wrapHold {
 			return
 		}
+	} else if p != nil && p.executor {
+		c.cancelSummaryRotation(errSummaryInterrupted)
+		c.publishCompaction(false)
 	} else if p != nil {
 		c.summaryPending = nil
 		p.cancel(errSummaryInterrupted)
@@ -908,6 +946,18 @@ func (c *conv) checkInterrupt() {
 // failure leads to is the caller's: the page's interrupt stops the process,
 // a forced worktree release only reports it. It runs in the loop.
 func (c *conv) cancelTurn() (bool, error) {
+	if p := c.summaryPending; p != nil && p.executor {
+		c.cancelSummaryRotation(errSummaryInterrupted)
+		return true, nil
+	}
+	if c.summaryPending == nil && c.hasSessionRecoveryResume() {
+		// The checkpoint may have completed just before this interrupt was
+		// drained. Its replacement has accepted no input to interrupt yet.
+		c.withdrawSessionRecovery()
+		c.compactPending, c.compactCommand = nil, false
+		c.publishCompaction(false)
+		return true, nil
+	}
 	// A second interrupt explicitly retires even a probed holder.
 	if c.wrapHold && c.interruptAsked {
 		c.disarmWrapHoldCancelGrace()

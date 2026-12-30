@@ -25,29 +25,31 @@ type closedSummary struct {
 	worktreeRoot, worktreeCwd string
 	worktreeCreatedNano       int64
 	// The identifier alone supports privacy masking after the full record cools.
-	privacySessionID                      string
-	nativeDiscardedAt                     string
-	rootLeadHarness, rootLeadTierBundle   string
-	awaitingReport, settledInterruptError bool
-	state                                 State
-	wsKey, companionRole, holderID        string
-	miniOwnerReplyID                      string
-	openGen                               uint64
-	lastActiveAt                          string
-	retiredAt                             time.Time
-	queuedCount                           int
-	deadBinding                           bool
-	historical                            bool
-	historicalMailPending                 bool
-	holderStopped                         bool
-	retiredHistory                        bool
-	hostPID                               int
-	retiredNonRecoverable                 bool
-	redirectTo                            string
-	commands                              []wslive.SlashCommand
-	commandsLoaded                        bool
-	hydrated                              bool
-	rev                                   uint64
+	privacySessionID                               string
+	nativeDiscardedAt                              string
+	rootLeadHarness, rootLeadTierBundle            string
+	awaitingReport, settledInterruptError          bool
+	state                                          State
+	wsKey, companionRole, holderID                 string
+	miniOwnerReplyID                               string
+	companionHandoffHeld                           bool
+	companionHandoffSource, companionHandoffTarget string
+	openGen                                        uint64
+	lastActiveAt                                   string
+	retiredAt                                      time.Time
+	queuedCount                                    int
+	deadBinding                                    bool
+	historical                                     bool
+	historicalMailPending                          bool
+	holderStopped                                  bool
+	retiredHistory                                 bool
+	hostPID                                        int
+	retiredNonRecoverable                          bool
+	redirectTo                                     string
+	commands                                       []wslive.SlashCommand
+	commandsLoaded                                 bool
+	hydrated                                       bool
+	rev                                            uint64
 }
 
 func (s closedSummary) record() Record {
@@ -61,6 +63,7 @@ func (s closedSummary) record() Record {
 		ClosedAt: st.ClosedAt, NativeDiscardedAt: s.nativeDiscardedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier, TierBundle: st.TierBundle, TierBundleTier: st.TierBundleTier,
 		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
 		CompanionRole: s.companionRole, MiniOwnerReplyID: s.miniOwnerReplyID, HolderID: s.holderID, HostPID: s.hostPID,
+		CompanionHandoffHeld: s.companionHandoffHeld, CompanionHandoffSource: s.companionHandoffSource, CompanionHandoffTarget: s.companionHandoffTarget,
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly, UserMessagePreRouter: st.UserMessagePreRouter, BoardSidecarEnabled: st.WhiteboardSidecar,
 		CurlSlotGrants: slices.Clone(st.CurlSlotGrants), ComputerUseAccess: st.ComputerUseAccess,
 		ComputerUseRemoteAccess: st.ComputerUseRemoteAccess, ComputerUseRemoteProfile: st.ComputerUseRemoteProfile, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
@@ -181,6 +184,8 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo, historical: rec.historicalAssociation, historicalMailPending: historicalMailPending, holderStopped: holderStopped, retiredHistory: rec.retiredHistory,
 		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: hydrated, rev: rev}
 	s.rootLeadHarness, s.rootLeadTierBundle = rec.RootLeadHarness, rec.RootLeadTierBundle
+	s.companionHandoffHeld = rec.CompanionHandoffHeld
+	s.companionHandoffSource, s.companionHandoffTarget = rec.CompanionHandoffSource, rec.CompanionHandoffTarget
 	s.awaitingReport = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
 	if last := rec.LastTurn; last != nil {
 		s.settledInterruptError = last.Result.Status == TurnInterrupted && st.Error != ""

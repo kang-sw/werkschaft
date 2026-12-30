@@ -123,13 +123,13 @@ func (c *conv) mailChanged() {
 	// turn that outlived the release. Its release state was settled when it
 	// was loaded, so a claim made before the first holder scan knows it too.
 	released := c.released()
-	if released == "" && !c.mailDebounce.noKick {
+	if released == "" && !c.companionHold.Load() && !c.mailDebounce.noKick {
 		c.steerQueuedMail()
 	}
 	// Do not overtake a refused or queued prefix. A fresh claim stages
 	// all its messages before the first write, just like a restored FIFO.
 	sent := 0
-	if released == "" && len(c.rec.Mail) == 0 && len(mail) > 0 {
+	if released == "" && !c.companionHold.Load() && len(c.rec.Mail) == 0 && len(mail) > 0 {
 		sent = c.steerMailBatch(mail, nil)
 	}
 	var held []string
@@ -146,6 +146,9 @@ func (c *conv) mailChanged() {
 				rec.LastActiveAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 			}
 		})
+	}
+	if c.companionHold.Load() {
+		return // Claims remain durable; no steer, wake or recovery of the source.
 	}
 	if len(mail) > 0 {
 		if !rec.Lead {
@@ -299,6 +302,10 @@ func (c *conv) mailLegend(texts, senders []string) []string {
 // inboxChanged takes the inbox's interrupt requests and submits the held
 // messages, starting the process when needed (kick). It runs in the loop.
 func (c *conv) inboxChanged() {
+	if c.companionHold.Load() {
+		c.refreshHeld()
+		return
+	}
 	if c.boardRoute.Load() != nil {
 		c.signalInbox()
 		return
@@ -360,6 +367,9 @@ func (c *conv) inboxMutated(n int) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
+	if c.companionHold.Load() {
+		return false
+	}
 	// A tree-stopped conversation resumes only on a fresh message or
 	// post-latch mail (both clear the latch before signaling): residual
 	// inbox entries, exec notices and child reports stay held.
@@ -404,7 +414,7 @@ func (c *conv) canKick() bool {
 		return false
 	}
 	return !c.closedMirror.Load() && !c.hiddenMirror.Load() && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
-		(len(c.steered) == 0 || durable && rec.DurableTurn != nil) && c.leverC == nil &&
+		(len(c.steered) == 0 || c.hasSessionRecoveryResume() || durable && rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
 }
 
@@ -416,7 +426,7 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Unlock()
 	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
-		(c.compactResume && c.compactNote != "") ||
+		(c.compactResume && c.compactNote != "") || c.hasSessionRecoveryResume() && !c.sessionRecoveryFailed ||
 		c.compactPending != nil && (c.compactPending.triggerPath == retiredSummaryTriggerPath || c.compactPending.retiredSummary)
 }
 
@@ -440,6 +450,9 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
+	if c.companionHold.Load() {
+		return
+	}
 	if c.boardReplace.Load() != nil {
 		// Guarded predecessor: requeue the wake (see mailChanged).
 		c.signalInbox()
@@ -474,6 +487,9 @@ func (c *conv) kick() {
 		return
 	}
 	if !c.canKick() {
+		return
+	}
+	if c.kickSessionRecovery() {
 		return
 	}
 	if c.rec.DurableTurn != nil && c.r.durableProcess(c.rec.Backend) {

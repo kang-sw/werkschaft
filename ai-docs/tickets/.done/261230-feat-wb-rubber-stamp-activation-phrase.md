@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a73646e969ba69e5
 sage-review-completeness-reviewed: a73646e969ba69e5
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Clarify Whiteboard Rubber-Stamp ON/OFF Activation Delivery Wording
@@ -98,3 +99,20 @@ Work items:
    - From `agents-plugin-tool/`, run `go test -count=1 ./internal/wsinbox ./internal/wsrsrc` and `go test -count=1 -run 'Staged|RubberStamp|Whiteboard|HarnessWording' ./internal/wsdashboard ./internal/wsagent ./internal/wswhiteboard ./internal/mcp`. These cover the hostile-line and escaping test (`TestStagedActionTextStaysOnOneLine`), the capsule-only quote (`TestRubberStampStoresDesiredState`), manifest freshness (`TestShippedManifestUpToDate`), and the unchanged manual pins and goldens.
    - Compare the rendered ON and OFF lines with the exact `(10611)` strings once and record both in the Result. Do not add a verbatim prose-pin test (`ai-docs/manuals/testing.md`, "No verbatim prose-pin tests").
    - From the repo root, run `python3 -m unittest discover agents-plugin-wsflow/tests` and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, and confirm zero `User requested rubber-stamp` hits in `agents-plugin-wsflow/` and `agents-plugin-tool/`.
+
+### Result (4851c28151) - 2026-12-30
+
+Landed:
+- `StagedAction.RequestLine` emits the `(10611)` rubber-stamp ON/OFF lines; the unknown-`Kind` and nil-`On` fallback keeps its `User requested ...` text, and topic escaping is unchanged.
+- The four workflow manuals cite the new lines per `(10651)` and `(10653)`, keeping their committed-ON source, OFF immediate stop, and high-risk exclusions. `rsrc/manifest.json` regenerated.
+
+Rendered lines (topic `demo`), compared once with `(10611)`: match.
+- ON: `[User activated rubber-stamp ON for whiteboard topic "demo" — autonomously proceed with low-risk decisions until turned OFF]`
+- OFF: `[User deactivated rubber-stamp OFF for whiteboard topic "demo" — return to manual approval]`
+
+Verification:
+- Package assets generate and `--check`: pass. `unittest discover agents-plugin-wsflow/tests`: 285 tests OK (5 skipped).
+- `go test` `wsinbox`, `wsrsrc`; targeted `Staged|RubberStamp|Whiteboard|HarnessWording` on `wsdashboard`, `wsagent`, `wswhiteboard`, `mcp`; `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`: pass.
+- `go vet` darwin/linux/windows on the affected packages and `git diff --check`: pass. No `User requested rubber-stamp` hit in `agents-plugin-wsflow/` or `agents-plugin-tool/`.
+
+Review: full (correctness, fit, test, performance) at medium tier over `3d593c3c97..4851c28151`: no Critical or Important findings, no escalation. Minor, left as is: no nil-`On` rubber-stamp test case; no ON/OFF wording-swap assertion; repeated `a.On != nil` check in the fallback branch.

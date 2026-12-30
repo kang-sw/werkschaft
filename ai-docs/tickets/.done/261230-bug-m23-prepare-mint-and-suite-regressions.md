@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ad4368ca6ad7412d
 sage-review-completeness-reviewed: ad4368ca6ad7412d
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Fix M23 Full-Suite Regressions (Prepare Off-Mode Probe, Prepare Goldens, and Audit Lazy-FD Tests)
@@ -119,3 +120,12 @@ Work items:
    - Run targeted tests with `-count=1`: `go test -count=1 ./internal/mcp -run '^(TestSessionAccessIdentityMintKeepsStoreOnlyBehavior|TestToolsGoldenParity|TestDocReturnShapePreservesExistingSurfaces)$'` and `go test -count=1 ./internal/wsdashboard -run '^(TestAuditSearchRawDefaultNeverOpensThousandsOfArchives|TestAuditEventsArchiveFlagLiveTail)$'` plus `go test -count=1 ./internal/mcp -run '^TestPrepare(Confirm|Clone|LegacyGrace)'`, naming the new `worktree.acquire` enforce and off-mode non-latching tests with the `TestPrepareConfirm` prefix.
    - Run full untagged package suites: `go test ./internal/mcp` and `go test ./internal/wsdashboard` (and `go test ./internal/wstestutil -run '^TestWindowsTestStaticGuards$'`).
    - Completion boundary: Phase 1 is complete when the targeted tests, both package suites, and the static guards pass. The M23 closing full suite is a separate review-sweep step after this phase lands: per (10616), Home Mac runs the ordered steps in `ai-docs/manuals/testing.md` `## Commands and lanes`, including all eight browser-lane shards, and any new failure found there is triaged by the sweep, not by reopening this phase.
+
+### Result (d9edee4ee4) - 2026-12-30
+
+- Identity-only mints skip prepare evaluation by default. Worktree acquisition uses the caller's generation-checked mode and resolves missing or stale entries. Only enforce requests confirmation. Clone leads retain grace. Other mints resolve inherited overrides before reading connection metadata. The unchanged store-only regression passed with zero cache hits or misses added, one new entry, zero counted file operations and no hosted key.
+- On base `2c69a409dcf4`, Row 152 (`7bd939a25956`) had already refreshed `tools_golden.json` since the original failing snapshot. Golden parity and generated freshness passed on base. With lead approval, `WS_REGEN_RETURN_SHAPE_BASELINE=1 go test ./internal/mcp -run '^TestDocReturnShapePreservesExistingSurfaces$'` changed only four detail hashes, JSON and text for `prepare` and `session.open_card`. No return type, tool definition or schema changed. T0 internal bugfix, no compatibility ledger row.
+- Focused identity, keyed-call, off-mode parity, confirmation, clone, legacy grace, documentation and audit tests passed. Six mint and clone tests passed under `-race`. Both static guards passed with no ratchet additions. Both packages' tests compiled for Linux and Windows amd64. Windows runtime counts were not measured.
+- On Darwin arm64 and Linux amd64, first and second opens were 1/0 for live RAW search, 0/0 after reopen and 1/0 for live tail. Every query recorded zero archive reads and every search omitted 2,000 archives. Explicit history checks remain intact.
+- Full untagged Linux `./internal/mcp` passed (3,966 passed, 13 skipped). Darwin `./internal/wsdashboard` passed 4,855 of 4,856 non-skipped tests, with 8 skips. The sole failure, `TestFSLocalOutsidePathsAndSymlinks` at `fs_local_test.go:77`, also failed with all nine changed Go files overlaid from `2c69a409dcf4`. It expects HTTP 200 for outside HTML where Row 152's `TestOutsideParityHTMLFileTabAndSVG` requires a scoped 302. The lead assigned that base failure separately. Both remote jobs emitted one SSH transport warning each, two total. No test or compiler warnings.
+- Full independent large correctness, fit, test and performance reviews cleared `2c69a409dcf4..d9edee4ee463` with clean receipts. Fit noted a minor opportunity to share the generation-aware memo lookup. The post-landing M23 sweep, including the eight browser shards, remains separate.

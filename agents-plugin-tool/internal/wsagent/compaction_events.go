@@ -202,8 +202,10 @@ func (c *conv) compactEvent(ev wslive.Event) {
 	}
 	if c.summaryPending != nil {
 		c.cancelSummaryRotation(errSummarySuperseded)
-		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
-		c.compactOrigin = ""
+		if c.summaryPending == nil {
+			c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+			c.compactOrigin = ""
+		}
 	}
 	completed := false
 	defer func() { c.publishCompaction(completed) }()
@@ -251,7 +253,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.compactCutResume = false
 			nonDurableQueued := pc.Stage == compactStageQueued && !c.r.durableProcess(c.rec.Backend)
 			clearNonCut := !c.replaying && ((nonDurableQueued && c.compactPending == nil) || (!nonDurableQueued && !c.rec.Lead))
-			if (cut || clearNonCut) && !c.quitKeepsRetiredHandoff() {
+			if (cut || clearNonCut) && pc.Recovery == nil && !c.quitKeepsRetiredHandoff() {
 				c.update((*Record).cancelPendingCompaction)
 			}
 		}

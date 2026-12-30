@@ -288,23 +288,14 @@
         refreshDocState();
         var now = nowFn();
         var settling = isReturnSettling(now);
-        var age = activityAt > 0 ? Math.max(0, now - activityAt) : 0;
-        var isAlreadyStale = activityAt > 0 && age >= staleMs;
-        var remainingStaleMs = activityAt > 0 ? Math.max(0, staleMs - age) : staleMs;
-
-        var changed = phase !== lastPhase || tool !== lastTool || done !== lastDone || failed !== lastFailed || exactTokens !== lastExactTokens || activityAt !== lastActivityAt || turn !== lastTurn;
-        if (changed) {
-          lastLiveStamp = now;
-          stale = isAlreadyStale;
-          if (stale) {
-            clearStaleTimer();
-            stopAllMotion();
-          }
-        } else if (!stale && isAlreadyStale) {
-          stale = true;
-          clearStaleTimer();
-          stopAllMotion();
-        }
+        var active = hasActivity && (phase === "thinking" || phase === "tool");
+        var hosted = active && !!snap.hosted;
+        var changed = hosted !== hostedActivity || (!hosted && (phase !== lastPhase || tool !== lastTool ||
+          done !== lastDone || failed !== lastFailed || exactTokens !== lastExactTokens ||
+          activityAt !== lastActivityAt || turn !== lastTurn));
+        hostedActivity = hosted;
+        lastActivityAt = activityAt;
+        syncStale(now, active, changed);
         postGates();
 
         // A finished turn must not leave later (possibly turnless) turns suppressed.
@@ -339,7 +330,6 @@
             catId = "thinking";
             postRunner(true, null);
           }
-          if (!stale && (changed || !staleTimer)) armStaleTimer(remainingStaleMs);
         } else if (hasActivity && phase === "tool") {
           var nextCat = classifyTool(tool);
           var newTool = runnerMode !== "sway" || tool !== lastTool || completedCount > 0;
@@ -354,16 +344,13 @@
             }
           }
           postRunner(newTool, popIn);
-          if (!stale && (changed || !staleTimer)) armStaleTimer(remainingStaleMs);
         } else {
           runnerMode = "idle";
           postRunner(false, null);
-          clearStaleTimer();
         }
 
         lastPhase = phase;
         lastTool = tool;
-        lastActivityAt = activityAt;
         syncActivityDOM();
         wake(false);
       }
@@ -377,6 +364,7 @@
         }
         observe({
           phase: clive.getAttribute("data-phase") || "",
+          hosted: clive.getAttribute("data-live-hosted") === "1",
           tool: clive.getAttribute("data-tool") || "",
           done: parseInt(clive.getAttribute("data-done") || "0", 10) || 0,
           failed: parseInt(clive.getAttribute("data-failed") || "0", 10) || 0,
@@ -388,6 +376,13 @@
         });
       }
 
+      function syncStream() {
+        if (!hostedActivity) return;
+        syncStale(nowFn(), true, true);
+        syncActivityDOM();
+        wake(false);
+      }
+
       function setEnabled(on) {
         var next = !!on;
         if (next === enabled) return;
@@ -395,15 +390,7 @@
         if (!enabled) {
           stopAllMotion();
         } else {
-          var now = nowFn();
-          var age = lastActivityAt > 0 ? Math.max(0, now - lastActivityAt) : 0;
-          stale = lastActivityAt > 0 && age >= staleMs;
-          if (stale) {
-            clearStaleTimer();
-            stopAllMotion();
-          } else if (runnerMode !== "idle") {
-            armStaleTimer(lastActivityAt > 0 ? Math.max(0, staleMs - age) : staleMs);
-          }
+          syncStale(nowFn(), runnerMode !== "idle", !hostedActivity);
         }
         postGates();
         syncActivityDOM();
@@ -590,6 +577,7 @@
         syncEntries: syncEntries,
         observe: observe,
         syncFromDOM: syncFromDOM,
+        syncStream: syncStream,
         setEnabled: setEnabled,
         setHidden: setHidden,
         setReducedMotion: setReducedMotion,

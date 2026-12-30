@@ -174,7 +174,12 @@ func (m *claudeMapper) settled(raw json.RawMessage) []Event {
 // tool input) carry no reply text.
 func (m *claudeMapper) streamEvent(raw json.RawMessage, now int64) []Event {
 	var ev struct {
-		Type  string `json:"type"`
+		Type         string      `json:"type"`
+		Index        int         `json:"index"`
+		ContentBlock claudeBlock `json:"content_block"`
+		Message      struct {
+			ID string `json:"id"`
+		} `json:"message"`
 		Delta struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
@@ -184,10 +189,40 @@ func (m *claudeMapper) streamEvent(raw json.RawMessage, now int64) []Event {
 		return nil
 	}
 	switch ev.Type {
-	case "message_start", "content_block_start":
+	case "message_start":
+		out := m.clearGenerating()
+		m.generatingMessage = ev.Message.ID
 		m.partial.Reset()
 		m.partialAt = 0
-		return []Event{{ModelContent: true}}
+		return append(out, Event{ModelContent: true})
+	case "content_block_start":
+		out := m.clearGenerating()
+		m.partial.Reset()
+		m.partialAt = 0
+		kind := ""
+		switch ev.ContentBlock.Type {
+		case "thinking", "redacted_thinking":
+			kind = "thinking"
+		case "tool_use", "server_tool_use", "mcp_tool_use":
+			kind = "tool"
+		}
+		if kind != "" {
+			m.generating = &wslive.GeneratingView{Kind: kind, PhaseStartedAt: now}
+			if kind == "tool" {
+				m.generating.ToolName = ev.ContentBlock.Name
+			}
+			m.generatingIndex, m.generatingType, m.generatingToolID = ev.Index, ev.ContentBlock.Type, ev.ContentBlock.ID
+			// A self-started turn must open before generation: TurnStart
+			// clears the reducer's previous lead projection.
+			out = append(out, Event{TurnStart: true}, m.generatingEvent())
+		}
+		return append(out, Event{ModelContent: true})
+	case "content_block_stop":
+		if m.generating != nil && ev.Index == m.generatingIndex {
+			return m.clearGenerating()
+		}
+	case "message_stop":
+		return m.clearGenerating()
 	case "content_block_delta":
 		if ev.Delta.Type != "text_delta" || ev.Delta.Text == "" {
 			return nil
@@ -205,4 +240,56 @@ func (m *claudeMapper) streamEvent(raw json.RawMessage, now int64) []Event {
 		return []Event{{TurnStart: true}, {Live: &wslive.Event{Kind: wslive.KindReply, Text: m.partial.String()}}}
 	}
 	return nil
+}
+
+func (m *claudeMapper) generatingEvent() Event {
+	return Event{Live: &wslive.Event{Kind: wslive.KindAgent, LeadGeneratingSet: true, LeadGenerating: m.generating}}
+}
+
+func (m *claudeMapper) clearGenerating() []Event {
+	if m.generating == nil {
+		return nil
+	}
+	m.generating = nil
+	m.generatingType, m.generatingToolID = "", ""
+	m.thinkingTokensAt = 0
+	return []Event{m.generatingEvent()}
+}
+
+func (m *claudeMapper) thinkingTokens(tokens, now int64) []Event {
+	if !m.lead() || m.generating == nil || m.generating.Kind != "thinking" || tokens <= 0 || tokens == m.generating.Tokens {
+		return nil
+	}
+	if m.generating.Tokens > 0 && now-m.thinkingTokensAt < claudeThinkingTokensEvery {
+		return nil
+	}
+	view := *m.generating
+	view.Tokens = tokens
+	m.generating, m.thinkingTokensAt = &view, now
+	return []Event{m.generatingEvent()}
+}
+
+// A completed block may precede or follow its stream stop. Match its identity
+// so a late thinking line or tool result cannot clear a newer tool block.
+func (m *claudeMapper) generatingFinished(l claudeLine) bool {
+	if l.ParentToolUseID != "" || (l.Type != "assistant" && l.Type != "user") {
+		return false
+	}
+	var msg claudeMessage
+	if json.Unmarshal(l.Message, &msg) != nil || (l.Type == "assistant" && m.generatingMessage != "" && msg.ID != m.generatingMessage) {
+		return false
+	}
+	var blocks []claudeBlock
+	if json.Unmarshal(msg.Content, &blocks) != nil {
+		return false
+	}
+	for _, b := range blocks {
+		if l.Type == "assistant" && b.Type == m.generatingType && (m.generating.Kind == "thinking" || (m.generatingToolID != "" && b.ID == m.generatingToolID)) {
+			return true
+		}
+		if l.Type == "user" && b.Type == "tool_result" && m.generatingToolID != "" && b.ToolUseID == m.generatingToolID {
+			return true
+		}
+	}
+	return false
 }

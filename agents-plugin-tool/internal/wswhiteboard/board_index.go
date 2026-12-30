@@ -1,6 +1,7 @@
 package wswhiteboard
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,7 +10,8 @@ import (
 
 // BoardIndex is a detached, metadata-only projection of one board: topics
 // by canonical key and label, current state, the latest version of each
-// panel (ID + cached name), and open items (ID + class + title). It carries
+// panel (ID + cached name), and open items (ID + class + title).
+// Touched topics and all restore topics also carry explicit agent links. It carries
 // no panel or entry bodies. Open items on user hold carry Held, and topics
 // the user put on rubber-stamp carry RubberStamp, never its quote.
 type BoardIndex struct {
@@ -24,9 +26,14 @@ type IndexTopic struct {
 	RubberStamp      bool
 	Panels           []IndexPanel
 	OpenItems        []IndexItem
+	Agents           []IndexAgent
 	OmittedPanels    int
 	OmittedOpenItems int
+	OmittedAgents    int
 }
+
+// IndexAgent keeps the bare reply ID used in resident relation facts.
+type IndexAgent = TopicAgentLink
 
 type IndexPanel struct {
 	ID    string
@@ -44,7 +51,7 @@ const (
 	boardIndexTopicLimit = 15
 	// boardIndexByteBudget bounds the compact rendering cost of the
 	// returned projection (field lengths plus separators; see the cost
-	// helpers). Topic headers are always kept; panel/item tails are cut
+	// helpers). Topic headers are always kept; panel/item/agent tails are cut
 	// in deterministic order once the budget is spent, and every cut is
 	// counted in the per-topic omitted fields. A byte budget instead of
 	// a fixed per-topic count avoids dropping short metadata that fits.
@@ -60,6 +67,10 @@ func indexTopicCost(t IndexTopic) int {
 }
 
 func indexPanelCost(p IndexPanel) int { return len(p.ID) + len(p.Title) + 2 }
+
+func indexAgentCost(a IndexAgent) int {
+	return len("id:") + len(a.ReplyID) + len(a.Role) + 2
+}
 
 func indexItemCost(i IndexItem) int {
 	n := len(strconv.Itoa(i.ID)) + len(i.Kind) + len(i.Title) + 3
@@ -153,6 +164,7 @@ func cloneBoardIndex(src *BoardIndex) BoardIndex {
 	out.Topics = make([]IndexTopic, len(src.Topics))
 	for i, topic := range src.Topics {
 		out.Topics[i] = topic
+		out.Topics[i].Agents = slices.Clone(topic.Agents)
 		if topic.Panels != nil {
 			out.Topics[i].Panels = slices.Clone(topic.Panels)
 		}
@@ -284,8 +296,11 @@ func (b *BoardDB) buildBoardIndexLocked(touchedSet map[string]bool) BoardIndex {
 		}
 	}
 
+	// Touched topics sort first. An unmatched set also selects the restore view.
+	restore := !kept[0].touched
+
 	// Topic headers are always kept and charged first; nested tails then
-	// spend the remaining budget in topic order, panels before items.
+	// spend the remaining budget in topic order, panels before items and agents last.
 	out.Topics = make([]IndexTopic, 0, len(kept))
 	cost := 0
 	for _, cand := range kept {
@@ -323,6 +338,22 @@ func (b *BoardDB) buildBoardIndexLocked(touchedSet map[string]bool) BoardIndex {
 			topic.OpenItems = append(topic.OpenItems, item)
 		}
 		topic.OmittedOpenItems = len(items) - len(topic.OpenItems)
+
+		// These are the resident links. TopicAgentRelations would re-enter b.mu.
+		if cand.summary == nil || (!cand.touched && !restore) || len(cand.summary.Facts.Agents) == 0 {
+			continue
+		}
+		links := cand.summary.Facts.Agents
+		for _, id := range slices.Sorted(maps.Keys(links)) {
+			agent := IndexAgent{ReplyID: id, Role: links[id]}
+			agentCost := indexAgentCost(agent)
+			if cost+agentCost > boardIndexByteBudget {
+				break
+			}
+			cost += agentCost
+			topic.Agents = append(topic.Agents, agent)
+		}
+		topic.OmittedAgents = len(links) - len(topic.Agents)
 	}
 	return out
 }

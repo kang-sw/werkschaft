@@ -157,6 +157,9 @@ type LeadOptions struct {
 	MiniOwnerReplyID      string
 	CompanionRole         string
 	CompanionSystemPrompt string
+	// CompanionHandoffSource stages this internal recipient without starting
+	// it or allowing startup adoption until CommitCompanionHandoff publishes it.
+	CompanionHandoffSource string
 	// CompanionWorkDirect preserves exact model, provider and effort, including
 	// empty values, only for internal companion-work launches. Never HTTP.
 	CompanionWorkDirect bool
@@ -233,6 +236,18 @@ func (r *Runner) Create(profile, root string) (State, error) {
 // the builtin lead profile of that harness (or the user's definition of the
 // same name). The caller has passed the trusted gate.
 func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, error) {
+	if opts.CompanionHandoffSource != "" {
+		// Explicit source close and recipient creation share the lifecycle
+		// fence, so finishClose cannot miss a recipient created afterward.
+		r.resumeMu.Lock()
+		defer r.resumeMu.Unlock()
+		source, ok := r.recordOf(opts.CompanionHandoffSource)
+		if !ok || source.ClosedAt != "" || source.handedOff() || !source.CompanionHandoffHeld ||
+			source.CompanionHandoffSource != "" || source.CompanionHandoffTarget != "" ||
+			opts.CompanionRole == "" || source.CompanionRole != opts.CompanionRole {
+			return State{}, badRequest("companion handoff source is not held")
+		}
+	}
 	profile, opts, err := r.prepareLeadOptions(backend, opts)
 	if err != nil {
 		return State{}, err

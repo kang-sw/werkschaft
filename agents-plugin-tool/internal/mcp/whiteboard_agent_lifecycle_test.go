@@ -114,7 +114,7 @@ func TestWhiteboardWorkerTransitionWithoutBoardOwner(t *testing.T) {
 	var absent *Server
 	absent.queueWhiteboardAgent(st, "lead")
 	absent.applyWhiteboardAgent(whiteboardAgentDelta{})
-	if absent.agentBoardKey("lead") != "" || absent.relatableAgent("")("child") {
+	if absent.agentBoardKey("lead") != "" || absent.relatableAgent("", nil)("child") {
 		t.Fatal("nil server routed agent")
 	}
 	var stores *WhiteboardStores

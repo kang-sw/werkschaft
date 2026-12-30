@@ -87,7 +87,7 @@ func (c *conv) recoverUnanswered() bool {
 			// starts discard the stale journal exactly as before.
 			return true
 		}
-		if rec.matchesUnanswered() {
+		if rec.matchesUnanswered() && sessionRecoveryOf(*rec) == nil {
 			rec.PendingCompaction = nil
 		}
 		rec.UnansweredInputs = nil

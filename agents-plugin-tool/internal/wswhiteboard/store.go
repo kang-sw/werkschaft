@@ -413,6 +413,9 @@ type Outcome struct {
 	// meaningful only after the enclosing store commits. Failed commands
 	// contribute no effects, even when other commands commit.
 	Effects []Effect
+	// AgentLinkTopics records the canonical topic of each appended agent
+	// link event. System entries have no Effect. Use only after commit.
+	AgentLinkTopics []string `json:"-"`
 	// Summaries are transient net-per-topic result lines, in first-touch order.
 	// Like Effects, they describe applied work only after the store commits.
 	Summaries []string

@@ -91,6 +91,9 @@ func (c *conv) recoverMissingNativeSession(err error) (bool, error) {
 		return false, err
 	}
 	c.resumeFallbackRetried = true
+	if c.sessionRecoveryWired() {
+		return true, c.stageSessionRecovery(nativeRecoveryTriggerPath, c.resumeInputs, c.turn)
+	}
 	if saveErr := c.update(func(rec *Record) { rec.SessionID, rec.SessionFile = "", "" }); saveErr != nil {
 		return true, fmt.Errorf("clear missing native session: %w", saveErr)
 	}
@@ -143,6 +146,10 @@ func (c *conv) handleMissingNativeSession(ev Event) bool {
 	handled, recoveryErr := c.recoverMissingNativeSession(err)
 	if !handled {
 		return false
+	}
+	if recoveryErr == nil && sessionRecoveryOf(c.record()) != nil {
+		afterRotation(c.startProcessOnce(), c.finishSessionRecovery)
+		return true
 	}
 	if recoveryErr == nil {
 		recoveryErr = c.retireCompactionProcess()

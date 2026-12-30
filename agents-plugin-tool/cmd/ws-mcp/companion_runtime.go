@@ -47,11 +47,14 @@ type companionRuntime struct {
 
 	// Test seam: overrides harness/tier resolution when non-nil.
 	resolveLaunch func(role string) (companionLaunchSpec, bool)
+	// Test seam: wraps the durable bind boundary, before publication.
+	bindHandoff func(prior, next string) (func(), error)
 	// configOpts locates the config the companion tier settings and
 	// agents.tier read; zero (the default homes) outside tests.
 	configOpts wsconfig.Options
 
-	// Serialization mutexes ordered strictly before r.mu -> wsagent locks.
+	// Lifecycle locks precede mu. Release mu before calling the runner: its
+	// actor may synchronously invoke OnCompanionClose.
 	bodyLaunchMu   sync.Mutex
 	workLaunchMu   sync.Mutex
 	studioLaunchMu sync.Mutex
@@ -61,6 +64,7 @@ type companionRuntime struct {
 
 	mu sync.Mutex
 
+	workHandoff          *companionHandoff
 	workReplyID          string
 	workWSKey            string
 	workPrevID           string
@@ -140,13 +144,14 @@ func (r *companionRuntime) Start() {
 			r.workLaunchMu.Lock()
 			if !d.CompanionConfig().MessengerActive() {
 				r.stopWorkSessionsLocked()
-			} else if id, _ := r.reattachWorkLocked(d); id != "" && (r.brainPromptObsolete(id) || r.brainMisplaced(id)) {
-				// A surviving Brain from before the persona-first prompt, or
-				// one launched in a project root before the global companion
-				// workspace, is replaced by a clean handoff (its checkpoint
-				// carries the episode forward), never left reattached.
-				if _, err := r.ensureBrainLocked(d); err != nil {
-					fmt.Fprintf(r.logw, "companion runtime: refresh companion-work brain %s: %v\n", id, err)
+			} else {
+				r.mu.Lock()
+				attached := r.workReplyID != "" || r.workPrevID != "" || r.workHandoff != nil
+				r.mu.Unlock()
+				if attached || len(r.agents.CompanionSessions(mcp.CompanionRoleWork)) != 0 {
+					if _, err := r.ensureBrainLocked(d); err != nil {
+						fmt.Fprintf(r.logw, "companion runtime: restore companion-work brain: %v\n", err)
+					}
 				}
 			}
 			r.workLaunchMu.Unlock()
@@ -160,10 +165,19 @@ func (r *companionRuntime) Start() {
 // Close stops background runtime tasks and waits for them to drain.
 func (r *companionRuntime) Close() {
 	r.stopOnce.Do(func() {
+		r.workLaunchMu.Lock()
 		r.mu.Lock()
 		r.closedRuntime = true
+		h := r.workHandoff
+		if h != nil {
+			h.cancel()
+		}
 		r.mu.Unlock()
+		if h != nil {
+			r.agents.CancelCompanionHandoff(h.source)
+		}
 		close(r.stopCh)
+		r.workLaunchMu.Unlock()
 	})
 	r.wg.Wait()
 	if d := r.liveDaemon(); d != nil {
@@ -235,6 +249,13 @@ func (r *companionRuntime) OnCompanionClose(role, replyID, wsKey, reason string)
 		return
 	}
 	r.mu.Lock()
+	// This callback runs on the source actor, including Commit's own close.
+	// Never acquire workLaunchMu or enter another actor from here.
+	if h := r.workHandoff; h != nil && !h.published && reason == "close" &&
+		(replyID == h.source || replyID == h.target) {
+		h.cancel()
+		r.workHandoff = nil
+	}
 	if wsKey != "" && (reason == "close" || reason == "crash") {
 		r.closedWorkKeys[wsKey] = struct{}{}
 	}
@@ -262,11 +283,18 @@ func (r *companionRuntime) OnCompanionClose(role, replyID, wsKey, reason string)
 	}
 }
 
-// OnCompanionDisabled schedules a history-preserving stop after config reload.
+// OnCompanionDisabled cancels handoff intent immediately without blocking the
+// config hook. History-preserving Stop stays serialized with launch.
 func (r *companionRuntime) OnCompanionDisabled() {
 	if r == nil || r.agents == nil {
 		return
 	}
+	r.mu.Lock()
+	if h := r.workHandoff; h != nil {
+		h.cancel()
+		r.workHandoff = nil
+	}
+	r.mu.Unlock()
 	r.spawn(func() {
 		r.workLaunchMu.Lock()
 		defer r.workLaunchMu.Unlock()
@@ -285,11 +313,29 @@ func (r *companionRuntime) stopWorkSessionsLocked() {
 	if r.workReplyID != "" {
 		ids[r.workReplyID] = struct{}{}
 	}
+	if r.workPrevID != "" {
+		ids[r.workPrevID] = struct{}{}
+	}
+	if h := r.workHandoff; h != nil {
+		h.cancel()
+		ids[h.source] = struct{}{}
+		if h.target != "" {
+			ids[h.target] = struct{}{}
+		}
+		r.workHandoff = nil
+	}
 	r.mu.Unlock()
 	for _, rec := range r.agents.CompanionSessions(mcp.CompanionRoleWork) {
 		ids[rec.ReplyID] = struct{}{}
 	}
 	for id := range ids {
+		r.agents.CancelCompanionHandoff(id)
+		if target, ok := r.agents.CompanionHandoffDestination(id); ok {
+			r.agents.CancelCompanionHandoff(target.ReplyID)
+			if _, err := r.agents.Stop(target.ReplyID); err != nil {
+				fmt.Fprintf(r.logw, "companion runtime: stop staged companion-work %s: %v\n", target.ReplyID, err)
+			}
+		}
 		if _, err := r.agents.Stop(id); err != nil {
 			fmt.Fprintf(r.logw, "companion runtime: stop companion-work %s: %v\n", id, err)
 		}
@@ -335,6 +381,13 @@ func (r *companionRuntime) reattachWorkLocked(d *wsdashboard.Daemon) (string, st
 		return "", ""
 	}
 	recs := r.agents.CompanionSessions(mcp.CompanionRoleWork)
+	for i, rec := range recs {
+		if rec.CompanionHandoffSource != "" {
+			if source, ok := r.agents.CompanionRecord(rec.CompanionHandoffSource); ok {
+				recs[i] = source
+			}
+		}
+	}
 	r.mu.Lock()
 	currentID, currentKey := r.workReplyID, r.workWSKey
 	chosenID, chosenKey := currentID, currentKey
@@ -400,6 +453,16 @@ func (r *companionRuntime) EnsureBrainSession(d *wsdashboard.Daemon) (wsdashboar
 // ensureBrainLocked is EnsureBrainSession for a caller holding workLaunchMu.
 func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard.CompanionBrainInfo, error) {
 	r.mu.Lock()
+	closed := r.closedRuntime
+	r.mu.Unlock()
+	if closed {
+		return wsdashboard.CompanionBrainInfo{}, fmt.Errorf("companion runtime is closed")
+	}
+	if d != nil && !d.CompanionConfig().MessengerActive() {
+		r.stopWorkSessionsLocked()
+		return wsdashboard.CompanionBrainInfo{}, fmt.Errorf("companion is disabled")
+	}
+	r.mu.Lock()
 	existingID, existingKey := r.workReplyID, r.workWSKey
 	seeded := r.workSeededFromLegacy
 	r.mu.Unlock()
@@ -426,6 +489,25 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 		}
 	}
 
+	if info, err, handled := r.continueHandoffLocked(d, tierLabel, personaName); handled {
+		return info, err
+	}
+	if existingID != "" {
+		if rec, found := r.agents.CompanionRecord(existingID); found {
+			if rec.CompanionHandoffSource != "" {
+				source, _ := r.agents.CompanionRecord(rec.CompanionHandoffSource)
+				return r.launchWorkLocked(d, spec, tierLabel, personaName, rec.CompanionHandoffSource, source.WSKey)
+			}
+			if rec.CompanionHandoffTarget != "" {
+				if target, found := r.agents.CompanionRecord(rec.CompanionHandoffTarget); found && target.CompanionHandoffSource != "" {
+					return r.launchWorkLocked(d, spec, tierLabel, personaName, existingID, existingKey)
+				}
+			}
+		}
+		if r.agents.IsCompanionHandoffHeld(existingID) {
+			return r.launchWorkLocked(d, spec, tierLabel, personaName, existingID, existingKey)
+		}
+	}
 	if existingID != "" && existingKey != "" && r.agents.IsConversationOpen(existingID) {
 		rec, known := r.agents.CompanionRecord(existingID)
 		obsolete := ok && known && wsdashboard.CompanionBrainPromptObsolete(rec.CompanionSystemPrompt)
@@ -475,14 +557,19 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 
 // launchWorkLocked launches a new Mobile Full Lead (Brain, companion-work)
 // session on spec. When prevID names an earlier Brain (cross-harness/model/
-// effort handoff or crash recovery), it captures CompanionHandoffCheckpoint
-// from prevID, seeds the new session's ring with prevID's bounded recent chat
-// rows (SeedCompanionRing), updates workReplyID/workWSKey, broadcasts the handoff via
-// SetCompanionBrainReplyID, and closes prevID. On a brand-new Brain with no
+// effort handoff or crash recovery), a wired pool freezes the predecessor and
+// folds off the actor and launch lock. Unwired replacements retain synchronous
+// mechanical carry. Both seed bounded chat history before publication and
+// retire prevID only after the successor is ready. On a brand-new Brain with no
 // prior Brain checkpoint, it performs a single read-only check of legacy
 // companion-messenger/seg-*.jsonl to preserve recent conversational continuity.
 // The caller holds workLaunchMu.
 func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companionLaunchSpec, tierLabel, personaName, prevID, prevKey string) (wsdashboard.CompanionBrainInfo, error) {
+	if prevID != "" {
+		if info, err, handled := r.beginHandoffLocked(d, tierLabel, personaName, prevID, prevKey); handled {
+			return info, err
+		}
+	}
 	r.mu.Lock()
 	skipLegacySeed := r.workSkipLegacySeed
 	r.mu.Unlock()
@@ -529,13 +616,15 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 	}
 	rec, ok := r.agents.CompanionRecord(st.ID)
 	if !ok || rec.WSKey == "" {
+		_, _ = r.agents.CloseConversation(st.ID)
 		return wsdashboard.CompanionBrainInfo{PersonaName: personaName, Tier: tierLabel, Ready: false}, fmt.Errorf("companion-work session %s has no minted key", st.ID)
 	}
 	// Before the new replyID is published, so the Messenger's first page of
 	// /s/<replyID> already shows the conversation. Transcript only: the
 	// rows reach the ring, never the new process (it has the checkpoint).
 	if _, err := r.agents.SeedCompanionRing(st.ID, carry); err != nil {
-		fmt.Fprintf(r.logw, "companion runtime: carry chat history %s -> %s: %v\n", prevID, st.ID, err)
+		_, _ = r.agents.CloseConversation(st.ID)
+		return wsdashboard.CompanionBrainInfo{PersonaName: personaName, Tier: tierLabel}, err
 	}
 	if d != nil {
 		release, err := d.BeginCompanionBrainRemoteHandoff(prevID, st.ID)
@@ -594,7 +683,7 @@ func (r *companionRuntime) liveDaemon() *wsdashboard.Daemon {
 	return r.daemon()
 }
 
-// OnPersonaChanged schedules a coalesced background refresh and mechanical
+// OnPersonaChanged schedules a coalesced background refresh and pooled
 // rotation of the active Brain session after a persona, preset, soul, pack,
 // or language change. Non-blocking: safe to call from HTTP handlers and config
 // hooks.
@@ -635,22 +724,34 @@ func (r *companionRuntime) OnPersonaChanged() {
 }
 
 // RefreshBrainPersona refreshes the active companion-work Brain's persisted
-// persona head and triggers a zero-LLM mechanical rotation when a live process
+// persona head and triggers a bounded pooled rotation when a live process
 // is running and the rendered head actually changed. No-op when no Brain is
 // open or when the prompt fingerprint is unchanged.
 func (r *companionRuntime) RefreshBrainPersona() error {
 	if r == nil || r.agents == nil {
 		return nil
 	}
+	r.workLaunchMu.Lock()
+	defer r.workLaunchMu.Unlock()
 	r.mu.Lock()
-	replyID := r.workReplyID
+	replyID, closed, held := r.workReplyID, r.closedRuntime, r.workHandoff != nil
 	r.mu.Unlock()
+	if closed || held {
+		return nil
+	}
+	if d := r.liveDaemon(); d != nil && !d.CompanionConfig().MessengerActive() {
+		return nil
+	}
 	if replyID == "" {
 		if recs := r.agents.CompanionSessions(mcp.CompanionRoleWork); len(recs) > 0 {
 			replyID = recs[0].ReplyID
 		}
 	}
-	if replyID == "" {
+	if replyID == "" || r.agents.IsCompanionHandoffHeld(replyID) {
+		return nil
+	}
+	if rec, ok := r.agents.CompanionRecord(replyID); ok && (rec.CompanionHandoffSource != "" ||
+		r.brainPromptObsolete(replyID) || r.brainMisplaced(replyID)) {
 		return nil
 	}
 	_, err := r.agents.RefreshAndRotateCompanionPrompt(replyID)

@@ -444,19 +444,22 @@ test('Overview translucent overlay regressions (4 required invariants and openin
         assert.equal(await page.locator('.overview-preview-stage').getAttribute('aria-busy'), 'true');
         // Observe the shared request at settlement. A later frame may
         // already have started another retry for the wanted stub.
-        const status = await page.evaluate(async () => {
+        const { fetches, status, state } = await page.evaluate(async () => {
           const request = window.__testApi.loadStubs();
           window.__stubGate.resolvers.shift()();
           await request;
-          return window.__testApi.stubStatus();
+          return {
+            fetches: window.__stubGate.fetches.length,
+            status: window.__testApi.stubStatus(),
+            state: {
+              loading: !document.querySelector('.d-ov-loading').hidden,
+              busy: document.querySelector('.overview-preview-stage').getAttribute('aria-busy'),
+              top: document.getElementById('bcol').scrollTop,
+            },
+          };
         });
-        assert.equal(await page.evaluate(() => window.__stubGate.fetches.length), attempt);
+        assert.equal(fetches, attempt);
         assert.deepEqual(status, { fails: attempt, inflight: false });
-        const state = await page.evaluate(() => ({
-          loading: !document.querySelector('.d-ov-loading').hidden,
-          busy: document.querySelector('.overview-preview-stage').getAttribute('aria-busy'),
-          top: document.getElementById('bcol').scrollTop,
-        }));
         assert.deepEqual(state, { loading: attempt < 4, busy: attempt < 4 ? 'true' : null, top });
         if (attempt < 4) await page.evaluate(() => { window.__testApi.loadStubs(); });
       }

@@ -377,7 +377,8 @@ type conv struct {
 	boardAdmission chan func()
 	boardRoute     atomic.Pointer[boardRoute]
 	// boardReplace guards an idle board sidecar predecessor against new
-	// work while its replacement spawns (board_sidecar_replacement.go).
+	// work while its replacement spawns or a route handoff summarizes
+	// (board_sidecar_replacement.go).
 	// Unlike boardRoute it never blocks act, so retirement and close stay
 	// usable while the guard is held.
 	boardReplace   atomic.Pointer[boardReplacement]
@@ -511,8 +512,11 @@ type conv struct {
 	slot2aVerifyPending        bool
 	slot2aVerifyGen            uint64
 	slot2aFallbackRetried      bool
-	// One ACP dead-session continuation per logical turn; never persisted.
+	// One ACP dead-session continuation per logical turn. A pending recovery
+	// handoff carries the latch across daemon restart until acceptance.
 	acpRecoveryRetried    bool
+	acpRecoveryDeferred   bool
+	sessionRecoveryFailed bool
 	resumeFallbackRetried bool
 	sessionConfirmed      bool
 	resumeInputs          []string
@@ -646,6 +650,10 @@ type conv struct {
 	// migration destination until ExecuteSessionMigration finishes copying
 	// stores (agenda, board, attachments) and committing Move retirement.
 	migrationHold atomic.Bool
+	companionHold atomic.Bool
+	companionFold atomic.Pointer[companionHandoffControl]
+	// companionPublished is guarded by r.resumeMu; restart republishes runtime identity.
+	companionPublished bool
 	// rowReads counts lockRowRead passes (the registration lock and file
 	// read); ownerProof is the hosted row identity the last one proved
 	// (lockSummaryWriter), which a RAM-only publish relies on
@@ -1176,7 +1184,7 @@ func (c *conv) loop() {
 		if c.rec.DurableTurn == nil && c.requeueSteered() {
 			c.signalInbox()
 		}
-	} else if c.rec.HolderID == "" {
+	} else if c.rec.HolderID == "" && !c.hasSessionRecoveryResume() {
 		if c.rec.Parent != nil {
 			if c.canResumeRetiredPiCut() || c.canRecoverFrozenCut() {
 				// The summarizer retired the holder intentionally. Its
@@ -1276,7 +1284,10 @@ func (c *conv) loop() {
 		if g := c.boardReplace.Load(); g != nil {
 			// Guarded predecessor: keep signals queued until done.
 			replaceDone = g.done
-			inboxC, mailC, events = nil, nil, nil
+			inboxC, mailC = nil, nil
+			if !g.handoff {
+				events = nil
+			}
 			idleC, idleNudgeC = nil, nil
 		}
 		if c.pendingSettlement != nil {

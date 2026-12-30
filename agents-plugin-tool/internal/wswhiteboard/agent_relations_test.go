@@ -22,6 +22,30 @@ func relateXML(topic, attrs string) string {
 	return `<wb:topic name="` + topic + `"><wb:relate ` + attrs + `/></wb:topic>`
 }
 
+func TestAgentLinkTopicEvidence(t *testing.T) {
+	s := &State{}
+	for _, tc := range []struct {
+		attrs            string
+		changed, refused bool
+	}{
+		{`agent="id:child"`, true, false},
+		{`agent="id:child"`, false, false},
+		{`agent="id:other"`, false, true},
+		{`agent="id:second" action="remove"`, false, true},
+		{`agent="id:child" role="review"`, true, false},
+		{`agent="id:child" action="remove"`, true, false},
+	} {
+		out, problems := Apply(s, relateXML("work", tc.attrs), relateEnv())
+		var want []string
+		if tc.changed {
+			want = []string{"work"}
+		}
+		if (len(problems) != 0) != tc.refused || !reflect.DeepEqual(out.AgentLinkTopics, want) {
+			t.Fatalf("%s: topics=%v, problems=%v", tc.attrs, out.AgentLinkTopics, problems)
+		}
+	}
+}
+
 func TestRelateValidationAndRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		attrs string

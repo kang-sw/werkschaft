@@ -76,6 +76,8 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
       assert.equal(await head.locator('.d-min').isVisible(), true);
       assert.equal(await head.locator('.d-max, .tpin').evaluateAll(bs => bs.every(b => !b.getClientRects().length)), true);
       await head.evaluate(h => h.closest('.topic').removeAttribute('data-max'));
+      if (!touch) await head.hover();
+      await head.evaluate(el => Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)));
      }
     }
     assert.equal((await head.boundingBox()).height,height);

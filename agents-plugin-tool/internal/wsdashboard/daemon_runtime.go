@@ -439,6 +439,9 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		d.closeStop()
+		// Installers outlive HTTP requests; cancel and join their rescan/cache
+		// work before closing account notifications or the stores they use.
+		d.harnessInstalls.shutdown()
 		// Before the holders, jobs and locks that a process pass reads. A pass in
 		// progress ends with its request, which the HTTP drain waits for.
 		d.tasks.Close()

@@ -137,6 +137,10 @@ type SessionView struct {
 	Theme string
 	// ActivityAt is the snapshot time used for stable elapsed fallback text.
 	ActivityAt int64
+	// LiveHosted marks a runner-owned snapshot, independent of registration.
+	LiveHosted bool
+	// QuietSince starts at the later of the current block and last pulse.
+	QuietSince int64
 
 	HasBoard         bool
 	Seq              int

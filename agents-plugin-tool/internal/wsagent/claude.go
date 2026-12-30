@@ -915,6 +915,7 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		baseEnv = claudeLeadEnv(spec)
 		if spec.Holder != nil {
 			spec.Holder.ringSkip = claudeRingSkip
+			spec.Holder.ringPulse = claudeRingPulse
 		}
 	}
 	fileCarrier := false

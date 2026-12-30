@@ -290,10 +290,10 @@ func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyPa
 }
 
 func (s *sessionStore) mintSessionCwd(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner, cwd string) (string, error) {
-	return s.mintSessionCwdWithPrepare(root, scope, parent, policyParent, companionRole, sidecarOwner, cwd, nil, "", false)
+	return s.mintSessionCwdWithPrepare(root, scope, parent, policyParent, companionRole, sidecarOwner, cwd, nil, "", true)
 }
 
-func (s *sessionStore) mintSessionCwdWithPrepare(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner, cwd string, evaluator *Server, profile string, clone bool) (string, error) {
+func (s *sessionStore) mintSessionCwdWithPrepare(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner, cwd string, evaluator *Server, profile string, confirm bool) (string, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return "", err
@@ -316,7 +316,7 @@ func (s *sessionStore) mintSessionCwdWithPrepare(root string, scope toolRole, pa
 		if err != nil {
 			return "", err
 		}
-		claimed, err := s.claimSessionWithPrepare(d, candidate, payload, policyParent, sidecarOwner, evaluator, profile, clone)
+		claimed, err := s.claimSessionWithPrepare(d, candidate, payload, policyParent, sidecarOwner, evaluator, profile, confirm)
 		if err != nil {
 			return "", err
 		}

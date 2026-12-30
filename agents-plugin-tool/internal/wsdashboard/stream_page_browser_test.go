@@ -100,7 +100,7 @@ func TestPageStreamsRideWebSocket(t *testing.T) {
 		return got
 	}
 	open := block("openStream", `(?s)\n  function openStream\(path, on\) \{.*?\n  \}\n`)
-	connect := block("connected ... connect", `(?s)\n  var sseOn = true;\n.*?\n  // showRegions applies`)
+	connect := block("connected ... connect", `(?s)\n  var sseOn = .*?\n  // showRegions applies`)
 	sup := block("supOpen ... supClose", `(?s)\n  function supOpen\(c\) \{.*?\n  function supClose\(c\) \{.*?\n  \}\n`)
 	act := block("supActUI", `(?s)\n  function supActUI\(c, added, st\) \{.*?\n  \}\n`)
 
@@ -293,7 +293,7 @@ func TestPageReloadsOnOtherAssets(t *testing.T) {
 		return got
 	}
 	open := block("openStream", `(?s)\n  function openStream\(path, on\) \{.*?\n  \}\n`)
-	connect := block("connected ... connect", `(?s)\n  var sseOn = true;\n.*?\n  // showRegions applies`)
+	connect := block("connected ... connect", `(?s)\n  var sseOn = .*?\n  // showRegions applies`)
 	draft := block("holdsDraft", `\n  function holdsDraft\(\) \{[^\n]+\n`)
 	modeChanged := block("modeChanged", `(?s)\n  function modeChanged\(next\) \{.*?\n  \}\n`)
 
@@ -421,7 +421,7 @@ func TestPageAssetsSwapSkewGuardAndDeferredReload(t *testing.T) {
 		return got
 	}
 	open := block("openStream", `(?s)\n  function openStream\(path, on\) \{.*?\n  \}\n`)
-	connect := block("connected ... connect", `(?s)\n  var sseOn = true;\n.*?\n  // showRegions applies`)
+	connect := block("connected ... connect", `(?s)\n  var sseOn = .*?\n  // showRegions applies`)
 	draft := block("holdsDraft", `\n  function holdsDraft\(\) \{[^\n]+\n`)
 
 	runNode(t, "assets swap skew guard and deferred reload", "(function () {\n"+streamPageHarness(t)+`
@@ -571,7 +571,7 @@ func TestPageAssetsSwapSkewGuardAndDeferredReloadSessionResetAndRepoDrafts(t *te
 		return got
 	}
 	open := block("openStream", `(?s)\n  function openStream\(path, on\) \{.*?\n  \}\n`)
-	connect := block("connected ... connect", `(?s)\n  var sseOn = true;\n.*?\n  // showRegions applies`)
+	connect := block("connected ... connect", `(?s)\n  var sseOn = .*?\n  // showRegions applies`)
 	draft := block("holdsDraft", `\n  function holdsDraft\(\) \{[^\n]+\n`)
 	shDrafts := block("shDrafts", `(?s)\n  function shHolds\(x\) \{.*?\n  function shDrafts\(\) \{[^\n]+\n`)
 

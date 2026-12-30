@@ -247,16 +247,16 @@
     if (d < 365) return wsT("js.relago.mo", Math.floor(d / 30));
     return wsT("js.relago.y", Math.floor(d / 365));
   }
+  var QUIET_THRESHOLD_MS = 30000;
   // A clock or weekday time and every time's title never change while the
   // page shows them, so each element formats them once (wsFmt marks it with
   // the language it used; only a language change formats it again). The
-  // relative times ("since", "ago", "rel", "relago") follow the clock, and are
-  // written only when their text changed.
+  // relative times update only when their displayed text changes.
   function fmtTime(t, now) {
     if (typeof tickTrack === "function") tickTrack(t, t.getAttribute("data-f"), now);
     var ms = +t.getAttribute("data-ms");
     if (!ms) return;
-    var f = t.getAttribute("data-f"), rel = f === "since" || f === "ago" || f === "rel" || f === "relago" || f === "del";
+    var f = t.getAttribute("data-f"), rel = f === "quiet" || f === "since" || f === "ago" || f === "rel" || f === "relago" || f === "del";
     if (f === "user") {
       var at = t.getAttribute("datetime"), minutes = Math.max(0, Math.floor((now - ms) / 60000));
       // Absolute clocks and "today" use the envelope's sender offset, not
@@ -272,9 +272,16 @@
       return;
     }
     if (rel) {
-      // "del" is a pending-deletion row's prune time, ahead of now; under
-      // a day it takes the warning ink.
-      var s = f === "since" ? dur(now - ms) : f === "rel" ? relAge(now - ms) : f === "relago" ? relAgo(now - ms) : f === "del" ? (ms > now ? wsT("js.rail.deletes", relAge(ms - now)) : wsT("js.rail.deletes.due")) : wsT("js.ago", dur(now - ms));
+      var s;
+      if (f === "quiet") {
+        s = sseOn && now - ms >= QUIET_THRESHOLD_MS ? wsT("js.convo.activity.quiet", dur(now - ms)) : "";
+      } else if (f === "del") {
+        // A pending deletion counts down to its prune time.
+        s = ms > now ? wsT("js.rail.deletes", relAge(ms - now)) : wsT("js.rail.deletes.due");
+      } else if (f === "since") s = dur(now - ms);
+      else if (f === "rel") s = relAge(now - ms);
+      else if (f === "relago") s = relAgo(now - ms);
+      else s = wsT("js.ago", dur(now - ms));
       var textChanged = t.textContent !== s;
       if (textChanged) t.textContent = s;
       if (f === "del") t.classList.toggle("soon", ms - now < 86400000);

@@ -1541,6 +1541,11 @@ func TestClaudeAuditDropsThinkingTokensButKeepsMeaningfulSystemRecords(t *testin
 		subkind string
 	}{
 		{
+			name: "keep alive",
+			raw:  `{"type":"keep_alive"}`,
+			kind: wsaudit.KindSystem, subkind: "keep_alive",
+		},
+		{
 			name: "compact boundary",
 			raw:  `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":50}}`,
 			kind: wsaudit.KindCompaction, subkind: "auto",
@@ -1575,6 +1580,10 @@ func TestClaudeAuditDropsThinkingTokensButKeepsMeaningfulSystemRecords(t *testin
 	recognized, evs := a.mapOwn([]byte(`{"type":"system","subtype":"thinking_tokens","estimated_tokens":50}`), at)
 	if !recognized || len(evs) != 0 {
 		t.Fatalf("thinking_tokens recognized=%v events=%+v, want recognized with no events", recognized, evs)
+	}
+	recognized, evs = a.mapOwn([]byte(claudeRingPulse), at)
+	if !recognized || len(evs) != 0 {
+		t.Fatalf("ws_activity recognized=%v events=%+v, want recognized with no events", recognized, evs)
 	}
 }
 

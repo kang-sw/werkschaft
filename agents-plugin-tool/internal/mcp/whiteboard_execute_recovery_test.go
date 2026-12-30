@@ -616,15 +616,15 @@ func TestWhiteboardExecuteRecoveryRotation(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// Ordinary compaction above must exercise the pool. A route change
-		// must deliver the next input without another inference at admission.
+		// Ordinary compaction and route changes exercise the pool; an
+		// unchanged route reuses the existing checkpoint without inference.
 		before := pool.calls.Load()
 		if before == 0 {
 			t.Fatal("ordinary worker compaction did not use the summary pool")
 		}
 		call = f.execute(t, ctx, executeArgs())
 		f.continued(t, w, call)
-		if n := pool.calls.Load() - before; n != 0 {
+		if n := pool.calls.Load() - before; step.route == "" && n != 0 || step.route != "" && n == 0 {
 			t.Errorf("route %q started %d pooled summaries during dispatch", step.route, n)
 		}
 		rec := f.bound(t, w)

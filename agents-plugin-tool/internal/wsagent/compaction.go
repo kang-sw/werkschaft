@@ -73,6 +73,9 @@ type PendingCompaction struct {
 	// hint-less record keeps the pre-hint JSON shape byte-identical, and an
 	// older daemon drops it on rewrite (restart then renders no <hint>).
 	Hint string `json:"hint,omitempty"`
+	// Recovery retains unacknowledged native/ACP input in memory. The Record
+	// codec persists it once at the top level, where older writers preserve it.
+	Recovery *sessionRecovery `json:"-"`
 }
 
 func clonePendingCompaction(pc *PendingCompaction) *PendingCompaction {
@@ -80,6 +83,7 @@ func clonePendingCompaction(pc *PendingCompaction) *PendingCompaction {
 		return nil
 	}
 	cp := *pc
+	cp.Recovery = cloneSessionRecovery(pc.Recovery)
 	if pc.RotatedAfterSends != nil {
 		sends := *pc.RotatedAfterSends
 		cp.RotatedAfterSends = &sends
@@ -101,6 +105,12 @@ func pendingCompactionFromState(note string, resume, resumeInternal bool, origin
 func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	if pc == nil {
 		return
+	}
+	if pc.Recovery != nil {
+		c.restoreSessionRecovery(pc)
+		if pc.Stage != compactStageCompleted {
+			return
+		}
 	}
 	// A persisted apply intent rides whichever stage the mirror
 	// reached, so a restart resurrects the accepted target instead of
@@ -203,8 +213,8 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			c.compactNoteStatic = static
 		}
 	}
-	c.compactResume = pc.Resume
-	c.compactResumeInternal = pc.Resume && pc.ResumeInternal
+	c.compactResume = pc.Resume && pc.Recovery == nil
+	c.compactResumeInternal = c.compactResume && pc.ResumeInternal
 	if pc.Origin != "" {
 		c.compactOrigin = pc.Origin
 	}
@@ -221,6 +231,19 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 func (c *conv) clearPendingCompactionResume() {
 	pc := c.rec.PendingCompaction
 	if pc == nil || c.quitKeepsRetiredHandoff() {
+		return
+	}
+	if pc.Recovery != nil {
+		// A failed replacement or fold does not acknowledge the input. Close
+		// explicitly withdraws it; interruption has its own settlement owner.
+		if c.closedMirror.Load() {
+			c.update(func(rec *Record) {
+				next := clonePendingCompaction(rec.PendingCompaction)
+				next.Recovery, next.Resume, next.ResumeInternal = nil, false, false
+				rec.PendingCompaction = next
+				rec.rebindUnanswered()
+			})
+		}
 		return
 	}
 	if c.clearQueuedPendingCompaction() {
@@ -250,7 +273,7 @@ func (c *conv) clearPendingCompactionResume() {
 // c.compactPending no longer holds the request.
 func (c *conv) clearQueuedPendingCompaction() bool {
 	pc := c.rec.PendingCompaction
-	if pc == nil || pc.Stage != compactStageQueued || c.r.durableProcess(c.rec.Backend) {
+	if pc == nil || pc.Recovery != nil || pc.Stage != compactStageQueued || c.r.durableProcess(c.rec.Backend) {
 		return false
 	}
 	if c.compactPending == nil && !c.quitKeepsRetiredHandoff() {
@@ -263,7 +286,7 @@ func (c *conv) clearQueuedPendingCompaction() bool {
 // failure: non-durable Stage==compactStageQueued records once c.compactPending
 // is nil, and nonqueued/durable worker records, keeping quit-kept retired handoffs.
 func (c *conv) clearDroppedPendingCompaction() {
-	if c.rec.PendingCompaction == nil || c.quitKeepsRetiredHandoff() || c.clearQueuedPendingCompaction() || !c.tracksNativeHandoff() {
+	if c.rec.PendingCompaction == nil || sessionRecoveryOf(c.rec) != nil || c.quitKeepsRetiredHandoff() || c.clearQueuedPendingCompaction() || !c.tracksNativeHandoff() {
 		return
 	}
 	c.update((*Record).cancelPendingCompaction)
@@ -731,8 +754,13 @@ func (c *conv) retireBeforeSummary(hint string) error {
 		return fmt.Errorf("retire session holder: %w", err)
 	}
 	resume, internal, origin := c.compactResume, c.compactResume && c.compactResumeInternal, c.compactOrigin
+	var recovery *sessionRecovery
+	if pc := c.record().PendingCompaction; pc != nil && pc.Recovery != nil {
+		resume, internal = pc.Resume, pc.ResumeInternal
+		recovery = cloneSessionRecovery(pc.Recovery)
+	}
 	c.update(func(rec *Record) {
-		rec.PendingCompaction = &PendingCompaction{Resume: resume, ResumeInternal: internal, Origin: origin, Stage: compactStageRetired, Hint: hint}
+		rec.PendingCompaction = &PendingCompaction{Resume: resume, ResumeInternal: internal, Origin: origin, Stage: compactStageRetired, Hint: hint, Recovery: recovery}
 		rec.rebindUnanswered()
 	})
 	return nil
@@ -741,7 +769,7 @@ func (c *conv) retireBeforeSummary(hint string) error {
 // clearRetiredSummaryHandoff drops a retired handoff whose rotation failed on
 // the live loop; the failure path already reported it.
 func (c *conv) clearRetiredSummaryHandoff() {
-	if c.quitKeepsRetiredHandoff() {
+	if c.quitKeepsRetiredHandoff() || sessionRecoveryOf(c.rec) != nil {
 		return
 	}
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {

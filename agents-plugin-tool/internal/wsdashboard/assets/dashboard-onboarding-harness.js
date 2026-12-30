@@ -1,15 +1,7 @@
-// --- Home onboarding Step 1: harness readiness ---------------------------------
-// Composes GET /support/choices (each harness's available/error/lead) with
-// GET /api/account/status (harness_auth, pi_runtime) into one card per
-// primary harness: Ready, Sign in required, or Not installed. Pi runtime is an
-// optional row. A harness whose default login reports auth_required signs in
-// here through /api/account/harness-auth/start; /api/account/status is polled
-// every 900ms only while that attempt is pending and the card can be seen.
-// The timer is cleared on completion, cancel, chapter change, or unmount, and
-// paused while the tab is hidden or the shell hides this frame; it resumes
-// (with an immediate read) only when an attempt is still pending. Claude Code
-// and Codex deep-link to Account settings. Each readiness change redraws the
-// card's Setup marks (ctx.changed).
+// Home harness readiness. Local cards combine support choices and account
+// status. Remote cards use only the projected harness providers. The shared
+// installer owns its dialog and polling. Sign-in uses a separate visible-only
+// poll so dismissing an install never interrupts a pending login.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -20,6 +12,7 @@
   ];
   var CHIP = {
     ready: "js.onboarding.harness.chip.ready",
+    unknown: "js.harness_install.auth_unknown",
     signin: "js.onboarding.harness.chip.signin",
     missing_override: "js.onboarding.harness.chip.missing_override",
     missing: "js.onboarding.harness.chip.missing"
@@ -30,6 +23,7 @@
     heuristic: "js.onboarding.harness.source_heuristic",
     explicit: "js.onboarding.harness.source_explicit"
   };
+  var AUTH_STATUS = "/api/account/harness-auth/status";
   var POLL_MS = 900;
   var FRESH_MS = 3000;
   var PENDING = ["starting", "waiting", "cancelling"];
@@ -48,26 +42,31 @@
     if (key === "pi") key = "werk";
     return !!key && list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
   }
-  // aggregate is the pure readiness view the wizard and the Home heuristic
-  // share. A harness the choices list leaves out or marks unavailable is not
-  // installed; an available one whose default login needs a new sign-in is
-  // "signin"; anything else available is ready.
-  function aggregate(choices, status) {
-    var hs = list(choices && choices.harnesses), auths = list(status && status.harness_auth);
-    var harnesses = PRIMARY.filter(function (p) { return !disabledHarness(p.id, choices); }).map(function (p) {
+  function aggregate(choices, status, remote) {
+    var hs = list(choices && choices.harnesses);
+    var auths = list(status && (remote ? status.providers : status.harness_auth));
+    var harnesses = PRIMARY.filter(function (p) {
+      return !disabledHarness(p.id, choices) && (!remote || find(auths, p.id));
+    }).map(function (p) {
       var c = find(hs, p.id), a = find(auths, p.id);
+      // The binary snapshot reflects the installer's rescan before a cached
+      // choices list can. Older daemons still supply readiness via choices.
+      var available = (remote || (a && a.install)) ? a.available : c && c.available;
       var state = (a && a.binary_source === "missing_override") ? "missing_override"
-        : !c || !c.available ? "missing"
+        : !available ? "missing"
         : a && a.auth_required ? "signin"
+        : remote && (!a.probed || a.probing || a.status === "unknown" || a.status === "usage unavailable") ? "unknown"
         : "ready";
-      var attempt = a && a.sign_in && a.sign_in.state && a.sign_in.state !== "idle" ? a.sign_in : null;
+      var signIn = a && a.sign_in;
+      if (remote && status.sign_in && status.sign_in.harness === p.id) signIn = status.sign_in;
+      var attempt = signIn && signIn.state && signIn.state !== "idle" ? signIn : null;
       return {
         id: p.id, name: p.name, glyph: p.glyph, state: state,
         error: (c && c.error) || "", lead: !!(c && c.lead),
-        auth: a, canSignIn: !!(a && a.auth_required && a.available !== false), attempt: attempt,
-        binaryPath: (a && typeof a.binary_path === "string" && a.binary_path.trim()) || "",
+        auth: a, canSignIn: !!(a && (remote ? a.available && state !== "missing_override" : a.auth_required && a.available !== false)), attempt: attempt,
+        binaryPath: (!remote && a && typeof a.binary_path === "string" && a.binary_path.trim()) || "",
         binarySource: (a && typeof a.binary_source === "string" && a.binary_source.trim()) || "",
-        configuredOverride: (a && typeof a.configured_override === "string" && a.configured_override.trim()) || "",
+        configuredOverride: (!remote && a && typeof a.configured_override === "string" && a.configured_override.trim()) || "",
         version: (a && typeof a.version === "string" && a.version.trim()) || ""
       };
     });
@@ -76,7 +75,7 @@
       harnesses: harnesses,
       readyCount: harnesses.filter(function (h) { return h.state === "ready"; }).length,
       pi: { known: !!pi, installed: !!(pi && pi.installed), version: (pi && pi.version) || "", installing: !!(pi && pi.installing) },
-      choicesOk: !!choices, statusOk: !!status
+      choicesOk: remote ? !!status : !!choices, statusOk: !!status
     };
   }
   function load(api) {
@@ -85,23 +84,48 @@
     });
   }
   function sig(a) {
-    return a ? [a.attempt, a.state, a.authorize_url, !!a.stdin_ready, !!a.callback_ready, a.browser_error].join("|") : "";
+    return a ? [a.attempt, a.state, a.mode, a.authorize_url, a.verify_url, a.user_code, !!a.stdin_ready, !!a.callback_ready, a.browser_error].join("|") : "";
   }
   function safeUrl(u) { return /^https:\/\//i.test(String(u || "")) ? String(u) : ""; }
 
   function mount(ctx, host) {
     var t = ctx.t, el = ctx.el, button = ctx.button;
+    var remote = ctx.local === false, installer = null;
     var st = {
       disposed: false, poll: 0, inflight: false, busy: "", attempt: null, msg: null, rescanMsg: null,
       raw: ctx.state.harnessRaw || null, data: null, paste: null, pasteFor: "",
       tierOpen: null, tierHarness: "", tierCtrl: null, loadGen: 0
     };
-    if (st.raw) st.data = aggregate(st.raw.choices, st.raw.status);
+    function read() {
+      if (!remote) return load(ctx.api);
+      return ctx.api(AUTH_STATUS).then(function (r) {
+        return { choices: null, status: r.ok && r.data && Array.isArray(r.data.providers) ? r.data : null };
+      });
+    }
+    function syncRaw(raw, fromInstaller) {
+      st.raw = ctx.state.harnessRaw = raw;
+      st.data = ctx.state.harness = aggregate(raw.choices, raw.status, remote);
+      if (fromInstaller) return;
+      var providers = raw.status && (remote ? raw.status.providers : raw.status.harness_auth);
+      if (!Array.isArray(providers)) return;
+      if (!installer && window.WsHarnessInstall && providers.some(function (p) { return p.install; })) {
+        installer = window.WsHarnessInstall.create({
+          local: ctx.local === true, t: t, seen: seen, onProviders: onProviders,
+          onSignIn: function (name) {
+            var h = harnessOf(name);
+            if (h && !st.disposed && !st.attempt) startSignIn(h);
+          }
+        });
+      }
+      if (installer) installer.sync(providers);
+    }
+    if (st.raw) syncRaw(st.raw);
     var root = el("div", "wob-step wob-harness");
     root.setAttribute("data-onboarding-step", "harness");
     host.appendChild(root);
 
     function adoptAttempt() {
+      if (probing()) startPoll();
       if (st.attempt || !st.data) return;
       st.data.harnesses.forEach(function (h) {
         if (!st.attempt && pending(h.attempt)) st.attempt = Object.assign({ harness: h.id }, h.attempt);
@@ -111,10 +135,28 @@
     function policyGenNow() { return typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined; }
     function apply(raw, policyGen) {
       if (raw && raw.choices && typeof wsAdoptChoicesDisabled === "function") wsAdoptChoicesDisabled(raw.choices, policyGen);
-      st.raw = ctx.state.harnessRaw = raw;
+      syncRaw(raw);
       ctx.state.harnessAt = Date.now();
-      st.data = ctx.state.harness = aggregate(raw.choices, raw.status);
       if (typeof ctx.changed === "function") ctx.changed();
+    }
+    // The controller updates its own buttons and log. Patch readiness only
+    // when discovery changed, leaving tier edits and sign-in inputs mounted.
+    function onProviders(providers) {
+      if (st.disposed || remote) return;
+      var before = st.data;
+      syncRaw({ choices: st.raw.choices, status: Object.assign({}, st.raw.status, { harness_auth: providers }) }, true);
+      ctx.state.harnessAt = Date.now();
+      if (typeof ctx.changed === "function") ctx.changed();
+      st.data.harnesses.forEach(function (h) {
+        if (st.attempt && st.attempt.harness === h.id) return;
+        var old = before.harnesses.find(function (p) { return p.id === h.id; });
+        if (old && old.state === h.state && old.binaryPath === h.binaryPath && old.binarySource === h.binarySource &&
+            old.version === h.version && old.configuredOverride === h.configuredOverride) return;
+        var node = root.querySelector('.wob-card[data-harness="' + h.id + '"]');
+        if (node) node.replaceWith(card(h));
+      });
+      var note = root.querySelector(".wob-none-ready");
+      if (note) note.hidden = st.data.readyCount > 0;
     }
     function initTierSelection() {
       if (st.tierOpen !== null || !st.data) return;
@@ -125,7 +167,7 @@
     }
     function syncTierCards() {
       if (st.disposed || !root) return;
-      var T = NS.tiers;
+      var T = !remote && NS.tiers;
       var hs = st.data ? st.data.harnesses : [];
       hs.forEach(function (h) {
         var c = root.querySelector(".wob-card[data-harness=\"" + h.id + "\"]");
@@ -155,7 +197,7 @@
       var gen = ++st.loadGen, policyGen = policyGenNow();
       st.busy = "recheck";
       render();
-      return load(ctx.api).then(function (raw) {
+      return read().then(function (raw) {
         if (st.disposed || gen !== st.loadGen) return;
         st.busy = "";
         apply(raw, policyGen);
@@ -163,9 +205,14 @@
         render();
       });
     }
+    function availableCount() {
+      return st.data.harnesses.filter(function (h) {
+        return h.state === "ready" || h.state === "signin" || h.state === "unknown";
+      }).length;
+    }
     function rescan() {
       var gen = ++st.loadGen, policyGen = policyGenNow();
-      var prevAvailable = st.data ? st.data.harnesses.filter(function (h) { return h.state === "ready" || h.state === "signin"; }).length : 0;
+      var prevAvailable = availableCount();
       st.busy = "rescan";
       st.rescanMsg = null;
       render();
@@ -175,18 +222,19 @@
       return req.then(function (r) {
         if (st.disposed) return;
         if (gen !== st.loadGen) { if (st.busy === "rescan") { st.busy = ""; render(); } return; }
-        if (!r.ok && r.status !== 404) {
+        if (remote ? !r.ok || !r.data || !Array.isArray(r.data.providers) : !r.ok && r.status !== 404) {
           st.busy = "";
           st.rescanMsg = { kind: "err", text: t("js.onboarding.harness.rescan_failed") };
           render();
           return;
         }
-        return load(ctx.api).then(function (raw) {
+        var refreshed = remote ? Promise.resolve({ choices: null, status: r.data }) : read();
+        return refreshed.then(function (raw) {
           if (st.disposed || gen !== st.loadGen) return;
           st.busy = "";
           apply(raw, policyGen);
           adoptAttempt();
-          var nextAvailable = st.data ? st.data.harnesses.filter(function (h) { return h.state === "ready" || h.state === "signin"; }).length : 0;
+          var nextAvailable = availableCount();
           st.rescanMsg = nextAvailable > prevAvailable
             ? { kind: "ok", text: t("js.onboarding.harness.rescan_found") }
             : { kind: "", text: t("js.onboarding.harness.rescan_none") };
@@ -195,6 +243,10 @@
       });
     }
     function seen() { return typeof ctx.seen !== "function" || ctx.seen(); }
+    function probing() {
+      var agy = remote && harnessOf("agy");
+      return !!(agy && agy.auth.probing);
+    }
     function startPoll() {
       if (st.poll || st.disposed || !seen()) return;
       st.poll = setInterval(tick, POLL_MS);
@@ -203,8 +255,9 @@
     // reading at once, only for an attempt still pending.
     function onSeen(on) {
       if (st.disposed) return;
+      if (installer) installer.visibility();
       if (!on) { stopPoll(); return; }
-      if (st.attempt && pending(st.attempt)) { startPoll(); tick(); }
+      if (pending(st.attempt) || probing()) { startPoll(); tick(); }
     }
     st.off = typeof ctx.onSeen === "function" ? ctx.onSeen(onSeen) : null;
     function stopPoll() {
@@ -213,14 +266,20 @@
       st.poll = 0;
     }
     function tick() {
-      if (st.inflight || st.disposed || !st.attempt) return;
+      if (st.inflight || st.disposed || !seen()) return;
+      if (!st.attempt && !probing()) { stopPoll(); return; }
       st.inflight = true;
       var policyGen = policyGenNow();
-      ctx.api("/api/account/status").then(function (r) {
+      var attempt = st.attempt;
+      ctx.api(remote ? AUTH_STATUS : "/api/account/status").then(function (r) {
         st.inflight = false;
-        if (st.disposed || !st.attempt || policyGen !== policyGenNow()) return;
-        if (!r.ok || !r.data) return;
+        if (st.disposed || st.attempt !== attempt || policyGen !== policyGenNow()) return;
+        if (!r.ok || !r.data || (remote && !Array.isArray(r.data.providers))) return;
         apply({ choices: st.raw ? st.raw.choices : null, status: r.data }, policyGen);
+        if (!st.attempt) {
+          if (!probing()) { stopPoll(); render(); }
+          return;
+        }
         var h = harnessOf(st.attempt.harness), a = h && h.attempt;
         if (a && (!a.attempt || !st.attempt.attempt || a.attempt === st.attempt.attempt) && pending(a)) {
           // Redraw only when the attempt changed, so a pasted code keeps focus.
@@ -230,11 +289,11 @@
           return;
         }
         var who = st.attempt.harness;
-        stopPoll();
+        if (!probing()) stopPoll();
         st.attempt = null;
         if (a && a.state === "succeeded") {
           st.msg = { id: who, kind: "ok", text: t("js.onboarding.harness.signin_done") };
-          refreshQuiet();
+          if (!remote) refreshQuiet();
         } else if (a && a.state === "failed") st.msg = { id: who, kind: "err", text: t("js.onboarding.harness.signin_failed", a.reason || a.state) };
         render();
       });
@@ -243,7 +302,12 @@
       st.busy = "signin:" + h.id;
       st.msg = null;
       render();
-      ctx.postJson("/api/account/harness-auth/start", { harness: h.id }).then(function (r) {
+      var body = { harness: h.id };
+      if (remote) {
+        body.copy_only = true;
+        if (h.id === "codex") body.mode = "device_auth";
+      }
+      ctx.postJson("/api/account/harness-auth/start", body).then(function (r) {
         if (st.disposed) return;
         st.busy = "";
         if (!r.ok || !r.data) {
@@ -251,14 +315,14 @@
           render();
           return;
         }
-        st.attempt = { harness: h.id, attempt: r.data.attempt || "", state: r.data.state || "starting" };
+        st.attempt = Object.assign({ state: "starting" }, r.data, body);
         startPoll();
         render();
       });
     }
     function cancelSignIn() {
       var a = st.attempt;
-      stopPoll();
+      if (!probing()) stopPoll();
       st.attempt = null;
       render();
       if (a) ctx.postJson("/api/account/harness-auth/cancel", { harness: a.harness, attempt: a.attempt });
@@ -273,6 +337,21 @@
       });
     }
 
+    function reverify() {
+      st.busy = "reverify";
+      st.msg = null;
+      render();
+      ctx.postJson("/api/account/harness-auth/reverify", { harness: "agy" }).then(function (r) {
+        if (st.disposed) return;
+        st.busy = "";
+        if (r.ok && r.data && r.data.harness === "agy") {
+          var providers = st.raw.status.providers.map(function (p) { return p.harness === "agy" ? r.data : p; });
+          apply({ choices: null, status: { providers: providers } });
+          if (r.data.probing) startPoll();
+        } else st.msg = { id: "agy", kind: "err", text: t("js.harness_install.reverify_failed") };
+        render();
+      });
+    }
     function chip(state) {
       var c = el("span", "wob-chip", t(CHIP[state]));
       c.setAttribute("data-tone", state === "ready" ? "ok" : (state === "signin" || state === "missing_override") ? "warn" : "muted");
@@ -285,7 +364,8 @@
       box.setAttribute("data-onboarding-attempt", h.id);
       box.setAttribute("role", "status");
       box.appendChild(el("p", "wob-attempt-text", t("js.onboarding.harness.signin_waiting")));
-      var url = safeUrl(a.authorize_url);
+      var device = a.mode === "device_auth" || (remote && h.id === "codex");
+      var url = safeUrl(device ? a.verify_url : a.authorize_url);
       if (url) {
         var link = el("a", "wob-link", t("js.onboarding.harness.signin_url"));
         link.href = url;
@@ -293,7 +373,11 @@
         link.rel = "noopener noreferrer";
         box.appendChild(link);
       }
-      if (a.stdin_ready || a.callback_ready) {
+      if (device && a.user_code) {
+        box.appendChild(el("p", "wob-card-note", t("js.harness_install.device_code")));
+        box.appendChild(el("code", "wob-device-code", a.user_code));
+      }
+      if (!device && (a.stdin_ready || a.callback_ready)) {
         if (!st.paste || st.pasteFor !== a.attempt) {
           st.pasteFor = a.attempt;
           st.paste = el("form", "wob-paste");
@@ -314,7 +398,7 @@
       return box;
     }
     function card(h) {
-      var T = NS.tiers;
+      var T = !remote && NS.tiers;
       var activeTier = !!(T && st.tierOpen && st.tierHarness === h.id);
       var c = el("article", "wob-card");
       c.setAttribute("data-harness", h.id);
@@ -339,9 +423,15 @@
         if (meta.children.length) found.appendChild(meta);
         c.appendChild(found);
       }
-      var note = h.state === "missing_override" ? t("js.onboarding.harness.missing_override_hint", h.configuredOverride)
-        : h.state === "missing" ? t("js.onboarding.harness.missing_hint")
-        : h.state === "signin" ? t(h.canSignIn ? "js.onboarding.harness.signin_here" : "js.onboarding.harness.signin_hint") : "";
+      var preview = installer && h.auth && h.auth.install;
+      var note = "";
+      if (h.state === "missing_override") {
+        note = remote ? t("js.harness_install.remote_override") : t("js.onboarding.harness.missing_override_hint", h.configuredOverride);
+      } else if (h.state === "missing" && !preview) {
+        note = t(remote ? "js.harness_install.remote_missing" : "js.onboarding.harness.missing_hint");
+      } else if (!remote && h.state === "signin") {
+        note = t(h.canSignIn ? "js.onboarding.harness.signin_here" : "js.onboarding.harness.signin_hint");
+      }
       if (note) c.appendChild(el("p", "wob-card-note", note));
       if (T) {
         var sum = T.summarize(h.id, ctx.state.snapshot);
@@ -360,20 +450,27 @@
         return c;
       }
       var acts = el("div", "wob-card-acts");
-      if (h.state === "signin" && h.canSignIn) {
+      // The installer paints the Home header and actions together.
+      c.appendChild(acts);
+      // A broken override needs a path repair. Keep an existing attempt
+      // accessible for the installer's post-rescan recovery dialog.
+      if (preview && (h.state !== "missing_override" || (ctx.local === true && preview.can_run === true && h.auth.install_attempt))) {
+        installer.actions(acts, h.auth, t(h.name), "home");
+      }
+      if (h.canSignIn && (remote || h.state === "signin")) {
         var s = button("wob-btn wob-primary", t("js.onboarding.harness.sign_in"), function () { startSignIn(h); });
         s.disabled = !!st.busy || !!st.attempt;
         acts.appendChild(s);
-      } else if (h.state === "signin" || h.state === "missing_override") {
+      } else if (!remote && (h.state === "signin" || h.state === "missing_override")) {
         var openAcc = button("wob-btn wob-ghost", t("js.onboarding.harness.open_account"), function () {
           ctx.openSettings(h.state === "missing_override" ? "/settings?section=account&provider=" + h.id : "/settings?section=account");
         });
         if (h.state === "missing_override") openAcc.setAttribute("data-onboarding-open-account", h.id);
         acts.appendChild(openAcc);
       }
-      if (h.state === "missing") {
+      if (h.state === "missing" || (remote && h.state === "missing_override")) {
         var isRescanning = st.busy === "rescan";
-        var rs = button("wob-btn wob-primary wob-recheck", "", rescan);
+        var rs = button(preview ? "wob-btn wob-ghost wob-recheck" : "wob-btn wob-primary wob-recheck", "", rescan);
         rs.disabled = !!st.busy;
         rs.setAttribute("data-onboarding-rescan", h.id);
         var ico = isRescanning ? el("span", "wob-spin") : el("span", "wob-rescan-ico", "↻");
@@ -381,7 +478,12 @@
         rs.appendChild(ico);
         rs.appendChild(el("span", "", t(isRescanning ? "js.onboarding.harness.rescanning" : "js.onboarding.harness.rescan")));
         acts.appendChild(rs);
-      } else if (h.state === "signin") {
+      } else if (remote && h.id === "agy" && h.canSignIn) {
+        var verify = button("wob-btn wob-ghost wob-recheck", t("js.harness_install.reverify"), reverify);
+        verify.setAttribute("data-onboarding-reverify", h.id);
+        verify.disabled = !!st.busy || !!st.attempt || probing();
+        acts.appendChild(verify);
+      } else if (!remote && h.state === "signin") {
         var re = button("wob-btn wob-ghost wob-recheck", t("js.onboarding.harness.recheck"), refresh);
         re.disabled = st.busy === "recheck";
         acts.appendChild(re);
@@ -396,7 +498,7 @@
         tb.setAttribute("aria-expanded", activeTier ? "true" : "false");
         acts.appendChild(tb);
       }
-      if (acts.children.length) c.appendChild(acts);
+      if (!acts.children.length) acts.remove();
       return c;
     }
     function piRow(pi) {
@@ -413,9 +515,9 @@
     }
     function render() {
       if (st.disposed) return;
-      var nonSW = typeof ctx.isNonSWCopy === "function"
+      var nonSW = !remote && (typeof ctx.isNonSWCopy === "function"
         ? !!ctx.isNonSWCopy()
-        : !!(window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.isNonSWCopy === "function" && window.WsWorkflowModeUI.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot));
+        : !!(window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.isNonSWCopy === "function" && window.WsWorkflowModeUI.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot)));
       root.textContent = "";
       root.appendChild(el("h3", "wob-step-title", t("js.onboarding.harness.title")));
       root.appendChild(el("p", "wob-step-lead", t(nonSW ? "js.onboarding.harness.non_sw.lead" : "js.onboarding.harness.lead")));
@@ -425,12 +527,20 @@
         root.appendChild(wait);
         return;
       }
-      if (!st.data.choicesOk) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.unavailable")));
+      if (!st.data.choicesOk) {
+        root.appendChild(el("p", "wob-note", t("js.onboarding.harness.unavailable")));
+        if (remote) {
+          var retry = button("wob-btn wob-ghost", t("js.onboarding.harness.recheck"), refresh);
+          retry.disabled = !!st.busy;
+          root.appendChild(retry);
+          return;
+        }
+      }
       if (st.tierCtrl && typeof st.tierCtrl.dispose === "function") {
         st.tierCtrl.dispose();
         st.tierCtrl = null;
       }
-      initTierSelection();
+      if (!remote) initTierSelection();
       var cards = el("div", "wob-cards");
       st.data.harnesses.forEach(function (h) { cards.appendChild(card(h)); });
       root.appendChild(cards);
@@ -441,6 +551,7 @@
         if (st.rescanMsg.kind) rm.setAttribute("data-kind", st.rescanMsg.kind);
         root.appendChild(rm);
       }
+      if (remote) return;
       if (st.tierOpen && !st.data.harnesses.some(function (h) { return h.id === st.tierHarness; })) {
         st.tierOpen = false;
         st.tierHarness = "";
@@ -458,24 +569,26 @@
         });
       }
       root.appendChild(piRow(st.data.pi));
-      if (st.data.readyCount === 0) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.none_ready")));
+      var none = el("p", "wob-note wob-none-ready", t("js.onboarding.harness.none_ready"));
+      none.hidden = st.data.readyCount > 0;
+      root.appendChild(none);
     }
 
     // A readiness the card read a moment ago is fresh; an older one is read
     // again quietly, so a return to this chapter shows a sign-in finished
     // meanwhile and resumes polling one still pending.
     var fresh = st.data && Date.now() - (ctx.state.harnessAt || 0) < FRESH_MS;
-    if (st.data) { render(); adoptAttempt(); if (!fresh) refreshQuiet(); } else refresh();
+    if (st.data) { adoptAttempt(); render(); if (!fresh) refreshQuiet(); } else refresh();
     function refreshQuiet() {
       var gen = ++st.loadGen, policyGen = policyGenNow();
-      return load(ctx.api).then(function (raw) {
+      return read().then(function (raw) {
         if (st.disposed || gen !== st.loadGen) return;
         apply(raw, policyGen);
         adoptAttempt();
         render();
       });
     }
-    var eventDoc = (typeof window !== "undefined" && window.parent && window.parent !== window && window.parent.document) || (typeof document !== "undefined" ? document : null);
+    var eventDoc = remote ? null : (typeof window !== "undefined" && window.parent && window.parent !== window && window.parent.document) || (typeof document !== "undefined" ? document : null);
     function onAccountChanged(event) {
       var detail = event && event.detail;
       if (detail && Array.isArray(detail.disabled_harnesses) && typeof wsSetDisabledHarnesses === "function") {
@@ -490,6 +603,7 @@
     return {
       dispose: function () {
         st.disposed = true;
+        if (installer) installer.destroy();
         stopPoll();
         if (eventDoc && typeof eventDoc.removeEventListener === "function") {
           eventDoc.removeEventListener("ws-account-changed", onAccountChanged);
@@ -502,8 +616,8 @@
       sync: function () {
         if (st.disposed) return;
         if (ctx.state.harnessRaw && ctx.state.harnessRaw !== st.raw) {
-          st.raw = ctx.state.harnessRaw;
-          st.data = aggregate(st.raw.choices, st.raw.status);
+          syncRaw(ctx.state.harnessRaw);
+          adoptAttempt();
         }
         render();
       },

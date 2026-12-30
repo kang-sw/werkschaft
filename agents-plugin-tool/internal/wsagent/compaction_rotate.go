@@ -130,13 +130,8 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 		reusedNote:           reusedNote,
 	}
-	// Executor route changes retain the local checkpoint.
-	// Executor admission runs before async return or the inline wait timer,
-	// so it must not wait for pooled inference.
-	if req.target == nil || req.target.sidecar == nil {
-		if err := c.startPooledRotation(req, trigger, in); err != nil {
-			return false, err
-		}
+	if err := c.startPooledRotation(req, trigger, in); err != nil {
+		return false, err
 	}
 	return c.finishExternalSessionRotation(req, trigger, in)
 }
@@ -226,7 +221,34 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		if err := c.retireCompactionProcess(); err != nil {
 			return fmt.Errorf("retire session holder: %w", err)
 		}
+		if recoveryRotation(req) {
+			// Zero-delta recovery skips pooled inference, but retirement still
+			// separates retained-holder failure from terminal replacement failure.
+			if pc := c.record().PendingCompaction; pc != nil && pc.Recovery != nil && pc.Stage == compactStageQueued {
+				if err := c.update(func(rec *Record) {
+					next := clonePendingCompaction(rec.PendingCompaction)
+					next.Stage = compactStageRetired
+					rec.PendingCompaction = next
+				}); err != nil {
+					return fmt.Errorf("persist recovery retirement: %w", err)
+				}
+			}
+		}
 
+		if req.target != nil && req.target.sidecar != nil {
+			// An unsolicited old-holder turn supersedes pooled inference,
+			// but not this admitted board call. Retirement above ended it;
+			// close its internal boundary before dispatching the owned input.
+			if c.turn {
+				c.setStatus(func() { c.turn = false })
+				c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
+			}
+			if c.rec.TurnOpen {
+				if err := c.commitTurnHolding(TurnResult{Status: TurnInterrupted, mark: c.turnMark}, nil, true); err != nil {
+					return err
+				}
+			}
+		}
 		if req.target != nil {
 			c.r.revokeToken(rec.ReplyID)
 		}
@@ -279,7 +301,17 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		// cleared-session rotation record as before; only publication
 		// waits. The workflow-apply path passes its accepted target.
 		c.beginWorkflowModeStart(req.workflowModeTarget, true)
-		startErr := c.startOnSlot(fresh, rp.Definition, admitted)
+		var startErr error
+		if req.target != nil && req.target.beforeLaunch != nil {
+			startErr = req.target.beforeLaunch()
+		}
+		if startErr == nil {
+			if recoveryRotation(req) {
+				startErr = c.startRecoveryOnSlot(fresh, admitted)
+			} else {
+				startErr = c.startOnSlot(fresh, rp.Definition, admitted)
+			}
+		}
 		c.endWorkflowModeStart()
 		if startErr != nil {
 			if req.target != nil {
@@ -349,6 +381,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 		pending := pendingCompactionFromState(c.compactNote, c.compactResume, c.compactResumeInternal, trigger)
 		pending.Stage = compactStageCompleted
+		if recoveryRotation(req) {
+			if pc := c.record().PendingCompaction; pc != nil {
+				pending.Recovery = cloneSessionRecovery(pc.Recovery)
+				pending.Resume, pending.ResumeInternal = pc.Resume, pc.ResumeInternal
+			}
+		}
 		publishedWorkflow := false
 		if req.workflowModeTarget != "" && switchState == nil {
 			// The checkpoint has committed, so the rotation may now

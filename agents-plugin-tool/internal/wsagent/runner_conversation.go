@@ -307,6 +307,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		worktreeCloseC: make(chan string, 1),
 	}
 	c.restoreIdleNudgeEpochs()
+	c.companionHold.Store(rec.CompanionHandoffHeld || rec.CompanionHandoffSource != "")
 	if rec.topLevelInteractiveLead() {
 		c.boardAdmission = make(chan func())
 		if loaded != nil {
@@ -394,7 +395,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// an overtaken send count nor a holderless queued stage makes
 		// the accepted target stale.
 		intentLive := rec.Lead && workflowModeIntentOf(rec) != nil
-		if !intentLive && ((!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage) {
+		if pc.Recovery == nil && !intentLive && ((!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage) {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
 			// PendingCompaction, or a holder exited before completing
@@ -443,8 +444,14 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// reconciliation without admitting sessions spawned during the scan.
 		c.compactNote = restartRestoreMarker
 	}
-	if rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
-		c.queueNativeRecoveryRestore()
+	if !c.companionHold.Load() && rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
+		if c.sessionRecoveryWired() {
+			if err := c.stageSessionRecovery(nativeRecoveryTriggerPath, nil, false); err != nil {
+				c.lastErr = "stage native recovery: " + err.Error()
+			}
+		} else {
+			c.queueNativeRecoveryRestore()
+		}
 	}
 	if !spawnPending && rec.isBoardSidecar() {
 		c.restoreBoardSidecarInbox()
@@ -517,7 +524,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// open with this reason too).
 		c.lastErr = refusal.Error()
 	}
-	recoveredWork := c.frozenCut() || recoveredInputs && len(rec.Mail) > 0
+	recoveredWork := c.frozenCut() || c.hasSessionRecoveryResume() || recoveredInputs && len(rec.Mail) > 0
 	foreign := false
 	if !rec.cloneStaged && rec.silent == nil {
 		c.reserveUnansweredClaims(originalJournal)

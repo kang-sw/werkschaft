@@ -107,11 +107,17 @@ func accountStoreError(w http.ResponseWriter, err error) {
 
 func (d *Daemon) handleAccount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !localViewer(r) {
-		accountError(w, http.StatusNotFound, "not_found")
+	if r.Context().Value(daemonCurlKey{}) != nil {
+		accountError(w, http.StatusForbidden, "forbidden")
 		return
 	}
 	action := r.URL.Path[len(accountPrefix):]
+	// accessGuard has already authenticated the localhost or LAN browser.
+	// Only the exact onboarding actions cross the local account boundary.
+	if !localViewer(r) && !remoteHarnessAccountAction(action) {
+		accountError(w, http.StatusNotFound, "not_found")
+		return
+	}
 	if d.handleAccountPi(w, r, action) {
 		return
 	}
