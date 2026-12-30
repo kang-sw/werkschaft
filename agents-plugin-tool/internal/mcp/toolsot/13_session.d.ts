@@ -75,7 +75,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root, or absolute inside it. A symlink as the final component and credential locations are refused. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.
+     * Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root or absolute. A leading ~, a symlink as the final component and credential locations are refused. Status pending_user_confirmation means a target outside the session root waits for the local user to approve it: nothing is open yet, the result carries no path or dir, and the request can expire or be displaced by newer ones. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.
      * @returnsGo mcp.openCardResult
      * @tier 2
      * @brief Show the user a file or folder card.

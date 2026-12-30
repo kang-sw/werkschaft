@@ -113,6 +113,11 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		}
 	}
 	switch {
+	case lower == cardConfirmRoute || strings.HasPrefix(lower, cardConfirmRoute+"/"),
+		lower == outsidePanelRoute || strings.HasPrefix(lower, outsidePanelRoute+"/"),
+		lower == "/s/"+LocalBrowseAnchor+"/fs/outside":
+		// Private outside paths and confirmation actions belong to the local owner.
+		return true
 	case lower == "/internal/webcard" || strings.HasPrefix(lower, "/internal/webcard/"):
 		// Admission lookup is a pinned-daemon bearer surface, including aliases.
 		return true

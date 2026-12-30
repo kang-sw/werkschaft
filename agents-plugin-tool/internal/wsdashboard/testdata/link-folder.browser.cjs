@@ -145,10 +145,11 @@ async function ensureConvoVisible(frame) {
 
     // 6. Missing outside path shows 404 gone message distinct from protected.
     await ensureConvoVisible(frame);
+    const gone = await frame.evaluate(() => window.wsT('js.preview.gone'));
     await frame.locator('a[data-wl="file"]', { hasText: 'Missing outside' }).click();
     await until(async () => {
       const txt = await frame.locator('[data-kind="preview"] .pv-none p').first().textContent().catch(() => '');
-      return txt && txt.trim() === 'This file is no longer available. Reopen it from the board.';
+      return txt && txt.trim() === gone;
     }, '404 gone preview message');
 
     // 7. Formerly protected outside HTML (~/.ssh/secret.html) -> Open in new

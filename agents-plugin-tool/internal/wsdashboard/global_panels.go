@@ -112,6 +112,8 @@ type cachedGlobalPanels struct {
 	presets       []cachedGlobalPresetItem
 	rev           uint64
 	loadErr       error
+	outside       map[string]wsmeta.OutsidePreview // private RAM join, keyed by panel ID
+	outsideErr    error
 }
 
 type globalPanelEventHub struct {
@@ -230,6 +232,9 @@ func projectGlobalPanel(it cachedGlobalPanelItem) (GlobalPanel, bool) {
 	if p.ID == "" || p.Kind == "" {
 		return GlobalPanel{}, false
 	}
+	if p.Kind == outsidePreviewKind {
+		return projectOutsidePanel(p), true
+	}
 	return p, true
 }
 
@@ -329,6 +334,7 @@ func (d *Daemon) loadGlobalPanelsFromMeta(snap *wsmeta.Snapshot) {
 		cg.presets = decodeGlobalPresetRows(snap.GlobalLaunchPresets)
 	}
 	d.globalPanelsMu.Lock()
+	d.loadOutsidePreviewsLocked(cg)
 	d.globalPanels = cg
 	d.globalPanelsMu.Unlock()
 }
@@ -353,10 +359,14 @@ func (d *Daemon) ensureGlobalPanelsLocked() {
 }
 
 func (d *Daemon) ensureGlobalPanelsFallbackLocked() {
+	if d.globalPanels != nil {
+		return
+	}
 	cg := &cachedGlobalPanels{
 		schemaVersion: globalPanelsSchemaVersion,
 		fields:        map[string]json.RawMessage{},
 	}
+	defer func() { d.loadOutsidePreviewsLocked(cg) }()
 	file := globalPanelsFile(d.dir)
 	if file == "" {
 		d.globalPanels = cg
@@ -487,6 +497,13 @@ func (d *Daemon) notifyGlobalPanelsChanged(snap globalPanelsSnapshot) {
 	if d == nil {
 		return
 	}
+	// Callers may retain an owner-hydrated snapshot; never publish private data.
+	snap.Panels = append([]GlobalPanel{}, snap.Panels...)
+	for i, p := range snap.Panels {
+		if p.Kind == outsidePreviewKind {
+			snap.Panels[i] = projectOutsidePanel(p)
+		}
+	}
 	if payload, err := json.Marshal(snap); err == nil {
 		d.globalPanelsHub.publish(snap.Rev, payload)
 	}
@@ -494,6 +511,8 @@ func (d *Daemon) notifyGlobalPanelsChanged(snap globalPanelsSnapshot) {
 
 func validateGlobalPanelKind(kind string) error {
 	switch kind {
+	case outsidePreviewKind:
+		return fmt.Errorf("%w: outside previews require the owner pin route", ErrGlobalPanelValidation)
 	case "web", "explorer", "preview", "scratchpad":
 		return nil
 	case "terminal", "panel", "topic":

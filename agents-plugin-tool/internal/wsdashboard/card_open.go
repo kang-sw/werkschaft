@@ -32,6 +32,8 @@ type CardOpenStatus string
 const (
 	CardOpenDelivered CardOpenStatus = "delivered"
 	CardOpenQueued    CardOpenStatus = "queued"
+	// CardOpenPendingConfirmation exposes no path until the local owner approves.
+	CardOpenPendingConfirmation CardOpenStatus = "pending_user_confirmation"
 )
 
 // cardOpenEvent is the session stream's event name; its data is a
@@ -53,7 +55,8 @@ type CardOpenRequest struct {
 	ReplyID string
 	Kind    CardOpenKind
 	// Path is the preview's file or the explorer's directory ("" is the
-	// session root), relative to the session root or absolute inside it.
+	// session root), relative to the session root or absolute. Outside
+	// targets require owner confirmation.
 	Path string
 	// Line is a positive preview line, 0 for none.
 	Line  int
@@ -61,7 +64,7 @@ type CardOpenRequest struct {
 }
 
 // CardOpenResult reports an accepted request. Path is the canonical relative
-// path the page receives.
+// path the page receives, or empty while owner confirmation is pending.
 type CardOpenResult struct {
 	Status            CardOpenStatus
 	RequestID         string
@@ -113,10 +116,23 @@ func (d *Daemon) OpenSessionCard(ctx context.Context, req CardOpenRequest) (Card
 		// publish refuse, so nothing outlives the close in its queue.
 		closes := d.cardOpens.closeCount()
 		path, err := d.checkCardOpen(req.ReplyID, req.Kind, req.Path)
+		var outside *cardOpenOutside
+		if errors.Is(err, errCardPathOutside) {
+			root, rootErr := d.cardOpenRoot(req.ReplyID)
+			if rootErr != nil {
+				return CardOpenResult{}, rootErr
+			}
+			resolved, outsideErr := cardOpenOutsideTarget(root, req.Kind, req.Path)
+			if outsideErr == nil {
+				path, err = resolved, nil
+				outside = &cardOpenOutside{replyID: req.ReplyID, root: root, original: req.Path}
+			}
+			// Keep the strict path-free outside refusal for invalid targets.
+		}
 		if err != nil {
 			return CardOpenResult{}, err
 		}
-		item := &cardOpenItem{kind: req.Kind, path: path, line: req.Line, focus: req.Focus}
+		item := &cardOpenItem{kind: req.Kind, path: path, line: req.Line, focus: req.Focus, outside: outside}
 		live, drops, ok := d.cardOpens.publish(req.ReplyID, d.bootID[:min(12, len(d.bootID))], closes, item)
 		if !ok {
 			continue
@@ -126,6 +142,9 @@ func (d *Daemon) OpenSessionCard(ctx context.Context, req CardOpenRequest) (Card
 		if live > 0 {
 			status = CardOpenDelivered
 		}
+		if outside != nil {
+			status, path = CardOpenPendingConfirmation, ""
+		}
 		return CardOpenResult{Status: status, RequestID: item.id, Kind: req.Kind, Path: path, ActiveSubscribers: live}, nil
 	}
 }
@@ -133,6 +152,14 @@ func (d *Daemon) OpenSessionCard(ctx context.Context, req CardOpenRequest) (Card
 // checkCardOpen checks the session's authority and path and returns the
 // canonical path. The root is the one the page uses when a card names none.
 func (d *Daemon) checkCardOpen(replyID string, kind CardOpenKind, path string) (string, error) {
+	root, err := d.cardOpenRoot(replyID)
+	if err != nil {
+		return "", err
+	}
+	return cardOpenTarget(root, kind, path)
+}
+
+func (d *Daemon) cardOpenRoot(replyID string) (string, error) {
 	rec, ok := d.agentRecord(replyID)
 	if !ok || !rec.Lead || rec.Parent != nil || rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.CompanionRole != "" || d.isMiniSession(replyID) {
 		return "", errCardOpenNotLead
@@ -141,13 +168,16 @@ func (d *Daemon) checkCardOpen(replyID string, kind CardOpenKind, path string) (
 	if !ok || s.Project == "" {
 		return "", errCardOpenNoRoot
 	}
-	return cardOpenTarget(s.Project, kind, path)
+	return s.Project, nil
 }
 
 // recheckCardOpen checks a waiting request again: the session can close or
 // move to a terminal and the file system change meanwhile. A path that now resolves elsewhere is not the
 // one the agent asked for.
 func (d *Daemon) recheckCardOpen(replyID string, item *cardOpenItem) error {
+	if item.outside != nil {
+		return d.recheckCardOpenOutside(replyID, item)
+	}
 	path, err := d.checkCardOpen(replyID, item.kind, item.path)
 	if err == nil && path != item.path {
 		err = errCardOpenMoved

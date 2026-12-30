@@ -34,6 +34,8 @@ type cardOpenItem struct {
 	path  string
 	line  int
 	focus bool
+	// outside is non-nil only for a retained owner confirmation.
+	outside *cardOpenOutside
 	// holds counts the queue and mailboxes that still hold the item, written
 	// that a page received it. An item that leaves its last holder unwritten
 	// is discarded or queued again, never lost silently.
@@ -42,6 +44,9 @@ type cardOpenItem struct {
 }
 
 func (i *cardOpenItem) sameCard(o *cardOpenItem) bool {
+	if i.outside != nil || o.outside != nil {
+		return i.id == o.id
+	}
 	return i.kind == o.kind && i.path == o.path && i.line == o.line
 }
 
@@ -68,18 +73,22 @@ type cardOpenHub struct {
 	// cannot be queued after it.
 	closes   uint64
 	sessions map[string]*cardOpenSession
+	// confirmations is a direct request-ID index, separate from delivery.
+	confirmations map[string]*cardOpenItem
 }
 
 // cardOpenSession is one session's queue, used while no page can take a
 // request, and its subscribed pages.
 type cardOpenSession struct {
-	pending []*cardOpenItem
-	subs    []*cardOpenSub
+	pending       []*cardOpenItem
+	confirmations []*cardOpenItem
+	subs          []*cardOpenSub
 }
 
 // cardOpenSub is one page stream's subscription.
 type cardOpenSub struct {
 	replyID string
+	owner   bool
 	// snap is the asset snapshot the page runs. Once the daemon's moved on,
 	// the page is about to reload and takes nothing.
 	snap *wsdevassets.Snapshot
@@ -119,7 +128,7 @@ func (h *cardOpenHub) sessionLocked(replyID string) *cardOpenSession {
 }
 
 func (h *cardOpenHub) forgetIdleLocked(replyID string) {
-	if s := h.sessions[replyID]; s != nil && len(s.pending) == 0 && len(s.subs) == 0 {
+	if s := h.sessions[replyID]; s != nil && len(s.pending) == 0 && len(s.confirmations) == 0 && len(s.subs) == 0 {
 		delete(h.sessions, replyID)
 	}
 }
@@ -183,24 +192,36 @@ func (h *cardOpenHub) publish(replyID, boot string, closes uint64, item *cardOpe
 	item.seq, item.at = h.seq, h.clock()
 	item.id = fmt.Sprintf("%s-%d", boot, item.seq)
 	s := h.sessionLocked(replyID)
+	h.expireConfirmationsLocked(s, &drops)
+	if item.outside != nil {
+		if h.confirmations == nil {
+			h.confirmations = make(map[string]*cardOpenItem)
+		}
+		for len(s.confirmations) >= cardOpenQueueMax {
+			h.removeConfirmationLocked(s.confirmations[0], cardOpenOverflow, &drops)
+		}
+		h.confirmations[item.id] = item
+		s.confirmations = append(s.confirmations, item)
+		item.holds++ // The pending decision survives delivery and page detach.
+	}
 	for _, sub := range s.subs {
-		if sub.live() {
+		if sub.live() && (item.outside == nil || sub.owner) {
 			live++
 			sub.box = putCardOpens(sub.box, sub.writing, &drops, item)
 			sub.signal()
 		}
 	}
-	if live == 0 {
+	if live == 0 && item.outside == nil {
 		s.pending = putCardOpens(h.expireLocked(s.pending, &drops), nil, &drops, item)
 	}
 	return live, drops, true
 }
 
 // attach subscribes a page that runs snap; it takes the whole queue.
-func (h *cardOpenHub) attach(replyID string, snap *wsdevassets.Snapshot) (*cardOpenSub, []cardOpenDiscard) {
+func (h *cardOpenHub) attach(replyID string, snap *wsdevassets.Snapshot, owner ...bool) (*cardOpenSub, []cardOpenDiscard) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	sub := &cardOpenSub{replyID: replyID, snap: snap, wake: make(chan struct{}, 1)}
+	sub := &cardOpenSub{replyID: replyID, snap: snap, owner: len(owner) > 0 && owner[0], wake: make(chan struct{}, 1)}
 	s := h.sessionLocked(replyID)
 	s.subs = append(s.subs, sub)
 	return sub, h.claimLocked(s, sub)
@@ -218,6 +239,10 @@ func (h *cardOpenHub) claimLocked(s *cardOpenSession, sub *cardOpenSub) (drops [
 	if !sub.live() {
 		return nil
 	}
+	h.expireConfirmationsLocked(s, &drops)
+	if sub.owner {
+		sub.box = putCardOpens(sub.box, sub.writing, &drops, s.confirmations...)
+	}
 	queued := h.expireLocked(s.pending, &drops)
 	s.pending = nil
 	for _, i := range queued {
@@ -233,6 +258,9 @@ func (h *cardOpenHub) next(sub *cardOpenSub) (*cardOpenItem, []cardOpenDiscard) 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var drops []cardOpenDiscard
+	if s := h.sessions[sub.replyID]; s != nil {
+		h.expireConfirmationsLocked(s, &drops)
+	}
 	sub.box = h.expireLocked(sub.box, &drops)
 	if len(sub.box) == 0 {
 		return nil, drops
@@ -253,13 +281,19 @@ func (h *cardOpenHub) wrote(sub *cardOpenSub, item *cardOpenItem) {
 func (h *cardOpenHub) reject(sub *cardOpenSub, item *cardOpenItem, reason string) (drops []cardOpenDiscard) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.settleLocked(sub, item, reason, &drops)
+	if item.outside != nil {
+		h.removeConfirmationLocked(item, reason, &drops)
+	} else {
+		h.settleLocked(sub, item, reason, &drops)
+	}
 	return drops
 }
 
 // settleLocked is a no-op for an item a session close already took.
 func (h *cardOpenHub) settleLocked(sub *cardOpenSub, item *cardOpenItem, reason string, out *[]cardOpenDiscard) {
-	sub.writing = nil
+	if sub.writing == item {
+		sub.writing = nil
+	}
 	if n := slices.Index(sub.box, item); n >= 0 {
 		sub.box = slices.Delete(sub.box, n, n+1)
 		item.drop(reason, out)
@@ -311,6 +345,9 @@ func (h *cardOpenHub) clear(replyID string) (drops []cardOpenDiscard) {
 	if s == nil {
 		return nil
 	}
+	for len(s.confirmations) > 0 {
+		h.removeConfirmationLocked(s.confirmations[0], cardOpenClosed, &drops)
+	}
 	for _, i := range s.pending {
 		i.drop(cardOpenClosed, &drops)
 	}
@@ -323,4 +360,55 @@ func (h *cardOpenHub) clear(replyID string) (drops []cardOpenDiscard) {
 	}
 	h.forgetIdleLocked(replyID)
 	return drops
+}
+
+// Only a session's bounded (at most 16) pending decisions are inspected.
+// Metadata/decision lookup uses the direct index, never a scan of all leads.
+func (h *cardOpenHub) expireConfirmationsLocked(s *cardOpenSession, out *[]cardOpenDiscard) {
+	for n := 0; n < len(s.confirmations); {
+		item := s.confirmations[n]
+		if h.clock().Sub(item.at) >= cardOpenQueueTTL {
+			h.removeConfirmationLocked(item, cardOpenExpired, out)
+		} else {
+			n++
+		}
+	}
+}
+
+// removeConfirmationLocked releases the retained decision and all delivery
+// copies. In-flight readers still must atomically consume before approval.
+func (h *cardOpenHub) removeConfirmationLocked(item *cardOpenItem, reason string, out *[]cardOpenDiscard) {
+	if h.confirmations[item.id] != item {
+		return
+	}
+	delete(h.confirmations, item.id)
+	s := h.sessions[item.outside.replyID]
+	s.confirmations = slices.DeleteFunc(s.confirmations, func(i *cardOpenItem) bool { return i == item })
+	for _, sub := range s.subs {
+		h.settleLocked(sub, item, reason, out)
+	}
+	item.drop(reason, out)
+}
+
+// confirmation reads or consumes one pending decision under the same lock.
+// Path and runner checks belong to the caller, outside this critical section.
+func (h *cardOpenHub) confirmation(id string, consume bool) (*cardOpenItem, []cardOpenDiscard) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	item := h.confirmations[id]
+	if item == nil {
+		return nil, nil
+	}
+	var drops []cardOpenDiscard
+	if h.clock().Sub(item.at) >= cardOpenQueueTTL {
+		h.removeConfirmationLocked(item, cardOpenExpired, &drops)
+		h.forgetIdleLocked(item.outside.replyID)
+		return nil, drops
+	}
+	if consume {
+		item.written = true // A decision is consumption, not a delivery discard.
+		h.removeConfirmationLocked(item, "", &drops)
+		h.forgetIdleLocked(item.outside.replyID)
+	}
+	return item, drops
 }

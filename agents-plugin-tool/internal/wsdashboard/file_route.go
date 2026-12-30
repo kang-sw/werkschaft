@@ -252,6 +252,12 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 		return
 	}
 	defer f.Close()
+	d.serveFileView(w, r, replyID, s.Project, path, f, rel, info, nil)
+}
+
+// serveFileView shares the file tab renderer with the owner-only grant route.
+// A supplied grant is retained across navigation, never widened for a sibling.
+func (d *Daemon) serveFileView(w http.ResponseWriter, r *http.Request, replyID, root, path string, f *os.File, rel string, info os.FileInfo, grant *outsideGrant) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -264,8 +270,29 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 		http.ServeContent(w, r, "", info.ModTime(), f)
 		return
 	}
+	// Media and PDF retain ServeContent's Range support in outside file tabs.
+	if grant != nil {
+		ctype, media := videoType(rel)
+		if !media {
+			ctype, media = audioType(rel)
+		}
+		if strings.EqualFold(filepath.Ext(rel), ".pdf") {
+			ctype, media = "application/pdf", true
+		}
+		if media {
+			policy := imageContentSecurityPolicy
+			if ctype == "application/pdf" {
+				policy = pdfContentSecurityPolicy
+			}
+			h.Set("Content-Type", ctype)
+			h.Set("Content-Security-Policy", policy)
+			h.Set("Cache-Control", "no-store")
+			http.ServeContent(w, r, "", info.ModTime(), f)
+			return
+		}
+	}
 	lang, _ := requestLang(r)
-	page := fileViewPage{Rel: filepath.ToSlash(rel), Abs: resolveAgainst(s.Project, rel), Lang: lang, Theme: requestTheme(r)}
+	page := fileViewPage{Rel: filepath.ToSlash(rel), Abs: resolveAgainst(root, rel), Lang: lang, Theme: requestTheme(r)}
 	if info.Size() > fileViewMax {
 		page.Reason = wsi18n.T(lang, "file.reason.large", fileViewMax>>20)
 		d.writeFilePage(w, r, "file-none", page)
@@ -286,9 +313,34 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 		return
 	}
 	ext := strings.ToLower(filepath.Ext(rel))
-	own := ownRootFile(s.Project, path)
+	own := grant == nil && ownRootFile(root, path)
+	grantRel := rel
+	// A genuine owner navigation may omit Origin. Foreign Origin and
+	// cross-site requests must never mint outside grants through this GET.
+	if !own && grant == nil && localBrowseViewer(r) && d.fileViewer(r).owner && !screenshotRenderStream(r) {
+		deny := d.fileViewer(r).newDenySet()
+		if _, real, ok := deny.localPath(root, path); ok {
+			if g, ok := grantOutside(deny, real); ok {
+				if checked, err := os.Stat(filepath.Join(g.Root, g.Name)); err == nil && os.SameFile(info, checked) {
+					grant, grantRel = &g, g.Name
+				}
+			}
+		}
+	}
+	if grant != nil && (ext == ".html" || ext == ".htm") {
+		project, ok := d.outsideProject(replyID)
+		capability := d.mintOutside(fsOutViewRoutePart, replyID, project, *grant)
+		if ok && capability != "" {
+			if target, ok := relativeInside(grant.Root, grantRel); ok {
+				h.Set("Cache-Control", "no-store")
+				h.Set("Content-Security-Policy", imageContentSecurityPolicy)
+				http.Redirect(w, r, d.capabilityURL(fsOutViewRoutePart, capability, replyID, target), http.StatusFound)
+				return
+			}
+		}
+	}
 	if own && (ext == ".html" || ext == ".htm") {
-		if u := d.fsViewURL(replyID, s.Project, rel); u != "" && !dotDenied(s.Project, rel) {
+		if u := d.fsViewURL(replyID, root, rel); u != "" && !dotDenied(root, rel) {
 			h.Set("Cache-Control", "no-store")
 			h.Set("Content-Security-Policy", imageContentSecurityPolicy)
 			http.Redirect(w, r, u, http.StatusFound)
@@ -299,7 +351,13 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 	case ".md", ".markdown":
 		targets := wswhiteboard.TextTargets{}
 		if own {
-			targets = fileViewTargets(s.Project, replyID, filepath.Dir(rel))
+			targets = fileViewTargets(root, replyID, filepath.Dir(rel))
+		} else if grant != nil {
+			if project, ok := d.outsideProject(replyID); ok {
+				if target, ok := relativeInside(grant.Root, grantRel); ok {
+					targets = d.outsideTextTargets(r, replyID, project, *grant, target)
+				}
+			}
 		}
 		page.HTML = wswhiteboard.RenderText(string(data), targets)
 		d.writeFilePage(w, r, "file-md", page)

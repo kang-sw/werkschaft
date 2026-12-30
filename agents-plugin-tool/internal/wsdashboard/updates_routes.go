@@ -241,28 +241,11 @@ func updatesAllowed(w http.ResponseWriter, r *http.Request, method string) bool 
 		writeUpdates(w, http.StatusMethodNotAllowed, updatesFail(updatesCodeMethod, updatesMsgMethod, nil))
 		return false
 	}
-	if !updatesOriginOK(r) {
+	if !dashboardOriginOK(r) {
 		writeUpdates(w, http.StatusForbidden, updatesFail(updatesCodeOrigin, updatesMsgOrigin, nil))
 		return false
 	}
 	return true
-}
-
-// updatesOriginOK accepts the daemon's own single Origin, or, for a GET
-// only, an Origin-less request the browser marked same-origin (browsers
-// omit Origin on same-origin GET fetches). A cross-site fetch, several
-// Origin or Sec-Fetch-Site values, or a request carrying neither header is
-// refused.
-func updatesOriginOK(r *http.Request) bool {
-	origins := r.Header.Values("Origin")
-	sites := r.Header.Values("Sec-Fetch-Site")
-	if crossSiteFetch(r) || len(origins) > 1 || len(sites) > 1 {
-		return false
-	}
-	if len(origins) == 1 {
-		return sameOrigin(r)
-	}
-	return r.Method == http.MethodGet && len(sites) == 1 && sites[0] == "same-origin"
 }
 
 func (d *Daemon) handleUpdates(w http.ResponseWriter, r *http.Request) {

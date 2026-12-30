@@ -68,7 +68,9 @@ func (s *Server) openCardListed(key string, entry sessionEntry) bool {
 }
 
 // openCardResult carries path for a preview and dir for an explorer, where an
-// empty dir is the session root.
+// empty dir is the session root. A request pending owner confirmation carries
+// neither: its empty host path is not the session root, and the result must not
+// name the outside target.
 type openCardResult struct {
 	Status            wsdashboard.CardOpenStatus `json:"status"`
 	RequestID         string                     `json:"request_id"`
@@ -95,9 +97,11 @@ func (s *Server) handleSessionOpenCard(ctx context.Context, id json.RawMessage, 
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", sessionOpenCardTool, err))
 	}
 	out := openCardResult{Status: res.Status, RequestID: res.RequestID, Kind: res.Kind, ActiveSubscribers: res.ActiveSubscribers}
-	if res.Kind == wsdashboard.CardOpenExplorer {
+	switch {
+	case res.Status == wsdashboard.CardOpenPendingConfirmation:
+	case res.Kind == wsdashboard.CardOpenExplorer:
 		out.Dir = &res.Path
-	} else {
+	default:
 		out.Path = res.Path
 	}
 	return toolJSONResponse(id, out, nil)

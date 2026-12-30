@@ -48,6 +48,7 @@ type globalPanelsPostReq struct {
 	SourceWorkspace *string         `json:"source_workspace"`
 	Data            json.RawMessage `json:"data"`
 	Order           []string        `json:"order"`
+	fields          map[string]json.RawMessage
 }
 
 func writeGlobalPanelsJSON(w http.ResponseWriter, status int, value any) {
@@ -82,6 +83,9 @@ func (d *Daemon) handleGlobalPanels(w http.ResponseWriter, r *http.Request) {
 		loadErr := cg.loadErr
 		readOnly := cg.readOnly()
 		snap := cg.snapshot()
+		if d.outsideOwner(r) {
+			cg.hydrateOutsidePanels(&snap)
+		}
 		d.globalPanelsMu.Unlock()
 		if loadErr != nil {
 			http.Error(w, loadErr.Error(), http.StatusConflict)
@@ -119,6 +123,7 @@ func (d *Daemon) handleGlobalPanels(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed request body", http.StatusBadRequest)
 		return
 	}
+	req.fields = decodeBodyFields(raw)
 
 	var (
 		panel  *GlobalPanel
@@ -192,6 +197,9 @@ func (d *Daemon) mutateGlobalPanels(fn func(cg *cachedGlobalPanels) error) (glob
 
 func (d *Daemon) addGlobalPanel(ctx context.Context, req globalPanelsPostReq) (GlobalPanel, globalPanelsSnapshot, error) {
 	kind := strings.TrimSpace(req.Kind)
+	if kind == outsidePreviewKind {
+		return GlobalPanel{}, globalPanelsSnapshot{}, fmt.Errorf("%w: outside previews require the owner pin route", ErrGlobalPanelValidation)
+	}
 	var title string
 	if req.Title != nil {
 		title = strings.TrimSpace(*req.Title)
@@ -290,6 +298,41 @@ func (d *Daemon) updateGlobalPanel(ctx context.Context, req globalPanelsPostReq)
 			return ErrGlobalPanelNotFound
 		}
 		existing := cg.panels[idx]
+		if existing.kind == outsidePreviewKind {
+			data, err := validateOutsidePreviewUpdate(existing, req)
+			if err != nil {
+				return err
+			}
+			// Rebuild only this kind's closed public shape. Older/untrusted
+			// metadata must not survive a successful write into shared storage.
+			nextFields := map[string]json.RawMessage{"data": data}
+			setJSONField(nextFields, "id", existing.id)
+			setJSONField(nextFields, "kind", outsidePreviewKind)
+			setJSONField(nextFields, "title", outsidePreviewTitle)
+			setJSONField(nextFields, "source_workspace", "")
+			p, _ := projectGlobalPanel(existing)
+			setJSONField(nextFields, "created_at", p.CreatedAt)
+			setJSONField(nextFields, "updated_at", time.Now().UTC().Format(time.RFC3339))
+			nextItem := cachedGlobalPanelItem{id: existing.id, kind: outsidePreviewKind, fields: nextFields}
+			if d.meta != nil {
+				body, _ := json.Marshal(nextFields)
+				if err := d.meta.UpdateGlobalPanel(ctx, existing.id, existing.kind, "", body); err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						return ErrGlobalPanelNotFound
+					}
+					return errOutsidePreviews
+				}
+				cg.panels[idx] = nextItem
+			} else {
+				cg.panels[idx] = nextItem
+				if err := cg.saveFallback(d.dir); err != nil {
+					cg.panels[idx] = existing
+					return errOutsidePreviews
+				}
+			}
+			updated, _ = projectGlobalPanel(nextItem)
+			return nil
+		}
 		nextFields := cloneFieldMap(existing.fields)
 		title := jsonStringField(existing.fields, "title")
 		if req.Title != nil {
@@ -366,6 +409,7 @@ func (d *Daemon) removeGlobalPanel(ctx context.Context, id string) (globalPanels
 				return ErrGlobalPanelNotFound
 			}
 			cg.panels = append(cg.panels[:idx], cg.panels[idx+1:]...)
+			delete(cg.outside, id)
 			return nil
 		}
 		prev := cg.panels
@@ -373,6 +417,12 @@ func (d *Daemon) removeGlobalPanel(ctx context.Context, id string) (globalPanels
 		if err := cg.saveFallback(d.dir); err != nil {
 			cg.panels = prev
 			return err
+		}
+		if _, ok := cg.outside[id]; ok {
+			// Remove the public reference first. Failed cleanup leaves an
+			// orphan excluded from RAM and swept on the next startup.
+			delete(cg.outside, id)
+			cg.outsideErr = saveOutsidePreviewsFile(d.dir, cg.outside)
 		}
 		return nil
 	})

@@ -14,6 +14,7 @@ type cardOpenStream struct {
 	replyID string
 	// pageID is the asset ID the page runs.
 	pageID string
+	owner  bool
 	sub    *cardOpenSub
 	// ended marks a page told of other assets: it stays skewed until it
 	// reloads, even when its own assets come back.
@@ -32,7 +33,7 @@ func (d *Daemon) newCardOpenStream(r *http.Request, replyID string, only regionF
 	if query.Has(cardOpenBootQuery) && query.Get(cardOpenBootQuery) != d.bootID {
 		return nil
 	}
-	return &cardOpenStream{d: d, replyID: replyID, pageID: pageID}
+	return &cardOpenStream{d: d, replyID: replyID, pageID: pageID, owner: d.outsideOwner(r)}
 }
 
 // screenshotRenderStream reports a stream of a headless screenshot page by its
@@ -64,7 +65,7 @@ func (s *cardOpenStream) assets(sink streamSink, snap *wsdevassets.Snapshot, id 
 	}
 	var drops []cardOpenDiscard
 	if s.sub == nil {
-		s.sub, drops = s.d.cardOpens.attach(s.replyID, snap)
+		s.sub, drops = s.d.cardOpens.attach(s.replyID, snap, s.owner)
 	} else {
 		drops = s.d.cardOpens.refresh(s.sub, snap)
 	}
@@ -82,6 +83,11 @@ func (s *cardOpenStream) send(sink streamSink) bool {
 		if item == nil {
 			return true
 		}
+		if item.outside != nil && !s.sub.owner {
+			// Confirmation delivery never grants a shared stream access.
+			hub.wrote(s.sub, item)
+			continue
+		}
 		if err := s.d.recheckCardOpen(s.replyID, item); err != nil {
 			s.d.logCardOpenDiscards(hub.reject(s.sub, item, "failed recheck: "+err.Error()))
 			continue
@@ -97,7 +103,16 @@ func (s *cardOpenStream) send(sink streamSink) bool {
 		} else {
 			payload.Path = item.path
 		}
-		data, _ := json.Marshal(payload)
+		var data []byte
+		if item.outside != nil {
+			data, _ = json.Marshal(struct {
+				RequestID string `json:"request_id"`
+				Kind      string `json:"kind"`
+				Focus     bool   `json:"focus"`
+			}{item.id, "confirm", item.focus})
+		} else {
+			data, _ = json.Marshal(payload)
+		}
 		if sink.event(cardOpenEvent, data) != nil || sink.flush() != nil {
 			return false
 		}

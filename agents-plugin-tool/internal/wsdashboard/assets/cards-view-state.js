@@ -24,13 +24,20 @@
     var store = viewStore(), enc = scrollEncode(state);
     if (!table || !store) return;
     if (!enc) { viewDelete(table, key); return; }
+    // Outside frame names and selectors stay local to the live document.
+    // Save only offsets under the opaque target, including path fallbacks.
+    if (enc.frame && (key.startsWith("f:outside:") || (k && k.startsWith("outside:")))) {
+      enc.frame = { x: enc.frame.x, y: enc.frame.y };
+    }
     if (k != null) enc.k = k;
     store.set(table.prefix + key, JSON.stringify(enc));
   }
   function viewReadPath(table, pk) { return pk ? viewRead(table, "f:" + pk) : null; }
   function viewWritePath(table, pk, state) { if (pk) viewWrite(table, "f:" + pk, state); }
   function viewDeletePath(table, pk) { if (pk) viewDelete(table, "f:" + pk); }
+  function viewPreview(c) { return c.kind === "preview" || c.kind === "preview_outside"; }
   function viewTarget(c, data) {
+    if (c.kind === "preview_outside") return "outside:" + (data || c.data).ref;
     return c.kind === "preview" && window.WsPreview && window.WsPreview.targetKey && (data || c.data) ? window.WsPreview.targetKey(data || c.data) : null;
   }
   function viewBoundary(c, table, state) {
@@ -44,7 +51,7 @@
   }
   function viewApply(c, state, late) {
     if (scrollEncode(state)) c._viewSeen = true;
-    if (c.kind === "preview" && window.WsPreview) {
+    if (viewPreview(c) && window.WsPreview) {
       var filled = c._previewFilled;
       window.WsPreview.restoreView(c, state);
       if (late) { c._previewFilled = filled; window.WsPreview.resumeView(c); }
@@ -142,7 +149,7 @@
     viewSnapshot();
     Object.keys(globalMounts).forEach(function (id) {
       var m = globalMounts[id];
-      if (m.handle && !m.unavail && m.kind === "preview") viewBoundary(m.card, viewTable(true), window.WsPreview.viewState(m.card));
+      if (m.handle && !m.unavail && viewPreview(m)) viewBoundary(m.card, viewTable(true), window.WsPreview.viewState(m.card));
     });
     if (teardown === true) viewTearingDown = true;
   }
@@ -227,7 +234,7 @@
     if (c._deferredOpen) return;
     if (c._inlineView) restoreInlineView(c);
     if (c.k && c.k.resumeView) c.k.resumeView(c);
-    else if (c.kind === "preview" && window.WsPreview) window.WsPreview.resumeView(c);
+    else if (viewPreview(c) && window.WsPreview) window.WsPreview.resumeView(c);
     if (c.inlinePreview && c.inlinePreview.resumeView) c.inlinePreview.resumeView();
   }
   function viewSized(c) {
@@ -285,11 +292,11 @@
     viewWriteBatch(viewReadBatch());
   }
   function viewRestoreGlobal(card) {
-    if (card.kind === "preview" && window.WsPreview) viewRestore(card, viewTable(true));
+    if (viewPreview(card) && window.WsPreview) viewRestore(card, viewTable(true));
   }
   function viewUnmountGlobal(m, ad) {
     if (!m.handle || !ad || typeof ad.unmount !== "function") return;
-    if (m.kind === "preview" && window.WsPreview) viewBoundary(m.card, viewTable(true), window.WsPreview.viewState(m.card));
+    if (viewPreview(m) && window.WsPreview) viewBoundary(m.card, viewTable(true), window.WsPreview.viewState(m.card));
     try { ad.unmount(m.handle, m.card); } catch (e) {}
   }
   function explorerViewState(c) {

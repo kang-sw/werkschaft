@@ -71,7 +71,7 @@
     "name": "do"
   },
   {
-    "description": "State what you are about to do and get the rules, tool signatures and notes that apply. Call it directly before starting a task or moving to its next step, then follow rules_verbatim. A BLOCK or REDIRECT status unlocks no tools; read situational_note. Text already delivered to this session is left out unless force_redeliver is true.",
+    "description": "Call directly before a task or step for rules, tool signatures and notes. Follow rules_verbatim, then execute via ws/do using schemas_verbatim in a separate call; [direct] tools require top-level calls. Re-call if truncated, deferred_rule_ids or deferred_tools is set. BLOCK/REDIRECT unlocks nothing; obey situational_note. Set force_redeliver when prior rules are missing.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -4588,7 +4588,7 @@
     "name": "session.request_hire"
   },
   {
-    "description": "Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root, or absolute inside it. A symlink as the final component and credential locations are refused. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.",
+    "description": "Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root or absolute. A leading ~, a symlink as the final component and credential locations are refused. Status pending_user_confirmation means a target outside the session root waits for the local user to approve it: nothing is open yet, the result carries no path or dir, and the request can expire or be displaced by newer ones. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.",
     "inputSchema": {
       "properties": {
         "dir": {
