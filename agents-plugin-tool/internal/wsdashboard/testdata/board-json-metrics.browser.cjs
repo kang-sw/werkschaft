@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base, controls] = process.argv.slice(2);
 const measured = process.env.WS_BOARD_JSON_METRICS === '1';
 const N = 12, CHURN = 300;
@@ -60,7 +61,7 @@ async function run(browser, transport, mode) {
   const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
   await context.addInitScript(install,{transport,mode});
   const tab = await context.newPage(), errors = [];
-  tab.setDefaultTimeout(45000);
+  applyDefaultTimeouts(tab);
   tab.on('pageerror', e => errors.push(e.message));
   const cdp = await context.newCDPSession(tab);
   await cdp.send('Network.enable');
@@ -114,10 +115,30 @@ async function run(browser, transport, mode) {
       window.__metricInput=input;
     });
     await openDraft();
-    await page.evaluate(() => {
+    const landingFrames=await page.evaluate(()=>Array.from(document.querySelectorAll('#bcol iframe.doc-frame'),
+      frame=>frame.closest('section.topic').dataset.topic));
+    // Selection and focus move the viewport. Let the board finish mounting
+    // near topics and releasing distant frames before measuring patch churn.
+    await page.waitForFunction(() => {
+      const frame=document.querySelector('section.topic[data-topic="metrics-00"] iframe.doc-frame');
+      if (!frame?.wbMeasureGen || frame.wbMeasured!==frame.wbMeasureGen) return false;
+      const topology=Array.from(document.querySelectorAll('#bcol section.topic'),section=>
+        [section.dataset.topic,section.hasAttribute('data-wb-virtual'),section.querySelector('iframe.doc-frame')?.wbMeasureGen]);
+      const signature=JSON.stringify(topology);
+      window.__metricStable=window.__metricTopology===signature ? window.__metricStable+1 : 1;
+      window.__metricTopology=signature;
+      return window.__metricStable>=3;
+    });
+    const initial=await page.evaluate(() => {
+      const sections=Array.from(document.querySelectorAll('#bcol section.topic'),section=>({
+        section,key:section.dataset.topic,th:section.dataset.th
+      }));
+      const frames=Array.from(document.querySelectorAll('#bcol iframe.doc-frame'),frame=>({
+        frame,owner:frame.closest('section.topic'),key:frame.dataset.docKey
+      }));
+      const virtuals=sections.filter(x=>x.section.hasAttribute('data-wb-virtual'));
       window.__metricIdentity={
-        frames:Array.from(document.querySelectorAll('#bcol iframe.doc-frame')),
-        virtuals:Array.from(document.querySelectorAll('section.topic[data-wb-virtual]')),
+        frames,sections,virtuals,
         bcol:document.getElementById('bcol'),
         marker:document.querySelector('template[data-history-images][data-board-incarnation]')
       };
@@ -128,9 +149,12 @@ async function run(browser, transport, mode) {
         for(const r of records) for(const n of r.addedNodes) window.__metricDOM.inserted+=count(n);
       });
       window.__metricObserver.observe(document.getElementById('bcol'),{subtree:true,childList:true,attributes:true,characterData:true});
+      return {frames:frames.map(x=>x.owner.dataset.topic),virtuals:virtuals.map(x=>x.key),topics:sections.length};
     });
-    const frames = await page.evaluate(()=>window.__metricIdentity.frames.length);
-    assert(frames>0,'real mounted frames required');
+    console.log(transport,mode,'initial identities',{landingFrames,...initial});
+    const frames=initial.frames.length;
+    assert.equal(initial.topics,10,'all keyed sections present');
+    assert(initial.frames.includes('metrics-00'),'measured topic must own a real mounted frame');
     assert(await page.locator('.history-gap[data-lazy]').count()>0,'history-heavy fixture has lazy gaps');
     assert(await page.locator('details.system-run').count()>0,'history-heavy fixture has folded system runs');
     // Post-GC samples back the structural churn-flatness check below, so they
@@ -143,23 +167,29 @@ async function run(browser, transport, mode) {
     const samples={log:[],metadata:[],item:[]}, caches=[];
     const stability={frames:true,focus:true,selection:true,draft:true,scroll:0,anchor:0};
     async function snapshot() {
-      return page.evaluate(() => {
-        const x=window.__metricIdentity, input=window.__metricInput, s=getSelection(), stats=window.__wsBoardJsonStats;
-        const section=document.querySelector('section.topic[data-topic="metrics-00"]');
-        return {
-          top:x.bcol.scrollTop,offset:section.querySelector('.tophead').getBoundingClientRect().top-x.bcol.getBoundingClientRect().top,
-          dom:{...window.__metricDOM}, stream:window.__metricStream.board,
-          hash:section.getAttribute('data-th'),
-          frames:x.frames.every(f=>f.isConnected && Array.from(document.querySelectorAll('#bcol iframe.doc-frame')).includes(f)),
-          virtualRetained:x.virtuals.every(v=>v.isConnected && v.hasAttribute('data-wb-virtual')),
-          marker:x.marker?.isConnected && x.marker===document.querySelector('template[data-history-images][data-board-incarnation]'),
-          focus:document.activeElement===input,
-          selection:(input.selectionStart??s.anchorOffset)===2 && (input.selectionEnd??s.focusOffset)===8,
-          draft:window.BoardPopupComposer.shared().getValue()==='unsent IME draft',
-          stats:{patched:stats.patched,slow:stats.slow,inserted:stats.inserted,mutations:stats.mutations,slowReasons:{...stats.slowReasons}},
-          cache:stats.cache?.()
-        };
-      });
+      return page.evaluate(() => new Promise((resolve,reject)=>wsReadPhase(()=>{
+        try { resolve(measure()); } catch(error) { reject(error); }
+        function measure() {
+          const x=window.__metricIdentity, input=window.__metricInput, s=getSelection(), stats=window.__wsBoardJsonStats;
+          const section=document.querySelector('section.topic[data-topic="metrics-00"]');
+          return {
+            top:x.bcol.scrollTop,offset:section.querySelector('.tophead').getBoundingClientRect().top-x.bcol.getBoundingClientRect().top,
+            dom:{...window.__metricDOM}, stream:window.__metricStream.board,
+            hash:section.getAttribute('data-th'),
+            sections:x.sections.every(({section,key,th})=>x.bcol.contains(section) && section.dataset.topic===key &&
+              (key==='metrics-00' || section.dataset.th===th)),
+            frames:x.frames.every(({frame,owner,key})=>x.bcol.contains(frame) && frame.matches('iframe.doc-frame') &&
+              frame.closest('section.topic')===owner && frame.dataset.docKey===key),
+            virtualRetained:x.virtuals.every(({section})=>section.hasAttribute('data-wb-virtual')),
+            marker:x.marker?.isConnected && x.marker===document.querySelector('template[data-history-images][data-board-incarnation]'),
+            focus:document.activeElement===input,
+            selection:(input.selectionStart??s.anchorOffset)===2 && (input.selectionEnd??s.focusOffset)===8,
+            draft:window.BoardPopupComposer.shared().getValue()==='unsent IME draft',
+            stats:{patched:stats.patched,slow:stats.slow,inserted:stats.inserted,mutations:stats.mutations,slowReasons:{...stats.slowReasons}},
+            cache:stats.cache?.()
+          };
+        }
+      })));
     }
     async function mutate(kind, record=true) {
       const before=await snapshot(), bytes=wireBytes, events=boardEvents;
@@ -184,16 +214,15 @@ async function run(browser, transport, mode) {
         const section=document.querySelector('section.topic[data-topic="metrics-00"]');
         return section?.dataset.th && section.dataset.th!==old && !window.WsBoardState().pending.some(p=>p.key==='metrics-00');
       },before.hash);
-      // Observe the applied DOM, after MutationObserver delivery and the layout
-      // pass. This is a completion boundary, not an elapsed-time sleep.
-      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      // The next scheduler read observes the applied DOM after observer delivery.
       const after=await snapshot();
       assert.equal(boardEvents-events,1,transport+' exactly one board update');
       assert(wireBytes>bytes,'wire payload observed by CDP');
       if (mode==='json') {
         assert.equal(server.counts['render/topic-html']||0,0,kind+' bypasses renderTopicHTML');
         assert.equal(after.stats.slow,0,JSON.stringify(after.stats.slowReasons));
-        assert(after.frames,'every originally connected iframe retains === identity');
+        assert(after.sections,'all keyed sections and unchanged sibling revisions survive');
+        assert(after.frames,'every mounted iframe retains identity under its original topic and document key');
         assert(after.marker,'production history-image marker retains identity through shell changes');
         assert(after.virtualRetained,'unchanged virtual topics stay collapsed without fallback or hidden materialization');
         assert(after.focus && after.selection && after.draft,'active note focus, selection and IME draft retained');
@@ -239,7 +268,8 @@ async function run(browser, transport, mode) {
     if (page) console.error('metrics diagnostics',transport,mode,await page.evaluate(()=>({
       stream:window.__metricStream,stats:window.__wsBoardJsonStats,pending:window.WsBoardState?.().pending,
       topics:document.querySelectorAll('section.topic').length,
-      frames:document.querySelectorAll('#bcol iframe.doc-frame').length,
+      frames:window.__metricIdentity?.frames.map(({frame,owner})=>[owner.dataset.topic,frame.isConnected]),
+      virtuals:window.__metricIdentity?.virtuals.map(({key,section})=>[key,section.hasAttribute('data-wb-virtual')]),
       gaps:Array.from(document.querySelectorAll('[class*="gap"]')).slice(0,4).map(x=>x.outerHTML.slice(0,200)),
       text:document.querySelector('#bcol')?.textContent.slice(-1200)
     })));

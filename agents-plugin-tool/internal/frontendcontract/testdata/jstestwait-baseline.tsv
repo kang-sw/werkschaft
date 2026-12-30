@@ -153,7 +153,6 @@ internal/wsdashboard/testdata/board-closed-chip.browser.cjs	(top)	set-default-ti
 internal/wsdashboard/testdata/board-cross-topic-chip.browser.cjs	(top)	set-default-timeout	tab.setDefaultTimeout(budget)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-hold-header-overview-rail.browser.cjs	runTheme	set-default-timeout	context.setDefaultTimeout(12000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-hold-header-overview-rail.browser.cjs	settle	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/board-json-metrics.browser.cjs	run	set-default-timeout	tab.setDefaultTimeout(45000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-paired-panel.browser.cjs	(top)	set-default-timeout	tab.setDefaultTimeout(budget)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-paired-panel.browser.cjs	(top)	set-timeout	setTimeout(50)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-panel-fullscreen-identity.browser.cjs	(top)	set-default-timeout	tab.setDefaultTimeout(budget)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
