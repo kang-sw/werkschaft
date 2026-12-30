@@ -72,9 +72,29 @@ func TestFSLocalOutsidePathsAndSymlinks(t *testing.T) {
 		if a.Kind != "text" || !a.Source || a.Frame != "" {
 			t.Errorf("outside HTML gained own-root frame: %+v", a)
 		}
+		// The owner's file tab leaves for the sandboxed outside page route.
 		r = o.read("/s/livesession/file?path=" + url.QueryEscape(path))
-		if r.Code != 200 || r.Header().Get("Location") != "" || !strings.HasPrefix(r.Header().Get("Content-Type"), "text/plain") {
-			t.Errorf("outside file HTML = %d %v", r.Code, r.Header())
+		view := r.Header().Get("Location")
+		if r.Code != http.StatusFound || !strings.HasPrefix(view, "/s/livesession/fs/oview/") || !strings.HasSuffix(view, "/page.html") {
+			t.Fatalf("outside file HTML = %d %v", r.Code, r.Header())
+		}
+		if r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Content-Security-Policy") != imageContentSecurityPolicy ||
+			r.Header().Get("X-Content-Type-Options") != "nosniff" || r.Header().Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("outside file HTML redirect headers = %v", r.Header())
+		}
+		r = o.read(view)
+		if r.Code != http.StatusOK || r.Body.String() != "<h1>OUTSIDE-HTML</h1>" || r.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Fatalf("outside HTML page = %d %q %v", r.Code, r.Body.String(), r.Header())
+		}
+		policy := r.Header().Get("Content-Security-Policy")
+		for _, want := range []string{"sandbox allow-scripts;", "default-src http://" + o.local.host + under(view, "") + ";", "connect-src 'none';", "form-action 'none'"} {
+			if !strings.Contains(policy, want) {
+				t.Errorf("outside HTML policy lacks %q: %s", want, policy)
+			}
+		}
+		if strings.Contains(policy, "allow-same-origin") || r.Header().Get("Cache-Control") != "no-store" ||
+			r.Header().Get("X-Content-Type-Options") != "nosniff" || r.Header().Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("outside HTML page headers = %v", r.Header())
 		}
 	}
 	for _, dir := range dirs {
