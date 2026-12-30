@@ -662,19 +662,6 @@
         }
       }
     },
-    "261230-feat-harness-cli-one-click-install": {
-      "registered_at": "2026-12-30T01:26:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-30T02:20:31Z",
-        "impl": {
-          "branch": "impl/develop/vowel-skies-wing"
-        }
-      }
-    },
     "261230-feat-wb-sidecar-topic-agent-tracking": {
       "registered_at": "2026-12-30T03:10:51Z",
       "lease": {
