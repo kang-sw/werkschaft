@@ -32,6 +32,8 @@ type CardOpenStatus string
 const (
 	CardOpenDelivered CardOpenStatus = "delivered"
 	CardOpenQueued    CardOpenStatus = "queued"
+	// CardOpenPendingConfirmation exposes no path until the local owner approves.
+	CardOpenPendingConfirmation CardOpenStatus = "pending_user_confirmation"
 )
 
 // cardOpenEvent is the session stream's event name; its data is a
