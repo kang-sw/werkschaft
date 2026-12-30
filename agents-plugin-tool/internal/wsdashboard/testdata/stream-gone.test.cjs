@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 const input = readAssetSource('wsdashboard', 'dashboard-stream-input.js');
 const source = readAssetSource('wsdashboard', 'dashboard.js');
-const stream = source.match(/\n  var sseOn = true;\n[\s\S]*?\n  \/\/ showRegions applies/)[0];
+const stream = source.match(/\n  var sseOn = [\s\S]*?\n  \/\/ showRegions applies/)[0];
 
 function fixture(framed = false) {
   let now = 0, timerId = 0;

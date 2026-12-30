@@ -5,7 +5,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const source = readAssetSource('wsdashboard', 'dashboard.js');
 const streamInputSource = readAssetSource('wsdashboard', 'dashboard-stream-input.js');
-const streamBlock = source.match(/\n  var sseOn = true;\n[\s\S]*?\n  \/\/ showRegions applies/)[0];
+const streamBlock = source.match(/\n  var sseOn = [\s\S]*?\n  \/\/ showRegions applies/)[0];
 
 function streamWorld(opts = {}) {
   let now = 0;
@@ -116,6 +116,21 @@ function streamWorld(opts = {}) {
     },
   };
 }
+
+test('the stream stays offline until open, including during an explicit reconnect', () => {
+  const f = streamWorld(), ticks = [];
+  f.ctx.syncTickTimer = () => ticks.push(f.ctx.sseOn);
+  assert.equal(f.ctx.sseOn, false);
+  f.sockets[0].onopen();
+  assert.equal(f.ctx.sseOn, true);
+  f.ctx.connect();
+  assert.equal(f.sockets[0].closed, true);
+  assert.equal(f.ctx.sseOn, false);
+  f.ctx.connected(false); // A head swap can repeat the offline indication.
+  f.sockets[1].onopen();
+  assert.equal(f.ctx.sseOn, true);
+  assert.deepEqual(ticks, [true, false, true]);
+});
 
 test('streamReconnectDelay computes exponential progression 1000..30000 and +/-25% jitter bounds', () => {
   const { ctx } = streamWorld();

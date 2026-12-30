@@ -30,7 +30,7 @@ func TestHiddenFrameHoldsItsUpdatesUntilShown(t *testing.T) {
 		return got
 	}
 	open := block("openStream", `(?s)\n  function openStream\(path, on\) \{.*?\n  \}\n`)
-	connect := block("connected ... connect", `(?s)\n  var sseOn = true;\n.*?\n  // showRegions applies`)
+	connect := block("connected ... connect", `(?s)\n  var sseOn = .*?\n  // showRegions applies`)
 	show := block("showRegions", `(?s)\n  function showRegions\(\) \{.*?\n  \}\n`)
 	tick := block("tickTimes", `(?s)\n  function tickTimes\(\) \{.*?\n  \}\n`)
 	frame := block("shFrameInit", `(?s)\n  function shFrameInit\(\) \{.*?\n  \}\n  // shShellInit`)

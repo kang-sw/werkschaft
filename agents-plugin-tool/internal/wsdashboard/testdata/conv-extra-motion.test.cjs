@@ -10,6 +10,7 @@ const assetsDir = path.resolve(__dirname, "../assets");
 const adapterOnlySource = readAssetSource("wsdashboard", "dashboard-conv-motion.js");
 const motionSource = fs.readFileSync(path.join(assetsDir, "generated", "conv-motion-classic.mjs"), "utf8") + "\n" +
   adapterOnlySource;
+const streamSource = readAssetSource("wsdashboard", "dashboard-stream.js");
 const dashboardSource = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
 
 function makeCanvasCtx(log) {
@@ -348,7 +349,7 @@ function createHarness(opts = {}) {
     timerStats.delays.push(ms);
     if (opts.manualTimers || (ms > 60 && ms <= 1000 / 15)) {
       const id = --timerSeq;
-      timers.set(id, fn);
+      timers.set(id, { fn, due: nowMs + ms });
       if (ms > 60 && ms <= 1000 / 15) frameDeadlines.set(id, perfMs + ms);
       return id;
     }
@@ -393,6 +394,11 @@ function createHarness(opts = {}) {
   Object.assign(sandbox, opts.motionGlobals);
   vm.runInNewContext(opts.noCore ? adapterOnlySource : motionSource, sandbox);
 
+  if (opts.stream) {
+    sandbox.q = () => [];
+    vm.runInNewContext(streamSource.match(/\n  var sseOn = [\s\S]*?\n  function connected\(on\) \{[\s\S]*?\n  \}\n/)[0], sandbox);
+  }
+
   const overlay = grid.children.find(c => c.className === "d-conv-motion-overlay");
   assert.ok(overlay, "overlay wrapper mounted on swap-stable #grid host");
   assert.equal(overlay.getAttribute("aria-hidden"), "true");
@@ -401,7 +407,7 @@ function createHarness(opts = {}) {
   assert.ok(canvas, "canvas mounted inside .d-conv-motion-overlay");
   canvas._rect = { left: 0, top: 0, width: 520, height: 320 };
 
-  function setLiveDOM({ phase = "idle", tool = "", done = 0, failed = 0, turn = "100", turnTokens = 0, estimated = false, activityAt = nowMs, hasActivity = phase !== "idle", spinTop = 122 }) {
+  function setLiveDOM({ phase = "idle", hosted = false, tool = "", done = 0, failed = 0, turn = "100", turnTokens = 0, estimated = false, activityAt = nowMs, hasActivity = phase !== "idle", spinTop = 122 }) {
     convlive.children.length = 0;
     const clive = makeFakeElement("div", {
       classes: ["conv", "clive"],
@@ -414,6 +420,7 @@ function createHarness(opts = {}) {
         "data-activity-at": String(activityAt)
       }
     });
+    if (hosted) clive.setAttribute("data-live-hosted", "1");
     if (tool) clive.setAttribute("data-tool", tool);
 
     if (hasActivity) {
@@ -432,7 +439,7 @@ function createHarness(opts = {}) {
       perfMs += dtMs;
       for (const [id, due] of frameDeadlines) {
         if (due > perfMs) continue;
-        const fn = timers.get(id);
+        const fn = timers.get(id)?.fn;
         frameDeadlines.delete(id);
         timers.delete(id);
         if (fn) fn();
@@ -449,7 +456,16 @@ function createHarness(opts = {}) {
     reset() { resetHooks.forEach(fn => fn()); },
     boot() { bootHooks.forEach(fn => fn()); },
     timers,
-    flushTimers() { const pending = [...timers.values()]; timers.clear(); frameDeadlines.clear(); pending.forEach(fn => fn()); },
+    connected: sandbox.connected,
+    advanceTimers(ms) {
+      nowMs += ms;
+      for (const [id, { fn, due }] of timers) {
+        if (due > nowMs) continue;
+        clearTimer(id);
+        fn();
+      }
+    },
+    flushTimers() { const pending = [...timers.values()]; timers.clear(); frameDeadlines.clear(); pending.forEach(({ fn }) => fn()); },
     listenerCount() { return [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0) - engineListenerBaseline + convo.listenerCount(); },
     observedCount: () => observed,
     doc,
@@ -815,6 +831,100 @@ test("overlay wrapper syncs visibility, observes convoEl via ResizeObserver, and
 
   h.engine.destroy();
   assert.equal(h.grid.children.includes(overlay), false, "destroy removes overlay wrapper from #grid");
+});
+
+for (const phase of ["thinking", "tool"]) {
+  test(`hosted ${phase} stays active until 90s after disconnect and resumes on open`, t => {
+    const h = createHarness({ manualTimers: true, stream: true });
+    t.after(() => h.WsConvMotion.unmount());
+    h.connected(true);
+    const snap = { phase, hosted: true, tool: "Read", activityAt: 1 };
+    h.setLiveDOM(snap);
+    const active = () => {
+      assert.equal(h.engine.getState().stale, false);
+      assert.equal(h.engine.getState().rafActive, true);
+      assert.equal(h.convlive.querySelector(".activity").getAttribute("data-motion-active"), "1");
+    };
+    active();
+    h.advanceTimers(300000);
+    h.convMotionSync();
+    h.setExtraMotion("off");
+    h.setExtraMotion("on");
+    active();
+    assert.equal(h.timers.size, 0);
+
+    h.connected(false);
+    h.advanceTimers(40000);
+    h.connected(false);
+    h.convMotionSync();
+    h.setLiveDOM({ ...snap, activityAt: h.now(), turnTokens: 5 });
+    h.setExtraMotion("off");
+    h.advanceTimers(10000);
+    h.setExtraMotion("on");
+    h.advanceTimers(39999);
+    active();
+    h.advanceTimers(1);
+    assert.equal(h.engine.getState().stale, true);
+    assert.equal(h.engine.getState().rafActive, false);
+    assert.equal(h.convlive.querySelector(".activity").getAttribute("data-motion-fallback"), "1");
+    h.setLiveDOM({ ...snap, activityAt: h.now() });
+    h.setExtraMotion("off");
+    h.setExtraMotion("on");
+    assert.equal(h.engine.getState().stale, true);
+    h.connected(true);
+    active();
+
+    h.connected(false);
+    const [{ fn: expired }] = h.timers.values();
+    h.connected(true);
+    assert.equal(h.timers.size, 0);
+    expired(); // A callback already queued when the stream recovered.
+    h.advanceTimers(90000);
+    active();
+  });
+}
+
+test("hosted fallback covers startup and a drop while no conversation is mounted", t => {
+  const h = createHarness({ manualTimers: true, stream: true });
+  t.after(() => h.WsConvMotion.unmount());
+  h.setLiveDOM({ hosted: true, phase: "thinking", activityAt: 1 });
+  h.advanceTimers(89999);
+  assert.equal(h.engine.getState().rafActive, true);
+  h.advanceTimers(1);
+  assert.equal(h.engine.getState().stale, true);
+  h.connected(true);
+  h.reset();
+  h.connected(false);
+  h.advanceTimers(60000);
+  h.boot();
+  h.advanceTimers(29999);
+  assert.equal(h.engine.getState().rafActive, true);
+  h.advanceTimers(1);
+  assert.equal(h.engine.getState().stale, true);
+});
+
+test("stream changes leave file-backed age and non-running hosted phases alone", t => {
+  const h = createHarness({ manualTimers: true, stream: true });
+  t.after(() => h.WsConvMotion.unmount());
+  h.connected(true);
+  const snap = { phase: "tool", tool: "Read", activityAt: 1 };
+  h.setLiveDOM(snap);
+  assert.equal(h.engine.getState().stale, true);
+  h.setLiveDOM({ ...snap, hosted: true });
+  assert.equal(h.engine.getState().rafActive, true);
+  h.setLiveDOM(snap);
+  assert.equal(h.engine.getState().stale, true);
+  h.setLiveDOM({ ...snap, activityAt: h.now() - 60000 });
+  h.advanceTimers(15000);
+  h.connected(false);
+  h.connected(true);
+  h.advanceTimers(14999);
+  assert.equal(h.engine.getState().rafActive, true);
+  h.advanceTimers(1);
+  assert.equal(h.engine.getState().stale, true);
+  h.setLiveDOM({ ...snap, hosted: true, phase: "replying" });
+  assert.equal(h.engine.getState().stale, true);
+  assert.equal(h.engine.getState().rafActive, false);
 });
 
 test("already-stale data-activity-at enters stale immediately with 0 rAF and 0 stale timer armed", t => {

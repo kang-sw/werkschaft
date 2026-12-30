@@ -282,13 +282,19 @@
     boardResyncEpoch = null;
     if (mainRetry !== null) { clearTimeout(mainRetry); mainRetry = null; }
     if (mainProbe) { mainProbe.abort(); mainProbe = null; }
-    if (mainStream) { railNoteDisconnect(); mainStream.close(); mainStream = null; }
+    if (mainStream) {
+      railNoteDisconnect();
+      mainStream.close();
+      mainStream = null;
+      // Explicit close suppresses the drop callback, including during a resync.
+      connected(false);
+    }
   }
   function syncMainStream() {
     // Browser-hidden tabs retain their stream; only cached frames stop it.
     if (shHidden === mainPaused) return;
     mainPaused = shHidden;
-    if (mainPaused) { railNoteDisconnect(); boardReturnEnd(); stopMainStream(); connected(false); trackerLost(); }
+    if (mainPaused) { railNoteDisconnect(); boardReturnEnd(); stopMainStream(); trackerLost(); }
     else { mainRetryAttempt = 0; boardReturnShown(); connect(); }
   }
   doc.addEventListener("ws-page-visibility", syncMainStream);
