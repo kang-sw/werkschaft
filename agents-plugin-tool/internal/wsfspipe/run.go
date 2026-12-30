@@ -179,7 +179,12 @@ func (e *pipeExecutor) simple(ctx context.Context, state *shellState, stmt *synt
 		status, err = 2, errors.New("pipeline command is unavailable")
 	}
 	if err != nil {
-		commandError(e.inv.stderr, argv[0], err)
+		// A downstream head/grep may deliberately finish before its producer.
+		// Only interpreter-owned pipe outputs make that close an expected event.
+		_, pipeOutput := stdout.(*io.PipeWriter)
+		if !pipeOutput || ctx.Err() != nil || !errors.Is(err, io.ErrClosedPipe) {
+			commandError(e.inv.stderr, argv[0], err)
+		}
 		if status == 0 {
 			status = 1
 		}
