@@ -705,7 +705,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T03:08:08Z"
+        "touched_at": "2026-12-30T03:08:49Z",
+        "impl": {
+          "branch": "impl/develop/data-envy-petal"
+        }
       }
     }
   }
