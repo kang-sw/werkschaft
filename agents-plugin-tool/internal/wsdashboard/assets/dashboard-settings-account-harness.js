@@ -100,7 +100,7 @@
         state.installer.destroy();
         state.installer = null;
       }
-      if (!state.installer && providers.some(item => item?.install)) {
+      if (!state.installer && window.WsHarnessInstall && providers.some(item => item?.install)) {
         installerLocal = local;
         state.installer = window.WsHarnessInstall.create({
           t, local, seen: () => accountVisible && group.root.isConnected,
