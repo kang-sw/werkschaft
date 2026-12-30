@@ -47,6 +47,8 @@ type companionRuntime struct {
 
 	// Test seam: overrides harness/tier resolution when non-nil.
 	resolveLaunch func(role string) (companionLaunchSpec, bool)
+	// Test seam: wraps the durable bind boundary, before publication.
+	bindHandoff func(prior, next string) (func(), error)
 	// configOpts locates the config the companion tier settings and
 	// agents.tier read; zero (the default homes) outside tests.
 	configOpts wsconfig.Options

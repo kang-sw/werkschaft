@@ -27,10 +27,12 @@ type companionHandoffAccepted struct {
 
 // CommitCompanionHandoff accepts source input durably on an unactivated target,
 // calls bind, flushes mail once more, and publishes exactly once before releasing
-// the target. Call off-actor, under the caller's close/disable fence. bind must
+// the target. Call off-actor, under the caller's launch/close fence. bind must
 // recheck caller cancellation/disable immediately before its irreversible work;
-// publish must not fail or call back into actor operations. The optional remote
-// enqueue fence spans staging through activation and must be independent of
+// publish must not call back into actor operations. It may veto publication by
+// canceling ctx before returning; activation requires that intent to survive.
+// The caller serializes publication with immediate disable. The optional
+// remote enqueue fence spans staging through activation and is independent of
 // the binding mutex and remote submission hooks.
 //
 // Any error retains the source hold and the staged target. Reuse the target
@@ -76,7 +78,7 @@ func (r *Runner) CommitCompanionHandoff(ctx context.Context, prevID, nextID stri
 	if dst.closedMirror.Load() || target.CompanionRole != prior.CompanionRole {
 		return errClosed
 	}
-	if prior.CompanionHandoffTarget == nextID {
+	if prior.CompanionHandoffTarget == nextID && prior.ClosedAt != "" {
 		if target.CompanionHandoffSource == "" {
 			return nil // This runtime has already finished publication and activation.
 		}
@@ -91,7 +93,13 @@ func (r *Runner) CommitCompanionHandoff(ctx context.Context, prevID, nextID stri
 					return err
 				}
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			publish()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			dst.companionPublished = true
 		}
 		if src := r.resident(prevID); src != nil && !src.closedMirror.Load() {
@@ -102,6 +110,9 @@ func (r *Runner) CommitCompanionHandoff(ctx context.Context, prevID, nextID stri
 			if err != nil {
 				return err
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		return dst.activateCompanionHandoff(prevID)
 	}
@@ -154,26 +165,41 @@ func (r *Runner) CommitCompanionHandoff(ctx context.Context, prevID, nextID stri
 		if commitErr = check(); commitErr != nil {
 			return
 		}
-		if bind != nil {
+		if !dst.companionPublished && bind != nil {
 			if commitErr = bind(); commitErr != nil {
 				return
 			}
+		}
+		if commitErr = check(); commitErr != nil {
+			return
 		}
 		// The remote fence now excludes an already-prepared Enqueue too.
 		// A generic mailbox claim that arrived during binding is included.
 		if commitErr = stage(); commitErr != nil {
 			return
 		}
-		// No cancellation after irreversible binding: a saved witness lets
-		// restart finish this same recipient, without duplicate acceptance.
+		// Retain the irreversible binding and durable recipient even when
+		// publication loses to disable. If the source stays open, retries must
+		// stage it again: old-address input can arrive after this receipt.
 		if commitErr = src.persistCompanionHandoffTarget(nextID); commitErr != nil {
 			return
 		}
-		publish()
-		dst.companionPublished = true
+		if commitErr = check(); commitErr != nil {
+			return
+		}
+		if !dst.companionPublished {
+			publish()
+			if commitErr = ctx.Err(); commitErr != nil {
+				return
+			}
+			dst.companionPublished = true
+		}
 		// Closing drops the old queue only after the destination accepted it.
 		// Target remains staged even if retirement cannot finish immediately.
 		if commitErr = src.close(); commitErr != nil {
+			return
+		}
+		if commitErr = ctx.Err(); commitErr != nil {
 			return
 		}
 		commitErr = dst.activateCompanionHandoff(prevID)

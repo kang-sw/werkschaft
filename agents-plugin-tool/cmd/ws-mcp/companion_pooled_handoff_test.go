@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -84,6 +85,7 @@ type companionPooledFixture struct {
 	pool   *companionPooledPool
 	remote *remoteMailbox
 	spec   atomic.Pointer[companionLaunchSpec]
+	cuts   atomic.Int32
 }
 
 func newCompanionPooledFixture(t *testing.T) *companionPooledFixture {
@@ -119,6 +121,12 @@ func (f *companionPooledFixture) start(t *testing.T) {
 	reg.Backend, reg.ProcessKind = wsagent.WrapDurableBackend(f.backend), wsagent.ProcessDurable
 	f.agents = wsagent.NewRunner(wsagent.Options{
 		Dir: f.dir, Keys: keys, LeadKeys: keys, Log: io.Discard,
+		AuditSink: wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
+			if ev.Kind == wsaudit.KindCompaction {
+				f.cuts.Add(1)
+			}
+			return nil
+		}),
 		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
 		Mail:     mail, MailLegend: mail.Legend, RemoteMail: f.remote,
 		WSMCP: func(string) (wsagent.MCPCommand, error) {
@@ -571,4 +579,158 @@ func TestCompanionPooledCrashedPredecessor(t *testing.T) {
 	f.assertStopped(t, prev.ReplyID, 1)
 	next := f.finish(t, prev.ReplyID)
 	f.delivered(t, next.ReplyID, "crash-window-input")
+}
+
+func TestCompanionPooledDisableDuringSuccessfulBind(t *testing.T) {
+	for _, mode := range []string{"initial", "open_witness", "closed_witness"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCompanionPooledFixture(t)
+			prev := f.initial(t)
+			f.begin(t, prev)
+			const original = "successful-bind-retained-input"
+			if _, err := f.agents.Send(prev.ReplyID, original); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "initial" {
+				prior, _ := f.agents.CompanionRecord(prev.ReplyID)
+				target, err := f.agents.CreateLead(wsagent.BackendClaude, f.root, wsagent.LeadOptions{
+					CompanionRole: mcp.CompanionRoleWork, Model: "next-model",
+					CompanionSystemPrompt: prior.CompanionSystemPrompt, CompanionHandoffSource: prev.ReplyID,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if err := f.agents.CommitCompanionHandoff(ctx, prev.ReplyID, target.ID, nil, cancel); !errors.Is(err, context.Canceled) {
+					t.Fatalf("seed durable witness: %v", err)
+				}
+				if mode == "closed_witness" {
+					if _, err := f.agents.CloseConversation(prev.ReplyID); err != nil {
+						t.Fatal(err)
+					}
+					companionPooledJoin(t, "restart with a closed witness source", f.close)
+					f.start(t)
+				}
+			}
+			f.rt.mu.Lock()
+			beforeLaunches, beforeHandoffs := f.rt.workLaunches, f.rt.workHandoffs
+			f.rt.mu.Unlock()
+			var binds atomic.Int32
+			var disabled *companionHandoff
+			// The real binding succeeds before OFF's synchronous hook runs.
+			// Its stop task cannot enter workLaunchMu until Commit has returned.
+			f.rt.workLaunchMu.Lock()
+			f.rt.bindHandoff = func(source, target string) (func(), error) {
+				release, err := f.daemon.BeginCompanionBrainRemoteHandoff(source, target)
+				if err != nil {
+					return release, err
+				}
+				binds.Add(1)
+				f.rt.mu.Lock()
+				disabled = f.rt.workHandoff
+				f.rt.mu.Unlock()
+				f.setCompanionLevel(t, wsdashboard.CompanionLevelOff)
+				return release, nil
+			}
+			f.rt.workLaunchMu.Unlock()
+			if mode == "closed_witness" {
+				f.brain(t, http.StatusServiceUnavailable)
+			} else {
+				f.pool.finish()
+			}
+			companionPooledJoin(t, "disabled bind and serialized stop finish", f.rt.wg.Wait)
+			if binds.Load() != 1 || disabled == nil || disabled.ctx.Err() == nil {
+				t.Fatal("successful bind did not observe immediate disable")
+			}
+			target, found := f.agents.CompanionHandoffDestination(prev.ReplyID)
+			if !found || !f.agents.IsCompanionHandoffHeld(target.ReplyID) {
+				t.Fatal("disable lost or activated the staged recipient")
+			}
+			assertRemoteBinding(t, f.remote.store.Load(), target.ReplyID, wsremote.RemoteBound)
+			f.rt.mu.Lock()
+			id, launches, handoffs, published := f.rt.workReplyID, f.rt.workLaunches, f.rt.workHandoffs, disabled.published
+			f.rt.mu.Unlock()
+			if published || id != prev.ReplyID || f.daemon.CompanionBrainReplyID() != prev.ReplyID ||
+				launches != beforeLaunches || handoffs != beforeHandoffs || f.cuts.Load() != 0 {
+				t.Fatalf("disabled publication id=%s launches=%d handoffs=%d published=%v cuts=%d", id, launches, handoffs, published, f.cuts.Load())
+			}
+			f.assertStopped(t, target.ReplyID, 1)
+			const late = "old-address-after-witness-input"
+			if mode != "closed_witness" {
+				if _, err := f.agents.Send(prev.ReplyID, late); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.rt.workLaunchMu.Lock()
+			f.rt.bindHandoff = nil
+			f.rt.workLaunchMu.Unlock()
+			f.setCompanionLevel(t, wsdashboard.CompanionLevelMessenger)
+			next := f.brain(t, http.StatusOK)
+			if !next.Ready || next.ReplyID != target.ReplyID {
+				t.Fatalf("reenable changed staged recipient: %+v want %s", next, target.ReplyID)
+			}
+			markers := []string{original}
+			if mode != "closed_witness" {
+				markers = append(markers, late)
+			}
+			f.delivered(t, next.ReplyID, markers...)
+			if repeated := f.brain(t, http.StatusOK); repeated.ReplyID != next.ReplyID {
+				t.Fatal("completed retry replaced the recipient again")
+			}
+			f.rt.mu.Lock()
+			launches, handoffs = f.rt.workLaunches, f.rt.workHandoffs
+			f.rt.mu.Unlock()
+			if len(f.processes()) != 2 || launches != beforeLaunches+1 || handoffs != beforeHandoffs+1 {
+				t.Fatalf("retry starts=%d launches=%d handoffs=%d", len(f.processes()), launches, handoffs)
+			}
+		})
+	}
+}
+
+func TestCompanionPooledPublicationSharesDisableFence(t *testing.T) {
+	for _, disableFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("disable_first_%v", disableFirst), func(t *testing.T) {
+			f := newCompanionPooledFixture(t)
+			prev := f.initial(t)
+			f.begin(t, prev)
+			st, err := f.agents.CreateLead(wsagent.BackendClaude, f.root, wsagent.LeadOptions{
+				CompanionRole: mcp.CompanionRoleWork, CompanionHandoffSource: prev.ReplyID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, _ := f.agents.CompanionRecord(st.ID)
+			f.rt.mu.Lock()
+			h := f.rt.workHandoff
+			h.target = target.ReplyID
+			f.rt.mu.Unlock()
+			// Hold launch while exercising both orders of the immediate fence.
+			// Disable must finish here without waiting for that launch lock.
+			f.rt.workLaunchMu.Lock()
+			if disableFirst {
+				f.rt.OnCompanionDisabled()
+			}
+			f.rt.publishHandoff(f.daemon, h, target)
+			if !disableFirst {
+				f.rt.OnCompanionDisabled()
+			}
+			f.rt.workLaunchMu.Unlock()
+			companionPooledJoin(t, "publication and disable callbacks drain", f.rt.wg.Wait)
+			wantID := prev.ReplyID
+			if !disableFirst {
+				wantID = target.ReplyID
+			}
+			f.rt.mu.Lock()
+			published, id := h.published, f.rt.workReplyID
+			f.rt.mu.Unlock()
+			if published == disableFirst || id != wantID || f.daemon.CompanionBrainReplyID() != wantID {
+				t.Fatalf("publication race winner: published=%v id=%s want %s", published, id, wantID)
+			}
+			f.assertStopped(t, target.ReplyID, 1)
+			if f.cuts.Load() != 0 {
+				t.Fatal("publication-only race wrote an activation audit cut")
+			}
+		})
+	}
 }

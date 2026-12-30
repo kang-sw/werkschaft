@@ -503,3 +503,101 @@ func TestCompanionHeldDurableWitnessFinishesClosedSourceAfterRestart(t *testing.
 		return strings.Count(strings.Join(sends, "\n"), "witness restart input fixture") == 1, fmt.Sprintf("sends=%q", sends)
 	})
 }
+
+func TestCompanionHeldSuccessfulBindCancellation(t *testing.T) {
+	for _, mode := range []string{"initial", "open_witness", "closed_witness", "publication_veto"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCompanionPooledFixture(t)
+			fold := f.begin(t)
+			close(f.pool.release)
+			if _, _, err := fold.Fold(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			dst := stageCompanionHeldTarget(t, f.r, f.id)
+			const original = "bind cancellation retained input"
+			if _, err := f.r.Send(f.id, original); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "open_witness" || mode == "closed_witness" {
+				// Publication loses after the final receipt was saved. An open
+				// source must be recopied on retry; a closed one must not be.
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if err := f.r.CommitCompanionHandoff(ctx, f.id, dst.id, nil, cancel); !errors.Is(err, context.Canceled) {
+					t.Fatalf("seed witness: %v", err)
+				}
+				if companionHeldRecord(t, f.c).CompanionHandoffTarget != dst.id {
+					t.Fatal("publication veto lost durable witness")
+				}
+				if mode == "closed_witness" {
+					if _, err := f.r.CloseConversation(f.id); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			binds, publications := 0, 0
+			err := f.r.CommitCompanionHandoff(ctx, f.id, dst.id, func() error {
+				binds++
+				if mode != "publication_veto" {
+					cancel() // Successful irreversible binding loses to disable.
+				}
+				return nil
+			}, func() {
+				publications++
+				cancel() // Refusal under the caller's immediate-disable fence.
+			})
+			wantPublications := 0
+			if mode == "publication_veto" {
+				wantPublications = 1
+			}
+			if !errors.Is(err, context.Canceled) || binds != 1 || publications != wantPublications {
+				t.Fatalf("canceled bind err=%v binds=%d publications=%d", err, binds, publications)
+			}
+			if dst.companionPublished || !f.r.IsCompanionHandoffHeld(dst.id) {
+				t.Fatal("canceled commit published or activated the recipient")
+			}
+			dst.do(func() { dst.inboxChanged(); dst.kick() })
+			if starts, _, _ := f.b.snapshot(); len(starts) != 1 || len(companionHandoffCuts(f.audit)) != 0 {
+				t.Fatal("canceled commit started replacement or recorded an audit cut")
+			}
+			const late = "old address after durable receipt"
+			if mode != "closed_witness" {
+				if _, err := f.r.Send(f.id, late); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.r.BeginCompanionHandoff(f.id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if target, ok := f.r.CompanionHandoffDestination(f.id); !ok || target.ReplyID != dst.id {
+				t.Fatal("retry changed the irreversible binding recipient")
+			}
+			publications = 0
+			publish := func() { publications++ }
+			if err := f.r.CommitCompanionHandoff(context.Background(), f.id, dst.id, nil, publish); err != nil {
+				t.Fatal(err)
+			}
+			if err := fold.RecordCut(); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.CommitCompanionHandoff(context.Background(), f.id, dst.id, nil, publish); err != nil {
+				t.Fatal(err)
+			}
+			if publications != 1 || len(companionHandoffCuts(f.audit)) != 1 {
+				t.Fatal("retry repeated publication or lost its audit cut")
+			}
+			wstestutil.Wait(t, "same recipient consumes retained input once", func() (bool, string) {
+				starts, _, _ := f.b.snapshot()
+				if len(starts) != 2 {
+					return false, fmt.Sprintf("starts=%d", len(starts))
+				}
+				sends, _ := f.b.latest().sent()
+				text := strings.Join(sends, "\n")
+				ok := strings.Count(text, original) == 1 && (mode == "closed_witness" || strings.Count(text, late) == 1)
+				return ok, fmt.Sprintf("sends=%q", sends)
+			})
+		})
+	}
+}

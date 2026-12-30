@@ -74,7 +74,7 @@ func (r *companionRuntime) beginHandoffLocked(d *wsdashboard.Daemon, tier, perso
 	var err error
 	if !staged {
 		fold, err = r.agents.BeginCompanionHandoff(source)
-	} else if prior, ok := r.agents.CompanionRecord(source); ok && prior.ClosedAt == "" && prior.CompanionHandoffTarget == "" {
+	} else if prior, ok := r.agents.CompanionRecord(source); ok && prior.ClosedAt == "" {
 		// Reset cancellation after disable in the same runner. The staged
 		// prompt is authoritative: do not Fold or record a new audit window.
 		_, err = r.agents.BeginCompanionHandoff(source)
@@ -135,7 +135,8 @@ func (r *companionRuntime) beginHandoffLocked(d *wsdashboard.Daemon, tier, perso
 }
 
 // checkHandoff reads only memory, so bind can call it on the source actor.
-// Close/disable use workLaunchMu; explicit close cancels from that actor.
+// Disable cancels under mu without workLaunchMu; explicit close cancels from
+// that actor. Publication must check the same intent while holding mu.
 func (r *companionRuntime) checkHandoff(d *wsdashboard.Daemon, h *companionHandoff) error {
 	if err := h.ctx.Err(); err != nil {
 		return err
@@ -233,31 +234,17 @@ func (r *companionRuntime) finishHandoffLocked(d *wsdashboard.Daemon, h *compani
 			return err
 		}
 		if d != nil {
+			begin := d.BeginCompanionBrainRemoteHandoff
+			if r.bindHandoff != nil {
+				begin = r.bindHandoff
+			}
 			var err error
-			release, err = d.BeginCompanionBrainRemoteHandoff(h.source, target.ReplyID)
+			release, err = begin(h.source, target.ReplyID)
 			return err
 		}
 		return nil
 	}
-	publish := func() {
-		// Commit may call this on the source actor under both input gates.
-		// Only publish identity here; never call an actor or acquire launchMu.
-		r.mu.Lock()
-		r.workReplyID, r.workWSKey, r.workPrevID = target.ReplyID, target.WSKey, ""
-		r.workSeededFromLegacy, r.workSkipLegacySeed = false, false
-		if !h.published {
-			r.workLaunches++
-			r.workHandoffs++
-		}
-		h.published = true
-		if h.key != "" {
-			r.closedWorkKeys[h.key] = struct{}{}
-		}
-		r.mu.Unlock()
-		if d != nil {
-			d.SetCompanionBrainReplyID(target.ReplyID)
-		}
-	}
+	publish := func() { r.publishHandoff(d, h, target) }
 	if err := r.agents.CommitCompanionHandoff(h.ctx, h.source, target.ReplyID, bind, publish); err != nil {
 		// Binding may already have committed. Keep the exact staged target
 		// and the source queue, even if activation failed after publication.
@@ -278,4 +265,33 @@ func (r *companionRuntime) finishHandoffLocked(d *wsdashboard.Daemon, h *compani
 	r.mu.Unlock()
 	h.cancel()
 	return info, nil
+}
+
+// publishHandoff shares the immediate-disable fence without entering an actor.
+// Canceling the context on refusal tells Commit to retain the staged hold.
+func (r *companionRuntime) publishHandoff(d *wsdashboard.Daemon, h *companionHandoff, target wsagent.Record) {
+	// Commit may call this on the source actor under both input gates.
+	// Only publish identity here; never call an actor or acquire launchMu.
+	r.mu.Lock()
+	// This is the publication boundary shared with immediate disable.
+	// A veto cancels Commit's context before it may release the input hold.
+	if h.ctx.Err() != nil || r.closedRuntime || r.workHandoff != h {
+		h.cancel()
+		r.mu.Unlock()
+		return
+	}
+	r.workReplyID, r.workWSKey, r.workPrevID = target.ReplyID, target.WSKey, ""
+	r.workSeededFromLegacy, r.workSkipLegacySeed = false, false
+	if !h.published {
+		r.workLaunches++
+		r.workHandoffs++
+	}
+	h.published = true
+	if h.key != "" {
+		r.closedWorkKeys[h.key] = struct{}{}
+	}
+	r.mu.Unlock()
+	if d != nil {
+		d.SetCompanionBrainReplyID(target.ReplyID)
+	}
 }
