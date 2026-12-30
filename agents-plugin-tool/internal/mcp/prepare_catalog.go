@@ -14,7 +14,7 @@ func prepareStepBundles() []PrepareStepBundle {
 		{
 			ID:          "file-access",
 			Description: "Read, search, list, or edit files and inspect tool documentation.",
-			UnlockTools: []string{"fs.read", "fs.grep", "fs.glob", "fs.list", "fs.edit", "fs.write", "doc"},
+			UnlockTools: []string{"fs.read", "fs.grep", "fs.glob", "fs.list", "fs.edit", "fs.write", "doc", "fs.pipe"},
 		},
 		{
 			ID:          "command-execution",

@@ -105,6 +105,9 @@ func (s *Server) sessionToolEligibility(snapshot prepareEligibilitySnapshot, can
 func (s *Server) sessionToolEligibilityForDispatch(snapshot prepareEligibilitySnapshot, canonicalName string, adapter bool) ToolEligibility {
 	name := s.canonicalInnerToolName(canonicalName)
 	ck, sk, entry := snapshot.ck, snapshot.sk, snapshot.entry
+	if name == wsagent.FSPipeTool && !ck.FSPipe {
+		return ToolEligibility{Reason: "fs_pipe_disabled"}
+	}
 	deny := func(reason string) ToolEligibility { return ToolEligibility{Reason: reason} }
 	if _, known := readOnlyTool(name); !known {
 		return deny("unknown_tool")
@@ -170,7 +173,7 @@ func (s *Server) sessionToolEligibilityForDispatch(snapshot prepareEligibilitySn
 		ck.ReadOnly && (readOnlyRefusedTool(name, nil) || name == "exec.spawn") {
 		return deny("permission")
 	}
-	childSafe := slices.Contains(wsagent.ChildSafeWSTools, name) ||
+	childSafe := name == wsagent.FSPipeTool && ck.FSPipe || slices.Contains(wsagent.ChildSafeWSTools, name) ||
 		isWebResearchTool(name) && snapshot.researchBackend ||
 		isFSWriteTool(name) && snapshot.scratchWrites ||
 		ck.ImmutableReadOnly && slices.Contains([]string{"exec.run", "exec.shell", "exec.list", "exec.tail", "exec.stop"}, name) ||

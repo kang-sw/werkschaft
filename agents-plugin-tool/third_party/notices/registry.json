@@ -1465,7 +1465,25 @@
       ],
       "name": "golang.org/x/sys",
       "spdx": "BSD-3-Clause",
-      "version": "v0.30.0"
+      "version": "v0.33.0"
+    },
+    {
+      "copyright": [
+        "Copyright 2009 The Go Authors."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+        }
+      ],
+      "name": "golang.org/x/term",
+      "spdx": "BSD-3-Clause",
+      "version": "v0.32.0"
     },
     {
       "copyright": [
@@ -1611,6 +1629,20 @@
       "name": "modernc.org/token",
       "spdx": "BSD-3-Clause",
       "version": "v1.1.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2016, Daniel Martí. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "ce63850f77649f00d1394045e2794ffb09a5596beabac51c9548edd958845d7c"
+        }
+      ],
+      "name": "mvdan.cc/sh/v3",
+      "spdx": "BSD-3-Clause",
+      "version": "v3.12.0"
     },
     {
       "copyright": [

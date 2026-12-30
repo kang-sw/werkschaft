@@ -62,7 +62,7 @@ type ToolEligibility struct {
 // prepareBaseline identifies tools usable without an unlock, subject to
 // eligibility. A child with lead scope still uses its connection authority.
 func prepareBaseline(name string, topLevelLead, readOnly bool) bool {
-	if name == prepareTool || name == "do" {
+	if name == prepareTool || name == "do" || name == "fs.pipe" {
 		return true
 	}
 	return !topLevelLead && (isFSReadTool(name) || !readOnly && isFSWriteTool(name))

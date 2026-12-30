@@ -346,6 +346,10 @@ const (
 	// a scope-less write lands in project.
 	ItemFSReadConfinement = "fs.read_confinement"
 
+	// ItemFSPipeEnabled opts into read-only text pipelines (builtin false).
+	// Session, project, and global scopes are allowed; writes default to project.
+	ItemFSPipeEnabled = "fs.pipe.enabled"
+
 	// ItemMCPCodeMode selects compact tool discovery at connection start.
 	ItemMCPCodeMode = "mcp.code_mode"
 
@@ -511,6 +515,7 @@ func init() {
 	// its repo-scope flag, so a team sees the key before it commits one.
 	RegisterDefaultScope(ItemTicketAssigneeAware, ScopeProject)
 	RegisterAllowedScopes(ItemFSReadConfinement, ScopeProject, ScopeGlobal, ScopeRepo, ScopeProject, ScopeSession)
+	RegisterAllowedScopes(ItemFSPipeEnabled, ScopeProject, ScopeGlobal, ScopeProject, ScopeSession)
 	RegisterAllowedScopes(ItemPrepareMode, ScopeProject, ScopeGlobal, ScopeProject, ScopeSession)
 	RegisterAllowedScopes(ItemPrepareTimeoutSec, ScopeGlobal, ScopeGlobal, ScopeProject)
 }

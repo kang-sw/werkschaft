@@ -340,6 +340,16 @@ var fsReadConfinementKey = declaredConfigKey{
 	DefaultValue: "off",
 }
 
+// fsPipeEnabledKey types fs.pipe.enabled as an opt-in boolean.
+var fsPipeEnabledKey = declaredConfigKey{
+	Key:          wsconfig.ItemFSPipeEnabled,
+	Type:         declaredTypeBoolean,
+	Description:  "Enables read-only text pipelines through fs.pipe. Disabled by default. Session, project, or global scope; defaults to project scope.",
+	DefaultScope: wsconfig.ScopeProject,
+	Default:      "false",
+	DefaultValue: false,
+}
+
 // prepareModeKey types prepare.mode as an enum.
 var prepareModeKey = declaredConfigKey{
 	Key:          wsconfig.ItemPrepareMode,

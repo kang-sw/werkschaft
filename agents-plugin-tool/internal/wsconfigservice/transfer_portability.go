@@ -50,6 +50,7 @@ var transferPortableKeys = map[string]string{
 	"exec.native_tool_removal":                    "agents",
 	"exec.race_group_max_siblings":                "agents",
 	"fs.native_tool_removal":                      "agents",
+	"fs.pipe.enabled":                             "agents",
 	"fs.read_confinement":                         "agents",
 	"agent.worker_supervisor":                     "agents",
 	"agent.worker_supervisor_cooldown_minutes":    "agents",

@@ -437,7 +437,10 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		}
 	}
 	descriptor := s.connectionDescriptor()
-	paths, underscore := doStaticPaths(descriptor)
+	// Recognize a config fault so static admission can return its structured
+	// refusal. Healthy off mode defines neither pipeline spelling.
+	pipeEnabled, pipeErr := s.fsPipeEnabled()
+	paths, underscore := doStaticPaths(descriptor, pipeEnabled || pipeErr != nil)
 	if !s.prepareEnabled(callerKey) {
 		paths = slices.DeleteFunc(paths, func(path string) bool {
 			return doPathCanonical(descriptor.aliases, underscore, path) == prepareTool
@@ -701,6 +704,8 @@ func doSplitBaseGuardKeys(canonical string, static map[string]any) []string {
 		default:
 			return []string{"cwd", "profile"}
 		}
+	case "fs.pipe":
+		return []string{"cwd"}
 	case "exec.run":
 		return []string{"cwd", "profile"}
 	case "exec.locked":
@@ -724,16 +729,23 @@ func canonicalCodeModeToolName(name string) string {
 // underscore spellings join the set only when unambiguous, so identity-scheme
 // connections (codex, claude) accept the ws.fs_glob names ws.doc already
 // resolves through normalizeDocToolName.
-func doStaticPaths(descriptor connectionDescriptor) ([]string, map[string]string) {
+func doStaticPaths(descriptor connectionDescriptor, pipeEnabled ...bool) ([]string, map[string]string) {
+	pipe := len(pipeEnabled) > 0 && pipeEnabled[0]
 	canonicals := make([]string, 0, len(toolCatalog))
 	paths := make([]string, 0, len(toolCatalog)+1)
 	for _, entry := range toolCatalog {
+		if entry.Name == "fs.pipe" && !pipe {
+			continue
+		}
 		canonicals = append(canonicals, entry.Name)
 		paths = append(paths, entry.Name)
 	}
 	paths = append(paths, "whiteboard_update")
 	if descriptor.aliases != nil {
-		for alias := range descriptor.aliases.toCanonical {
+		for alias, canonical := range descriptor.aliases.toCanonical {
+			if canonical == "fs.pipe" && !pipe {
+				continue
+			}
 			paths = append(paths, alias)
 		}
 	}
@@ -996,7 +1008,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); isCurlTool(canonical) || canonical == httpAuthRequestSecretTool || canonical == agentDecideApprovalTool || strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); isCurlTool(canonical) || canonical == "fs.pipe" || canonical == httpAuthRequestSecretTool || canonical == agentDecideApprovalTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}

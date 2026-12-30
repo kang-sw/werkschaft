@@ -353,7 +353,7 @@ func leadToolNames(version string, getenv func(string) string) []string {
 		if !toolSchemaVisible(meta, version) {
 			continue
 		}
-		if permanentlyHiddenTool(name) || isStudioTool(name) || name == "call" || name == whiteboardExecuteTool {
+		if name == wsagent.FSPipeTool || permanentlyHiddenTool(name) || isStudioTool(name) || name == "call" || name == whiteboardExecuteTool {
 			// These tools require a specific connection or per-session opt-in.
 			continue
 		}
@@ -392,9 +392,13 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	if applyMarker {
 		access = s.boardDiscoveryFor(s.connectionSessionKey(), markerEntry)
 	}
+	pipeListed := s.fsPipeListed()
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
+		if name == wsagent.FSPipeTool && !pipeListed {
+			continue
+		}
 		if mode.HidesTool(name) {
 			continue
 		}
