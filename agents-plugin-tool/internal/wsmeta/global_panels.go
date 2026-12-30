@@ -11,6 +11,12 @@ import (
 // AddGlobalPanel appends one machine-global pinned panel row in a single WAL
 // transaction, preserving all fields in bodyJSON untouched.
 func (s *Store) AddGlobalPanel(ctx context.Context, panelID, kind, sourceWorkspace string, bodyJSON []byte) error {
+	return s.addGlobalPanel(ctx, panelID, kind, sourceWorkspace, bodyJSON, nil)
+}
+
+// addGlobalPanel appends the panel row and then runs also, when non-nil, in
+// the same transaction.
+func (s *Store) addGlobalPanel(ctx context.Context, panelID, kind, sourceWorkspace string, bodyJSON []byte, also func(tx *sql.Tx) error) error {
 	if strings.TrimSpace(panelID) == "" {
 		return fmt.Errorf("wsmeta: empty global panel id")
 	}
@@ -31,7 +37,10 @@ func (s *Store) AddGlobalPanel(ctx context.Context, panelID, kind, sourceWorkspa
 		_, err := tx.ExecContext(driverCtx(ctx),
 			`INSERT INTO global_panels(position, panel_id, kind, source_workspace, body_json) VALUES(?, ?, ?, ?, ?)`,
 			pos, panelID, kind, sourceWorkspace, bodyJSON)
-		return err
+		if err != nil || also == nil {
+			return err
+		}
+		return also(tx)
 	})
 }
 
@@ -68,7 +77,8 @@ func (s *Store) UpdateGlobalPanel(ctx context.Context, panelID, kind, sourceWork
 	})
 }
 
-// DeleteGlobalPanel removes one machine-global pinned panel row by panelID.
+// DeleteGlobalPanel removes one machine-global pinned panel row by panelID,
+// together with its private outside-preview mapping in the same transaction.
 // Returns (false, nil) when no matching row exists.
 func (s *Store) DeleteGlobalPanel(ctx context.Context, panelID string) (bool, error) {
 	if strings.TrimSpace(panelID) == "" {
@@ -88,7 +98,8 @@ func (s *Store) DeleteGlobalPanel(ctx context.Context, panelID string) (bool, er
 			return err
 		}
 		deleted = n > 0
-		return nil
+		_, err = tx.ExecContext(driverCtx(ctx), `DELETE FROM global_panel_previews WHERE panel_id = ?`, panelID)
+		return err
 	})
 	return deleted, err
 }
