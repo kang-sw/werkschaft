@@ -126,14 +126,15 @@ func (r *Runner) RefreshCompanionPrompt(replyID string) bool {
 // RefreshAndRotateCompanionPrompt refreshes the persisted persona head of the
 // open companion-work Brain session identified by target (ReplyID or WSKey)
 // and, when the head actually changed and a live process is running, triggers
-// a zero-LLM mechanical rotation (forceRotate: true, resume: false) so startLead() rewrites instructions.md with the new full
+// a rotation (forceRotate: true, resume: false) with a pooled summary when wired
+// and mechanical fallback, so startLead() rewrites instructions.md with the full
 // <<<CHARACTERISTIC_SHEET>>> while preserving the recent conversation ring and
 // session state.
 //
 // When the rendered prompt head did not change, it is a no-op (false, nil).
 // When the Brain has no live process (c.proc == nil), Record.CompanionSystemPrompt
 // is updated for the next launch and it returns (false, nil) without error.
-// When a turn is active, the mechanical rotation queues for the turn's idle
+// When a turn is active, the rotation queues for the turn's idle
 // boundary without interrupting the running turn; rapid repeated switches
 // coalesce cleanly.
 func (r *Runner) RefreshAndRotateCompanionPrompt(target string) (rotated bool, err error) {

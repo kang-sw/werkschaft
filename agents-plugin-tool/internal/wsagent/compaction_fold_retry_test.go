@@ -424,7 +424,7 @@ func TestSummaryFoldProductionSitesWireSleep(t *testing.T) {
 			return true
 		})
 	}
-	if len(sites) != 3 {
-		t.Fatalf("expected the three production fold sites, found %v", sites)
+	if len(sites) != 4 {
+		t.Fatalf("expected the four production fold sites, found %v", sites)
 	}
 }
