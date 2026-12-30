@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
@@ -21,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
@@ -218,6 +220,119 @@ func TestAgentMCPCommandUsesEmbeddedLauncherWithoutPlugin(t *testing.T) {
 	}
 }
 
+// Keep the real lookup deterministic even when Windows refreshes the process PATH.
+func agentMCPNoPythonEnv(t *testing.T, invalidOverride bool) {
+	t.Helper()
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv(wsholder.PythonEnv, "")
+	if err := os.Unsetenv(wsholder.PythonEnv); err != nil {
+		t.Fatal(err)
+	}
+	if invalidOverride {
+		python := filepath.Join(bin, "python3")
+		if goruntime.GOOS == "windows" {
+			python += ".exe"
+			t.Setenv("PATHEXT", ".EXE")
+		}
+		if err := os.WriteFile(python, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exec.LookPath("python3"); err != nil {
+			t.Fatalf("fixture python3 must be discoverable: %v", err)
+		}
+		t.Setenv(wsholder.PythonEnv, filepath.Join(bin, "missing-python"))
+	} else {
+		if _, ok := os.LookupEnv(wsholder.PythonEnv); ok {
+			t.Fatal("Python override must be genuinely unset")
+		}
+		for _, name := range []string{"python", "python3", "py"} {
+			if path, err := exec.LookPath(name); err == nil {
+				t.Fatalf("controlled PATH unexpectedly resolves %s to %s", name, path)
+			}
+		}
+	}
+}
+
+func assertAgentMCPHostedMetadata(t *testing.T, cmd wsagent.MCPCommand, root string) {
+	t.Helper()
+	if cmd.Command != "" || len(cmd.Args) != 0 {
+		t.Fatalf("Python-unavailable descriptor has a stdio command: %+v", cmd)
+	}
+	if !filepath.IsAbs(cmd.Plugin) {
+		t.Fatalf("hosted plugin root must be absolute: %q", cmd.Plugin)
+	}
+	for _, path := range []string{cmd.Plugin, filepath.Join(cmd.Plugin, ".claude-plugin", "plugin.json"), filepath.Join(cmd.Plugin, "runtime.json"), filepath.Join(cmd.Plugin, "bin", "ws-mcp-launcher.py")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("hosted package path %q is unusable: %v", path, err)
+		}
+	}
+	for name, want := range map[string]string{
+		"WS_MCP_PROJECT_ROOT":   root,
+		"WS_MCP_HOSTED_PACKAGE": "1",
+		"WS_MCP_CLI_NAME":       "wsflow-cli",
+		"WS_MCP_NAMESPACE":      "wsflow",
+		"WS_MCP_NO_AGENT":       "0",
+		"WS_RSRC_ROOT":          filepath.Join(cmd.Plugin, "rsrc"),
+		"WS_SKILLS_ROOT":        filepath.Join(cmd.Plugin, "skills"),
+	} {
+		if got := cmd.Env[name]; got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	for _, name := range []string{"WS_MCP_SETUP_TOOL", "WS_MCP_CONFIG_MANIFESTS"} {
+		if strings.TrimSpace(cmd.Env[name]) == "" {
+			t.Errorf("hosted descriptor has blank %s", name)
+		}
+	}
+	for _, path := range strings.Split(cmd.Env["WS_MCP_CONFIG_MANIFESTS"], ";") {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("hosted config manifest %q is unusable: %v", path, err)
+		}
+	}
+}
+
+func TestAgentMCPCommandWithoutPython(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		invalidOverride bool
+	}{
+		{name: "absent_interpreters"},
+		{name: "invalid_override_with_python3_on_PATH", invalidOverride: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WS_CACHE_HOME", t.TempDir())
+			t.Setenv("WS_CONFIG_HOME", t.TempDir())
+			t.Setenv("WS_MCP_PROJECT_ROOT", filepath.Join(t.TempDir(), "inherited-lead"))
+			root := t.TempDir()
+			agentMCPNoPythonEnv(t, tc.invalidOverride)
+			cmd, err := agentMCPCommand(root, "0.57.1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertAgentMCPHostedMetadata(t, cmd, root)
+
+			t.Run("werk", func(t *testing.T) {
+				cmd, err := agentDaemonMCP(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertAgentMCPHostedMetadata(t, cmd, root)
+				for _, name := range []string{"WS_CACHE_HOME", "WS_CONFIG_HOME"} {
+					want, err := filepath.Abs(os.Getenv(name))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := cmd.Env[name]; got != want {
+						t.Errorf("Werk %s = %q, want %q", name, got, want)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestAgentMCPCommandFailsWithoutBuildInputs(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
@@ -361,25 +476,40 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 	runner.Start(nil)
 	defer runner.Close()
 	host := runnerProxyHost(t, runner)
+	var cmd wsagent.MCPCommand
+	if !t.Run("command_without_python", func(t *testing.T) {
+		agentMCPNoPythonEnv(t, false)
+		var err error
+		cmd, err = agentMCPCommand(root, "0.57.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertAgentMCPHostedMetadata(t, cmd, root)
+	}) {
+		return
+	}
+	// Keep the caller's Git-capable environment after the isolated Python lookup.
+	env := cmd.Env
+	for name, value := range map[string]string{
+		"PATH":                     os.Getenv("PATH"),
+		"SystemRoot":               os.Getenv("SystemRoot"),
+		"WS_CACHE_HOME":            cache,
+		"WS_CONFIG_HOME":           configHome,
+		"WS_MCP_NO_DASHBOARD":      "1",
+		wsagent.EnvAllowedTools:    strings.Join(wsagent.AgentWSTools, ","),
+		wsagent.EnvAgentSessionKey: key,
+		wsagent.EnvPiToken:         "worker-token",
+		wsagent.EnvPiEndpoint:      route.URL,
+	} {
+		env[name] = value
+	}
 	session, err := host.Accept(wsdashboard.ProxyHello{
 		Mode:        wsdashboard.ProxyModeMCP,
 		Version:     "0.50.8",
 		Cwd:         root,
 		ProjectRoot: root,
 		OwnerPID:    os.Getpid(),
-		Env: map[string]string{
-			// Project config identity runs Git in the caller environment.
-			"PATH":                     os.Getenv("PATH"),
-			"SystemRoot":               os.Getenv("SystemRoot"),
-			"WS_CACHE_HOME":            cache,
-			"WS_CONFIG_HOME":           configHome,
-			wsrsrc.EnvRsrcRoot:         os.Getenv(wsrsrc.EnvRsrcRoot),
-			"WS_MCP_NO_DASHBOARD":      "1",
-			wsagent.EnvAllowedTools:    strings.Join(wsagent.AgentWSTools, ","),
-			wsagent.EnvAgentSessionKey: key,
-			wsagent.EnvPiToken:         "worker-token",
-			wsagent.EnvPiEndpoint:      route.URL,
-		},
+		Env:         env,
 	})
 	if err != nil {
 		t.Fatal(err)
