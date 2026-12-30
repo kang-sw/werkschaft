@@ -8,8 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestBashDarwinIntegration(t *testing.T) {
@@ -116,6 +119,33 @@ func TestBashDarwinCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBashDarwinWrapperExit(t *testing.T) {
+	// The wrapper exits before its child closes the diagnostic pipe.
+	// Cmd.Wait stops the context watcher as soon as it reaps the wrapper.
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "/bin/sleep 300 & exit 0")
+	cmd.Env = []string{}
+	cmd.Stderr = &bashOutput{}
+	wait, err := startBashCheck(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgid := cmd.Process.Pid
+	defer func() {
+		if t.Failed() {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	}()
+	if _, err := wait(); !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("wrapper wait: %v", err)
+	}
+	wstestutil.Wait(t, "wrapper process group gone", func() (bool, string) {
+		err := syscall.Kill(-pgid, 0)
+		return err == syscall.ESRCH, fmt.Sprintf("pgid=%d probe=%v", pgid, err)
+	})
 }
 
 func TestBashDarwinStorePath(t *testing.T) {

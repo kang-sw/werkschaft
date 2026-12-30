@@ -103,11 +103,8 @@ func invokesShopt(script string) bool {
 				i++
 			}
 			if here {
-				delim, next, ok := thinSSHParseHeredocDelimiter(script, i)
-				if !ok {
-					// Bash does not expand a literal $ in a delimiter.
-					delim = script[i:next]
-				}
+				next := bashWordEnd(script, i)
+				delim := bashHeredocDelimiter(script[i:next])
 				bodies = append(bodies, heredoc{delim, tabs})
 				i = next
 			} else {
@@ -152,6 +149,35 @@ func invokesShopt(script string) bool {
 		command = false
 	}
 	return false
+}
+
+// A heredoc delimiter undergoes quote removal without parameter expansion.
+// Both an empty quoted word and a literal dollar sign can end the body.
+func bashHeredocDelimiter(word string) string {
+	var delim strings.Builder
+	var quote byte
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		switch {
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		case quote != 0 && c == quote:
+			quote = 0
+		case c == '\\' && quote != '\'' && i+1 < len(word):
+			next := word[i+1]
+			if quote == '"' && strings.IndexByte("$`\\\"\n", next) < 0 {
+				delim.WriteByte(c)
+				continue
+			}
+			if next != '\n' {
+				delim.WriteByte(next)
+			}
+			i++
+		default:
+			delim.WriteByte(c)
+		}
+	}
+	return delim.String()
 }
 
 // Keep quotes and escapes in the raw word so only unquoted, unescaped

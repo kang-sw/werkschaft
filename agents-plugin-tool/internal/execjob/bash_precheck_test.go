@@ -42,6 +42,12 @@ func TestBashShopt(t *testing.T) {
 			t.Errorf("false exemption: %q", line)
 		}
 	}
+	for _, pair := range [][2]string{{"''", ""}, {"\"\"", ""}, {"\"$END\"", "$END"}, {"E'N'D", "END"}, {"E\\OF", "EOF"}} {
+		script := "cat <<" + pair[0] + "\nshopt\n" + pair[1] + "\n"
+		if invokesShopt(script+"fi\n") || !invokesShopt(script+"shopt -s extglob\necho @(a|b)\n") {
+			t.Errorf("wrong heredoc boundary: %q", script)
+		}
+	}
 	for _, line := range bashBrokenLines {
 		if invokesShopt(bashTrap+line) || invokesShopt("# shopt\n"+bashTrap+line) {
 			t.Errorf("exempted parse failure: %q", line)

@@ -19,6 +19,11 @@ func startBashCheck(cmd *exec.Cmd) (bashWait, error) {
 	}
 	return func() (int, error) {
 		err := cmd.Wait()
+		// Wait stops watching the context once the wrapper exits. Children
+		// may still hold its pipes. A nonzero exit also masks ErrWaitDelay.
+		if err != nil {
+			_ = cmd.Cancel()
+		}
 		return cmd.ProcessState.ExitCode(), err
 	}, nil
 }
