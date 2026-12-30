@@ -194,13 +194,15 @@ export function transferPanel(old: Element, fresh: Element, historical: Element 
   for (const child of Array.from(old.childNodes)) child.remove();
   for (const child of Array.from(fresh.childNodes)) move(old, child, null);
   fresh.remove();
-  // The retained shell keeps the reader's fold; the adopted parts follow it.
+  // Only the current sheet inherits the reader's fold. A new historical
+  // disclosure starts closed so its first open triggers the lazy body read.
   for (const shell of [old, history]) {
-    shell.toggleAttribute("data-open", open);
+    const expanded = shell === old && open;
+    shell.toggleAttribute("data-open", expanded);
     for (const button of [":scope > .entry-panel-head", ":scope > .entry-panel-tools > .pchev"]) {
-      shell.querySelector(button)?.setAttribute("aria-expanded", String(open));
+      shell.querySelector(button)?.setAttribute("aria-expanded", String(expanded));
     }
-    shell.querySelector(":scope > .entry-body")?.toggleAttribute("hidden", !open);
+    shell.querySelector(":scope > .entry-body")?.toggleAttribute("hidden", !expanded);
   }
 }
 

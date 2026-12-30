@@ -250,6 +250,9 @@
       if (name === "class" ? holdClass(a) !== holdClass(b) : a.getAttribute(name) !== b.getAttribute(name)) return false;
     }
     if (a.classList.contains("bpc-pill-slot")) return true;
+    // A hydrated history row can change inside an otherwise identical gap.
+    // Template children live in the fragment, outside childNodes.
+    if (a.tagName === "TEMPLATE" && a.hasAttribute("data-history-gap")) return a.content.isEqualNode(b.content);
     var ac = a.childNodes, bc = b.childNodes;
     if (ac.length !== bc.length) return false;
     for (i = 0; i < ac.length; i++) if (!holdSame(ac[i], bc[i])) return false;

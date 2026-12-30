@@ -32,6 +32,10 @@ func TestBoardHistoryGapRewriteBrowser(t *testing.T) {
 	runBoardJSONRichBrowser(t, "board-history-gap-rewrite")
 }
 
+func TestBoardJSONRetainedBrowser(t *testing.T) {
+	runBoardJSONRichBrowser(t, "board-json-retained")
+}
+
 func TestBoardJSONAnchorBrowser(t *testing.T) {
 	runBoardJSONRichBrowser(t, "board-json-anchor")
 }
@@ -84,6 +88,7 @@ A-->%s
 func runBoardJSONRichBrowser(t *testing.T, script string) {
 	t.Helper()
 	gapRewrite := script == "board-history-gap-rewrite"
+	retained := script == "board-json-retained"
 	anchor := script == "board-json-anchor"
 	viewTest := script == "board-json-view"
 	motion := script == "board-json-motion"
@@ -131,11 +136,6 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		defer mu.Unlock()
 		if op == "reset" || op == "sheet" || op == "closed" || op == "churn" || op == "ordered" {
 			history = false
-		}
-		rewriteIndex := 0
-		if strings.HasPrefix(op, "gap-rewrite-") {
-			fmt.Sscanf(op, "gap-rewrite-%d", &rewriteIndex)
-			op = "gap-rewrite"
 		}
 		switch op {
 		case "view-start", "view-reorder", "view-sheet", "view-invalid", "view-kind", "view-plain":
@@ -188,28 +188,63 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			for i := 1; i <= 24; i++ {
 				apply(fmt.Sprintf("<wb:topic name=\"runway\"><wb:reply>Runway row %02d. %s</wb:reply></wb:topic>", i, strings.Repeat("Context that keeps the questions below the fold. ", 8)))
 			}
-		case "selection":
-			// Keep e1 (reply or panel) keyed while changing its body and a
-			// sibling in the same publication. Panel versioning is tested separately.
+		case "selection", "selection-panel":
 			revision := st.Seq + 1
-			entry := &st.Topics[0].Entries[0]
-			// Preserve the sheet's other paragraphs. Markdown omits <p> for a lone paragraph.
-			_, rest, multi := strings.Cut(entry.Text, "\n\n")
-			entry.Text = fmt.Sprintf("Replacement %d.", revision)
-			if multi {
-				entry.Text += "\n\n" + rest
+			panel := ""
+			if op == "selection-panel" {
+				panel = fmt.Sprintf("<wb:panel name=\"report\" recap=\"Report\">Replacement %d.\n\n%s</wb:panel>", revision, strings.Repeat("Sheet content.\n\n", 15))
 			}
-			apply(fmt.Sprintf(`<wb:topic name="alpha"><wb:log>Sibling %d.</wb:log></wb:topic>`, revision))
+			apply(fmt.Sprintf("<wb:topic name=\"alpha\">%s<wb:reply>Sibling %d.</wb:reply></wb:topic>", panel, revision))
+		case "edit-ask":
+			apply(fmt.Sprintf("<wb:patch id=\"1\"><wb:title>Revised choice %d</wb:title></wb:patch><wb:topic name=\"alpha\"><wb:reply>Ask sibling %d</wb:reply></wb:topic>", st.Seq+1, st.Seq+1))
+		case "retained":
+			history = true
+			st = &wswhiteboard.State{}
+			for i := 0; i < 12; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"other-%d\"><wb:reply>Other topic %d</wb:reply></wb:topic>", i, i))
+			}
+			for i := 1; i <= wswhiteboard.DisplayTail+4; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:reply>Reading **row %02d**</wb:reply></wb:topic>", i))
+			}
+		case "slide":
+			// One oversized publication. Consecutive logs share a single fold,
+			// keeping the row budget independent of the server's entry cap.
+			var batch strings.Builder
+			for i := 1; i <= wswhiteboard.DisplayTail+1; i++ {
+				fmt.Fprintf(&batch, "<wb:log>Progress %d</wb:log>", i)
+			}
+			apply("<wb:topic name=\"alpha\">" + batch.String() + "<wb:reply>Slide complete</wb:reply></wb:topic>")
+			// Apply leaves Entry.Seq unset here. Stamp only this new
+			// batch so BuildView exercises the same live cutoff as the DB.
+			for _, topic := range st.Topics {
+				if topic.Name == "alpha" {
+					entries := topic.Entries[len(topic.Entries)-wswhiteboard.DisplayTail-2:]
+					for i := range entries {
+						entries[i].Seq = st.Seq
+					}
+				}
+			}
+		case "gap-history":
+			history = true
+			st = &wswhiteboard.State{}
+			for i := 0; i < 30; i++ {
+				if i == 15 {
+					apply("<wb:topic name=\"alpha\"><wb:add class=\"policy\"><wb:title>Original choice</wb:title><wb:option>A</wb:option></wb:add></wb:topic>")
+					apply("<wb:answer id=\"1\" value=\"a\">Choose A</wb:answer>")
+				}
+				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:reply>History %d</wb:reply></wb:topic>", i))
+			}
 		case "metadata":
 			st.Seq++
 			st.Topics[0].Recap = "Metadata changed"
 		case "gap-rewrite":
-			st.Topics[0].Entries[rewriteIndex].Text = "Rewritten history reader"
+			// Isolate the derived title from the extra event a patch would
+			// append. Only the inert gap changes in the server timeline.
 			st.Seq++
+			st.Items[0].Title = "Revised history choice"
+			st.Items[0].Changed = st.Seq
 		case "rewrite":
-			tick++
-			st.Topics[0].Entries[1].Text = fmt.Sprintf("Rewritten exposed row %d", tick)
-			st.Seq++
+			apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>New current line %d</wb:log></wb:topic>", st.Seq+1))
 		case "answer":
 			apply("<wb:answer id=\"1\" value=\"a\">Choose A</wb:answer>")
 		case "items":
@@ -225,11 +260,15 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		case "reset":
 			st = &wswhiteboard.State{}
 			apply("<wb:topic name=\"alpha\"><wb:reply panel=\"report\">Stable **reply**</wb:reply><wb:log>Initial log</wb:log></wb:topic>")
+		case "pair-start":
+			history = true
+			st = &wswhiteboard.State{}
+			// Create the topic first so its state event cannot separate the
+			// dangling reply from the first matching future panel.
+			apply(`<wb:topic name="alpha"><wb:log>Before pairing</wb:log></wb:topic>`)
+			apply(`<wb:topic name="alpha"><wb:reply panel="report">Stable **reply**</wb:reply></wb:topic>`)
 		case "pair":
 			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report\">Stable panel</wb:panel></wb:topic>")
-		case "unpair":
-			st.Topics[0].Entries[0].ForPanel = ""
-			st.Seq++
 		case "ordered":
 			st = &wswhiteboard.State{}
 			apply(`<wb:topic name="alpha"><wb:panel name="report" recap="Report">Ordered sheet.` + "\n\n" + strings.Repeat("Sheet content.\n\n", 15) + "</wb:panel></wb:topic>")
@@ -260,7 +299,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		default:
 			apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>Append %d</wb:log></wb:topic>", tick))
 		}
-		// Pairing and sheet scenarios hold membership steady; history deliberately
+		// Sheet scenarios hold membership steady; history deliberately
 		// keeps separate batches so deferred history and folds remain real.
 		if !history && op != "metadata" && op != "reverse" && op != "both-headers" {
 			for i := range st.Topics {
@@ -336,13 +375,15 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		f.d.index.Nudge("boardsession", f.project)
 		f.d.index.Settle()
 	}
-	if anchor || viewTest || motion {
+	if anchor || viewTest || motion || retained {
 		// Use the live canvas for anchor checks and live-to-live session swaps.
 		writeSnapshot(t, f.dir, "boardsession", &wslive.Snapshot{
 			SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 		})
 	}
-	if motion {
+	if retained {
+		publish("retained")
+	} else if motion {
 		publish("motion")
 	} else if anchor {
 		publish("anchor")
@@ -369,7 +410,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 	defer controls.Close()
 	var ctx context.Context
 	var cancel context.CancelFunc
-	if anchor || viewTest || motion {
+	if anchor || viewTest || motion || retained {
 		ctx, cancel = wstestutil.WaitContext(t)
 	} else {
 		ctx, cancel = context.WithTimeout(context.Background(), 240*time.Second)

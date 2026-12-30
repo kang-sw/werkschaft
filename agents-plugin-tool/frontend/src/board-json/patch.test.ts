@@ -889,6 +889,40 @@ test("draft-free reset does not clear a typed conflict or its copyable state", (
   assert.equal(resets, 0);
 });
 
+test("a static reply label update skips layout only for an unchanged reply bar and placement", () => {
+  const { prev } = boardFixture([]);
+  prev.nodes.topic!.children = ["head", "live", "treply"];
+  prev.nodes.head = { kind: "head", ref: "title", match: ".tophead" };
+  prev.nodes.treply = { kind: "static", ref: "bar", match: ".wb-treply" };
+  const renamed = structuredClone(prev);
+  renamed.th = "0000000000000002";
+  renamed.label = "Revised title";
+  renamed.nodes.head!.ref = "new-title";
+  renamed.nodes.treply!.ref = "new-bar";
+  assert.deepEqual(boardJson.boardUpdateFacts(prev, renamed), { layout: false, arrivals: [] });
+
+  function requiresLayout(change: (topic: TopicProjection) => void) {
+    const next = structuredClone(renamed);
+    change(next);
+    assert.equal(boardJson.boardUpdateFacts(prev, next).layout, true);
+  }
+  requiresLayout(t => { t.label = prev.label; });
+  requiresLayout(t => { t.name = "another"; });
+  requiresLayout(t => { t.closed = true; });
+  requiresLayout(t => { t.nodes.treply!.match = ".other"; });
+  requiresLayout(t => { t.nodes.treply!.kind = "input"; });
+  requiresLayout(t => { t.nodes.treply!.children = ["preview"]; });
+  requiresLayout(t => { t.nodes.treply!.slots = ["body"]; });
+  requiresLayout(t => { t.nodes.topic!.children = ["head", "treply", "live"]; });
+  requiresLayout(t => { t.nodes.topic!.ref = "updated-shell"; });
+  requiresLayout(t => { t.nodes.live!.ref = "changed-sibling"; });
+  const missing = structuredClone(prev);
+  missing.nodes.topic!.children!.pop();
+  delete missing.nodes.treply;
+  assert.equal(boardJson.boardUpdateFacts(missing, renamed).layout, true);
+  assert.equal(boardJson.boardUpdateFacts(renamed, missing).layout, true);
+});
+
 test("history order changes affect layout independently of applied items", () => {
   const { prev } = boardFixture([]);
   prev.entries_order = ["e1", "e2"];
@@ -1339,7 +1373,7 @@ function transitionFixture() {
     next.nodes.e1!.ref = "historical";
     next.nodes.e2 = { kind: "entry", ref: "current", match: "#e2" };
     next.nodes.e3 = { kind: "entry", ref: "log", match: "#e3" };
-    putFragment(dict, "historical", panel("e1", false));
+    putFragment(dict, "historical", panel("e1", false, false));
     putFragment(dict, "current", panel("e2", true, open));
     putFragment(dict, "log", '<article id="e3" data-entry="e3">safe</article>');
     return next;
@@ -1499,6 +1533,34 @@ test("a transferred panel keeps the reader's fold on its header, chevron and bod
       assert.equal(shell.querySelector(button)?.getAttribute("aria-expanded"), String(open), button);
     }
     assert.equal(shell.querySelector(":scope > .entry-body")?.hasAttribute("hidden"), !open);
+  }
+});
+
+test("a newly historical panel starts closed whether projected or outside the tail", () => {
+  for (const projected of [true, false]) {
+    const { section, stats, receive, version } = transitionFixture();
+    const current = elementById(section, "p1"), article = elementById(section, "e1");
+    const body = current.querySelector(".entry-body")!;
+    const next = version();
+    if (!projected) {
+      delete next.nodes.e1;
+      delete next.entries.e1;
+      next.entries_order.shift();
+    }
+    receive({ topic_upserts: { alpha: next } }).write();
+    assert.deepEqual([stats.slow, stats.fallback], [0, 0]);
+    assert.equal(elementById(section, "e1"), article);
+    assert.equal(elementById(section, "p1"), current);
+    assert.equal(current.parentNode?.id, "e2");
+    const history = article.querySelector(".entry-panel")!;
+    assert.equal(history.querySelector(".entry-body"), body);
+    for (const shell of [current, history]) {
+      const open = shell === current;
+      assert.equal(shell.hasAttribute("data-open"), open);
+      assert.equal(shell.querySelector(".entry-body")?.hasAttribute("hidden"), !open);
+      assert.equal(shell.querySelector(".entry-panel-head")?.getAttribute("aria-expanded"), String(open));
+      assert.equal(shell.querySelector(".pchev")?.getAttribute("aria-expanded"), String(open));
+    }
   }
 });
 
