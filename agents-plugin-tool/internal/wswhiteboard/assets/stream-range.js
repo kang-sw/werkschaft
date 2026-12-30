@@ -184,6 +184,7 @@
       return pageCapture(h, gap, rows, explicit && flight);
     }
     function insert() {
+      currentPageEntries(rows, flight && flight.entries);
       var check = pageInsert(h, gap, up, res, rows, added, flight && flight.budget.saved);
       if (flight) {
         flight.applied = true;
@@ -438,6 +439,7 @@
     var name = owner.getAttribute('data-topic'), gap = bounded() && name ? seekGap(owner, seq) : null;
     if (!gap) return Promise.resolve(null);
     var h = gap.closest('.wb-history'), state = rangeIdentity(gap), more = {};
+    var entries = rollingHosts.get(h)?.refresh?.done;
     function ask(query, act) {
       return rangeRead(query, h._wbRollingOwner).then(function (res) {
         if (!live()) return null;
@@ -456,7 +458,10 @@
         more[side] = rangeMore(gap, side === 'older', name, next);
         return place(res);
       });
-      if (cut) seekSplit(h, gap, seq, cut);
+      if (cut) {
+        currentPageEntries(cut.rows, entries);
+        seekSplit(h, gap, seq, cut);
+      }
       return locate();
     }
     return ask('name=' + encodeURIComponent(name) + '&before=' + (seq + 1) + '&limit=' + RANGE_PAGE + '&stubs=1', place);

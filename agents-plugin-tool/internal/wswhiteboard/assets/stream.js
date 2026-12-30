@@ -425,7 +425,17 @@
     if (rollingHosts.has(h)) { queueRolling(h); return; }
     h._wbRollingOwner = 'history-host:' + (++rollingSequence);
     liveOwners.add(h._wbRollingOwner);
-    rollingHosts.set(h, { rows: new Map(), leased: new Set(), touched: new Set(), dirty: new Set(), watches: new Map(), anchors: new Set(), held: false });
+    // A cached segment can return with new DOM identities at the same
+    // revision. Only trust its off-tail rows until the topic first changes.
+    var mountedTh = h.closest('.topic')?.getAttribute('data-th');
+    if (mountedTh && bounded()) {
+      rememberEntries(h, []);
+      var record = unfolded.get(topicKeyOf(h));
+      if (record && record.initialTh === undefined) record.initialTh = mountedTh;
+      if (record && record.initialTh !== mountedTh) mountedTh = null;
+    }
+    rollingHosts.set(h, { mountedTh: mountedTh, rows: new Map(), leased: new Set(), touched: new Set(),
+      dirty: new Set(), watches: new Map(), anchors: new Set(), held: false });
     queueRolling(h);
   }
   // A skipped subtree may render again at exactly its old size, with no resize.

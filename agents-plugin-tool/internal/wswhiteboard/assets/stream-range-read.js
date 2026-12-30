@@ -238,6 +238,7 @@
       var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + before : '&after=' + after) + '&limit=' + limit + '&stubs=1';
       function read(retry) {
         budget.left--;
+        flight.entries = rollingHosts.get(h)?.refresh?.done;
         return flightRead(flight, query, h._wbRollingOwner).then(function (res) {
           if (rangeFlights.get(gap) === flight && h.isConnected === false) releasePending(h);
           if (!current() || !attached()) return;
@@ -424,13 +425,27 @@
     if (!bounded()) return;
     var h = section.querySelector('.wb-history'), rec = h && rollingHosts.get(h);
     if (!rec || topicKeyOf(h) !== after.name) return;
+    if (!rec.refresh && rec.mountedTh && rec.mountedTh === after.th) return;
     var binding = rangeBinding(h);
-    if (!rec.refresh || rec.refresh.binding !== binding || rec.refresh.th !== after.th) {
+    // Releasing a selected tail leaf can advance data-th to an already
+    // requested revision. Keep its completed and deferred entry identities.
+    if (rec.refresh && rec.refresh.th === after.th && rec.refresh.board === rangeBoard()) {
+      rec.refresh.binding = binding;
+    } else {
       cancelEntryRefresh(h, rec);
-      rec.refresh = { name: after.name, th: after.th, binding: binding, patch: patch,
+      rec.refresh = { name: after.name, th: after.th, board: rangeBoard(), binding: binding, patch: patch,
         tail: after.entries, done: new WeakSet(), deferred: new Set() };
     }
     queueEntryRefresh(h, rec);
+  }
+  // Record only the newly admitted nodes before a fold merges with an
+  // older row. A newer revision owns a different WeakSet, even if a
+  // deferred patch has left the section's data-th unchanged.
+  function currentPageEntries(rows, done) {
+    if (!done) return;
+    rows.forEach(function (row) {
+      row.querySelectorAll('.wb-entry[data-entry]').forEach(function (entry) { done.add(entry); });
+    });
   }
   function queueEntryRefresh(h, rec) {
     var state = rec.refresh;

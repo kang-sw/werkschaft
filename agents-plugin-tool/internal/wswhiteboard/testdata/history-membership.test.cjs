@@ -3,12 +3,12 @@ const { test, assert, createHarness, defaultStreamBundle, topicHtml, makeRowsRan
 
 function world() {
   const h = createHarness(defaultStreamBundle().replace('window.wbHistory = {',
-    'window.evictRow = makeSpacer; window.wbHistory = {'));
+    'window.evictRow = makeSpacer; window.loadRange = rangeLoad; window.wbHistory = {'));
   const history = h.window.wbHistory, reads = [];
   h.document.documentElement.setAttribute('data-board-incarnation', 'one');
   h.window.wbHistoryRange = query => new Promise(resolve => reads.push({ query, resolve }));
-  function mount(anchor, rows = '', lazy = true) {
-    const html = topicHtml('t', { noGap: !lazy, lazy, gapCount: anchor - 1, anchor, anchorH: 1200 })
+  function mount(anchor, rows = '', lazy = true, th) {
+    const html = topicHtml('t', { th, noGap: !lazy, lazy, gapCount: anchor - 1, anchor, anchorH: 1200 })
       .replace('data-lazy="1"', 'data-lazy="1" data-after="0" data-before="' + anchor + '"')
       .replace(rowHtml(anchor, 1200), rows + rowHtml(anchor, 1200));
     const board = h.mount(html), section = board.querySelector('.topic'), host = section.querySelector('.wb-history');
@@ -94,6 +94,51 @@ test('a stale or stalled range cannot continue restoring or change the new board
     await answer(0, 451, 500, stale === 'cursor' ? {first_seq: 501, last_seq: 501} : {});
     assert.equal(reads.length, 1, stale);
     assert.equal(fresh.host.querySelectorAll('.wb-entry').length, 1, stale);
+  }
+});
+
+test('fresh history reads cover only the revision that requested them', async () => {
+  for (const overtaken of [false, true]) {
+    const { h, history, mount, reads, answer, settle } = world();
+    const { section, host } = mount(10, rowHtml(9), true, 'mounted');
+    await settle();
+    const original = host.querySelector('.timeline-row');
+    h.seenMap.set(original, {visible: true});
+    const patched = [];
+    function refresh(th) {
+      history.refreshEntries(section, {name: 't', th, entries: {e10: {}}}, node => {
+        patched.push(node);
+        return {deferred: false, mutations: 0};
+      });
+    }
+    refresh('mounted');
+    await settle();
+    assert.equal(reads.length, 0, 'fresh mount');
+    h.seenMap.set(original, {visible: false});
+    refresh('a');
+    await settle();
+    assert.ok(h.window.loadRange(host, host.querySelector('.history-gap'), 'up'));
+    assert.equal(reads[0].query, 'name=t&before=10&limit=50&stubs=1');
+    // A selected tail can hold data-th at "mounted" across both revisions.
+    if (overtaken) refresh('b');
+    await answer(0, 1, 9);
+    const row = host.querySelector('.timeline-row'), live = row.querySelector('.wb-entry');
+    assert.equal(live.id, 'e1');
+    h.seenMap.set(row, {visible: true});
+    h.watches.find(w => w.node === row && !w.unwatched).opt.onChange({visible: true});
+    await settle();
+    if (!overtaken) {
+      assert.equal(reads.length, 1, 'no second read on page reveal');
+      refresh('b');
+      await settle();
+    }
+    assert.equal(reads[1].query, 'name=t&before=2&limit=50');
+    await answer(1, 1, 1);
+    assert.deepEqual(patched, [live]);
+    section.setAttribute('data-th', 'b');
+    refresh('b');
+    await settle();
+    assert.equal(reads.length, 2, 'releasing a held tail keeps current entries');
   }
 });
 
