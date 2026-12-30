@@ -674,6 +674,9 @@
           "branch": "impl/develop/poem-plow-slam"
         }
       }
+    },
+    "261230-feat-harness-cli-one-click-install": {
+      "registered_at": "2026-12-30T01:26:21Z"
     }
   }
 }
