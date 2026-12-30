@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -492,6 +493,20 @@ func (c *conv) stopProcessEvidence(reason string) error {
 // names label (a trigger such as superseded_core) after the reason. The
 // label is never persisted: the registration records reason alone.
 func (c *conv) stopProcessLabelled(reason, label string) error {
+	return c.stopProcessCaused(reason, label, context.Canceled)
+}
+
+// stopFailedProcess drops a process that failed on its own. Nobody asked to
+// stop, so a pending executor handoff is superseded rather than aborted and
+// keeps its mechanical continuation. An unretired holder still blocks the
+// replacement launch.
+func (c *conv) stopFailedProcess() {
+	_ = c.stopProcessCaused("", "", errSummarySuperseded)
+}
+
+// stopProcessCaused is stopProcessLabelled with the cause that ends a pending
+// compaction summary.
+func (c *conv) stopProcessCaused(reason, label string, summaryCause error) error {
 	// Superseded Core recycling also records idle_timeout, but must
 	// revoke the old bearer and resume on a fresh host. Only the idle
 	// timer may park or defer a stop for an admitted tools/call.
@@ -509,7 +524,7 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 		return errTreeRetainedSummary
 	}
 	c.escalationProcessEnded()
-	c.cancelSummaryRotation()
+	c.cancelSummaryRotation(summaryCause)
 	if c.openCutCommand() && !c.closedMirror.Load() && !c.quitting {
 		c.abandonStandaloneCut(compactStopProcessText(reason))
 	}

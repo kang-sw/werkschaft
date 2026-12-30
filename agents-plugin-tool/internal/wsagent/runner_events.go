@@ -409,7 +409,7 @@ func (c *conv) handle(ev Event) {
 		}
 		c.setStatus(func() { c.lastErr = ev.Fatal.Error() })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, ev.Fatal)
-		c.stopProcess("")
+		c.stopFailedProcess()
 		c.notifyProcessCrash()
 	case ev.TurnStart:
 		c.summaryStart(ev)
