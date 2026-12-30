@@ -203,6 +203,9 @@ type StartSpec struct {
 	// resolve per-turn config directly. Nil when the runner disables session
 	// config lookup (for example, a private fixed-profile runner).
 	sessionConfig func() (wsconfig.Options, wsconfig.SessionReader, string)
+	// fsPipeEnabled is this launch's opt-in snapshot for native approvals.
+	// MCP must independently resolve the live gate at invocation time.
+	fsPipeEnabled bool
 
 	// reattachedPromptAfter is the holder sequence before the worker's
 	// outstanding daemon-sent prompt. Nil means there is no such prompt.
