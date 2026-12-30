@@ -436,16 +436,24 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       for (let attempt = 1; attempt <= 4; attempt++) {
         await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
         assert.equal(await page.locator('.overview-preview-stage').getAttribute('aria-busy'), 'true');
-        await page.evaluate(() => window.__stubGate.resolvers.shift()());
-        await page.waitForFunction(n => {
-          const st = window.__testApi.stubStatus();
-          return st.fails === n && !st.inflight;
-        }, attempt);
-        const state = await page.evaluate(() => ({
-          loading: !document.querySelector('.d-ov-loading').hidden,
-          busy: document.querySelector('.overview-preview-stage').getAttribute('aria-busy'),
-          top: document.getElementById('bcol').scrollTop,
-        }));
+        // Observe the shared request at settlement. A later frame may
+        // already have started another retry for the wanted stub.
+        const { fetches, status, state } = await page.evaluate(async () => {
+          const request = window.__testApi.loadStubs();
+          window.__stubGate.resolvers.shift()();
+          await request;
+          return {
+            fetches: window.__stubGate.fetches.length,
+            status: window.__testApi.stubStatus(),
+            state: {
+              loading: !document.querySelector('.d-ov-loading').hidden,
+              busy: document.querySelector('.overview-preview-stage').getAttribute('aria-busy'),
+              top: document.getElementById('bcol').scrollTop,
+            },
+          };
+        });
+        assert.equal(fetches, attempt);
+        assert.deepEqual(status, { fails: attempt, inflight: false });
         assert.deepEqual(state, { loading: attempt < 4, busy: attempt < 4 ? 'true' : null, top });
         if (attempt < 4) await page.evaluate(() => { window.__testApi.loadStubs(); });
       }
