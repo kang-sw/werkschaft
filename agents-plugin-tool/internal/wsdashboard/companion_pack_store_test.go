@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -376,19 +377,45 @@ func TestCompanionPackIOCounts(t *testing.T) {
 		t.Fatalf("cold auth stats=%d reads=%d", afterStats-beforeStats, afterReads-beforeReads)
 	}
 	opens, stats, dirs = 0, 0, 0
-	for _, suffix := range []string{"", "/one/pack.json", "/one/assets/model.vrm"} {
-		if w := companionTestRequest(d, cookie, http.MethodGet, companionPacksRoute+suffix, ""); w.Code != http.StatusOK {
-			t.Fatalf("warm %s: %d %s", suffix, w.Code, w.Body)
+	for _, tc := range []struct {
+		method, suffix string
+	}{
+		{http.MethodGet, ""},
+		{http.MethodGet, "/one/pack.json"},
+		{http.MethodHead, "/one/assets/model.vrm"},
+	} {
+		w := companionTestRequest(d, cookie, tc.method, companionPacksRoute+tc.suffix, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("warm %s %s: %d %s", tc.method, tc.suffix, w.Code, w.Body)
+		}
+		if tc.method == http.MethodHead && w.Body.Len() != 0 {
+			t.Fatalf("warm HEAD %s returned %d bytes", tc.suffix, w.Body.Len())
 		}
 	}
 	if opens != 0 || stats != 0 || dirs != 0 {
-		t.Fatalf("warm opens=%d stats=%d readdir=%d", opens, stats, dirs)
+		t.Fatalf("warm metadata/HEAD opens=%d stats=%d readdir=%d", opens, stats, dirs)
+	}
+	opens, stats, dirs = 0, 0, 0
+	w := companionTestRequest(d, cookie, http.MethodGet, companionPacksRoute+"/one/assets/model.vrm", "")
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), syntheticVRM1GLB()) {
+		t.Fatalf("first model GET: %d %s", w.Code, w.Body)
+	}
+	if opens != 3 || stats != 3 || dirs != 0 {
+		t.Fatalf("first model GET opens=%d stats=%d readdir=%d", opens, stats, dirs)
+	}
+	opens, stats, dirs = 0, 0, 0
+	w = companionTestRequest(d, cookie, http.MethodGet, companionPacksRoute+"/one/assets/model.vrm", "")
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), syntheticVRM1GLB()) {
+		t.Fatalf("repeat model GET: %d %s", w.Code, w.Body)
+	}
+	if opens != 0 || stats != 0 || dirs != 0 {
+		t.Fatalf("repeat model GET opens=%d stats=%d readdir=%d", opens, stats, dirs)
 	}
 	warmStats, warmReads := companionAuthIOCounts()
 	if warmStats-afterStats != 0 || warmReads-afterReads != 0 {
 		t.Fatalf("warm auth stats=%d reads=%d", warmStats-afterStats, warmReads-afterReads)
 	}
-	t.Log("pack store cold: 6 opens (missing sidecar and clips-v2), 4 stats, 1 ReadDir. Warm: zero on catalog, manifest and asset.")
+	t.Log("pack store cold: 6 opens (missing sidecar and clips-v2), 4 stats, 1 ReadDir. Warm catalog, manifest and asset HEAD: zero; first model GET: 3 opens, 3 stats, zero ReadDir; repeat model GET: zero.")
 	t.Log("auth credential revalidation: 1 stat and 1 file read. Warm: zero stats and zero file reads per 2 s window.")
 }
 
