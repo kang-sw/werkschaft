@@ -137,8 +137,9 @@
       };
     }
     mainStream = st;
-    // The server has dropped the request: the handler keeps what it cannot show yet.
-    function onCardOpen(event) { window.WsCardOpen.receive(rid, event, assetsSkewed); }
+    function onCardOpen(event) {
+      if (current()) window.WsCardOpen.receive(rid, event, assetsSkewed);
+    }
     function onOpenAIConsent(event) {
       if (!framed && current()) showOpenAIConsent(event);
     }
@@ -482,7 +483,10 @@
     // failures keep retrying at that cadence until absence is confirmed or
     // the stream can reopen with the hashes held then.
     function onGone() {
-      if (current()) routerStack?.reset();
+      if (current()) {
+        routerStack?.reset();
+        window.WsCardOpen?.reset();
+      }
       railNoteDisconnect();
       st.close();
       if (framed && rid) companionStream(false);
