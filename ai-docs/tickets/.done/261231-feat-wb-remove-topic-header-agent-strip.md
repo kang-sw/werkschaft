@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c0824cb948f8be3e
 sage-review-completeness-reviewed: c0824cb948f8be3e
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Remove Whiteboard Topic Header Clipped Live Agent Strip (`agentstrip`)
@@ -102,3 +103,11 @@ Run Go commands from `agents-plugin-tool/`.
 - Browser test `go test -tags browser -v ./internal/wswhiteboard -run '^TestTopicAgentBadgesBrowser$'` passes (headless only, using Home Mac Playwright env per `env.playwright-local-path` and the machine note `rule.no-windowed-electron-on-home-mac`, which explicitly keeps headless Playwright local), verifying `.wb-agent-strip` is absent (`0` elements) while `.wbag` badge/popover/history/session links pass.
 - Full `go test ./internal/wswhiteboard` passes with zero failures/regressions.
 - Confirm `agents-plugin-tool/internal/wswhiteboard/testdata/board-json-legacy/page.tmpl` has zero diff and `go test ./internal/wstestutil -run '^TestWindowsTestStaticGuards$'` passes (`internal/wstestutil/wstestutil_test.go#L206`).
+
+### Result (f7fd67bcff) - 2026-12-31
+
+- Landed: removed the `agentstrip` template and its call, and the three `.wb-agent-strip` CSS rules. Go and Playwright tests now assert the row is absent while the `.wbag` count, popover, history and session links still work. Appended compatibility Row #157 (T0 vs `v0.57.1`).
+- `frontend/src/board-json/testdata/golden-steps.json` was not listed in the phase but renders from the live templates, so it was regenerated; `testdata/board-json-legacy/page.tmpl` has zero diff.
+- `wb.agents.live` and `HasLiveAgent` are no longer rendered but are retained.
+- Verification: targeted and full `./internal/wswhiteboard`, `TestTopicAgentBadgesBrowser` and `TestTopicAgentBadgeSSEBrowser` passed headless with no skips; golden parity, static guards, i18n key usage, `npm run typecheck`, `npm test` (5889/5889) and `go vet` for darwin/linux/windows passed.
+- Review: lite (`code-review-lite` and `code-review-performance:medium`), both clean.
