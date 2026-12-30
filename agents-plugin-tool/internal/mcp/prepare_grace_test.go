@@ -82,7 +82,7 @@ func TestPrepareClone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if claimed, err := s.sessions.claimSessionWithPrepare(d, key, payload, "", "", nil, "", true); err != nil || claimed {
+		if claimed, err := s.sessions.claimSessionWithPrepare(d, key, payload, "", "", nil, "", false); err != nil || claimed {
 			t.Fatalf("clone collision claimed=%v err=%v", claimed, err)
 		}
 		assertPrepareLedgerKept(t, mustPrepareLedger(t, s.sessions, key), before)
