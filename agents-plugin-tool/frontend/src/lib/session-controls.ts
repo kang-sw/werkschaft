@@ -63,6 +63,16 @@ export interface ControlPlugin {
   status?: string;
 }
 
+export type PrepareMode = "off" | "shadow" | "warn" | "enforce";
+
+export interface PrepareState {
+  mode: PrepareMode;
+  // A session source may belong to an ancestor. Only the selected session can reset.
+  overridden: boolean;
+  pending?: boolean;
+  changed?: boolean;
+}
+
 export type WorkflowMode = "wsflow" | "vanilla";
 export type WorkflowPosture = "on" | "off";
 
@@ -77,6 +87,8 @@ export interface PanelState extends Selections {
   sidecarBusy: boolean;
   preRouterSupported: boolean;
   preRouterRevision?: number;
+  // Present only for an eligible live session with a valid config snapshot.
+  prepare?: PrepareState;
   workflowModeSupported?: boolean;
   workflowModeEffective?: WorkflowMode;
   workflowModeWorkspace?: WorkflowMode;
@@ -119,6 +131,8 @@ export interface PanelOptions {
   // Picks the SSH profile for remote desktop control. Never grants by itself.
   profile?: (name: string) => void;
   workflow?: (patch: WorkflowPatch) => void;
+  // Empty resets the selected session and sends no value on the wire.
+  prepare?: (mode: PrepareMode | "") => void;
   stop?: (key: RestartKey, held: boolean) => void;
   close: () => void;
   resize?: () => void;
