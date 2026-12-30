@@ -19,7 +19,8 @@ import (
 )
 
 // agentMCPCommand uses the configured hosted package, not the daemon's staged
-// executable or the worker's project directory. The starter supplies Python.
+// executable or the worker's project directory. Python is optional for HTTP
+// attach; an unavailable interpreter leaves only the hosted metadata.
 func agentMCPCommand(root, _ string) (wsagent.MCPCommand, error) {
 	cmd, err := hostedMCPCommand(root)
 	if err != nil {
@@ -28,7 +29,7 @@ func agentMCPCommand(root, _ string) (wsagent.MCPCommand, error) {
 	launcher := filepath.Join(cmd.Plugin, "bin", "ws-mcp-launcher.py")
 	python, prefix, err := agentMCPPython(os.Getenv(wsholder.PythonEnv), goruntime.GOOS == "windows", exec.LookPath)
 	if err != nil {
-		return wsagent.MCPCommand{}, err
+		return cmd, nil
 	}
 	cmd.Command = python
 	// --root would disable the launcher's exact serve --stdio proxy

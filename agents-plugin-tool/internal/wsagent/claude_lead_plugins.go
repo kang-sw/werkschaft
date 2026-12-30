@@ -62,7 +62,11 @@ func claudeLeadMCPConfig(spec StartSpec, staticAuth bool) ([]byte, error) {
 	case spec.MCPSession != nil:
 		entry = claudeHTTPServer(spec.MCPSession.URL, spec.MCPSession.Token, staticAuth)
 	case spec.WSMCP != nil:
-		entry = map[string]any{"type": "stdio", "command": spec.WSMCP.Command, "args": spec.WSMCP.Args, "env": spec.WSMCP.Env}
+		var err error
+		entry, err = claudeStdioServer(spec.WSMCP)
+		if err != nil {
+			return nil, fmt.Errorf("claude lead: no ws-mcp to attach: %w", err)
+		}
 	default:
 		cause := spec.Lead.WSMCPErr
 		if cause == nil {

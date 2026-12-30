@@ -119,7 +119,7 @@ type StartSpec struct {
 	// Close alone cannot prove that the child has released its state.
 	ephemeralChildStarted func(exited <-chan struct{})
 	// WSMCP is the ws-mcp server to attach, carrying the profile's ws tool
-	// allowlist; nil when the profile allows no ws tool.
+	// allowlist even without a stdio command; nil when the profile allows no ws tool.
 	WSMCP *MCPCommand
 	// MCPSession, when set, attaches the ws-mcp over the daemon's HTTP
 	// route (mcp_session.go) in place of WSMCP's command.
@@ -259,7 +259,8 @@ type LeadSpec struct {
 	FrameTrace string
 }
 
-// MCPCommand is a stdio MCP server's launch command.
+// MCPCommand carries hosted MCP metadata and an optional stdio launch command.
+// Empty Command and Args mean only HTTP or in-process attachment is available.
 type MCPCommand struct {
 	// PluginWarning is a runtime-only package fallback notice for this launch.
 	PluginWarning string `json:"-"`

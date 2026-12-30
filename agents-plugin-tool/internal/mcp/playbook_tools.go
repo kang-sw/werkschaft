@@ -217,12 +217,16 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			"absent); no separate playbook read is needed.", s.skillRef(name), s.runtimeNamespace()), nil
 	}
 	if name == "lead-use-mailbox" {
+		delivery := "The daemon delivers mail automatically to hosted sessions."
+		if s.conversation == "" && !s.connectionDescriptor().leadRender && s.hostedSessionKey() == "" {
+			delivery = fmt.Sprintf("The blocking `mailbox wait` CLI command for\n"+
+				"this session is `%s`.", mailboxWaitCommandVar(s, keyStr))
+		}
 		return fmt.Sprintf("# Use Mailbox (Retired)\n\n"+
 			"`%s` has been retired into the workflow manual's\n"+
 			"`### Peer leads` section. Apply it from the manual already in your lead\n"+
 			"instructions (or load it via `%s/workflow_manual` if absent); mailbox tool\n"+
-			"parameters come from `%s/doc`. The blocking `mailbox wait` CLI command for\n"+
-			"this session is `%s`.", s.skillRef(name), s.runtimeNamespace(), s.runtimeNamespace(), mailboxWaitCommandVar(s, keyStr)), nil
+			"parameters come from `%s/doc`. %s", s.skillRef(name), s.runtimeNamespace(), s.runtimeNamespace(), delivery), nil
 	}
 	if name == whiteboardViewsPlaybookName {
 		return s.readWhiteboardViews(keyStr)
