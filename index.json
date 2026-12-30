@@ -669,7 +669,14 @@
       "registered_at": "2026-12-30T08:29:39Z"
     },
     "261230-feat-ws-fs-pipe-awk-jq-sed-and-release-gates": {
-      "registered_at": "2026-12-30T10:50:24Z"
+      "registered_at": "2026-12-30T10:50:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-30T17:39:03Z"
+      }
     },
     "261230-feat-ws-fs-pipe-core-engine-and-mcp-tool": {
       "registered_at": "2026-12-30T10:50:18Z",
