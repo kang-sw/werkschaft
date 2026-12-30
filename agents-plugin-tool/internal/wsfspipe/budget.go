@@ -73,7 +73,7 @@ func newInvocationWithWatchdog(parent context.Context, opts Options, watch heapW
 	}
 	dir := opts.Dir
 	if runtime.GOOS == "windows" {
-		dir = normalizeWindowsPath(dir)
+		dir = nativeWindowsPath(dir)
 	}
 	// Abs/Join/Clean would erase link/.. before the guard and OS see it.
 	if !filepath.IsAbs(dir) || strings.IndexByte(dir, 0) >= 0 {

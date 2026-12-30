@@ -20,7 +20,7 @@ func TestPipelineWindowsShellDriveCdStat(t *testing.T) {
 	var checked []string
 	g := &pipelineGuard{path: func(p string) error { checked = append(checked, p); return nil }}
 	got := pipelineRun(t, wsfspipe.Options{Dir: dir, Guard: g, Script: `cd ` + pipelineQuote(shellDir) + `; stat -c '%s' ` + pipelineQuote(shellDir+"/input") + `; cat input; pwd`})
-	pipelineWant(t, got, "8\npayload\n"+strings.ToUpper(slash[:1])+slash[1:]+"\n")
+	pipelineWant(t, got, "8\npayload\n"+filepath.FromSlash(strings.ToUpper(slash[:1])+slash[1:])+"\n")
 	for _, p := range checked {
 		if !filepath.IsAbs(p) || filepath.VolumeName(p) == "" {
 			t.Fatalf("guard received unnormalized drive path %q", p)

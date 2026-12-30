@@ -39,16 +39,26 @@ func normalizeWindowsPath(path string) string {
 	return path
 }
 
+// nativeWindowsPath keeps VFS cwd and relative operands in native spelling.
+// Only shell drive syntax needs normalization; do not clean link/.. or change
+// the drive casing of an already-native path.
+func nativeWindowsPath(path string) string {
+	if strings.HasPrefix(path, "/") {
+		path = normalizeWindowsPath(path)
+	}
+	return strings.ReplaceAll(path, "/", "\\")
+}
+
 func driveLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 func (v *guardedVFS) absolute(raw string) (string, error) {
 	if runtime.GOOS == "windows" {
-		raw = normalizeWindowsPath(raw)
+		raw = nativeWindowsPath(raw)
 		// Drive-relative paths depend on process drive state and root-relative
 		// paths depend on the host drive. Neither is a command-scoped path.
-		if !filepath.IsAbs(raw) && (filepath.VolumeName(raw) != "" || strings.HasPrefix(raw, "/")) {
+		if !filepath.IsAbs(raw) && (filepath.VolumeName(raw) != "" || strings.HasPrefix(raw, "\\")) {
 			return "", fs.ErrInvalid
 		}
 	}

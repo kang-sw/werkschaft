@@ -225,22 +225,51 @@ func TestPipeVFSRawSymlinkParent(t *testing.T) {
 	pipeTestFile(t, root, "data", "lexical")
 	pipeTestFile(t, outside, "data", "physical")
 	pipeTestSymlink(t, sub, filepath.Join(root, "link"))
+	// Use an independent OS open of the exact uncleaned spelling as the
+	// handle oracle. Win32 resolves '..' lexically before following the link;
+	// Unix resolves it relative to the symlink target.
+	raw := filepath.FromSlash("link/../data")
+	expected := root + string(os.PathSeparator) + raw
+	reference, err := os.Open(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reference.Close()
+	referenceInfo, err := reference.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "physical"
+	if runtime.GOOS == "windows" {
+		want = "lexical"
+	}
+	referenceContent, err := io.ReadAll(reference)
+	if err != nil || string(referenceContent) != want {
+		t.Fatalf("raw OS open: %q want %q: %v", referenceContent, want, err)
+	}
 	g := &pipeTestGuard{}
 	i := pipeTestInvocation(t, root, g, nil)
 	var checked string
+	var opened bool
 	g.path = func(path string) error { checked = path; return nil }
+	g.opened = func(f *os.File, info fs.FileInfo) (string, error) {
+		opened = true
+		if !os.SameFile(referenceInfo, info) {
+			return "", fs.ErrPermission
+		}
+		return f.Name(), nil
+	}
 	r, err := i.vfs.Open("link/../data")
 	if err != nil {
 		t.Fatal(err)
 	}
 	content, err := io.ReadAll(r)
 	r.Close()
-	if err != nil || string(content) != "physical" {
-		t.Fatalf("cleaned before OS open: %q %v", content, err)
+	if err != nil || string(content) != want {
+		t.Fatalf("cleaned before OS open: %q want %q: %v", content, want, err)
 	}
-	expected := root + string(os.PathSeparator) + "link/../data"
-	if checked != expected {
-		t.Fatalf("raw path lost: %q want %q", checked, expected)
+	if checked != expected || !opened {
+		t.Fatalf("raw path or opened check lost: %q want %q, opened=%v", checked, expected, opened)
 	}
 }
 
@@ -424,5 +453,21 @@ func TestPipeVFSConcurrentAccess(t *testing.T) {
 	}
 	if result := i.finish(0); result.ExitCode != 0 {
 		t.Fatalf("concurrent access failed: %+v", result)
+	}
+}
+
+func TestPipeVFSNativeWindowsPath(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"/c/work/link/../file", "C:\\work\\link\\..\\file"},
+		{"/Z", "Z:\\"},
+		{"c:\\work\\link\\..\\file", "c:\\work\\link\\..\\file"},
+		{"c:/work/link/../file", "c:\\work\\link\\..\\file"},
+		{"c:relative", "c:relative"},
+		{"//server/share/link/../file", "\\\\server\\share\\link\\..\\file"},
+		{"relative/link/../file", "relative\\link\\..\\file"},
+	} {
+		if got := nativeWindowsPath(tc.raw); got != tc.want {
+			t.Errorf("%q -> %q want %q", tc.raw, got, tc.want)
+		}
 	}
 }

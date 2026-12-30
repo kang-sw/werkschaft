@@ -61,3 +61,44 @@ func TestPipeVFSWindowsShellDriveAdmission(t *testing.T) {
 		t.Fatalf("stat drive normalization: %v %v", info, err)
 	}
 }
+
+func TestPipeVFSWindowsNativeCwd(t *testing.T) {
+	dir := wstestutil.CanonicalTempDir(t)
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := pipeTestFile(t, sub, "data", "hello")
+	for _, cwd := range []string{dir, filepath.ToSlash(dir)} {
+		t.Run(cwd, func(t *testing.T) {
+			g := &pipeTestGuard{}
+			i := pipeTestInvocation(t, cwd, g, nil)
+			if i.vfs.Dir() != dir {
+				t.Fatalf("native cwd: %q want %q", i.vfs.Dir(), dir)
+			}
+			var checked string
+			g.path = func(path string) error { checked = path; return nil }
+			r, err := i.vfs.Open("sub/data")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			content, err := io.ReadAll(r)
+			if err != nil || string(content) != "hello" || checked != file {
+				t.Fatalf("native relative open: %q %v path=%q want %q", content, err, checked, file)
+			}
+			for _, raw := range []string{"sub/link/../data", filepath.ToSlash(dir) + "/sub/link/../data"} {
+				got, err := i.vfs.(*guardedVFS).absolute(raw)
+				want := sub + "\\link\\..\\data"
+				if err != nil || got != want {
+					t.Fatalf("raw segments: %q want %q: %v", got, want, err)
+				}
+			}
+			for _, raw := range []string{"C:relative", "/relative", "\\relative"} {
+				if _, err := i.vfs.Stat(raw); err == nil {
+					t.Fatalf("host-dependent path admitted: %q", raw)
+				}
+			}
+		})
+	}
+}
