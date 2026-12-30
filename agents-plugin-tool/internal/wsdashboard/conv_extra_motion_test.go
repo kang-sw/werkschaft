@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -116,5 +117,101 @@ func TestConvLiveAdditiveMotionAttributesAndExactTokens(t *testing.T) {
 	}
 	if strings.Contains(htmlEst, `data-tokens=`) {
 		t.Errorf("estimated turn summary must not emit exact data-tokens:\n%s", htmlEst)
+	}
+}
+
+func renderLiveActivity(t *testing.T, harness string, inProcess bool, lead wslive.Lead) string {
+	t.Helper()
+	session := liveSession("progress", "/p", testNow)
+	session.Harness, session.Hosted = harness, true
+	snap := liveSnap(testNow, lead)
+	snap.Adapter, snap.InProcessLive = harness, inProcess
+	v := buildSessionView(pageInputs{Session: session, Snapshot: snap, Now: testNow})
+	return string(mustRegions(t, v)[regionConvLive].HTML)
+}
+
+func TestConvLiveHostedMarker(t *testing.T) {
+	for _, harness := range []string{"claude", "codex", "agy", "pi"} {
+		t.Run(harness, func(t *testing.T) {
+			for _, inProcess := range []bool{true, false} {
+				// A hosted registration can outlive the in-process adapter.
+				html := renderLiveActivity(t, harness, inProcess, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}})
+				tag, _, _ := strings.Cut(html, ">")
+				if !strings.Contains(tag, `class="conv clive"`) || strings.Contains(tag, `data-live-hosted="1"`) != inProcess ||
+					(!inProcess && strings.Contains(tag, "data-live-hosted")) {
+					t.Errorf("InProcessLive=%t, got %s", inProcess, tag)
+				}
+			}
+		})
+	}
+}
+
+func TestConvLivePreparingAlongsideRunningCall(t *testing.T) {
+	start := testNow.Add(-time.Minute).UnixMilli()
+	lead := wslive.Lead{
+		Activity: wslive.Activity{
+			Phase: wslive.PhaseTool, PhaseStartedAt: start,
+			Batches: []wslive.BatchView{
+				{Running: &wslive.RunningView{ToolName: "Read", StartedAt: start - 1000}},
+				{Generating: &wslive.GeneratingView{Kind: wslive.PhaseTool, ToolName: "mcp__ws__edit", PhaseStartedAt: start, Tokens: 99}},
+			},
+		},
+		ToolGap: &wslive.ToolSummary{Calls: 1, Batches: []wslive.ToolBatch{
+			{Calls: 1, CallArgs: []wslive.ToolCallArgs{{ID: "reading", Name: "Read"}}},
+		}},
+		TurnStartedAt: start - 5000, LiveAt: start + 1000,
+	}
+	html := renderLiveActivity(t, "claude", true, lead)
+	for _, want := range []string{
+		`data-key="call-reading"`, `class="conv-row au-row au-run"`, `lead preparing edit`,
+		fmt.Sprintf(`data-ms="%d" data-f="since"`, start-1000),
+		fmt.Sprintf(`data-ms="%d" data-f="since"`, start),
+		fmt.Sprintf(`data-ms="%d" data-f="since"`, lead.TurnStartedAt),
+		fmt.Sprintf(`data-ms="%d" data-f="quiet"></time>`, lead.LiveAt),
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %q in %s", want, html)
+		}
+	}
+	if strings.Contains(html, "~99") {
+		t.Errorf("tool preparation showed a thinking estimate: %s", html)
+	}
+}
+
+func TestConvLiveThinkingProgress(t *testing.T) {
+	start := testNow.Add(-time.Second).UnixMilli()
+	old := start - 60000
+	for _, tc := range []struct {
+		name       string
+		inProcess  bool
+		pulse      int64
+		generating *wslive.GeneratingView
+		wantQuiet  int64
+		wantTokens bool
+	}{
+		{"new block after old pulse", true, old, &wslive.GeneratingView{Kind: "thinking", PhaseStartedAt: start, Tokens: 1234}, start, true},
+		{"new pulse, zero tokens", true, start, &wslive.GeneratingView{Kind: "thinking", PhaseStartedAt: old}, start, false},
+		{"no pulse", true, 0, &wslive.GeneratingView{Kind: "thinking", PhaseStartedAt: old, Tokens: 1234}, 0, true},
+		{"no generating block", true, old, nil, 0, false},
+		{"file-backed pulse", false, start, &wslive.GeneratingView{Kind: "thinking", PhaseStartedAt: old}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lead := wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking, PhaseStartedAt: old}, LiveAt: tc.pulse}
+			if tc.generating != nil {
+				lead.Batches = []wslive.BatchView{{Generating: tc.generating}}
+			}
+			html := renderLiveActivity(t, "claude", tc.inProcess, lead)
+			if !strings.Contains(html, "lead thinking") || strings.Contains(html, "· ~1234 tokens") != tc.wantTokens ||
+				strings.Contains(html, "~") != tc.wantTokens || strings.Contains(html, "data-turn-tokens") {
+				t.Errorf("wrong thinking estimate: %s", html)
+			}
+			if tc.wantQuiet == 0 {
+				if strings.Contains(html, `data-f="quiet"`) {
+					t.Errorf("unexpected quiet clock: %s", html)
+				}
+			} else if !strings.Contains(html, fmt.Sprintf(`data-ms="%d" data-f="quiet"></time>`, tc.wantQuiet)) {
+				t.Errorf("want quiet clock from %d: %s", tc.wantQuiet, html)
+			}
+		})
 	}
 }

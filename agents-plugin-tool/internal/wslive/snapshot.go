@@ -364,8 +364,9 @@ type Activity struct {
 	Done    int    `json:"done,omitempty"`
 	Failed  int    `json:"failed,omitempty"`
 	Caption string `json:"caption,omitempty"`
-	// Batches is the newest BatchCap batches, oldest first; an assistant
-	// message still generating is the last entry.
+	// Batches is the newest BatchCap adapter batches, oldest first; an
+	// assistant message still generating is last. Hosted lead progress may
+	// append one synthetic generating entry, retaining all real batches.
 	Batches    []BatchView `json:"batches,omitempty"`
 	Permission *Permission `json:"permission,omitempty"`
 }
@@ -373,6 +374,9 @@ type Activity struct {
 // Lead is the snapshot's root entry.
 type Lead struct {
 	Activity
+	// LiveAt is the last child-driven hosted liveness pulse (epoch ms).
+	// Absent for holders that do not emit pulses.
+	LiveAt int64 `json:"liveAt,omitempty"`
 	// ReasoningSummary is lead-only; never part of shared subagent Activity.
 	ReasoningSummary *ReasoningSummary `json:"reasoningSummary,omitempty"`
 	Observed         *ObservedModel    `json:"observed,omitempty"`
@@ -574,6 +578,8 @@ type GeneratingView struct {
 	PhaseStartedAt int64  `json:"phaseStartedAt"`
 	ToolName       string `json:"toolName,omitempty"`
 	Chars          int    `json:"chars,omitempty"`
+	// Tokens is the latest estimate for this thinking block, not a turn total.
+	Tokens int64 `json:"tokens,omitempty"`
 }
 
 // ReadSnapshot reads a snapshot file. Unknown fields are ignored and absent

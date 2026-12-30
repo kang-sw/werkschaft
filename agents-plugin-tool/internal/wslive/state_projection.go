@@ -24,6 +24,24 @@ func (st *State) applyAgent(ev Event, at int64) error {
 			return fmt.Errorf("the lead takes only batches and caption; set agentId for a subagent")
 		}
 		st.setActivity(&st.lead, ev, batches)
+		if ev.LeadGeneratingSet {
+			st.lead.generating = st.normalizeGenerating(ev.LeadGenerating, at)
+		} else if g := st.lead.generating; g != nil && g.Kind == PhaseTool {
+			// A batch refresh may still describe a previous same-name call.
+			// Only a strictly later call start proves this block was consumed;
+			// ambiguous/equal clocks rely on the mapper's explicit clear.
+			for _, b := range batches {
+				if b.Running != nil && b.Running.ToolName == g.ToolName && b.Running.StartedAt > g.PhaseStartedAt {
+					st.lead.generating = nil
+				}
+				for _, c := range b.Calls {
+					if c.Name == g.ToolName && c.StartedAt > g.PhaseStartedAt {
+						st.lead.generating = nil
+					}
+				}
+			}
+		}
+		st.leadLiveAt = max(st.leadLiveAt, ev.LeadLiveAt)
 		return nil
 	}
 	switch ev.Status {
@@ -118,6 +136,30 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		a.outputTps = 0
 	}
 	return nil
+}
+
+// normalizeGenerating copies hosted progress, bounding display fields without
+// accepting reply text or tool arguments. A nil or unknown phase clears it.
+func (st *State) normalizeGenerating(in *GeneratingView, at int64) *GeneratingView {
+	if in == nil {
+		return nil
+	}
+	g := *in
+	if g.PhaseStartedAt <= 0 {
+		g.PhaseStartedAt = at
+	}
+	switch g.Kind {
+	case PhaseThinking:
+		g.ToolName, g.Chars, g.Tokens = "", 0, max(g.Tokens, 0)
+	case PhaseReplying:
+		g.ToolName, g.Chars, g.Tokens = "", 0, 0
+	case PhaseTool:
+		g.ToolName = cleanToolName(st.scrub.scrub(g.ToolName))
+		g.Chars, g.Tokens = max(g.Chars, 0), 0
+	default:
+		return nil
+	}
+	return &g
 }
 
 // Agent kinds an agent event's AgentKind takes.
@@ -307,6 +349,7 @@ func (act *activityState) totals() (int, int) {
 // host batch model does at a turn's or an agent's end: calls still
 // unfinished count as failed. It returns the batches it newly finished.
 func closeBatches(act *activityState, at int64) []BatchView {
+	act.generating = nil
 	kept := act.batches[:0]
 	for _, b := range act.batches {
 		if b.Generating != nil {
@@ -366,6 +409,9 @@ func derivePhase(act *activityState) string {
 	if act.permission != nil {
 		return PhasePermission
 	}
+	if act.generating != nil {
+		return act.generating.Kind
+	}
 	if n := len(act.batches); n > 0 {
 		last := act.batches[n-1]
 		if last.Generating != nil {
@@ -379,6 +425,12 @@ func derivePhase(act *activityState) string {
 }
 
 func (act *activityState) setPhase(phase string, at int64) {
+	if g := act.generating; g != nil && g.Kind == phase {
+		// Consecutive blocks can have the same kind. Their clock is the
+		// block's own start, also when returning from permission/compaction.
+		act.phase, act.phaseStartedAt = phase, g.PhaseStartedAt
+		return
+	}
 	if phase == act.phase {
 		return
 	}
@@ -583,6 +635,7 @@ func (st *State) Snapshot(now int64) Snapshot {
 			LastTurnOutput:   cloneObservation(st.lastTurnOutput),
 			OutputRate:       cloneOutputRate(st.outputRate),
 			Activity:         st.lead.view(),
+			LiveAt:           st.leadLiveAt,
 			TurnStartedAt:    st.turnStartedAt,
 			TurnOrigin:       st.turnOrigin,
 			TurnAddedTokens:  st.turnAddedTokens,
@@ -666,6 +719,10 @@ func (act *activityState) view() Activity {
 		for i, b := range act.batches {
 			out.Batches[i] = b.clone()
 		}
+	}
+	if act.generating != nil {
+		g := *act.generating
+		out.Batches = append(out.Batches, BatchView{StartedAt: g.PhaseStartedAt, Generating: &g})
 	}
 	if act.permission != nil {
 		p := *act.permission
@@ -790,6 +847,10 @@ func (st *State) normalizeBatch(raw json.RawMessage) (BatchView, bool) {
 		out.Running = &r
 	default:
 		g := *in.Generating
+		g.Tokens = max(g.Tokens, 0)
+		if g.Kind != PhaseThinking {
+			g.Tokens = 0
+		}
 		switch g.Kind {
 		case PhaseThinking, PhaseReplying:
 			g.ToolName, g.Chars = "", 0

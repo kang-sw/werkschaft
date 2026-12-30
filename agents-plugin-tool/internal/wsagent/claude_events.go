@@ -18,6 +18,19 @@ func (m *claudeMapper) mapLine(line []byte, replies lineReplies) []Event {
 
 func (m *claudeMapper) mapClaudeLine(line []byte, replies lineReplies, observeLimits, replayInit bool) []Event {
 	evs := m.mapEvents(line, replies, observeLimits, replayInit)
+	if m.lead() && m.generating != nil {
+		var l claudeLine
+		if json.Unmarshal(line, &l) == nil {
+			clear := l.Type == "result" || m.generatingFinished(l) ||
+				(l.Type == "system" && (l.Subtype == "init" || l.Subtype == "api_retry" || l.Subtype == "compact_boundary" || l.Status == "compacting" || l.CompactResult == "failed"))
+			clear = clear || slices.ContainsFunc(evs, func(ev Event) bool {
+				return ev.TurnEnd || ev.turnEnding || ev.Fatal != nil || (ev.Live != nil && (ev.Live.Kind == wslive.KindCompact || ev.Live.Kind == wslive.KindReset || ev.Live.Kind == wslive.KindReply))
+			})
+			if clear {
+				evs = append(m.clearGenerating(), evs...)
+			}
+		}
+	}
 	if slices.ContainsFunc(evs, func(ev Event) bool { return ev.TurnStart }) {
 		m.ended = false
 	}
@@ -68,6 +81,13 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return []Event{{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: l.CompactError}}}
 		}
 		switch l.Subtype {
+		case "thinking_tokens":
+			return m.thinkingTokens(l.EstimatedTokens, now)
+		case "ws_activity":
+			if m.lead() {
+				return []Event{{Live: &wslive.Event{Kind: wslive.KindAgent, LeadLiveAt: now}}}
+			}
+			return nil
 		case "permission_denied":
 			return m.permissionDenied(claudePermissionDenial{ToolName: l.ToolName, ToolUseID: l.ToolUseID, ToolInput: l.ToolInput, DecisionReasonType: l.DecisionReasonType, DecisionReason: l.DecisionReason, Message: rawString(l.Message)})
 		case "api_retry":

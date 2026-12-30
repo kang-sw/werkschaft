@@ -391,7 +391,7 @@
     setDashBannerSpace(true);
   }
 
-  var sseOn = true;
+  var sseOn = false;
   var routerStack = null;
   // prefillPrompt puts text before the draft of a live, loaded composer. It
   // never sends, and returns false when the composer cannot take the text.
@@ -459,7 +459,12 @@
     mountRouterStack();
   }
   function connected(on) {
-    sseOn = on;
+    if (sseOn !== on) {
+      sseOn = on;
+      // A reconnect with unchanged hashes sends no live fragment.
+      if (typeof convMotionStreamSync === "function") convMotionStreamSync(on);
+      if (typeof syncTickTimer === "function") syncTickTimer();
+    }
     // A drop may be a daemon replaced underneath: the permission support
     // read before it no longer counts (dashboard-leads.js permStreamSync).
     if (typeof permStreamSync === "function") permStreamSync(on);

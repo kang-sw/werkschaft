@@ -13,6 +13,14 @@
   // decoration still runs.
   // Counter-only snapshots retain a single restrained in-place pulse at the
   // live spinner when no individual calls were published.
+  // Motion mounts before the stream opens. Keep the drop time across
+  // remounts, including when the socket closes between sessions.
+  var convMotionDisconnectedAt = Date.now();
+  function convMotionStreamSync(on) {
+    convMotionDisconnectedAt = on ? null : Date.now();
+    WsConvMotion.getInstance()?.syncStream();
+  }
+
   var WsConvMotion = (function () {
     var CORE_VERSION = 1;
     var Core = (function () {
@@ -94,7 +102,7 @@
       var lastTool = "";
       var lastPhase = "";
       var lastActivityAt = 0;
-      var lastLiveStamp = 0;
+      var hostedActivity = false;
       var turnToolRows = 0; // fresh per-call rows seen since the current turn began
 
       // Adapter-side mirrors of what the engine was told.
@@ -192,18 +200,37 @@
         if (staleTimer) { clearTimeout(staleTimer); staleTimer = 0; }
       }
 
-      function armStaleTimer(delayMs) {
+      function syncStale(now, active, changed) {
+        // The hosted snapshot may be minutes old even on a healthy turn.
+        // Only time without a stream counts against its fallback window.
+        var since = hostedActivity ? convMotionDisconnectedAt : (lastActivityAt > 0 ? lastActivityAt : now);
+        if (since === null) {
+          clearStaleTimer();
+          stale = false;
+          return;
+        }
+        var remaining = staleMs - Math.max(0, now - since);
+        if (remaining <= 0) {
+          clearStaleTimer();
+          if (!stale) {
+            stale = true;
+            stopAllMotion();
+          }
+          return;
+        }
+        if (changed) stale = false;
+        if (!active) { clearStaleTimer(); return; }
+        if (stale || (!changed && staleTimer)) return;
         clearStaleTimer();
-        if (runnerMode === "idle") return;
-        var wait = typeof delayMs === "number" ? Math.max(0, delayMs) : staleMs;
-        staleTimer = setTimeout(function () {
+        var timer = staleTimer = setTimeout(function () {
+          if (staleTimer !== timer) return;
           staleTimer = 0;
-          if (runnerMode === "idle") return;
+          if (runnerMode === "idle" || (hostedActivity && convMotionDisconnectedAt === null)) return;
           stale = true;
           stopAllMotion();
           postGates();
           syncActivityDOM();
-        }, wait);
+        }, remaining);
       }
 
       // Geometry is measured once per dirty event: through the shared

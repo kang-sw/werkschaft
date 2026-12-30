@@ -5,7 +5,6 @@ package wsdashboard
 import (
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -235,11 +234,7 @@ func TestTabLabelCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := regexp.MustCompile(`(?s)\n  // --- tab label.*?\n  var sseOn = true;`).FindString(string(data))
-	if block == "" {
-		t.Fatal("dashboard.js holds no tab label ... sseOn block")
-	}
-	block = strings.TrimSuffix(block, "var sseOn = true;")
+	block := dashboardJSBlock(t, "\n  // --- tab label", "\n  var sseOn =")
 	runNode(t, "session tab label", mustAsset(t, "dashboard-stream-input.js")+tlAskSrc(t, string(data))+tabLabelPrelude+boardBoxSrc(t, string(data))+dashboardJSBlock(t, "\n  var TREE_SLOT =", "\n  function treeRowKey(")+dashboardFuncs(t, "keyedInputHTML", "treeInputHTML")+`
 // Symbolic selector nodes below have no keyed markup; use the production
 // preview fallback to the fixture frag() adapter.

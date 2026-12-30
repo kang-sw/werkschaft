@@ -129,6 +129,14 @@ type claudeMapper struct {
 	// the reply so far; the block's whole assistant line replaces it.
 	partial   strings.Builder
 	partialAt int64
+	// generating is the active lead block, replaced rather than mutated so
+	// previously emitted events retain their own token estimate and start time.
+	generating        *wslive.GeneratingView
+	generatingIndex   int
+	generatingType    string
+	generatingToolID  string
+	generatingMessage string
+	thinkingTokensAt  int64
 
 	// lastModelUsage tracks the cumulative per-model counters from result.modelUsage
 	// for delta computation when result.model_usage_since_last_result is absent.
@@ -143,6 +151,13 @@ type claudeMapper struct {
 // claudePartialEvery is the least time between two sends of the streaming
 // reply: every reply event makes the runner take a snapshot.
 const claudePartialEvery = 100
+
+// Each token update wakes a snapshot; estimates need at most one per second.
+const claudeThinkingTokensEvery = 1000
+
+// The holder bounds skipped-delta pulses to one per five seconds. This line
+// carries liveness only and must never start a turn or a generating block.
+const claudeRingPulse = `{"type":"system","subtype":"ws_activity"}`
 
 // claudeRingSkip matches the partial-message lines the mapper drops: tool
 // input, thinking, and signature deltas. A lead's holder keeps them out of
@@ -189,6 +204,7 @@ type claudeLine struct {
 	IsSynthetic        bool                     `json:"isSynthetic"`
 	Type               string                   `json:"type"`
 	Subtype            string                   `json:"subtype"`
+	EstimatedTokens    int64                    `json:"estimated_tokens"`
 	Message            json.RawMessage          `json:"message"`
 	// UUID is the line's own id; a re-emitted line keeps it.
 	UUID      string `json:"uuid"`
