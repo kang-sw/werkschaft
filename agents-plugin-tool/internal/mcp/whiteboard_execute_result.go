@@ -56,7 +56,7 @@ type boardIntentEvidence struct {
 	changed         bool
 	ids             map[int]bool
 	panels, entries map[string]bool
-	// topics holds canonical stems from committed effects only. An item
+	// topics holds canonical stems from committed effects and agent links. An item
 	// topic move reports Topic=destination with Before=source, so both
 	// sides count as touched.
 	topics map[string]bool
@@ -66,7 +66,7 @@ type boardIntentEvidence struct {
 
 func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, problems []string, err error) {
 	// A snooze changes no board state, so it leaves neither effect nor ID.
-	changes := len(out.Effects) + len(out.IDs) + len(out.Snoozes)
+	changes := len(out.Effects) + len(out.IDs) + len(out.Snoozes) + len(out.AgentLinkTopics)
 	switch {
 	case err != nil && !errors.Is(err, errWhiteboardRefused):
 		e.Error = "board commitment not confirmed"
@@ -97,6 +97,9 @@ func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, 
 	}
 	if e.topics == nil {
 		e.topics = make(map[string]bool)
+	}
+	for _, topic := range out.AgentLinkTopics {
+		e.topics[topic] = true
 	}
 	for _, effect := range out.Effects {
 		addID(effect.ID)
@@ -368,7 +371,7 @@ func (p *boardExecution) touchedTopicsLocked() map[string]bool {
 }
 
 // boardIndexSnapshot projects the post-commit board through the shared
-// stores. It runs without p.mu held (see prepare). Untrusted titles are
+// stores. It runs without p.mu held (see prepare). Untrusted titles and roles are
 // scrubbed of session keys before executeBoardIndex bounds every
 // representation, so the omission counts and byte budget hold after
 // scrubbing; topic stems stay canonical for touched matching. A failed
@@ -394,6 +397,7 @@ func (p *boardExecution) boardIndexSnapshot(touched map[string]bool, cleanse []s
 				index.Topics[i].OpenItems[j].Title = cleanseKeys(index.Topics[i].OpenItems[j].Title, cleanse)
 			}
 		}
+		cleanseAgentRoles(&index, cleanse)
 		snap = executeBoardIndex(index, touched)
 		return nil
 	})
@@ -401,6 +405,16 @@ func (p *boardExecution) boardIndexSnapshot(touched map[string]bool, cleanse []s
 		return nil
 	}
 	return snap
+}
+
+// Scrub only detached links, before either codec measures their encoded size.
+func cleanseAgentRoles(index *wswhiteboard.BoardIndex, keys []string) {
+	for _, topic := range index.Topics {
+		for j := range topic.Agents {
+			agent := &topic.Agents[j]
+			agent.Role = cleanseKeys(agent.Role, keys)
+		}
+	}
 }
 
 func cleanseKeys(text string, keys []string) string {

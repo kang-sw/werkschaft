@@ -35,8 +35,14 @@ type boardIndexTopic struct {
 	RubberStamp      bool              `json:"rubber_stamp,omitempty"`
 	Panels           []boardIndexPanel `json:"panels,omitempty"`
 	OpenItems        []boardIndexItem  `json:"open_items,omitempty"`
+	Agents           []boardIndexAgent `json:"agents,omitempty"`
 	OmittedPanels    int               `json:"omitted_panels,omitempty"`
+	OmittedAgents    int               `json:"omitted_agents,omitempty"`
 	OmittedOpenItems int               `json:"omitted_open_items,omitempty"`
+}
+type boardIndexAgent struct {
+	ID   string `json:"id"`
+	Role string `json:"role,omitempty"`
 }
 type boardIndexPanel struct {
 	ID    string `json:"id"`
@@ -75,10 +81,13 @@ type idxTopic struct {
 	detailed           bool
 	panels             []idxPanel
 	items              []idxItem
+	agents             []boardIndexAgent
+	omitAgents         int
 	omitPanels         int
 	omitItems          int
 }
 
+func (t idxTopic) totalAgents() int { return len(t.agents) + t.omitAgents }
 func (t idxTopic) totalPanels() int { return len(t.panels) + t.omitPanels }
 func (t idxTopic) totalItems() int  { return len(t.items) + t.omitItems }
 
@@ -94,6 +103,7 @@ func idxTopics(in []wswhiteboard.IndexTopic) []idxTopic {
 		nt := idxTopic{
 			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State), stamped: t.RubberStamp,
 			detailed: true, omitPanels: max(t.OmittedPanels, 0), omitItems: max(t.OmittedOpenItems, 0),
+			omitAgents: max(t.OmittedAgents, 0),
 		}
 		for _, p := range t.Panels {
 			nt.panels = append(nt.panels, idxPanel{idxLine(p.ID), idxLine(p.Title)})
@@ -101,25 +111,29 @@ func idxTopics(in []wswhiteboard.IndexTopic) []idxTopic {
 		for _, it := range t.OpenItems {
 			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title), it.Held})
 		}
+		for _, a := range t.Agents {
+			nt.agents = append(nt.agents, boardIndexAgent{ID: "id:" + idxLine(a.ReplyID), Role: idxLine(a.Role)})
+		}
 		out = append(out, nt)
 	}
 	return out
 }
 
 // idxPlan is one representation's verdict: surviving topics, fitted
-// titles, and kept panel/item counts (omissions are totals minus kept).
+// titles, and kept panel/item/agent counts (omissions are totals minus kept).
 type idxPlan struct {
 	topics    []idxTopic
 	omitted   int
 	titles    []string
 	keptPanel []int
 	keptItem  []int
+	keptAgent []int
 }
 
 // idxCodec measures one representation. overhead is the fixed frame
 // including the omitted-topics marker at its worst-case upper count;
 // markerCost reserves each topic's markers at total counts (actuals
-// only shrink); identity/panel/item costs include their separator byte.
+// only shrink); identity/panel/item/agent costs include their separator byte.
 // itemCost also charges a held item's own marker or held-ID list entry,
 // with firstHeld adding that list's frame once per topic.
 type idxCodec struct {
@@ -129,6 +143,7 @@ type idxCodec struct {
 	fitTitle     func(t idxTopic, avail int) string
 	titleCost    func(fitted string) int
 	panelCost    func(p idxPanel, first bool) int
+	agentCost    func(a boardIndexAgent, first bool) int
 	itemCost     func(it idxItem, first, firstHeld, detailed bool) int
 }
 
@@ -170,6 +185,7 @@ func allocateIdx(topics []idxTopic, omitted int, c idxCodec) idxPlan {
 	remaining, plan := used(), idxPlan{
 		topics: topics, omitted: omitted, titles: make([]string, len(topics)),
 		keptPanel: make([]int, len(topics)), keptItem: make([]int, len(topics)),
+		keptAgent: make([]int, len(topics)),
 	}
 	for i, t := range topics {
 		plan.titles[i] = c.fitTitle(t, boardIndexMaxBytes-remaining)
@@ -194,6 +210,15 @@ func allocateIdx(topics []idxTopic, omitted int, c idxCodec) idxPlan {
 			remaining, plan.keptItem[i] = remaining+cost, plan.keptItem[i]+1
 			if it.held {
 				keptHeld++
+			}
+		}
+		if t.detailed {
+			for _, a := range t.agents {
+				cost := c.agentCost(a, plan.keptAgent[i] == 0)
+				if remaining+cost > boardIndexMaxBytes {
+					break
+				}
+				remaining, plan.keptAgent[i] = remaining+cost, plan.keptAgent[i]+1
 			}
 		}
 	}
@@ -262,6 +287,7 @@ func jsonIdxCodec() idxCodec {
 			n := frag(`,"omitted_open_items":%d`, t.totalItems())
 			if t.detailed {
 				n += frag(`,"omitted_panels":%d`, t.totalPanels())
+				n += frag(`,"omitted_agents":%d`, t.totalAgents())
 			}
 			return n
 		},
@@ -280,6 +306,9 @@ func jsonIdxCodec() idxCodec {
 		},
 		panelCost: func(p idxPanel, first bool) int {
 			return elem(boardIndexPanel{ID: p.id, Title: p.title}, `,"panels":[]`, first)
+		},
+		agentCost: func(a boardIndexAgent, first bool) int {
+			return elem(a, `,"agents":[]`, first)
 		},
 		itemCost: func(it idxItem, first, firstHeld, detailed bool) int {
 			if detailed {
@@ -326,6 +355,8 @@ func executeBoardIndex(index wswhiteboard.BoardIndex, touched map[string]bool) *
 		if t.detailed {
 			topic := boardIndexTopic{
 				Topic: t.stem, Title: plan.titles[i], State: t.state, RubberStamp: t.stamped,
+				Agents:           t.agents[:plan.keptAgent[i]],
+				OmittedAgents:    t.totalAgents() - plan.keptAgent[i],
 				OmittedPanels:    t.totalPanels() - plan.keptPanel[i],
 				OmittedOpenItems: t.totalItems() - plan.keptItem[i],
 			}
@@ -381,11 +412,11 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 		}
 		return s
 	}
-	panelElem := func(p idxPanel) string {
-		if p.title != "" {
-			return p.id + "=" + p.title
+	labeled := func(id, label string) string {
+		if label != "" {
+			return id + "=" + label
 		}
-		return p.id
+		return id
 	}
 	itemElem := func(it idxItem, detailed bool) string {
 		s := wswhiteboard.FormatID(it.id)
@@ -421,6 +452,9 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 			if t.detailed && t.totalPanels() > 0 {
 				n += cost(fmt.Sprintf(" +%d more panels", t.totalPanels()))
 			}
+			if t.detailed && t.totalAgents() > 0 {
+				n += cost(fmt.Sprintf(" +%d more agents", t.totalAgents()))
+			}
 			if t.totalItems() > 0 {
 				n += cost(fmt.Sprintf(" +%d more open items", t.totalItems()))
 			}
@@ -438,7 +472,8 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 			}
 			return cost(" " + fitted)
 		},
-		panelCost: func(p idxPanel, first bool) int { return seg(" panels=", panelElem(p), first) },
+		panelCost: func(p idxPanel, first bool) int { return seg(" panels=", labeled(p.id, p.title), first) },
+		agentCost: func(a boardIndexAgent, first bool) int { return seg(" agents=", labeled(a.ID, a.Role), first) },
 		itemCost: func(it idxItem, first, _, detailed bool) int {
 			return seg(" items=", itemElem(it, detailed), first)
 		},
@@ -463,8 +498,9 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 		if plan.titles[i] != "" {
 			b.WriteString(" " + plan.titles[i])
 		}
-		writeList(" panels=", plan.keptPanel[i], func(j int) string { return panelElem(t.panels[j]) })
+		writeList(" panels=", plan.keptPanel[i], func(j int) string { return labeled(t.panels[j].id, t.panels[j].title) })
 		writeList(" items=", plan.keptItem[i], func(j int) string { return itemElem(t.items[j], t.detailed) })
+		writeList(" agents=", plan.keptAgent[i], func(j int) string { return labeled(t.agents[j].ID, t.agents[j].Role) })
 		if t.detailed {
 			if n := t.totalPanels() - plan.keptPanel[i]; n > 0 {
 				fmt.Fprintf(&b, " +%d more panels", n)
@@ -472,6 +508,9 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 		}
 		if n := t.totalItems() - plan.keptItem[i]; n > 0 {
 			fmt.Fprintf(&b, " +%d more open items", n)
+		}
+		if n := t.totalAgents() - plan.keptAgent[i]; t.detailed && n > 0 {
+			fmt.Fprintf(&b, " +%d more agents", n)
 		}
 		b.WriteString("\n")
 	}
@@ -487,12 +526,16 @@ func (idx *boardIndexSnapshot) text() string {
 		nt := idxTopic{
 			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State), stamped: t.RubberStamp,
 			detailed: true, omitPanels: max(t.OmittedPanels, 0), omitItems: max(t.OmittedOpenItems, 0),
+			omitAgents: max(t.OmittedAgents, 0),
 		}
 		for _, p := range t.Panels {
 			nt.panels = append(nt.panels, idxPanel{idxLine(p.ID), idxLine(p.Title)})
 		}
 		for _, it := range t.OpenItems {
 			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title), it.Held})
+		}
+		for _, a := range t.Agents {
+			nt.agents = append(nt.agents, boardIndexAgent{ID: idxLine(a.ID), Role: idxLine(a.Role)})
 		}
 		topics = append(topics, nt)
 	}

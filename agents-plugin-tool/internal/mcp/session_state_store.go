@@ -153,8 +153,14 @@ func (s *sessionStore) readStateWithBoardMode(sessionKey string, parts recordPar
 // full read and its summaries. Errors, legacy import, touch and
 // compaction semantics ride the same loader either way.
 func (s *Server) readStateForRestore(sessionKey string, parts recordPart) (sessionRecord, error) {
-	if parts&partWhiteboard != 0 && s.sidecarLeadPrompt(sessionKey) {
-		return s.sessions.readStateWithBoardMode(sessionKey, parts, boardReadIndex)
+	if parts&partWhiteboard != 0 {
+		if lead, ok := s.boardSidecarLead(s.promptLeadKey(sessionKey)); ok {
+			rec, err := s.sessions.readStateWithBoardMode(sessionKey, parts, boardReadIndex)
+			if rec.boardIndex != nil {
+				cleanseAgentRoles(rec.boardIndex, []string{sessionKey, lead.WSKey, lead.BoardSidecarKey})
+			}
+			return rec, err
+		}
 	}
 	return s.sessions.readStateWithError(sessionKey, parts)
 }

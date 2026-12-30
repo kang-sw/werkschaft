@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -79,6 +81,109 @@ func TestWhiteboardExecuteIndexJSON(t *testing.T) {
 	f.checkDelivery(t, w, 0)
 }
 
+// Keep the real executor and owner records for admission. Only the other
+// conversations are fixtures, exposed through the worker's read-only view.
+type indexAgentReader struct {
+	*executeHost
+	children *testRecordReader
+}
+
+func (r indexAgentReader) RecordByReplyID(id string) (wsagent.Record, bool) {
+	if rec, ok := r.children.RecordByReplyID(id); ok {
+		return rec, true
+	}
+	return r.executeHost.RecordByReplyID(id)
+}
+
+func TestWhiteboardExecuteIndexAgentLink(t *testing.T) {
+	f := newExecuteFixture(t)
+	seedLeadBoard(t, f.server, f.key, `<wb:topic name="design"><wb:log>Planning</wb:log></wb:topic>`)
+	args := executeArgs()
+	args["intents"] = map[string]string{"plan": "Link id:child and id:nested to design for review."}
+	call := f.execute(t, context.Background(), args)
+	w := f.worker(t, call)
+	if w.agents != nil {
+		t.Fatal("executor unexpectedly received the agent host")
+	}
+	child := func(id, kind, parent string) wsagent.Record {
+		return wsagent.Record{ReplyID: id, Parent: &wsagent.ParentRef{Kind: kind, ReplyID: parent}}
+	}
+	lead := wsmailbox.ReplyID(f.key)
+	nested := child("nested", wsagent.ParentConversation, "child")
+	nested.ClosedAt = "2026-01-01T00:00:00Z"
+	children := newTestRecordReader(
+		child("child", wsagent.ParentLead, lead), nested,
+		wsagent.Record{ReplyID: "unrelated"},
+		child("foreign", wsagent.ParentLead, "other"),
+		child("broken", wsagent.ParentConversation, "missing"),
+		child("unknown", "invalid", lead),
+		child("cycle", wsagent.ParentConversation, "loop"),
+		child("loop", wsagent.ParentConversation, "cycle"),
+	)
+	w.recordReader = indexAgentReader{f.owner, children}
+	router := &boardIntentUpdate{locked: true, execution: &boardExecution{boardKey: f.key, route: &boardRouteExecution{}}}
+	unadmitted := &boardIntentUpdate{execution: &boardExecution{boardKey: f.key}}
+	wrongOwner := &boardIntentUpdate{locked: true, execution: &boardExecution{boardKey: w.key}}
+	for _, update := range []*boardIntentUpdate{nil, router, unadmitted, wrongOwner} {
+		if w.relatableAgent(f.key, update)("child") {
+			t.Fatal("record-based lineage escaped the admitted owner board")
+		}
+	}
+	for _, id := range []string{"unrelated", "foreign", "missing", "broken", "unknown", "cycle"} {
+		if !responseIsError(w.update("plan", `<wb:topic name="design"><wb:relate agent="id:`+id+`"/></wb:topic>`)) {
+			t.Fatalf("linked non-descendant %s", id)
+		}
+	}
+	mcpResearchText(t, w.update("plan", `<wb:topic name="design"><wb:relate agent="id:child" role="review `+w.key+`"/><wb:relate agent="id:nested"/></wb:topic>`), false)
+	w.proc.reply("## Changes\nLinked the reviewers.")
+	got := executeResult(t, call.await(t), false)
+	if got.Status != "completed" || got.BoardIndex == nil {
+		t.Fatalf("missing post-link index: %+v", got)
+	}
+	topic := indexTopicByStem(t, got.BoardIndex.Touched, "design")
+	want := []boardIndexAgent{{ID: "id:child", Role: "review [redacted]"}, {ID: "id:nested"}}
+	if !slices.Equal(topic.Agents, want) {
+		t.Fatal("wrong or unsanitized agent metadata")
+	}
+	state := mcpResearchText(t, executeRPC(context.Background(), f.server, "workflow_state", map[string]any{"session_key": f.key}), false)
+	for _, text := range []string{got.BoardIndex.text(), state} {
+		if !strings.Contains(text, " agents=id:child=review [redacted],id:nested") || strings.Contains(text, w.key) || strings.Contains(text, "id:foreign") {
+			t.Fatal("missing, foreign or unsanitized link in index text")
+		}
+	}
+	for _, status := range []string{"completed", "noop"} {
+		args["intents"] = map[string]string{"plan": "Set id:child's role to design on design."}
+		call = f.execute(t, context.Background(), args)
+		w.next(t)
+		w.readBoard(t)
+		mcpResearchText(t, w.update("plan", `<wb:topic name="design"><wb:relate agent="id:child" role="design"/></wb:topic>`), false)
+		w.proc.reply("## Changes\nChecked the role.")
+		got = executeResult(t, call.await(t), false)
+		if got.Status != status || got.BoardIndex == nil {
+			t.Fatalf("role update: status=%s, want %s", got.Status, status)
+		}
+		if status == "completed" {
+			want[0].Role = "design"
+			if !slices.Equal(indexTopicByStem(t, got.BoardIndex.Touched, "design").Agents, want) {
+				t.Fatal("role change did not refresh the touched topic")
+			}
+		} else if len(got.BoardIndex.Touched) != 0 {
+			t.Fatal("unchanged link touched the topic")
+		}
+	}
+	children.Delete("child")
+	args["intents"] = map[string]string{"plan": "Unlink id:child and id:nested from design."}
+	call = f.execute(t, context.Background(), args)
+	w.next(t)
+	mcpResearchText(t, w.update("plan", `<wb:topic name="design"><wb:unrelate agent="id:child"/><wb:relate agent="id:nested" action="remove"/></wb:topic>`), false)
+	w.proc.reply("## Changes\nRemoved the stale links.")
+	got = executeResult(t, call.await(t), false)
+	if got.Status != "completed" || got.BoardIndex == nil || len(indexTopicByStem(t, got.BoardIndex.Touched, "design").Agents) != 0 {
+		t.Fatalf("unlink status=%s, index=%s", got.Status, biSnapshotJSON(t, got.BoardIndex))
+	}
+	f.checkDelivery(t, w, 0)
+}
+
 func TestWhiteboardExecuteIndexText(t *testing.T) {
 	f := newExecuteFixture(t)
 	args := executeArgs()
@@ -116,6 +221,54 @@ func TestWhiteboardExecuteIndexNoopCurrentTopics(t *testing.T) {
 	f.checkDelivery(t, w, 0)
 }
 
+func TestWhiteboardExecuteIndexNoopCrowdedLinks(t *testing.T) {
+	f := newExecuteFixture(t)
+	const count = 20
+	var xml strings.Builder
+	xml.WriteString(`<wb:topic name="alpha">`)
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&xml, `<wb:relate agent="id:child%02d" role="%s"/>`, i, strings.Repeat("x", 60))
+	}
+	xml.WriteString(`</wb:topic><wb:topic name="beta">`)
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&xml, `<wb:add class="check"><wb:title>Open question number %d</wb:title></wb:add>`, i)
+	}
+	xml.WriteString(`</wb:topic>`)
+	err := f.server.sessions.mutateRecordParts(f.key, partAll, partWhiteboard, func(rec *sessionRecord) error {
+		rec.Whiteboard = &wswhiteboard.State{}
+		_, problems := wswhiteboard.Apply(rec.Whiteboard, xml.String(), wswhiteboard.Env{
+			Now: time.Now(), RelatableAgent: func(string) bool { return true },
+		})
+		if len(problems) > 0 {
+			return fmt.Errorf("seed linked board: %v", problems)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	w.readBoard(t)
+	w.proc.reply("## Changes\nNo changes.")
+	got := executeResult(t, call.await(t), false)
+	if got.Status != "noop" || got.BoardIndex == nil || len(got.BoardIndex.Touched) != 0 {
+		t.Fatalf("noop result: %+v", got)
+	}
+	snap := got.BoardIndex
+	raw := biSnapshotJSON(t, snap)
+	if strings.Contains(raw, "agents") || strings.Contains(snap.text(), "agents") {
+		t.Fatalf("links in other_open: %s", raw)
+	}
+	indexSummaryByStem(t, snap.OtherOpen, "alpha")
+	beta := indexSummaryByStem(t, snap.OtherOpen, "beta")
+	if beta.OmittedOpenItems == 0 || len(beta.OpenItemIDs)+beta.OmittedOpenItems != count ||
+		biMarker(snap.text(), "open items") != beta.OmittedOpenItems {
+		t.Fatalf("no-touch execute lost item counts: %s", raw)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
 func TestWhiteboardExecuteIndexDetached(t *testing.T) {
 	f := newExecuteFixture(t)
 	args := executeArgs()
@@ -132,6 +285,29 @@ func TestWhiteboardExecuteIndexDetached(t *testing.T) {
 	design := indexTopicByStem(t, got.BoardIndex.Touched, "design")
 	if len(design.OpenItems) != 1 || design.OpenItems[0].ID != 41 {
 		t.Fatalf("detached touched = %+v", design)
+	}
+}
+
+func TestBoardExecutionAgentLinkEvidence(t *testing.T) {
+	var e boardIntentEvidence
+	out := wswhiteboard.Outcome{AgentLinkTopics: []string{"design"}}
+	e.observe(out, false, nil, nil)
+	if e.changed || len(e.topics) != 0 {
+		t.Fatal("uncommitted link became a touch")
+	}
+	e = boardIntentEvidence{}
+	e.observe(wswhiteboard.Outcome{}, false, []string{"refused"}, errWhiteboardRefused)
+	if e.changed || len(e.topics) != 0 || e.refusal == "" {
+		t.Fatal("refused link counted as a change or lost refusal")
+	}
+	e.observe(out, true, nil, nil)
+	if !e.changed || !e.topics["design"] || e.refusal != "" {
+		t.Fatal("committed link alone did not correct the refusal and touch design")
+	}
+	out.Effects = []wswhiteboard.Effect{{Kind: "panel", Topic: "design", PanelID: "p1"}}
+	e.observe(out, true, nil, nil)
+	if len(e.topics) != 1 || len(e.Panels) != 1 {
+		t.Fatal("duplicate topic or missing panel evidence")
 	}
 }
 

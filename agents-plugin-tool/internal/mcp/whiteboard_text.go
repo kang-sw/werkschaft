@@ -60,13 +60,17 @@ func replaceOrAppend(body, old, replacement string) string {
 	return strings.TrimRight(body, "\n") + "\n\n" + replacement
 }
 
+func (s *Server) sidecarLeadPrompt(key string) bool {
+	return s.boardSidecarEnabled(s.promptLeadKey(key))
+}
+
 // A hosted caller can pass a descendant key. Its own prompt remains
 // restricted. Launch renderers have no connection key and use the lead key.
-func (s *Server) sidecarLeadPrompt(key string) bool {
+func (s *Server) promptLeadKey(key string) string {
 	if hosted := s.hostedSessionKey(); hosted != "" {
 		key = hosted
 	}
-	return s.boardSidecarEnabled(strings.TrimSpace(key))
+	return strings.TrimSpace(key)
 }
 
 // executeGuidePart names the whiteboard.execute guide part of the captured mode.
