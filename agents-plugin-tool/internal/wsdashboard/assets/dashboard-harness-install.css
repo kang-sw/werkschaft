@@ -33,7 +33,7 @@
 }
 .ws-install-actions .ws-install-command { flex-basis: 100%; }
 .ws-install-shell { color: var(--wb-muted-fg); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
-.ws-install-command code { display: block; margin-top: 3px; font: 12px/1.6 var(--wb-mono); white-space: pre-wrap; user-select: all; }
+.ws-install-command code { display: block; margin-top: 3px; padding: 0; background: none; font: 12px/1.6 var(--wb-mono); white-space: pre-wrap; user-select: all; }
 .ws-install-clipboard { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; }
 /* A single, normally ordered text node in a bottom-origin scroller keeps the
    latest line visible without measuring layout on each status response. */
@@ -42,7 +42,7 @@
   color: color-mix(in srgb, var(--wb-fg) 82%, transparent);
   font: 11.5px/1.55 var(--wb-mono); white-space: pre-wrap;
 }
-.ws-install-log span { flex: none; }
+.ws-install-log span { flex: none; min-height: 100%; }
 .ws-install-run { font-size: 12.5px; }
 .ws-install-run time { margin-inline-start: auto; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
 .ws-install-spin {

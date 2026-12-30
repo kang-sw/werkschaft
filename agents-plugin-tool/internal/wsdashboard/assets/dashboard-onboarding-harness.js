@@ -450,6 +450,8 @@
         return c;
       }
       var acts = el("div", "wob-card-acts");
+      // The installer paints the Home header and actions together.
+      c.appendChild(acts);
       // A broken override needs a path repair. Keep an existing attempt
       // accessible for the installer's post-rescan recovery dialog.
       if (preview && (h.state !== "missing_override" || (ctx.local === true && preview.can_run === true && h.auth.install_attempt))) {
@@ -496,7 +498,7 @@
         tb.setAttribute("aria-expanded", activeTier ? "true" : "false");
         acts.appendChild(tb);
       }
-      if (acts.children.length) c.appendChild(acts);
+      if (!acts.children.length) acts.remove();
       return c;
     }
     function piRow(pi) {

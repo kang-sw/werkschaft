@@ -127,7 +127,7 @@ async function homeFlow(context) {
   assert.deepEqual(await cards.boundingBox(), before, "confirm must not displace the cards");
   assert.deepEqual(writes, [], "the command preview needs explicit confirmation");
   assert.equal(await modal.locator(".ws-install-command code").textContent(), previews.claude.command);
-  assert.match(await modal.locator(".ws-install-shell").textContent(), /Windows.*powershell/i);
+  assert.match(await modal.locator(".ws-install-shell").textContent(), /Windows.*PowerShell/);
   await capture(modal, "confirm");
 
   await primary.click();
@@ -139,6 +139,10 @@ async function homeFlow(context) {
   assert.equal(await trigger.evaluate(button => button === document.activeElement), true);
   assert.equal(await open(home, "codex").isDisabled(), true);
   assert.equal(await open(home, "agy").isDisabled(), true);
+  const activeCard = cards.locator('[data-harness="claude"]');
+  assert.equal(await activeCard.locator('.wob-card-head .ws-install-chip[data-tone="active"]').innerText(), label("installing"));
+  assert.equal(await activeCard.locator(".wob-chip, .wob-card-acts .ws-install-chip").count(), 0);
+  assert.deepEqual(await cards.boundingBox(), before, "background installation must not displace the cards");
   await capture(panel, "background");
   await trigger.click();
   await modal.locator(".ws-install-link").click();

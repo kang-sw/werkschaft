@@ -87,7 +87,8 @@ function command(info: Preview) {
   const box = el("div", "ws-install-command");
   const code = el("code", "", info.command);
   code.tabIndex = 0;
-  box.append(el("div", "ws-install-shell", host(info) + " · " + info.shell), code);
+  const shell = info.shell === "powershell" ? "PowerShell" : info.shell;
+  box.append(el("div", "ws-install-shell", host(info) + " · " + shell), code);
   return box;
 }
 
@@ -323,10 +324,10 @@ export function create({ t, local, seen, onProviders, onSignIn }: Options) {
   function actions(container: HTMLElement, item: Provider, title: string, surface: Surface) {
     if (disposed || !item.install) return;
     const slot = el("span", "ws-install-actions");
-    paintCard(slot, allowed(item) ? find(item.harness) ?? item : item, title, surface);
-    if (!slot.children.length) return;
-    cards.set(item.harness, { slot: new WeakRef(slot), title, surface });
     container.appendChild(slot);
+    paintCard(slot, allowed(item) ? find(item.harness) ?? item : item, title, surface);
+    if (!slot.children.length) return slot.remove();
+    cards.set(item.harness, { slot: new WeakRef(slot), title, surface });
   }
 
   function paintCards() {
@@ -336,14 +337,36 @@ export function create({ t, local, seen, onProviders, onSignIn }: Options) {
     }
   }
 
+  // Home may keep this card mounted through the whole attempt. Restore its
+  // readiness label even if the final snapshot only changes the install state.
+  const readiness = new WeakMap<HTMLElement, { label: string; tone: string }>();
+  function homeStatus(slot: HTMLElement, label: string) {
+    const chip = slot.closest(".wob-card")?.querySelector<HTMLElement>(".wob-card-head .wob-chip, .wob-card-head .ws-install-chip");
+    if (!chip) return;
+    const saved = readiness.get(chip);
+    if (label) {
+      if (!saved) readiness.set(chip, { label: chip.textContent, tone: chip.dataset.tone ?? "muted" });
+      chip.className = "ws-install-chip";
+      chip.dataset.tone = "active";
+      chip.textContent = label;
+    } else if (saved) {
+      chip.className = "wob-chip";
+      chip.dataset.tone = saved.tone;
+      chip.textContent = saved.label;
+      readiness.delete(chip);
+    }
+  }
+
   function paintCard(slot: HTMLElement, item: Provider | undefined, title: string, surface: Surface) {
     slot.replaceChildren();
+    const a = item && attempt(item);
+    const home = surface === "home";
+    const status = active(a) ? (a?.state === "cancelling" ? t("js.harness_install.cancelling") : t("js.harness_install.installing")) : "";
+    if (home) homeStatus(slot, status);
     if (!item?.install) return;
-    const a = attempt(item);
     if (item.available && !active(a) && a?.state !== "succeeded") return;
     const info = item.install;
     const name = item.harness;
-    const home = surface === "home";
     if (allowed(item)) {
       const label = active(a) ? t("js.harness_install.progress") : item.available ? t("js.harness_install.result")
         : a ? t("js.harness_install.details") : t("js.harness_install.install");
@@ -363,13 +386,15 @@ export function create({ t, local, seen, onProviders, onSignIn }: Options) {
       });
       open.dataset.harnessInstall = name;
       if (active(a)) {
-        const state = el("span", "ws-install-chip", a?.state === "cancelling" ? t("js.harness_install.cancelling") : t("js.harness_install.installing"));
-        state.dataset.tone = "active";
-        slot.append(state);
+        if (!home) {
+          const state = el("span", "ws-install-chip", status);
+          state.dataset.tone = "active";
+          slot.append(state);
+        }
       } else if (locked() && !item.available) {
         open.disabled = true;
         open.title = t("js.harness_install.busy");
-        slot.append(el("span", "ws-install-hint", open.title));
+        open.setAttribute("aria-description", open.title);
       } else if (a && !item.available) {
         const hint = a.state === "cancelled" ? t("js.harness_install.cancelled") : a.state === "failed" ? t("js.harness_install.failed") : t("js.harness_install.not_found");
         slot.append(el("span", "ws-install-hint", hint));
