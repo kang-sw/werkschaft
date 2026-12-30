@@ -680,6 +680,9 @@
     },
     "261230-refactor-llm-compaction-part2-b1-b3": {
       "registered_at": "2026-12-30T01:34:09Z"
+    },
+    "261230-refactor-wb-realtime-scroll-stability": {
+      "registered_at": "2026-12-30T01:44:01Z"
     }
   }
 }
