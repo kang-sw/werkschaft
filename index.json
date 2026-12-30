@@ -649,6 +649,9 @@
     "261229-feat-mail-extension-panel-and-protocol": {
       "registered_at": "2026-12-29T11:51:40Z"
     },
+    "261230-feat-ws-bash-core-engine-and-mcp-tool": {
+      "registered_at": "2026-12-30T08:29:39Z"
+    },
     "261230-refactor-llm-compaction-part2-b1-b3": {
       "registered_at": "2026-12-30T01:34:09Z",
       "lease": {
