@@ -350,6 +350,7 @@
     if (next) boardSwapIsolated(next.hash, next.html ?? next.raw, true, true);
   }
   function boardSelectionReleased(frame) {
+    window.wbHistory?.retryEntries?.();
     var topic = frame && frame.closest("section.topic[data-topic]");
     if (frame && frame.wbPausedReveal) {
       var next = frame.wbPausedReveal.deref();

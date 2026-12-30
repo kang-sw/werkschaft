@@ -155,7 +155,6 @@ test('duplicate JSON delivery preserves failure until the current revision commi
     applySnapshot: () => ({ ok: true, topics: ['t0'] }), shell: () => ({ ref: 's' }),
     order: () => ['t0'], rev: () => 'b2', topic: () => topic, applied: () => null, captureTopic: () => () => '', assembleShell: () => '',
   };
-  c.boardJsonSlow = false;
   const receive = () => c.boardJsonReceive({}, true);
   const first = receive();
   const attempts = [];
@@ -174,7 +173,7 @@ test('duplicate JSON delivery preserves failure until the current revision commi
   w.stream(receive());
   w.drain();
   assert.equal(attempts.length, 3);
-  assert.equal(c.boardJsonSlow, false);
+  assert.equal(c.boardJsonStats.slow, 0);
   assert.equal(w.log.includes('morph'), false);
   assert.equal(c.boardPending.t0, 'failed');
 });
@@ -283,11 +282,36 @@ for (const reason of ['generation', 'drag']) {
   });
 }
 
-test('stale explicit JSON pull uses current revision and stream coalescing is quiet', () => {
-  const w = boardWorld(), { c } = w;
+function keyedWorld(w) {
+  const { c } = w;
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c);
   c.boardJsonActive = true;
-  const json = rev => ({ ...w.next(rev, ['t0']), boardJson: true, rev, hashes: {}, shellHTML: '' });
+  c.boardJsonModule = require('../../../frontend/src/board-json.ts');
+  c.boardJsonCtrl = {
+    applied: name => c.boardRendered.projections?.[name],
+    topic: name => c.boardJsonInput.projections[name],
+    adopt: () => false,
+    patchTopic(section, name) {
+      const th = c.boardJsonInput.hashes[name];
+      section.setAttribute('data-th', th);
+      section.querySelector('p').setAttribute('data-revision', th);
+      return { status: 'patched', mutations: 1, inserted: [] };
+    },
+  };
+  return rev => {
+    c.boardJsonDirty.add('t0');
+    const next = w.next(rev, ['t0']);
+    const hashes = Object.fromEntries(next.order.map(name => [name, next.topics[name].getAttribute('data-th')]));
+    const projections = Object.fromEntries(next.order.map(name => [name, {
+      name, th: hashes[name], nodes: {}, entries_order: [], items_order: [], items: {}, settled_items: [],
+    }]));
+    return { ...next, boardJson: true, rev, hashes, projections, shellHTML: '' };
+  };
+}
+
+test('stale explicit JSON pull uses current revision and stream coalescing is quiet', () => {
+  const w = boardWorld(), { c } = w;
+  const json = keyedWorld(w);
   const stale = json('r2');
   c.boardJsonInput = json('r3');
   c.boardLatest = { hash: stale.rev, html: stale };
@@ -305,16 +329,14 @@ test('stale explicit JSON pull uses current revision and stream coalescing is qu
   assert.deepEqual(w.errors, []);
 });
 
-test('explicit JSON resync follows a revision that arrives during failed staging', () => {
+test('explicit JSON resync follows a revision that arrives during a failed keyed patch', () => {
   const w = boardWorld(), { c } = w;
   w.stream(w.next('r2', ['t0']), 'b2');
-  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c);
-  c.boardJsonActive = true;
-  const json = rev => ({ ...w.next(rev, ['t0']), boardJson: true, rev, hashes: {}, shellHTML: '' });
+  const json = keyedWorld(w);
   c.boardJsonInput = json('r3');
-  const read = c.readAnswers;
-  c.readAnswers = () => {
-    c.readAnswers = read;
+  const patch = c.boardJsonCtrl.patchTopic;
+  c.boardJsonCtrl.patchTopic = () => {
+    c.boardJsonCtrl.patchTopic = patch;
     c.boardJsonInput = json('r4');
     throw Error('private topic');
   };
@@ -410,4 +432,68 @@ test('automatic HTML release rechecks focus and composition and commits only the
   assert.deepEqual(Object.keys(c.boardPending), []);
   assert.equal(w.board.querySelector('[data-topic="t0"]').getAttribute('data-th'), 'r3');
   assert.equal(c.wbPill.pending, undefined);
+});
+
+test('JSON rejection resync keeps the rendered projection and incarnation change alone resets membership', () => {
+  const w = boardWorld(), { c, board, nodes } = w;
+  const json = keyedWorld(w);
+  const calls = [];
+  c.streamBaselines = { board: {} };
+  c.root.setAttribute('data-board-incarnation', 'first');
+  c.boardJsonModule = { ...c.boardJsonModule, patchBoardShell: () => true };
+  c.boardJsonCtrl.rev = () => c.boardJsonInput.rev;
+  c.boardJsonCtrl.forgetApplied = name => calls.push('forget:' + name);
+  c.boardJsonCtrl.adopt = section => section.getAttribute('data-th') === 'r4';
+  c.boardJsonCtrl.assembleTopic = name => {
+    calls.push('mount:' + name);
+    return '<section class="topic" data-topic="' + name + '" data-th="r4"></section>';
+  };
+  c.wbHistory.reset = () => calls.push('reset');
+  c.wbHistory.restore = () => assert.fail('old incarnation history leaked');
+  c.shell = false;
+  const frag = c.frag;
+  c.frag = html => {
+    const fragment = frag(html);
+    if (!fragment.firstElementChild) fragment.firstElementChild = fragment.children[0];
+    return fragment;
+  };
+  const deliver = (rev, incarnation) => {
+    const input = json(rev);
+    input.shellHTML = '<template data-history-images="' + rev + '" data-board-incarnation="' + incarnation + '"></template>';
+    c.boardJsonInput = input;
+    c.boardJsonOrderDirty = true;
+    w.stream(input, rev);
+    assert.deepEqual(w.errors, []);
+  };
+  deliver('r2', 'first');
+  const latest = c.boardLatest;
+  c.boardJsonReject();
+  assert.equal(c.boardJsonActive, true);
+  assert.equal(c.boardJsonInput, latest.html);
+  assert.equal(c.boardJsonQuery(false), '&board_json_v1=1');
+  deliver('r3', 'first');
+  assert.equal(board.querySelector('[data-topic="t0"]'), nodes[0]);
+  assert.deepEqual(calls, []);
+  deliver('r4', 'second');
+  assert.equal(c.root.getAttribute('data-board-incarnation'), 'second');
+  assert.equal(calls[0], 'reset');
+  assert.equal(calls.filter(call => call.startsWith('mount:')).length, 4);
+  assert.notEqual(board.querySelector('[data-topic="t0"]'), nodes[0]);
+  assert.equal(w.log.includes('morph'), false);
+});
+
+test('history selection diagnostics never overwrite failed topics or change the retry queue', () => {
+  const w = boardWorld(), { c } = w;
+  const src = readAssetSource('wsdashboard', 'dashboard-lifecycle.js');
+  vm.runInContext(src.slice(src.indexOf('  window.WsBoardState ='), src.indexOf('  syncSpinnerPhases(doc);', src.indexOf('  window.WsBoardState ='))), c);
+  c.boardPending = { t0: 'failed', t1: 'edit' };
+  c.hostSelectionHeld = false;
+  let retries = 0;
+  c.wbHistory.deferredEntries = () => ['t0', 't2'];
+  c.wbHistory.retryEntries = () => retries++;
+  assert.deepEqual(Object.fromEntries(c.WsBoardState().pending.map(({ key, reason }) => [key, reason])),
+    { t0: 'failed', t1: 'edit', t2: 'selection' });
+  assert.deepEqual(c.boardPending, { t0: 'failed', t1: 'edit' });
+  c.boardSelectionReleased(w.frame(w.nodes[2]));
+  assert.equal(retries, 1);
 });

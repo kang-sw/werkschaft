@@ -904,8 +904,10 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   c.indexFrames = () => { calls.indexFrames++; };
   c.wbPill = { home: c.boardHome, update() { calls.pillUpdate++; } };
   c.WsTopicReply = { isOpen: () => false, activeTopic: () => '', activeBar: () => null, bind(root) { calls.replyBind.push(root); } };
+  const refreshes = [];
   c.wbHistory = {
     ...c.kit,
+    refreshEntries(sec, after, patch) { refreshes.push({ sec, after, patch, bound: calls.bind.includes(sec) }); },
     init(root) { calls.historyInit.push(root); },
     capture(sec) { calls.historyCapture.push(sec); return []; },
   };
@@ -936,7 +938,6 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   c.boardJsonComposition = c.boardJsonModule.createCompositionTracker();
   c.boardJsonCreate();
   c.boardJsonActive = true;
-  c.boardJsonSlow = false;
   c.boardJsonAppliedShell = 'shell-v1';
 
   const sec0 = w.board.querySelector('[data-topic="t0"]');
@@ -948,7 +949,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   sec0.appendChild(asks);
 
   const makeTopic = (name, th, entries = ['e1'], itemsOrder = ['i1'], status = 'open') => ({
-    name, th, after: '',
+    name, th, after: '', nodes: {},
     entries_order: entries.slice(),
     entries: Object.fromEntries(entries.map(e => [e, { node: e, kind: 'entry' }])),
     items_order: itemsOrder.slice(),
@@ -958,7 +959,8 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   const makeInput = (rev, t0, t1) => {
     const tMap = Object.create(null);
     tMap.t0 = sec0.cloneNode(true); tMap.t1 = sec1.cloneNode(true);
-    return { boardJson: true, order: ['t0', 't1'], topics: tMap, hashes: { t0: t0.th, t1: t1.th }, rev, shellHTML: 'shell-v1', before: [], after: [] };
+    c.boardJsonDirty.add('t0');
+    return { boardJson: true, projections: { t0, t1 }, order: ['t0', 't1'], topics: tMap, hashes: { t0: t0.th, t1: t1.th }, rev, shellHTML: 'shell-v1', before: [], after: [] };
   };
 
   applied.set('t0', makeTopic('t0', 'th0-a'));
@@ -1039,7 +1041,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   assert.equal(calls.bind.length, 0);
   assert.equal(calls.wbForm, 0);
 
-  // 5. History membership change captures history and binds section.
+  // 5. History membership change binds the section before refreshing derived rows.
   resetCalls();
   topics.set('t0', makeTopic('t0', 'th0-f', ['e1', 'e2'], ['i1', 'i2']));
   nextPatch = (_sec, name) => name === 't0'
@@ -1048,11 +1050,14 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   inp = makeInput('r6', topics.get('t0'), topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r6', inp)();
-  assert.deepEqual(calls.historyCapture, [sec0]);
+  assert.deepEqual(calls.historyCapture, []);
   assert.deepEqual(calls.bind, [sec0]);
   assert.deepEqual(calls.historyInit, [sec0]);
   assert.equal(calls.pillUpdate, 1);
 
+  assert.equal(refreshes.at(-1).bound, true);
+  assert.equal(refreshes.at(-1).after, topics.get('t0'));
+  assert.equal(refreshes[0].patch, refreshes.at(-1).patch);
   // 6. Conflict dismissal binds inserted replacement safely and marks reconciliation dirty.
   resetCalls();
   const corrWrap = w.el('div', { cls: ['timeline-ask'] });
@@ -1085,7 +1090,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   assert.equal(c.boardPending.t0, undefined);
   assert.equal(calls.pillUpdate, 0);
 
-  // 8. Capture the incoming order before patching. Only rebind the form
+  // 8. Refresh even a partial patch. Only rebind the form
   // when a change actually reaches the applied projection on release.
   resetCalls();
   const prior = applied.get('t0');
@@ -1094,13 +1099,14 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   topics.set('t0', incoming);
   nextPatch = (_sec, name) => {
     if (name !== 't0') return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
-    assert.deepEqual(calls.historyCapture, [sec0]);
+    assert.deepEqual(calls.historyCapture, []);
     applied.set(name, { ...incoming, th: prior.th, items: prior.items });
     return { status: 'deferred', deferred: ['i1'], conflicts: [], inserted: [], mutations: 1 };
   };
   inp = makeInput('r9', incoming, topics.get('t1'));
   c.boardJsonInput = inp;
   c.boardJsonPrepare('r9', inp)();
+  assert.equal(refreshes.at(-1).after, incoming);
   assert.equal(calls.wbForm, 0);
   resetCalls();
   nextPatch = (_sec, name) => {

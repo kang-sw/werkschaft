@@ -1405,7 +1405,7 @@ test('insertion-evicted oversized unfiltered flow bodies remain demand-only', as
   assert.ok(sec.querySelector('.tdoc'));
 });
 
-test('incremental panel insertion binds eagerly even when another topic triggers legacy fallback', () => {
+test('incremental panel insertion binds eagerly even when a sibling exhausted its retry', () => {
   const w = world(['patch', 'missing'], 2);
   bindRealForm(w);
   const c = w.ctx, sec = w.nodes[0];
@@ -1414,10 +1414,12 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   const topic = {entries_order:[], entries:{}};
   const input = {boardJson:true, order:['patch', 'missing'], hashes:{patch:'v2', missing:'v2'}, topics:{patch:sec, missing:w.nodes[1]}, shellHTML:''};
   c.boardJsonModule = require('../../../frontend/src/board-json.ts');
-  c.boardJsonActive = true; c.boardJsonInput = input; c.boardJsonSlow = false;
+  c.boardJsonActive = true; c.boardJsonInput = input;
+  c.boardJsonDirty = new Set(input.order);
+  c.boardOwn = {}; c.boardApplied = c.syncChips = c.bindCapsuleNotes = () => {};
   c.boardJsonComposition = {isComposing() {return false;}};
-  c.boardJsonAdopt = () => false;
   c.boardJsonCtrl = {
+    adopt: () => false,
     topic: () => topic, applied: () => topic,
     patchTopic(section) {
       section.appendChild(makeEl('div', {class:'topic-stream'}, [
@@ -1434,10 +1436,11 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   c.boardAdmitUserCloses = () => {};
   c.boardSeen = {};
   c.swap = () => {w.calls.fallback = true;};
-  const apply = c.boardJsonPrepare('new', input);
+  const apply = c.boardJsonPrepare('new', input, false, new Set(['missing']));
   assert.equal(typeof apply, 'function');
   apply();
-  assert.equal(w.calls.fallback, true, 'missing sibling exercises the early fallback return');
+  assert.equal(w.calls.fallback, undefined);
+  assert.equal(c.boardPending.missing, 'failed');
   assertPanelBound(w, sec);
 });
 

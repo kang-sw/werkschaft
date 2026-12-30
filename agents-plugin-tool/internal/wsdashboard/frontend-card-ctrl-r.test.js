@@ -389,7 +389,7 @@ test('board-only resync uses real held hashes and arms single-flight after stopM
   assert.equal(c.streamBaselines.board, undefined);
   assert.ok(c.streamBaselines.rail);
   assert.equal(c.boardJsonStats.rejections, 1);
-  assert.equal(c.boardJsonSlow, true);
+  assert.equal(c.boardJsonRejected, true);
   assert.equal(c.boardResyncEpoch, c.mainEpoch);
   assert.equal(w.key(w.bcol), true);
   assert.equal(w.streams.length, 1);
@@ -638,6 +638,9 @@ test('ordinary board recovery does not acquire manual refresh intent', () => {
 function jsonCoalescedWorld() {
   const w = coalescedBoardWorld(), c = w.c;
   let revision, projections = {}, adoptions = 0;
+  const live = c.boardRendered.topics;
+  run(c, source('dashboard-board-json.js'));
+  c.boardJsonReady = true;
   const order = ['composer', 'notes', 'other'];
   const apply = (ev, snapshot) => {
     revision = ev.rev;
@@ -647,22 +650,26 @@ function jsonCoalescedWorld() {
     return { ok: true, topics: order, changedTopics: names, orderChanged: snapshot, removedTopics: [] };
   };
   Object.assign(c, {
-    boardJsonInput: null, boardJsonLegacyApply: null, boardJsonShell: '', boardJsonShellRef: null,
-    boardJsonSlow: true, boardJsonOrderDirty: false, boardJsonFramePending: {},
-    boardJsonStats: { snapshots: 0, deltas: 0, slow: 0, rejections: 0, downgrades: 0, slowReasons: { coalesced: 0 } },
-    boardJsonSection: name => c.boardRendered.topics[name],
-    boardJsonAdoptAll() { adoptions++; },
+    BoardScroll: { beginUpdate: () => ({ gen: 1 }), generation: () => 1, commitUpdate() {} },
+    boardApplied() { w.applied.push(c.boardRendered); },
+    boardJsonSection: name => live[name],
+    boardJsonModule: {
+      boardUpdateFacts: () => ({ arrivals: [], layout: true }),
+      historyOrderChanged: () => false, appliedItemsChanged: () => false,
+    },
     boardJsonCtrl: {
+      adopt() { adoptions++; return false; },
+      patchTopic(section, name) {
+        const held = name !== 'other' && section.getAttribute('data-th') !== projections[name].th;
+        if (!held) section.setAttribute('data-th', projections[name].th);
+        return { status: held ? 'deferred' : 'patched', inserted: [], mutations: held ? 0 : 1 };
+      },
       applySnapshot: ev => apply(ev, true), applyDelta: ev => apply(ev, false),
       resetProjection() {}, shell: () => ({ ref: 'shell' }), assembleShell: () => '',
       order: () => order, topic: name => projections[name], applied: () => null, rev: () => revision,
       captureTopic(name) { const html = w.topicHTML(name, projections[name].th); return () => html; }
     }
   });
-  run(c, functions('dashboard-board-json.js',
-    ['boardJsonLazyTopic', 'boardJsonLazyAfter', 'boardJsonReceive', 'boardJsonPrepare']));
-  // Keep this host on its legacy fallback: it has no keyed DOM patch adapter.
-  // The real prepare still decides whether matching initial SSR may be adopted.
   return { ...w, adoptions: () => adoptions };
 }
 for (const successor of ['initial', 'revision', 'topic']) {
@@ -680,8 +687,8 @@ for (const successor of ['initial', 'revision', 'topic']) {
       if (hidden) { w.doc.hidden = false; c.showRegions(); }
       while (w.frames.length) w.frame();
       assert.equal(w.applied.length, 1);
-      assert.equal(w.adoptions(), 0, 'manual matching snapshot reaches guarded staging');
-      assert.deepEqual(w.stagedForce, [true]);
+      assert.equal(w.adoptions(), 0, 'manual matching snapshot reaches the keyed patcher');
+      assert.deepEqual(w.stagedForce, []);
       assert.equal(w.applied[0].topics.other.getAttribute('data-th'), successor === 'topic' ? 'latest' : 'old');
       assert.equal(c.boardJsonInput.forced, false);
       if (successor === 'topic') {
@@ -691,7 +698,8 @@ for (const successor of ['initial', 'revision', 'topic']) {
       assert.equal(w.noteDraft.text, 'unfocused board note');
       events['board-json-delta']({ rev: 'ordinary', changed: { other: 'ordinary' } });
       w.frame();
-      assert.deepEqual(w.stagedForce, [true, false], 'ordinary JSON update stays unforced');
+      assert.deepEqual(w.stagedForce, [], 'JSON never enters HTML staging');
+      assert.ok(w.adoptions() > 0, 'ordinary JSON update permits adoption');
       assert.equal(w.applied[1].topics.other.getAttribute('data-th'), 'ordinary');
       assert.equal(c.boardPending.other, undefined);
     });

@@ -36,8 +36,9 @@ export function patchBoardShell(
   nextHTML: string,
   hydrate?: HydrateFn,
   closedLabel?: (count: number) => string,
+  jumped?: Readonly<Record<string, boolean>>,
 ): boolean {
-  if (previousHTML === nextHTML) return true;
+  if (previousHTML === nextHTML && !jumped) return true;
   function read(html: string) {
     return Array.from(parseSanitizedHTML(root.ownerDocument, html).children).map(node => ({
       key: shellKey(node), html: node.outerHTML, node,
@@ -48,6 +49,10 @@ export function patchBoardShell(
   const previous = before.map(node => ({ ...node, key: node.key! }));
   const next = after.map(node => ({ ...node, key: node.key! }));
   const changes = shellChanges(previous, next);
+  // A promotion or shift can change the fetched prefix with identical
+  // shell bytes. Jumped-to topics ahead of the cursor consume no slots.
+  const closed = jumped && next.find(entry => entry.key === "closed");
+  if (closed && !changes.changed.includes(closed)) changes.changed.push(closed);
   const live = new Map(Array.from(root.children).map(node => [shellKey(node), node]));
   for (const entry of changes.removed) live.get(entry.key)?.remove();
   for (const entry of changes.changed) {
@@ -63,10 +68,17 @@ export function patchBoardShell(
     // A closed-more root becomes a nested fetched page after pagination. Keep
     // the committed prefix and advance its tail relative to the new cap.
     const pages = entry.key === "closed" ? Array.from(root.children).filter(node => node.matches(".closed-page")) : [];
-    if (!old && pages.length) {
+    if (pages.length) {
       const page = pages[pages.length - 1]!;
-      const count = pages.reduce((sum, node) => sum + node.querySelectorAll("section.topic[data-topic], .closed-slot[data-slot]").length, 0);
-      let tail = page.querySelector("button.closed-more");
+      const seen = new Set<string>();
+      for (const prefix of pages) {
+        for (const slot of prefix.querySelectorAll("section.topic[data-topic], .closed-slot[data-slot], [data-overview-target-topic]")) {
+          const name = slot.getAttribute("data-topic") ?? slot.getAttribute("data-slot") ?? slot.getAttribute("data-overview-target-topic");
+          if (name && !jumped?.[name]) seen.add(name);
+        }
+      }
+      const count = seen.size;
+      let tail = old ?? page.querySelector("button.closed-more");
       if (!tail) tail = insertBeforeHTML(page, null, entry.html, hydrate)[0]!;
       tail.setAttribute("data-closed-next", String(Number(entry.node.getAttribute("data-closed-next")) + count));
       const remaining = Math.max(0, Number(entry.node.getAttribute("data-closed-more")) - count);

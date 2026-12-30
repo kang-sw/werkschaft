@@ -963,7 +963,7 @@ test('board JSON negotiation falls back for a cached module missing either proje
   // Supply only the dynamic import result. Run the actual initialization,
   // controller creation, capability checks and query selection in the adapter.
   const src = readAssetSource('wsdashboard', 'dashboard-board-json.js').replace('import(url)', 'Promise.resolve(cached)');
-  for (const missing of [null, 'historyOrderChanged', 'appliedItemsChanged', 'resetProjection']) {
+  for (const missing of [null, 'patchEntryDerived', 'historyOrderChanged', 'appliedItemsChanged', 'resetProjection']) {
     const cached = { ...current };
     if (missing === 'resetProjection') {
       cached.createBoardJson = opts => {
@@ -1021,7 +1021,7 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   const input = { boardJson: true, order: ['alpha'], hashes: { alpha: 'th' }, topics: { alpha: section }, rev: 'rev', shellHTML: '' };
   ctx.boardJsonActive = true;
   ctx.boardJsonInput = input;
-  ctx.boardJsonSlow = false;
+  ctx.BoardScroll = { beginUpdate: () => ({ gen: 1 }), generation: () => 1, commitUpdate: count("commit") };
   ctx.boardJsonModule = { ...require('../../../frontend/src/board-json.ts'), patchBoardShell: () => true };
   const topic = { th: 'th', entries_order: [], items_order: [], items: {}, settled_items: [] };
   ctx.boardJsonCtrl = {
@@ -1052,6 +1052,7 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   for (const name of ['applied']) assert.equal(calls[name], 1, name);
   listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { topic: 'alpha' } });
   assert.equal(calls.queue, 2, 'successful apply clears outstanding work');
+  ctx.boardJsonDirty.add('alpha');
   ctx.boardJsonCtrl.patchTopic = () => ({ status: 'deferred', mutations: 0, inserted: [] });
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(ctx.boardPending.alpha, 'edit', 'deferred work remains classified');
@@ -1185,11 +1186,13 @@ test('setCheckNo reports exactly its state changes', () => {
 test('JSON retry listeners admit board, dock, popup and reply targets, with direct conflict and delivery retries', () => {
   const { makeEl } = makeDom(), listeners = {}, queued = [];
   const board = makeEl('div'), dock = makeEl('div'), popup = makeEl('div'), reply = makeEl('div');
+  board._connected = true;
   const targets = [board, dock, popup, reply].map(root => root.appendChild(makeEl('textarea')));
   const composer = makeEl('textarea');
   const ctx = vm.createContext({
     wsT: key => key,
-    window: { BoardPopupComposer: { shared: () => ({ getElement: () => popup }) }, WsTopicReply: { activeBar: () => reply } },
+    anchorNode: () => board,
+    window: { BoardPopupComposer: { shared: () => ({ getElement: () => popup, isOpen: () => false }) }, WsTopicReply: { activeBar: () => reply } },
     doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
     onSessionReset() {}, inBoard: target => board.contains(target) || dock.contains(target),
     pageHidden: () => false, queueRegionApply: event => queued.push(event), boardPending: { alpha: true },
@@ -1212,7 +1215,7 @@ test('JSON retry listeners admit board, dock, popup and reply targets, with dire
   ctx.boardJsonRetryPending = false;
   let options;
   ctx.boardJsonComposition = { isComposing: () => false };
-  ctx.boardJsonModule = { createBoardJson: value => { options = value; return {}; } };
+  ctx.boardJsonModule = { createBoardJson: value => { options = value; return { topic: name => ({ name }) }; } };
   ctx.boardJsonCreate(); ctx.boardPending = {};
   options.onConflictDismissed('alpha', 'item', { status: 'patched', mutations: 1, inserted: [] });
   assert.equal(ctx.boardJsonRetryPending, true, 'conflict dismissal retries from dirty work without an event');

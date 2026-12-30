@@ -28,6 +28,7 @@ import {
   clearLocalDraft,
   createCompositionTracker,
   defaultIsProtected,
+  hasDirtyFormControl,
   removeConflictIndicator,
   selectionIn,
   type CompositionTracker,
@@ -210,17 +211,14 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       onChoiceReset: options.onChoiceReset,
       replaceSlot: options.replaceSlot,
       replacePanelFrame: options.replacePanelFrame,
-      isPanelProtected(entry) {
-        // The focused sheet controls move connected with their panel. Check
-        // every other protection source, including selections and external notes.
-        const doc = entry.ownerDocument, active = doc.activeElement;
-        if (!active || !entry.contains(active) || !active.matches(".d-min, .d-max, .sheet-width")) {
-          return isProtected(entry);
-        }
-        if (selectionIn(entry)) return true;
-        return !!options.isProtected?.(entry) || Array.from(entry.querySelectorAll(
-          "input, textarea, .bpc-pending-pill, [data-bpc-trigger], [data-opt], [data-v]",
-        )).some(isProtected);
+      isPanelProtected(panel) {
+        // The note editor lives on document.body. Its pen and pending pill
+        // follow the panel key, and the sheet controls move with the shell.
+        const active = panel.ownerDocument.activeElement;
+        if (active && active.tagName !== "IFRAME" && panel.contains(active) &&
+            !active.closest(".d-min, .d-max, .ppin, .sheet-width, .pfmention, .bpc-pending-pill")) return true;
+        return selectionIn(panel) || !!options.isProtected?.(panel) || !!options.composing?.(panel) ||
+          hasDirtyFormControl(panel) || !!panel.querySelector('.wb-treply[data-treply-open="1"], .wb-treply[data-treply-has-draft="1"]');
       },
       forceKeys,
       draftOwner: options.draftOwner,

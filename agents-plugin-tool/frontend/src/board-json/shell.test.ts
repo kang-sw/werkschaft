@@ -21,7 +21,7 @@ test("shell diff adds and removes deferred roots by identity with equal bytes", 
   assert.deepEqual(shellChanges([old], []), { changed: [], removed: [old] });
 });
 
-test("production history-image marker is shell-owned and updates in place", () => {
+function shellDocument() {
   const doc = new TestDocument(), create = doc.createElement.bind(doc);
   // Supply the shared fixture's template parsing and serialization operations
   // used by the controlled insertion boundary; no runtime fallback is needed.
@@ -43,6 +43,39 @@ test("production history-image marker is shell-owned and updates in place", () =
     }
     return el;
   };
+  return create;
+}
+
+test("closed cursor counts promoted, jumped and docked pages with unchanged shell bytes", () => {
+  const create = shellDocument();
+  const root = create("div"), page = root.appendChild(create("div"));
+  page.className = "closed-page";
+  const jumped = page.appendChild(create("section"));
+  jumped.className = "topic";
+  jumped.setAttribute("data-topic", "jump");
+  const slot = page.appendChild(create("span"));
+  slot.className = "closed-slot";
+  slot.setAttribute("data-slot", "pin");
+  const nested = page.appendChild(create("div"));
+  nested.className = "closed-page";
+  const promoted = nested.appendChild(create("section"));
+  promoted.className = "topic";
+  promoted.setAttribute("data-topic", "promoted");
+  const tail = nested.appendChild(create("button"));
+  tail.className = "closed-more";
+  const html = '<button class="closed-more" data-closed-next="4" data-closed-more="6"></button>';
+  const update = () => patchBoardShell(root.dom, html, html, undefined, String, { jump: true });
+  assert.equal(update(), true);
+  assert.equal(tail.getAttribute("data-closed-next"), "6");
+  assert.equal(tail.textContent, "4");
+  root.insertBefore(promoted, page);
+  assert.equal(update(), true);
+  assert.equal(tail.getAttribute("data-closed-next"), "5");
+  assert.equal(tail.textContent, "5");
+});
+
+test("production history-image marker is shell-owned and updates in place", () => {
+  const create = shellDocument();
   const root = create("div"), topic = create("section"), marker = create("template");
   topic.setAttribute("data-topic", "unchanged");
   marker.setAttribute("data-history-images", "images-1");

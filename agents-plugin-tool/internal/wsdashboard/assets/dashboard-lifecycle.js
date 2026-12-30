@@ -306,11 +306,15 @@
     if (stats?.slowReasons) jsonStats.slowReasons = counters(stats.slowReasons, ["overview", "coalesced",
       "missing", "virtual", "framePending", "shell", "order", "removed", "panelVersion", "history", "projection"]);
     var latest = boardLatest?.hash;
+    var pending = Object.assign(Object.create(null), boardPending);
+    window.wbHistory?.deferredEntries?.().forEach(function (key) {
+      if (pending[key] !== "failed") pending[key] = "selection";
+    });
     return {
       renderedHash: region("board")?.getAttribute("data-h") ?? null,
       latestHash: typeof latest === "string" || Number.isFinite(latest) ? latest : null,
-      pending: Object.keys(boardPending).map(function (key) {
-        var reason = boardPending[key];
+      pending: Object.keys(pending).map(function (key) {
+        var reason = pending[key];
         return { key: key, reason: ["selection", "edit", "failed"].includes(reason) ? reason : "pending" };
       }),
       overviewOn: !!window.WsOverview?.active(),

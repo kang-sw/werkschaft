@@ -90,9 +90,9 @@
     }
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
-    if (board && typeof boardJsonPrepare === "function" && html && html.boardJson) {
+    if (board && html?.boardJson) {
       var jsonApply = boardJsonPrepare(hash, html, still, blocked);
-      if (jsonApply) { if (!jsonApply.dispose) jsonApply.dispose = function () {}; return jsonApply; }
+      return jsonApply;
     }
     // A rail render from before the layout change this page saw applied
     // would undo it on screen until the next one: it is dropped, and the
@@ -107,21 +107,16 @@
       headHeld = null;
     }
     if (board) {
-      // Mixed fallback is still inside the keyed transaction. Only an
-      // independent legacy apply needs a new outer viewport capture.
-      var shared = typeof boardJsonLegacyApply !== "undefined" && boardJsonLegacyApply && boardJsonLegacyApply.token;
-      if (!shared && typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
+      if (typeof boardJsonActive !== "undefined" && boardJsonActive) return;
+      if (typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
       deferred = null;
       html = streamInputResolve(name, hash, html);
       var canonical = typeof html === "string" ? null : html;
-      var change = shared && boardJsonLegacyApply.change;
+      var change;
       if (boardUpdate && canonical && boardLatest && boardLatest.hash !== hash && boardLatest.html) {
-        if (canonical.boardJson) change = boardJsonUpdate(hash, canonical);
-        else {
-          change = { arrivals: 0 };
-          var livePatch = typeof boardMotionLive !== "undefined" && boardMotionLive?.deref() === canonical;
-          change.arrivals = boardLegacyArrivals(boardLatest.html, canonical, livePatch ? change : null);
-        }
+        change = { arrivals: 0 };
+        var livePatch = typeof boardMotionLive !== "undefined" && boardMotionLive?.deref() === canonical;
+        change.arrivals = boardLegacyArrivals(boardLatest.html, canonical, livePatch ? change : null);
       }
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
@@ -339,13 +334,11 @@
           if (typeof boardDialSync === "function") boardDialSync();
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
           if (boardReturnTimer && boardReturnFresh && !Object.keys(boardPending).length) boardReturnApply();
-          if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
           if (boardUpdate) {
             boardUpdate.arrivals = change ? change.arrivals : 0;
           }
           boardApplied();
-          if (!shared && !still && change && typeof boardMotionPlay === "function" &&
-              (canonical.boardJson ? !canonical.snapshot : livePatch)) boardMotionPlay(change, canonical);
+          if (!still && change && livePatch && typeof boardMotionPlay === "function") boardMotionPlay(change, canonical);
         }
         if (kept) kept.h.apply();
         if (stageJank) stageMark(null);

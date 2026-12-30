@@ -1008,13 +1008,21 @@ test("a changed view document replaces only its own frame with the placeholder",
   assert.deepEqual(r.inserted, [after[1]]);
 });
 
-// Drive real keyed admission and legacy staging. Only the host placement and
+// Drive real keyed admission and explicit conflict release. Only the host placement and
 // region/frame queues are synchronous test doubles, drained at causal barriers.
 function retainedDraftFixture() {
   const f = boardFixture(["1", "2"].map(id => ({
     key: "item-" + id, id: "item-" + id, html: leafMarkup("item-" + id, "v1"),
   })));
   const { doc, section, prev, dict } = f;
+  // Use the production ask group so a failed locate can recover its
+  // mounted keys after the conflict retires the old applied projection.
+  f.host.className = "wb-asks";
+  prev.nodes.topic!.children = ["asks"];
+  prev.nodes.asks = { ...prev.nodes.live!, kind: "asks", ref: "asks", match: ".wb-asks" };
+  delete prev.nodes.live;
+  for (const key of prev.items_order) prev.nodes[key]!.kind = "card";
+  putFragment(dict, "asks", '<div class="wb-asks"><wb-children></wb-children></div>');
   const card = f.byKey.get("item-1")!, sibling = f.byKey.get("item-2")!;
   card.setAttribute("data-id", "1");
   const field = card.querySelector("textarea")!;
@@ -1040,7 +1048,11 @@ function retainedDraftFixture() {
   const noop = () => {};
   const queued: Array<() => void> = [], reset: Array<() => void> = [];
   const ctx: vm.Context = vm.createContext({
-    doc, framed: false, deferred: null, boardDragHeld: null,
+    doc, framed: false, deferred: null, boardDragHeld: null, boardFailed: null,
+    virtualDropCollapsed: noop, virtualPrune: noop, anchorRelayout: noop, vpBindSec: noop,
+    math: noop, mermaid: noop, restoreOpen: noop, fmtTimes: noop, sweepOutImgs: noop, mountFrames: noop,
+    WsCards: { toolbar: () => null, docked: () => [], weave: (board: Node[]) => ({ board }), settle: noop },
+    virtualFindTopic: () => null, editing: () => false,
     onSessionReset: (fn: () => void) => reset.push(fn),
     wsT: (key: string) => key, pageHidden: () => false, boardBoxes: () => [doc.body],
     inBoard: (el: TestElement) => doc.body.contains(el), region: () => doc.body,
@@ -1062,7 +1074,7 @@ function retainedDraftFixture() {
     swap(_region: string, hash: string, html: unknown) {
       const apply = ctx.boardJsonPrepare(hash, html);
       if (apply) return apply();
-      const before = ctx.boardRendered;
+      assert.equal(ctx.boardJsonActive, false);
       ctx.boardLatest = { hash, html };
       const staged = ctx.boardStageInput(html);
       const [next] = ctx.boardNodes(staged, { "t:alpha": doc.body.firstElementChild });
@@ -1071,7 +1083,7 @@ function retainedDraftFixture() {
         section.isConnected = false;
         if (next) doc.body.appendChild(next);
       }
-      ctx.boardJsonApplied(html, before);
+
     },
   });
   ctx.window = ctx;
@@ -1131,7 +1143,9 @@ function retainedDraftFixture() {
   }
   function click(action: string) { bar.querySelector(".wb-csr-conflict-" + action)!.emit("click"); }
   function drain() {
-    // A legacy release schedules a write which queues one region apply.
+    // Let the failed locator recover before the queued retry. Dismissal
+    // must have cleared the live draft even while the group was malformed.
+    if (f.host.className === "unexpected") f.host.className = "wb-asks";
     for (let i = 0; i < 2; i++) for (const fn of queued.splice(0)) fn();
     assert.equal(queued.length, 0);
   }
@@ -1166,7 +1180,7 @@ for (const kind of ["delta", "snapshot", "fallback", "downgrade"]) {
       f.drain();
       assert.deepEqual(Object.keys(f.ctx.boardPending), []);
       assert.equal(f.ctx.wbPill.pending, undefined);
-      assert.equal(f.section.isConnected, false);
+      assert.equal(f.section.parentNode === f.doc.body, kind === "fallback");
       const active = f.doc.querySelectorAll('[id="item-1"]');
       assert.equal(active.length, kind === "fallback" ? 1 : 0);
       if (kind === "fallback") assert.equal(active[0]!.getAttribute("data-rev"), "v3");
@@ -1236,7 +1250,8 @@ function transitionFixture() {
   function panel(id: string, current: boolean, open = true) {
     return `<article id="${id}" data-entry="${id}" data-panel="p1"><div class="entry-panel" ${current ? 'id="p1"' : ""}${open ? ' data-open=""' : ""}>` +
       `<button type="button" class="entry-panel-head" data-version="${id}" aria-expanded="${open}"></button>` +
-      `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button></span>` +
+      `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button>` +
+      (current ? '<button class="pfmention" data-bpc-key="panel:alpha:p1" data-bpc-trigger=""></button>' : "") + "</span>" +
       `<div class="doc-body entry-body"${open ? "" : ' hidden=""'}></div></div></article>`;
   }
   const { section, prev, doc, dict } = boardFixture([{ key: "e1", id: "e1", html: panel("e1", true) }]);
@@ -1279,8 +1294,9 @@ function transitionFixture() {
   };
   const noop = () => {};
   Object.assign(ctx, {
-    boardLatest: null, boardRendered: null, boardSeen: {}, boardHome: noop, boardApplyPending: noop,
+    boardLatest: null, boardRendered: null, boardSeen: {}, boardSwapGen: 0, boardHome: noop, boardApplyPending: noop,
     onSessionReset: noop, wsT: (key: string) => key, math: noop, bindCapsuleNotes: noop, syncChips: noop,
+    frag: (html: string) => ({ firstElementChild: parseRoot(doc, html) }), editing: () => false,
     boardOwn: {}, boardAdmitUserCloses: noop,
     boardApplied: noop, pageHidden: () => false,
     anchorRelayout: noop, anchorNode: (key: string) => key === "t:alpha" ? section : beta,
@@ -1289,6 +1305,7 @@ function transitionFixture() {
     queueRegionApply: ({ hash, html }: { hash: string; html: unknown }) => ctx.boardJsonPrepare(hash, html)(),
   });
   ctx.doc.addEventListener = noop;
+  ctx.wbHistory.evictedEntries = () => [];
   ctx.wbHistory.capture = () => [{ loaded: ["e1"], pending: [], rows: ["e1", "e2", "e3"] }];
   board.moveBefore = board.insertBefore;
   Object.assign(ctx.WsCards, {
@@ -1297,7 +1314,7 @@ function transitionFixture() {
   });
   vm.runInContext(createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs").readAssetSource("wsdashboard", "dashboard-board-json.js"), ctx);
   ctx.boardJsonModule = boardJson;
-  ctx.boardJsonComposition = boardJson.createCompositionTracker();
+  ctx.boardJsonComposition = boardJson.createCompositionTracker(doc.doc);
   ctx.boardJsonCreate();
   const ctrl = ctx.boardJsonCtrl as boardJson.BoardJsonController;
   const initial = ctx.boardJsonReceive({
@@ -1416,6 +1433,54 @@ test("adapter patches a panel version and historical alias without legacy replac
   assert.equal(section.getAttribute("data-th"), next.th);
 });
 
+test("an open panel note follows its key in the loaded Overview preview without blocking a version", () => {
+  const { ctx, section, receive, version, doc, swaps } = transitionFixture();
+  const shell = elementById(section, "p1"), pen = shell.querySelector(".pfmention")!;
+  pen.setAttribute("aria-expanded", "true");
+  const target = { key: "panel:alpha:p1", anchorEl: pen, anchorSelector: 'button[data-bpc-key="panel:alpha:p1"]' };
+  const popup = { isOpen: () => true, currentTarget: () => target, getValue: () => "unsent",
+    _scheduleRepositionOnFrame() { positions++; } };
+  let positions = 0, syncs = 0;
+  ctx.BoardPopupComposer = { shared: () => popup };
+  ctx.WsOverview = { holding: () => true, previewNode: () => section,
+    syncPlaceholder(node: TestElement) { assert.equal(node, section); syncs++; } };
+  ctx.doc.getElementById = (id: string) => elementById(section, id);
+  const editor = doc.createElement("textarea");
+  doc.body.appendChild(editor);
+  setActiveElement(doc, editor);
+  receive({ topic_upserts: { alpha: version() } }).write();
+  assert.equal(shell.parentNode?.id, "e2");
+  assert.notEqual(target.anchorEl, pen);
+  assert.equal(target.anchorEl, shell.querySelector(".pfmention"));
+  assert.equal(target.anchorEl.getAttribute("aria-expanded"), "true");
+  assert.equal(doc.doc.activeElement, editor.dom);
+  assert.deepEqual([positions, syncs, swaps.length], [1, 1, 0]);
+});
+
+test("a later revision-only event rechecks a held panel after missed frame, IME or draft release", () => {
+  for (const source of ["frame", "ime", "draft"]) {
+    const { ctx, section, receive, version, doc, commits } = transitionFixture();
+    const shell = elementById(section, "p1");
+    const field = doc.createElement("textarea");
+    shell.appendChild(field);
+    let held = true;
+    ctx.WsBoardSelection = { frameIn: (el: TestElement) => source === "frame" && held && el === shell,
+      activeIn: () => source === "frame" && held };
+    if (source === "ime") doc.emit("compositionstart", { target: field });
+    if (source === "draft") setDraft(field, "local");
+    receive({ topic_upserts: { alpha: version() } }).write();
+    assert.equal(shell.parentNode?.id, "e1", source);
+    assert.equal(ctx.boardPending.alpha, source === "frame" ? "selection" : "edit");
+    held = false;
+    if (source === "ime") doc.emit("compositionend", { target: field });
+    setDraft(field, "");
+    receive({}).write();
+    assert.equal(shell.parentNode?.id, "e2", source);
+    assert.deepEqual(Object.keys(ctx.boardPending), []);
+    assert.deepEqual(commits, [2, 0]);
+  }
+});
+
 test("a transferred panel keeps the reader's fold on its header, chevron and body", () => {
   for (const open of [true, false]) {
     const { section, stats, receive, version } = transitionFixture();
@@ -1516,7 +1581,7 @@ test("held panel keeps its alias while the log and virtual header advance, then 
   assert.equal(elementById(section, "e3"), safe);
   assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
   assert.deepEqual(Object.keys(ctx.boardPending), []);
-  assert.deepEqual(commits, [2], "releasing a held leaf never replays arrivals");
+  assert.deepEqual(commits, [2, 0], "releasing a held leaf never replays arrivals");
   assert.deepEqual([stats.retries, stats.mutations, stats.slow, stats.fallback, swaps.length], [1, 5, 0, 0, 0]);
 });
 
@@ -1526,16 +1591,16 @@ test("adapter rejects ambiguous panel identity before touching the live article 
   shell.id = "wrong-panel";
   const before = section.dom.outerHTML;
   const { input, write } = receive({ topic_upserts: { alpha: version() } });
-  write();
-  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, stats.mutations], [1, 1, 1, 0]);
-  assert.deepEqual(swaps, [input.rev]);
+  assert.throws(write, /keyed surface/);
+  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, stats.mutations], [0, 0, 1, 0]);
+  assert.deepEqual(swaps, []);
   assert.equal(section.dom.outerHTML, before);
   assert.equal(ctx.boardRendered.hashes.alpha, initial.hashes.alpha);
   assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
   assert.notEqual(ctx.boardRendered.hashes.alpha, ctrl.topic("alpha")!.th);
 });
 
-test("a protected virtual head retries against its displayed revision and refuses changed body bytes", () => {
+test("a protected virtual head retries against its displayed revision and stashes changed body bytes", () => {
   const { ctx, ctrl, doc, beta, head, header, receive, stats, initial, swaps } = transitionFixture();
   assert.equal(ctx.virtualCollapse(beta), true);
   const selection = setSelection(doc, head);
@@ -1554,13 +1619,14 @@ test("a protected virtual head retries against its displayed revision and refuse
   const changed = structuredClone(next);
   changed.th = "0000000000000004";
   changed.nodes.body!.ref = "replacement";
+  ctx.virtualIsNearNode = () => false;
   const fault = receive({ topic_upserts: { beta: changed },
     content_dict: { replacement: { hash: "replacement", kind: "node", html: '<div class="tdoc">new</div>' } } });
   fault.write();
-  assert.deepEqual(swaps, [fault.input.rev]);
-  assert.deepEqual([stats.slowReasons.virtual, stats.mutations], [1, 1]);
-  assert.equal(ctx.boardRendered.projections.beta, input.projections.beta);
-  assert.equal(ctx.boardBodyCache.get("beta").revision, next.th);
+  assert.deepEqual(swaps, []);
+  assert.deepEqual([stats.slowReasons.virtual, stats.mutations], [0, 2]);
+  assert.equal(ctx.boardRendered.projections.beta, changed);
+  assert.equal(ctx.boardBodyCache.get("beta").revision, changed.th);
 });
 
 test("motion offers only modified live leaves and stops collecting after a second edit", () => {

@@ -276,8 +276,8 @@
         return;
       }
       if (ev.name === "board") {
+        if (typeof boardJsonActive !== "undefined" && boardJsonActive) return;
         if (typeof boardMotionReset === "function") boardMotionReset();
-        if (typeof boardJsonDowngrade === "function") boardJsonDowngrade();
       }
       if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
       if (ev.name === "rail") migrationRailUpdate({ kind: "full", html: ev.html });
@@ -367,7 +367,7 @@
     }
     function onBoardTopics(ev) {
       if (!current() || assetsSkewed) return;
-      if (typeof boardJsonDowngrade === "function") boardJsonDowngrade();
+      if (typeof boardJsonActive !== "undefined" && boardJsonActive) return;
       var previous = streamInputGet("board");
       var next = boardInputPatch(previous, ev);
       if (!next) {
