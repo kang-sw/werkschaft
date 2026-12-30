@@ -24,42 +24,35 @@ async function exercise(browser, legacy) {
       return window.quietFrames >= 3;
     });
   }
-  const measure = () => page.evaluate(() => {
+  const measure = () => page.evaluate(() => probe.read(() => {
     const col = document.querySelector('#bcol'), s = WsBoardScroll, stats = __wsBoardJsonStats;
     const pill = document.querySelector('.wb-oq-bot button.oq-unread');
     const row = document.getElementById(probe.id);
+    const mid = probe.mid(), anchor = s.captureReading(col), point = anchor?.chain[0];
     return {
-      id: row?.id, y: row?.getBoundingClientRect().top - col.getBoundingClientRect().top,
+      id: row?.id, y: row?.getBoundingClientRect().top - mid,
+      centered: !!point && !!row?.contains(point.node),
+      line: point && point.node.getBoundingClientRect().top + point.offset,
+      mid, free: s.free(),
       top: col.scrollTop, max: col.scrollHeight - col.clientHeight, model: s.model().maxScroll(),
       unread: wbPill.unread, label: pill?.getClientRects().length ? pill.textContent : '',
-      pending: wbPill.pending, active: s.active(), keeping: !!s.keeping(), state: s.state(),
+      pending: WsBoardState().pending, badge: !!document.querySelector('.oq-updates,.oq-pull,[data-board-held]'), active: s.active(), keeping: !!s.keeping(), state: s.state(),
       starts: probe.starts, commits: probe.commits, smooth: probe.smooth,
       deltas: stats.deltas, patched: stats.patched, fallback: stats.fallback, slow: stats.slow,
     };
-  });
+  }));
   async function update(op, count) {
     const before = await measure();
     await publish(op);
     await page.waitForFunction(n => probe.commits.length > n, before.starts);
     await settled();
-    let after = await measure();
+    const after = await measure();
     console.log(legacy ? 'legacy' : 'json', op, JSON.stringify(after), 'drift', after.y - before.y);
     assert.equal(after.starts - before.starts, 1, 'single board capture including fallback');
     assert.deepEqual(after.commits.slice(before.starts).map(c => c.arrivals), [count]);
     assert.equal(after.deltas - before.deltas, legacy ? 0 : 1);
-    if (legacy && op === 'anchor-grow' && after.pending) {
-      // The classic reader can stage edits to exposed text. Explicit
-      // release is a separate user operation with no new arrivals.
-      assert.equal(after.pending, 1);
-      assert.equal(after.y, before.y);
-      await page.evaluate(() => wbPill.apply());
-      await settled();
-      after = await measure();
-      assert.equal(after.starts, before.starts + 2);
-      assert.equal(after.commits.at(-1).arrivals, 0);
-      console.log('legacy release', JSON.stringify(after), 'drift', after.y - before.y);
-    }
-    assert.equal(after.pending, 0);
+    assert.deepEqual(after.pending, []);
+    assert.equal(after.badge, false);
     assert.equal(after.keeping || after.active, false);
     assert(Math.abs(after.max - after.model) <= 1);
     return after;
@@ -88,17 +81,30 @@ async function exercise(browser, legacy) {
     assert(sockets.length > 0);
     const row = alpha.locator('.wb-entry').filter({ hasText: 'Reading row 06.' });
     await row.waitFor();
-    await row.evaluate(el => {
+    await row.evaluate(async el => {
       const col = document.querySelector('#bcol'), s = WsBoardScroll;
       const begin = s.beginUpdate, commit = s.commitUpdate, scroll = col.scrollTo;
       const probe = window.probe = { id: el.id, starts: 0, commits: [], smooth: [] };
+      probe.read = fn => new Promise((resolve, reject) => wsReadPhase(() => {
+        try { resolve(fn()); } catch (error) { reject(error); }
+      }));
+      // Independently measure the toolbar, reply and any stuck question bar.
+      // The board leaves 6px at each edge and 14px around the reply.
+      probe.mid = () => {
+        const r = col.getBoundingClientRect(), toolbar = WsCards.toolbar();
+        const face = toolbar.firstElementChild || toolbar;
+        const reply = col.querySelector('#r-board > .reply')?.getBoundingClientRect().height;
+        const top = r.top + col.clientTop + parseFloat(getComputedStyle(col).paddingTop) + face.getBoundingClientRect().height + 6;
+        const bottom = r.bottom - 6 - (reply ? reply + 14 : 0) - wbAskPager.dockReserve();
+        return (top + bottom) / 2;
+      };
       s.beginUpdate = function(reason) {
         if (reason === 'board') probe.starts++;
         return begin.apply(this, arguments);
       };
       s.commitUpdate = function(token) {
         if (token?.reason === 'board') {
-          probe.commits.push({ arrivals: token.arrivals, follow: token.follow });
+          probe.commits.push({ arrivals: token.arrivals });
           // The board has applied the WS patch, but its scheduled scroll
           // correction has not run. Inject the competing gesture now.
           if (probe.interrupt === 'wheel') {
@@ -117,23 +123,29 @@ async function exercise(browser, legacy) {
         if (options.behavior === 'smooth') probe.smooth.push(options.top);
         return scroll.apply(this, arguments);
       };
-      const box = el.getBoundingClientRect();
-      col.scrollTop += box.top + box.height / 2 - col.getBoundingClientRect().top - col.clientHeight / 2;
+      const target = await probe.read(() => {
+        const box = el.getBoundingClientRect();
+        return col.scrollTop + box.top + box.height / 2 - probe.mid();
+      });
+      wsWritePhase(() => { col.scrollTop = target; });
     });
     await settled();
     const initial = await measure();
     console.log('reading', JSON.stringify(initial));
-    assert(initial.id && initial.y > 0 && initial.y < 450 && initial.top > 0 && initial.max - initial.top > 300);
+    assert(initial.id && initial.y < 0 && initial.top > 0 && initial.max - initial.top > 300);
     const history = (result, unread) => {
       assert.equal(result.id, initial.id);
+      assert(result.free && result.centered, 'the reading row straddles the free board center');
+      assert(Math.abs(result.line - result.mid) <= 1, 'captured line excludes fixed bars');
       assert(Math.abs(result.y - initial.y) <= 1, 'reading row drifted ' + (result.y - initial.y) + 'px');
       assert.equal(result.unread, unread);
       assert.equal(Number(result.label.match(/\d+/)?.[0] || 0), unread);
       assert.deepEqual(result.smooth, []);
     };
     history(initial, 0);
-    const grown = await update('anchor-grow', 0);
-    history(grown, 0);
+    const grown = await update('anchor-grow', 1);
+    history(grown, 1);
+    assert.equal(await page.locator('section.topic[data-topic="beta"] .wb-entry').filter({hasText: 'Expanded above.'}).count(), 1);
     assert(grown.top > initial.top + 30, 'mutation above the row required compensation');
     assert.equal(grown.patched - initial.patched, legacy ? 0 : 1);
 
@@ -149,26 +161,44 @@ async function exercise(browser, legacy) {
     await settled();
     const resized = await measure();
     console.log('late panel', resized.top - grown.top, 'drift', resized.y - initial.y);
-    history(resized, 0);
+    history(resized, 1);
     assert(resized.top > grown.top + 50);
     const burst = await update('anchor-burst', 2);
-    history(burst, 2);
+    history(burst, 3);
+    assert(burst.max > resized.max && Math.abs(burst.top - resized.top) <= 1, 'append below the line extends only the tail');
     if (!legacy) {
       assert.equal(burst.slow, 0);
       const order = await update('anchor-reorder', 0);
-      history(order, 2);
+      history(order, 3);
       assert(order.top < burst.top - 30);
       assert.equal(await page.locator('#r-board > section.topic').first().getAttribute('data-topic'), 'alpha');
-      history(await update('anchor-reorder', 0), 2);
-      // Break only beta's live projection. Alpha must still patch once.
-      await page.locator('section.topic[data-topic="beta"] > .tophead').evaluate(n => n.remove());
+      history(await update('anchor-reorder', 0), 3);
+      // A missing keyed surface requires a resync. Return the missing
+      // header on the failure signal, as in the rich-board recovery fixture.
+      await page.evaluate(() => {
+        const beta = document.querySelector('section.topic[data-topic="beta"]');
+        const header = beta.querySelector(':scope > .tophead');
+        header.remove();
+        const report = console.error;
+        console.error = function(...args) {
+          report.apply(this, args);
+          if (!__wsBoardJsonStats.fallback) return;
+          console.error = report;
+          beta.prepend(header);
+        };
+      });
       await settled();
       const previous = await measure();
-      const mixed = await update('anchor-mixed', 1);
+      await publish('anchor-mixed');
+      await page.waitForFunction(() => ['alpha', 'beta'].every(name =>
+        document.querySelector('section.topic[data-topic="' + name + '"] > .tophead')?.textContent.includes('Revised ' + name)));
+      await settled();
+      const mixed = await measure();
       history(mixed, 3);
-      assert.deepEqual([mixed.patched - previous.patched, mixed.slow - previous.slow, mixed.fallback - previous.fallback], [1, 1, 1]);
-      assert.equal(await alpha.locator('.wb-entry').filter({ hasText: 'Mixed arrival.' }).count(), 1);
-      assert.equal(await page.locator('section.topic[data-topic="beta"] .wb-entry').filter({ hasText: 'Revised other topic.' }).count(), 1);
+      assert.deepEqual([mixed.slow - previous.slow, mixed.fallback - previous.fallback], [0, 1]);
+      assert.equal(mixed.deltas - previous.deltas, 1);
+      assert.deepEqual(mixed.pending, []);
+      assert.equal(mixed.badge, false);
       if (shots) await tab.screenshot({ path: path.join(shots, 'board-history-unread.png') });
     }
     // Unified bottom capsule: the new-arrival segment shares the single 28px
@@ -422,13 +452,15 @@ async function exercise(browser, legacy) {
     assert.equal(bottom.label, '');
     assert.deepEqual(bottom.smooth, []);
     const live = await update('append', 1);
-    assert(live.max > bottom.max);
-    assert.equal(live.commits.at(-1).follow, true);
-    assert(live.smooth.length > 0);
-    assert(Math.abs(live.smooth.at(-1) - live.max) <= 1);
-    assert(Math.abs(live.top - live.max) <= 1);
-    assert.equal(live.unread, 0);
-    assert.equal(live.label, '');
+    assert(live.max > bottom.max && live.top < live.max - 1);
+    assert(Math.abs(live.top - bottom.top) <= 1, 'arrival at exact bottom preserves the reading position');
+    assert.deepEqual(live.smooth, bottom.smooth);
+    assert.equal(live.unread, 1);
+    assert.match(live.label, /new items 1$/);
+    await page.locator('.wb-oq-bot button.oq-unread').click();
+    await settled();
+    const jumped = await measure();
+    assert(Math.abs(jumped.top - live.max) <= 1 && jumped.unread === 0 && !jumped.label, 'explicit jump reaches the new tail');
     if (!legacy && shots) await tab.screenshot({ path: path.join(shots, 'board-live-tail.png') });
     if (!legacy) {
       for (const gesture of ['wheel', 'drag']) {
@@ -436,7 +468,7 @@ async function exercise(browser, legacy) {
         const target = before.top - 110;
         await page.evaluate(args => Object.assign(probe, args), { interrupt: gesture, target });
         const result = await update('anchor-burst', 2);
-        assert.equal(result.commits.at(-1).follow, true, 'the interrupted update began at the tail');
+        assert(Math.abs(before.top - before.max) <= 1, 'the interrupted update began at the tail');
         if (gesture === 'drag') assert.equal(await page.evaluate(() => probe.dragged), true);
         assert(Math.abs(result.top - target) <= 1, gesture + ' lost its chosen position');
         assert.deepEqual(result.smooth, before.smooth, 'interrupted update cannot glide');

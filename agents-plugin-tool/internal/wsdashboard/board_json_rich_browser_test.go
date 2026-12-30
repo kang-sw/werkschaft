@@ -40,6 +40,14 @@ func TestBoardJSONAnchorBrowser(t *testing.T) {
 	runBoardJSONRichBrowser(t, "board-json-anchor")
 }
 
+func TestBoardAskAnchorBrowser(t *testing.T) {
+	for _, mode := range []string{"column", "dock", "document"} {
+		t.Run(mode, func(t *testing.T) {
+			runBoardJSONRichBrowser(t, "board-ask-anchor:"+mode)
+		})
+	}
+}
+
 func TestBoardJSONMotionBrowser(t *testing.T) {
 	runBoardJSONRichBrowser(t, "board-json-motion")
 }
@@ -87,6 +95,8 @@ A-->%s
 
 func runBoardJSONRichBrowser(t *testing.T, script string) {
 	t.Helper()
+	script, mode, _ := strings.Cut(script, ":")
+	askAnchor := script == "board-ask-anchor"
 	gapRewrite := script == "board-history-gap-rewrite"
 	retained := script == "board-json-retained"
 	anchor := script == "board-json-anchor"
@@ -164,22 +174,32 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			apply("<wb:topic name=\"beta\"><wb:add class=\"policy\"><wb:title>Below-fold open question</wb:title><wb:option>Approve</wb:option><wb:option>Reject</wb:option></wb:add><wb:add class=\"check\"><wb:title>Below-fold held check</wb:title></wb:add></wb:topic>")
 			anchorHeld = []int{2}
 		case "anchor-grow":
-			for i, e := range st.Topics[0].Entries {
-				if strings.HasPrefix(e.Text, "Reading row 01.") {
-					st.Topics[0].Entries[i].Text = "Expanded above. " + strings.Repeat("Additional notes and findings. ", 32)
-				}
+			apply(`<wb:topic name="beta"><wb:reply>Expanded above. ` + strings.Repeat("Additional notes and findings. ", 15) +
+				`</wb:reply><wb:add class="policy"><wb:title>Follow-up question</wb:title><wb:option>Yes</wb:option><wb:option>No</wb:option></wb:add></wb:topic>`)
+		case "ask-anchor":
+			// The settled history target will be far above its former open card.
+			apply(`<wb:topic name="alpha"><wb:add class="policy"><wb:title>Choose a route</wb:title><wb:option>Route A</wb:option><wb:option>Route B</wb:option></wb:add></wb:topic>`)
+			rows := 3
+			if mode == "dock" {
+				rows = 12 // The wider pane needs enough scrollable content above the ask.
 			}
-			st.Seq++
+			for i := 1; i <= rows; i++ {
+				apply(fmt.Sprintf(`<wb:topic name="alpha"><wb:reply>Approach %d</wb:reply></wb:topic>`, i))
+			}
+			for i := 2; i <= 5; i++ {
+				apply(fmt.Sprintf(`<wb:topic name="alpha"><wb:add class="policy"><wb:title>Check %d</wb:title><wb:option>Yes</wb:option><wb:option>No</wb:option></wb:add></wb:topic>`, i))
+			}
+			apply(`<wb:topic name="alpha"><wb:add class="policy"><wb:title>Last choice</wb:title><wb:option>Yes</wb:option><wb:option>No</wb:option><wb:why>` + strings.Repeat("Verify the selected route. ", 70) + `</wb:why></wb:add></wb:topic>`)
+			apply(`<wb:topic name="beta"><wb:reply>Before the viewed topic</wb:reply></wb:topic>`)
+		case "ask-settle":
+			apply(`<wb:answer id="1" value="a">Route A</wb:answer><wb:topic name="beta"><wb:reply>Above the viewed topic</wb:reply><wb:add class="policy"><wb:title>Next decision</wb:title><wb:option>Yes</wb:option><wb:option>No</wb:option></wb:add></wb:topic>`)
+		case "ask-shrink":
+			apply(`<wb:patch id="6"><wb:why>Verified.</wb:why></wb:patch>`)
 		case "anchor-reorder":
 			alphaFirst = !alphaFirst
 			st.Seq++
 		case "anchor-mixed":
-			for i, e := range st.Topics[1].Entries {
-				if e.Text == "Other topic." {
-					st.Topics[1].Entries[i].Text = "Revised other topic. " + strings.Repeat("More context. ", 34)
-				}
-			}
-			apply("<wb:topic name=\"alpha\"><wb:reply>Mixed arrival.</wb:reply></wb:topic>")
+			st.Seq++
 		case "anchor-burst":
 			apply("<wb:topic name=\"alpha\"><wb:reply>First arrival.</wb:reply><wb:reply>Second arrival.</wb:reply></wb:topic>")
 		case "anchor-runway":
@@ -319,7 +339,12 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		if op == "metadata" {
 			view.Topics[0].Label = fmt.Sprintf("Metadata %d", st.Seq)
 		}
-		if anchor {
+		if op == "anchor-mixed" {
+			for i := range view.Topics {
+				view.Topics[i].Label = "Revised " + view.Topics[i].Name
+			}
+		}
+		if anchor || askAnchor {
 			// alpha/beta follow alphaFirst; the runway topic, once published, leads.
 			rank := func(name string) int {
 				switch {
@@ -375,7 +400,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		f.d.index.Nudge("boardsession", f.project)
 		f.d.index.Settle()
 	}
-	if anchor || viewTest || motion || retained {
+	if anchor || viewTest || motion || retained || (askAnchor && mode != "document") {
 		// Use the live canvas for anchor checks and live-to-live session swaps.
 		writeSnapshot(t, f.dir, "boardsession", &wslive.Snapshot{
 			SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
@@ -385,6 +410,8 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		publish("retained")
 	} else if motion {
 		publish("motion")
+	} else if askAnchor {
+		publish("ask-anchor")
 	} else if anchor {
 		publish("anchor")
 	} else if viewTest {
@@ -410,13 +437,17 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 	defer controls.Close()
 	var ctx context.Context
 	var cancel context.CancelFunc
-	if anchor || viewTest || motion || retained {
+	if anchor || viewTest || motion || retained || askAnchor {
 		ctx, cancel = wstestutil.WaitContext(t)
 	} else {
 		ctx, cancel = context.WithTimeout(context.Background(), 240*time.Second)
 	}
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/"+script+".browser.cjs", f.base, controls.URL).CombinedOutput()
+	args := []string{"testdata/" + script + ".browser.cjs", f.base, controls.URL}
+	if askAnchor {
+		args = append(args, mode)
+	}
+	out, err := exec.CommandContext(ctx, node, args...).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("rich board JSON: %v", err)
