@@ -22,13 +22,31 @@ func (c *conv) recoverACPAfterReplay() bool {
 // event (applySettings does this on rejected controls). Retain invalidation on
 // that teardown too, so a subsequent launch cannot resume the dead sid.
 func (c *conv) rememberDeadACP(proc Process) {
-	if deadACPFailure(proc) != nil {
+	if dead := deadACPFailure(proc); dead != nil {
 		c.update(func(rec *Record) { rec.SessionID, rec.SessionFile = "", "" })
-		c.queueACPRecoveryRestore()
+		if c.closedMirror.Load() {
+			return
+		}
+		if c.sessionRecoveryWired() {
+			resume := (c.quitting || c.r.stopping.Load()) && c.turn && !c.interruptAsked
+			if err := c.stageSessionRecovery(acpRecoveryTriggerPath, dead.acceptedInput(), resume); err != nil {
+				c.setStatus(func() { c.lastErr = "stage ACP recovery: " + err.Error() })
+			}
+		} else {
+			// Close must not wait for evidence barriers or fallback rendering.
+			// Preserve the synchronous mechanical fold at the next actual start.
+			c.acpRecoveryDeferred = true
+		}
 	}
 }
 
 func (c *conv) queueACPRecoveryRestore() {
+	if c.sessionRecoveryWired() {
+		if err := c.stageSessionRecovery(acpRecoveryTriggerPath, nil, false); err != nil {
+			c.setStatus(func() { c.lastErr = "stage ACP recovery: " + err.Error() })
+		}
+		return
+	}
 	c.queueNativeRecoveryRestore()
 }
 
@@ -78,7 +96,13 @@ func (c *conv) handleACPDeadSession(err error) bool {
 	}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: dead ACP session: %v\n", c.rec.ReplyID, dead)
 	if c.closedMirror.Load() || c.quitting || !c.turn || c.interruptAsked || c.acpRecoveryRetried {
-		c.queueACPRecoveryRestore()
+		if c.sessionRecoveryWired() && c.quitting && c.turn && !c.closedMirror.Load() && !c.interruptAsked {
+			if err := c.stageSessionRecovery(acpRecoveryTriggerPath, dead.acceptedInput(), true); err != nil {
+				c.setStatus(func() { c.lastErr = "stage ACP recovery: " + err.Error() })
+			}
+		} else if !c.closedMirror.Load() {
+			c.queueACPRecoveryRestore()
+		}
 		diagnostic := dead.Error()
 		if c.acpRecoveryRetried {
 			diagnostic += "; automatic ACP session recovery exhausted (one retry per turn)"
@@ -100,6 +124,14 @@ func (c *conv) handleACPDeadSession(err error) bool {
 	// completions already persist as their events apply; drain anything still
 	// pending so that evidence is committed before building the dialog.
 	c.live.flushTools()
+	if c.sessionRecoveryWired() {
+		err := c.stageSessionRecovery(acpRecoveryTriggerPath, dead.acceptedInput(), true)
+		if err == nil {
+			err = c.startProcess()
+		}
+		afterRotation(err, c.finishSessionRecovery)
+		return true
+	}
 	c.queueACPRecoveryRestore()
 	recoveryErr := c.retireCompactionProcess()
 	if recoveryErr == nil {

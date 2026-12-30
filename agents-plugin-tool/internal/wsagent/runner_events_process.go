@@ -139,9 +139,10 @@ func (c *conv) processGone() {
 	})
 	c.clearWorkerRejoin()
 	resumeCut := c.canRecoverFrozenCut()
+	resumeRecovery := c.hasSessionRecoveryResume()
 	dropQueued := !resumeCut && c.dropFailedRejoinLeadQueuedCompaction(false)
 	// Before the record forgets the holder, which the failure names.
-	failed := !resumeCut && c.failGoneCodexTurn(proc, c.rec.HolderID)
+	failed := !resumeCut && !resumeRecovery && c.failGoneCodexTurn(proc, c.rec.HolderID)
 	c.update(func(rec *Record) {
 		rec.resetHolder("", 0)
 		if !rec.Lead {
@@ -155,6 +156,11 @@ func (c *conv) processGone() {
 	})
 	c.writeRegistration()
 	c.replaying, c.replayAsked = false, false
+	if resumeRecovery {
+		c.setStatus(func() { c.turn = false })
+		c.kick()
+		return
+	}
 	if failed {
 		return // recovery failure already ran end cleanup and queued known input
 	}
@@ -183,7 +189,7 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 		return false
 	}
 	pc := c.rec.PendingCompaction
-	if pc == nil || pc.Stage != compactStageQueued {
+	if pc == nil || pc.Recovery != nil || pc.Stage != compactStageQueued {
 		return false
 	}
 	c.compactPending = nil
@@ -312,7 +318,7 @@ func (c *conv) processEndedEvidence(parked *mcpToken) {
 	} else if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}
-	if c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
+	if !c.hasSessionRecoveryResume() && c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
 		// The steered reports the process took with it go as the next
 		// turn; nothing else would send them.
 		c.signalInbox()
@@ -423,6 +429,12 @@ func (c *conv) retiredSummaryPending() bool {
 func (c *conv) interruptRetiredSummary() {
 	interruptCut := c.compactCutAttributor() != nil && c.openCutCommand()
 	c.summaryPending.cancel(errSummaryInterrupted)
+	if c.summaryPending.recovery {
+		if c.hasSessionRecoveryResume() {
+			interruptCut = false // withdrawal settles this original task
+		}
+		c.withdrawSessionRecovery()
+	}
 	c.compactResume, c.compactResumeInternal = false, false
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired && (pc.Resume || pc.ResumeInternal) {
 		c.update(func(rec *Record) {
@@ -928,6 +940,14 @@ func (c *conv) checkInterrupt() {
 func (c *conv) cancelTurn() (bool, error) {
 	if p := c.summaryPending; p != nil && p.executor {
 		c.cancelSummaryRotation(errSummaryInterrupted)
+		return true, nil
+	}
+	if c.summaryPending == nil && c.hasSessionRecoveryResume() {
+		// The checkpoint may have completed just before this interrupt was
+		// drained. Its replacement has accepted no input to interrupt yet.
+		c.withdrawSessionRecovery()
+		c.compactPending, c.compactCommand = nil, false
+		c.publishCompaction(false)
 		return true, nil
 	}
 	// A second interrupt explicitly retires even a probed holder.

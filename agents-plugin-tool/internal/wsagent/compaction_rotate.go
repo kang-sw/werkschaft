@@ -221,6 +221,19 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		if err := c.retireCompactionProcess(); err != nil {
 			return fmt.Errorf("retire session holder: %w", err)
 		}
+		if recoveryRotation(req) {
+			// Zero-delta recovery skips pooled inference, but retirement still
+			// separates retained-holder failure from terminal replacement failure.
+			if pc := c.record().PendingCompaction; pc != nil && pc.Recovery != nil && pc.Stage == compactStageQueued {
+				if err := c.update(func(rec *Record) {
+					next := clonePendingCompaction(rec.PendingCompaction)
+					next.Stage = compactStageRetired
+					rec.PendingCompaction = next
+				}); err != nil {
+					return fmt.Errorf("persist recovery retirement: %w", err)
+				}
+			}
+		}
 
 		if req.target != nil && req.target.sidecar != nil {
 			// An unsolicited old-holder turn supersedes pooled inference,
@@ -293,7 +306,11 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			startErr = req.target.beforeLaunch()
 		}
 		if startErr == nil {
-			startErr = c.startOnSlot(fresh, rp.Definition, admitted)
+			if recoveryRotation(req) {
+				startErr = c.startRecoveryOnSlot(fresh, admitted)
+			} else {
+				startErr = c.startOnSlot(fresh, rp.Definition, admitted)
+			}
 		}
 		c.endWorkflowModeStart()
 		if startErr != nil {
@@ -364,6 +381,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 		pending := pendingCompactionFromState(c.compactNote, c.compactResume, c.compactResumeInternal, trigger)
 		pending.Stage = compactStageCompleted
+		if recoveryRotation(req) {
+			if pc := c.record().PendingCompaction; pc != nil {
+				pending.Recovery = cloneSessionRecovery(pc.Recovery)
+				pending.Resume, pending.ResumeInternal = pc.Resume, pc.ResumeInternal
+			}
+		}
 		publishedWorkflow := false
 		if req.workflowModeTarget != "" && switchState == nil {
 			// The checkpoint has committed, so the rotation may now

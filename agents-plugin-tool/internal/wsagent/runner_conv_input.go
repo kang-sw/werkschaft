@@ -404,7 +404,7 @@ func (c *conv) canKick() bool {
 		return false
 	}
 	return !c.closedMirror.Load() && !c.hiddenMirror.Load() && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
-		(len(c.steered) == 0 || durable && rec.DurableTurn != nil) && c.leverC == nil &&
+		(len(c.steered) == 0 || c.hasSessionRecoveryResume() || durable && rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
 }
 
@@ -416,7 +416,7 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Unlock()
 	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
-		(c.compactResume && c.compactNote != "") ||
+		(c.compactResume && c.compactNote != "") || c.hasSessionRecoveryResume() && !c.sessionRecoveryFailed ||
 		c.compactPending != nil && (c.compactPending.triggerPath == retiredSummaryTriggerPath || c.compactPending.retiredSummary)
 }
 
@@ -474,6 +474,9 @@ func (c *conv) kick() {
 		return
 	}
 	if !c.canKick() {
+		return
+	}
+	if c.kickSessionRecovery() {
 		return
 	}
 	if c.rec.DurableTurn != nil && c.r.durableProcess(c.rec.Backend) {

@@ -303,6 +303,7 @@ func (c *conv) record() Record {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
+	rec.PendingCompaction = clonePendingCompaction(rec.PendingCompaction)
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
 	rec.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
@@ -333,7 +334,7 @@ func (c *conv) writeRecord(rec Record) error {
 	}
 	if pc := rec.PendingCompaction; pc != nil && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends &&
 		(rec.Lead && pc.Stage == compactStageQueued && c.r != nil && !c.r.durableProcess(rec.Backend) ||
-			rec.UnansweredInputs != nil && pc.Resume) {
+			rec.UnansweredInputs != nil && pc.Resume || pc.Recovery != nil) {
 		// Held sends increment rec.Sends without starting a new turn, so flushing
 		// this private copy refreshes RotatedAfterSends to rec.Sends without mutating
 		// shared PendingCompaction pointers; boot only drops stale older-daemon turns.

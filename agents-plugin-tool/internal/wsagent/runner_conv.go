@@ -512,8 +512,11 @@ type conv struct {
 	slot2aVerifyPending        bool
 	slot2aVerifyGen            uint64
 	slot2aFallbackRetried      bool
-	// One ACP dead-session continuation per logical turn; never persisted.
+	// One ACP dead-session continuation per logical turn. A pending recovery
+	// handoff carries the latch across daemon restart until acceptance.
 	acpRecoveryRetried    bool
+	acpRecoveryDeferred   bool
+	sessionRecoveryFailed bool
 	resumeFallbackRetried bool
 	sessionConfirmed      bool
 	resumeInputs          []string
@@ -1177,7 +1180,7 @@ func (c *conv) loop() {
 		if c.rec.DurableTurn == nil && c.requeueSteered() {
 			c.signalInbox()
 		}
-	} else if c.rec.HolderID == "" {
+	} else if c.rec.HolderID == "" && !c.hasSessionRecoveryResume() {
 		if c.rec.Parent != nil {
 			if c.canResumeRetiredPiCut() || c.canRecoverFrozenCut() {
 				// The summarizer retired the holder intentionally. Its

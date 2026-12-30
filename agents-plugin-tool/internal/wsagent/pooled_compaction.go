@@ -248,6 +248,7 @@ type pendingRotation struct {
 	abort    []func()
 	before   func() error
 	executor bool
+	recovery bool
 	// retired marks a compaction rotation whose holder already retired; only
 	// conversation close or daemon quit may still abort it.
 	retired bool
@@ -564,7 +565,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		in.spanCapture = &sc
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired, workflowModeTarget: req.workflowModeTarget, executor: req.target != nil && req.target.sidecar != nil}
+	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired, workflowModeTarget: req.workflowModeTarget, executor: req.target != nil && req.target.sidecar != nil, recovery: recoveryRotation(req)}
 	proc, turnEpoch := c.proc, c.summaryTurnEpoch
 	c.summaryPending = p
 	c.stopCompactWatchdog()
@@ -634,6 +635,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if c.summaryPending != p {
 				log("outcome", "aborted")
 				return
+			}
+			if p.recovery {
+				c.checkInterrupt()
 			}
 			c.summaryPending = nil
 			if restart {
@@ -761,7 +765,7 @@ func (c *conv) quitKeepsRetiredHandoff() bool {
 	if c.closedMirror.Load() {
 		return false
 	}
-	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired && !c.frozenCut() {
+	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired && !c.frozenCut() && pc.Recovery == nil {
 		return false
 	}
 	if c.quitting {

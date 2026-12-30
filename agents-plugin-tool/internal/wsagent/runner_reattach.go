@@ -540,6 +540,15 @@ func (c *conv) replayDone(lost bool) {
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
+	if c.hasSessionRecoveryResume() {
+		// This durable intent precedes input acceptance. A queued stage may
+		// still name the lost holder; a completed stage names its empty
+		// replacement. Neither owns a reportable model turn to settle here.
+		c.clearReplayTurn()
+		c.setStatus(func() { c.turn = false })
+		c.kickSessionRecovery()
+		return
+	}
 	frozen := c.frozenCut()
 	c.reconcileCompactionReplay()
 	worker := !c.rec.Lead && c.rec.Parent != nil
