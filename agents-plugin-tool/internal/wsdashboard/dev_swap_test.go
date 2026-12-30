@@ -201,14 +201,16 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 		o.refreshInterval = time.Hour
 		o.keepAlive = time.Hour
 	})
-	dash, _ := devSource(t)
-	oldRoot := wsdevassets.Current().Root.Dir()
-	wsdevassets.Revert()
+	// The tree moves into the workspace before anything mounts it: Windows
+	// retires watchers asynchronously, so a mounted root cannot be renamed
+	// right after Revert.
+	root, _ := copyLiveTree(t)
 	tool := filepath.Join(f.project, "agents-plugin-tool")
-	if err := os.Rename(oldRoot, tool); err != nil {
+	if err := os.Rename(root, tool); err != nil {
 		t.Fatal(err)
 	}
-	dash = func(name string) string { return filepath.Join(tool, devAssetDir, name) }
+	t.Cleanup(func() { wsdevassets.Revert() })
+	dash := func(name string) string { return filepath.Join(tool, devAssetDir, name) }
 	editFile(t, dash("dashboard.tmpl"), `{{define "index"}}`, `{{define "index"}}<span>leaf-d-live-marker</span>`)
 	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
 	events := openSSE(t, f.base+"/events")
