@@ -23,16 +23,9 @@ In dogfood use, the ON line sounds tentative (`requested`) and — unlike the OF
   Keep the `board_index` (`rubber_stamp: true`) committed-ON verification guardrail, immediate autonomy stop on any delivered OFF regardless of marker, and all high-risk exclusions (Ship Final Gate / release publish, destructive or irreversible operations, breaking compatibility boundaries, Approval Protocol boundaries, merged-work final `check`).
   Rejected: (b) keeping "requested" with an appended autonomy suffix (retains tentative wording that can prompt needless manual confirmations); (c) leaving the current wording unchanged.
 
-## Open Decision Queue
-
-Last ID: (10620)
-
-- (10618) [open] [technical] Update `wsinbox.StagedAction.RequestLine` (`agents-plugin-tool/internal/wsinbox/staged_action.go`) to emit the exact (10611) ON/OFF strings while keeping existing markup/control-character escaping, hostile-line sanitization, and bounded typed-quote filtering unchanged; update all four workflow manual files (`agents-plugin-wsflow/rsrc/lead-workflow-manual/vanilla-whiteboard-execute.md`, `vanilla-whiteboard.md`, `whiteboard-execute.md`, `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md`) to cite the new strings while retaining committed-ON `board_index` verification and OFF immediate-stop rules; sync mirrored/embedded package assets (`scripts/generate-package-assets.py`) — over modifying standing-quote storage/validation or relaxing the `board_index` `rubber_stamp: true` verification rule.
-- (10619) [open] [announced] Place this change in a single T0 `feat` ticket `261230-feat-wb-rubber-stamp-activation-phrase` with no Compat Ledger row (opaque standing quotes, zero DB migration, zero wire/parser/frontend/i18n change; existing stored quotes remain valid) — per `ai-docs/manuals/release-compatibility.md` and `261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions` T0 boundary.
-- (10620) [open] [policy] Promote `261230-feat-wb-rubber-stamp-activation-phrase` locally to `ready/` (fact-grounding + Sage review) and hand off via RTM for execution?
-  - Context: Blast radius is 5 primary files (1 Go generator + 4 workflow manuals) plus synced package assets and tests, with T0 compatibility and `(10611)=a` settled.
-  - (a) (Recommended) Promote locally to `ready/` and hand off via RTM for execution.
-  - (b) Park in `todo/` backlog for now.
+- **(10618) Confirmed:** Update `wsinbox.StagedAction.RequestLine` (`agents-plugin-tool/internal/wsinbox/staged_action.go`) to emit the exact (10611) ON/OFF strings while keeping existing markup/control-character escaping, hostile-line sanitization, and bounded typed-quote filtering unchanged; update all four workflow manual files (`agents-plugin-wsflow/rsrc/lead-workflow-manual/vanilla-whiteboard-execute.md`, `vanilla-whiteboard.md`, `whiteboard-execute.md`, `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md`) to cite the new strings while retaining committed-ON `board_index` verification and OFF immediate-stop rules; sync mirrored/embedded package assets (`scripts/generate-package-assets.py`). Rejected: modifying standing-quote storage/validation or relaxing the `board_index` `rubber_stamp: true` verification rule.
+- **(10619) Confirmed:** Place this change in a single T0 `feat` ticket `261230-feat-wb-rubber-stamp-activation-phrase` with no Compat Ledger row (opaque standing quotes, zero DB migration, zero wire/parser/frontend/i18n change; existing stored quotes remain valid).
+- **(10620) Confirmed:** Promote `261230-feat-wb-rubber-stamp-activation-phrase` locally to `ready/` (fact-grounding + Sage review) and hand off via RTM for execution. Rejected: `(b)` parking in `todo/` backlog.
 
 ## Constraints
 
