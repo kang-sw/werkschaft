@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e25f2e1cab179b37
 sage-review-completeness-reviewed: e25f2e1cab179b37
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Fix M26 Closing Full-Suite Regressions (C1–C4) and wsrsrc Remote Sync Recipe
@@ -118,3 +119,50 @@ Run from `agents-plugin-tool/` (preserving real `GOCACHE`/`GOMODCACHE`, `env -u 
 4. **M26-M1 (`internal/wsrsrc` + Windows static guards):**
    - Verify `go test ./internal/wsrsrc -count=1` passes cleanly (and confirm on `wsl-build` with `".github/workflows"` included in `sync_dirs` if remote lane is reachable, or verify locally + verify the documented `sync_dirs` covers all six workflow files read by `ci_contract_test.go` / `ci_browser_contract_test.go` / `packaging_contract_test.go` / `notices_packaging_contract_test.go`).
    - Run `go test ./internal/wstestutil -run '^TestWindowsTestStaticGuards$' -count=1`; this guard scans the touched `internal/mcp`, `cmd/ws-mcp`, and `internal/wsagent` test files from its owning package.
+
+### Result (18c2807d45ea) - 2026-12-30
+
+Implemented all five bounded repairs on `impl/develop/pasta-finer-icon`:
+
+- C1/C2: `073af6a82ad66d64fda20a8ca25e10ae7dcf0a0c` reuses `projectionFileIO()` while retaining the required `wsstate` import, and supplies the enabled agent companion fixture configuration.
+- C3/C4: `00e4d02d405b2246d2a1f4811746fe6b9a1f7828` uses the existing locked record snapshot for both recovery guards and binds the resident companion clone locally before routing. Guard ordering, recovery retention and parked fallback remain unchanged.
+- M1: `18c2807d45ea28b3c7591d33e93db8d62e393767` adds `.github/workflows` to the remote sync recipe and names all six workflow inputs verified against the four wsrsrc contract readers.
+- Compatibility remains **T0 transparent**: no MCP, hello, durable-store, event or manifest contract changes; no compatibility ledger row required.
+- Static guards, `companion_runtime.go`, `watch_file_darwin.go` and `useralarms_e2e_test.go` are untouched; no ratchet rows or guard allowlist entries were added.
+
+verification: All local commands below ran from `agents-plugin-tool/` with `env -u GOTMPDIR`, real `GOCACHE`/`GOMODCACHE` preserved and isolated HOME/XDG roots, against exact integrated head `18c2807d45ea28b3c7591d33e93db8d62e393767`. Counts are top-level / including subtests (repeated executions included).
+
+| Command | Result |
+|---|---|
+| `go test -json ./internal/mcp -run '^TestWebResearchCachedCodeModeProjectionAndLiveConfig$' -count=10`, inherited default `/var` TMPDIR | exit 0; 10 / 10 pass; 0 skip; 0 warnings |
+| Same command, canonical `/private/var` TMPDIR and HOME | exit 0; 10 / 10 pass; 0 skip; 0 warnings |
+| `go test -json ./internal/mcp -run '^(TestWebResearch.*|TestCodeModeCatalog.*)$' -count=1` | exit 0; 35 / 130 pass; 0 skip; 0 warnings |
+| `go test -json ./cmd/ws-mcp -run '^TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot$' -count=5` | exit 0; 5 / 5 pass; 0 skip; 0 warnings |
+| `go test -json ./cmd/ws-mcp -run '^TestCompanion.*$' -count=1` | exit 0; 73 / 122 pass; 0 skip; 0 warnings; zero leaked direct children |
+| `go test -json ./internal/wsagent -run '^(TestConvRecStaticGuard|TestDoCallbacksPassNoRecordFieldAsCallArgument|TestCommonCodeHasNoHarnessNameBranch)$' -count=1` | exit 0; 3 / 3 pass; 0 skip; 0 warnings |
+| `go test -json ./internal/wstestutil -run '^TestWindowsTestStaticGuards$' -count=1` | exit 0; 1 / 1 pass; 0 skip; 0 warnings |
+| `go test -json -race ./internal/wsagent -run '^(TestCompaction.*|TestCompanionHandoff.*|TestCompanionPooled.*|TestPooledRecovery.*|Test.*PendingCompaction.*|Test.*SummaryHandoff.*)$' -count=1` | exit 0; 175 / 462 pass; 0 skip; no race/failure/panic; 28 expected fixture warning lines |
+| `GOMAXPROCS=2 go test -json -race ./internal/wsagent -run '^(TestCompanionPooled.*|TestPooledRecovery.*)$' -count=5` | exit 0; 145 / 680 pass; 0 skip; 0 warnings |
+| `go test -json ./internal/wsrsrc -count=1`, local | exit 0; 140 / 416 pass; 2 skips; 0 warnings |
+| `go test ./internal/wsrsrc -count=1`, remote `wsl-build`, workflows included in sync | exit 0; package passed in 34.601s; 0 compiler/test warnings; 1 SSH transport advisory |
+| `gofmt` on changed Go files; `git diff --check`; six workflow input/source-reader comparison | pass; 0 warnings |
+
+Race and package suites used non-exclusive `exec.locked`; narrow non-race commands used `exec.shell`. No live daemon credentials or windowed browser/Electron sessions were used.
+
+The 28 race-run warning lines are intentional diagnostics from existing `compaction_floor_test.go` fixtures: first-usage threshold (1), milestone warnings for lead=false/true (12 each), continued-running advisory (2), and persisted warning counter (1). No compiler/test warnings were emitted. Three unlocked focused-check jobs also emitted runner CPU-use advisories (fixture leaf, integrated MCP, integrated companion); they did not alter test results.
+
+omitted: The two local wsrsrc skips are regeneration-only opt-ins: `TestRegenerateShippedManifest` requires `WS_REGEN_MANIFEST=1`; `TestGenerateRealManifest` requires `WSRSRC_REGEN=1`. Both remain disabled to avoid rewriting manifests. No required ticket verification was omitted.
+
+review: Lead selected **full**, completed independent uncapped large correctness, fit, test and performance reviews over **all three branch commits**, exact range `d6edcd964680f0ed135974b1a59774623c1b9daa..18c2807d45ea28b3c7591d33e93db8d62e393767`. All four artifacts were inspected, including for escalation signals: clean, no findings, no emitted escalation, no deferred minors or follow-ups. Each reviewer recorded an authenticated same-daemon read-only clean receipt.
+
+Review artifact paths (clone-local):
+
+- Correctness: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/35671611-01-findings.md`
+- Fit: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/5feb90f8-01-findings.md`
+- Test: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/fb7236cf-01-findings.md`
+- Performance: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/73d4bc28-01-findings.md`
+
+decisions: Reused existing contracts exactly as ticketed; no new interface/spine definitions or new tests were needed. Verification logs and summaries are namespaced under the parent scratch directory `261230-bug-m26-closing-suite-regressions-and-wsrsrc-sync/`. No `.verification.local/` or untracked scratch files were created inside the worktree. Branch retained without merge or push.
+
+unresolved: none.
+dogfood_surprises: none.

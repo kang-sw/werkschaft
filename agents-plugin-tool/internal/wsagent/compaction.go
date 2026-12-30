@@ -286,7 +286,7 @@ func (c *conv) clearQueuedPendingCompaction() bool {
 // failure: non-durable Stage==compactStageQueued records once c.compactPending
 // is nil, and nonqueued/durable worker records, keeping quit-kept retired handoffs.
 func (c *conv) clearDroppedPendingCompaction() {
-	if c.rec.PendingCompaction == nil || sessionRecoveryOf(c.rec) != nil || c.quitKeepsRetiredHandoff() || c.clearQueuedPendingCompaction() || !c.tracksNativeHandoff() {
+	if c.rec.PendingCompaction == nil || sessionRecoveryOf(c.record()) != nil || c.quitKeepsRetiredHandoff() || c.clearQueuedPendingCompaction() || !c.tracksNativeHandoff() {
 		return
 	}
 	c.update((*Record).cancelPendingCompaction)
@@ -769,7 +769,7 @@ func (c *conv) retireBeforeSummary(hint string) error {
 // clearRetiredSummaryHandoff drops a retired handoff whose rotation failed on
 // the live loop; the failure path already reported it.
 func (c *conv) clearRetiredSummaryHandoff() {
-	if c.quitKeepsRetiredHandoff() || sessionRecoveryOf(c.rec) != nil {
+	if c.quitKeepsRetiredHandoff() || sessionRecoveryOf(c.record()) != nil {
 		return
 	}
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {

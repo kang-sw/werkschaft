@@ -198,7 +198,7 @@ func TestWebResearchCachedCodeModeProjectionAndLiveConfig(t *testing.T) {
 		t.Fatal("expected research")
 	}
 	// Exercise a cold projection as well as repeated cache hits.
-	before := wsstate.FileIOCounters()["file_io_total"]
+	before := projectionFileIO()
 	for range 8 {
 		ck, sk = s.codeModeCapabilityKeys(key, entry, true)
 		visible := s.codeModeVisibleTools(key, entry, true, ck, sk)
@@ -209,7 +209,7 @@ func TestWebResearchCachedCodeModeProjectionAndLiveConfig(t *testing.T) {
 		}
 		s.codeModeCatalog(key, entry, true)
 	}
-	if n := wsstate.FileIOCounters()["file_io_total"] - before; n != 0 {
+	if n := projectionFileIO() - before; n != 0 {
 		t.Fatalf("projection file I/O=%d", n)
 	}
 	r := s.sessionResolver(key, builtinConfigDefaults())

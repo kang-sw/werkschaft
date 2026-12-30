@@ -423,14 +423,18 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   not prove the full Chromium build `preview-pdf.browser.cjs` needs). Pass
   `PLAYWRIGHT_BROWSERS_PATH` because fixtures isolate `HOME`.
 - **Files on another host:** a partial checkout or `sync_dirs` upload needs
-  `agents-plugin-tool`, `agents-plugin-wsflow`, `scripts` (including
-  `scripts/dev.py`), `site`, `ai-docs/manuals`, `ai-docs/assets`,
+  `agents-plugin-tool`, `agents-plugin-wsflow`, `.github/workflows`, `scripts`
+  (including `scripts/dev.py`), `site`, `ai-docs/manuals`, `ai-docs/assets`,
   `ai-docs/ref`, `ai-docs/tickets`, root `AGENTS.md`,
   `ai-docs/WORKFLOW.md` and root `THIRD_PARTY_NOTICES.md` (the
   `./internal/wsdashboard` `TestRemoteChatE2EBrowser` serves `site/remote`;
   without `site`, `site/remote/index.html` is missing on `wsl-build` and the
   test times out on `.rc-root`; tests compare against approved mockups in both
-  `assets` directories; the allow-list check reads the ticket files). Two
+  `assets` directories; the allow-list check reads the ticket files;
+  `./internal/wsrsrc` workflow/packaging contract tests read the six files
+  under `.github/workflows/`: `ws-mcp-ci.yml`, `ws-mcp-release.yml`,
+  `ws-canary.yml`, `werkschaft-tauri-build.yml`, `ws-mcp-browser-ci.yml` and
+  `pages.yml`). Two
   `wsdashboard` tests also need `esbuild` in `frontend/node_modules`:
   `remote_chat_group_sender_browser_test.go` and
   `companion_scroll_producer_browser_test.go`. A red from a missing file is a

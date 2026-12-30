@@ -559,10 +559,13 @@ func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 	t.Cleanup(rt.Close)
 
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
-		Dir:            dir,
-		Port:           0,
-		Log:            &testLogWriter{t: t},
-		Agents:         agents,
+		Dir:    dir,
+		Port:   0,
+		Log:    &testLogWriter{t: t},
+		Agents: agents,
+		Config: &wsdashboard.ConfigBackend{LoadCompanion: func() (wsdashboard.CompanionConfig, error) {
+			return wsdashboard.CompanionConfig{Enabled: true, Director: "agent"}, nil
+		}},
 		WorkspacesFile: wsFile,
 	})
 	if err != nil {
