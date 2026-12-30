@@ -678,7 +678,14 @@
       "registered_at": "2026-12-30T10:50:18Z"
     },
     "261230-feat-ws-fs-pipe-sandboxed-text-pipeline": {
-      "registered_at": "2026-12-30T10:15:03Z"
+      "registered_at": "2026-12-30T10:15:03Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "docs/ws-fs-pipe-tickets-261230",
+        "phase": "closed",
+        "touched_at": "2026-12-30T11:18:27Z"
+      }
     }
   }
 }
