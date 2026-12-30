@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f599fd768e28b3f6
 sage-review-completeness-reviewed: f599fd768e28b3f6
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Fix M27 Closing Full-Suite Browser Regressions and Update testing.md Host Guidance
