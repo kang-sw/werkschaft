@@ -161,6 +161,16 @@ func (c *conv) finishClose() {
 	c.stopIdleCompactionNudgeTimer()
 	c.stopMailDebounce()
 	c.syncHost(false)
+	// Terminal close removes the conversation before a pending scan can
+	// claim its holder. Fence the orphan sweep and unblock the reader first.
+	if c.leadRejoin != nil && c.rec.HolderID != "" {
+		hp, _ := c.proc.(holderProcess)
+		if _, released := c.releaseUnadmittedLead(c.record(), hp); released {
+			c.events, c.leadRejoin = nil, nil
+			c.clearReplay()
+			c.setStatus(func() { c.proc, c.launchedNativeAuto, c.reattachedNativeAuto = nil, false, false })
+		}
+	}
 	c.stopProcess("")
 	if c.r.escalations != nil {
 		c.r.escalations.forgetRoot(c.rec.ReplyID)
