@@ -780,7 +780,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols":
-		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts.doCall)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioMaterializeTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:

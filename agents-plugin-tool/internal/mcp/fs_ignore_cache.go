@@ -112,6 +112,10 @@ func (o *fsWalkOptions) readIgnoreRules(path, scope string) []fsIgnoreRule {
 	if !ok {
 		return nil
 	}
+	return o.ignoreRulesFromInput(path, scope, data, info)
+}
+
+func (o *fsWalkOptions) ignoreRulesFromInput(path, scope string, data []byte, info os.FileInfo) []fsIgnoreRule {
 	key, keyOK := fsIgnoreCacheKeyFor(path, scope)
 	cache := o.ignoreRulesCache()
 	if keyOK {

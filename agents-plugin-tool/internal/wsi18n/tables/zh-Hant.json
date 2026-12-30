@@ -5107,6 +5107,8 @@
   "js.settings.key.exec.native_tool_removal.label": "取代原生 Shell 工具",
   "js.settings.key.fs.native_tool_removal.description": "開啟（預設）後，儀表板託管的 Claude 或 Pi 工作階段將在下次程序啟動時以 ws fs.* 取代原生檔案工具，僅適用於已驗證的 harness 版本。Codex、AGY 和 Werk 不受影響。關閉保留原生工具。",
   "js.settings.key.fs.native_tool_removal.label": "取代原生檔案工具",
+  "js.settings.key.fs.read_confinement.description": "控制具有 read-only 或 workdir-write 權限的託管子代理的 fs.* 讀取。off（預設）保留現有行為；warn 允許讀取工作樹和獲准讀取範圍之外的內容，並附帶診斷；enforce 拒絕此類讀取。主代理和具有 full 權限的子代理不受影響。支援工作階段、專案、儲存庫和全域作用域，預設為專案。",
+  "js.settings.key.fs.read_confinement.label": "檔案讀取範圍限制",
   "js.settings.key.git.merge_size_extensions.description": "以空格分隔的副檔名，供合併大小檢查使用。",
   "js.settings.key.git.merge_size_extensions.label": "合併大小檢查副檔名",
   "js.settings.key.git.merge_size_hard_bytes.description": "修改達到此位元組數的檔案時提醒 (81920 = 80 KiB)。0 表示停用。",

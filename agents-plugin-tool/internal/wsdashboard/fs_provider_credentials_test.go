@@ -231,3 +231,127 @@ func TestProviderCredentialAliasNamesUnderSymlinkSpellings(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderCredentialResolvedHandlePathNames(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	protected := filepath.Join(root, "credentials")
+	guard := &ProviderCredentialProtection{deny: loadedDenySet([]string{protected})}
+	for _, path := range []string{protected, filepath.Join(protected, "missing")} {
+		if err := guard.CheckResolvedHandlePath(path); !errors.Is(err, errProviderCredentialPath) {
+			t.Errorf("protected name %s: %v", path, err)
+		}
+	}
+	for _, path := range []string{root, filepath.Join(root, "credentials-other"), filepath.Join(root, "missing")} {
+		if err := guard.CheckResolvedHandlePath(path); err != nil {
+			t.Errorf("benign path %s: %v", path, err)
+		}
+	}
+}
+
+func TestProviderCredentialResolvedHandlePathAliases(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	dir := filepath.Join(root, "real-directory")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("ancestor", func(t *testing.T) {
+		alias := filepath.Join(root, "configured-directory")
+		if err := os.Symlink(dir, alias); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		guard := &ProviderCredentialProtection{deny: loadedDenySet([]string{alias})}
+		for _, path := range []string{dir, file, filepath.Join(dir, "missing")} {
+			if guard.DeniesName(path) {
+				t.Fatalf("alias fixture already denied by name: %s", path)
+			}
+			if err := guard.CheckResolvedHandlePath(path); !errors.Is(err, errProviderCredentialPath) {
+				t.Errorf("protected ancestor identity %s: %v", path, err)
+			}
+		}
+		if err := guard.CheckResolvedHandlePath(filepath.Join(root, "ordinary")); err != nil {
+			t.Fatalf("benign sibling: %v", err)
+		}
+	})
+	t.Run("leaf", func(t *testing.T) {
+		alias := filepath.Join(root, "configured-file")
+		if err := os.Link(file, alias); err != nil {
+			t.Skipf("hardlinks unavailable: %v", err)
+		}
+		guard := &ProviderCredentialProtection{deny: loadedDenySet([]string{alias})}
+		if guard.DeniesName(file) {
+			t.Fatal("hardlink fixture already denied by name")
+		}
+		if err := guard.CheckResolvedHandlePath(file); !errors.Is(err, errProviderCredentialPath) {
+			t.Fatalf("protected file identity: %v", err)
+		}
+		if err := guard.CheckResolvedHandlePath(dir); err != nil {
+			t.Fatalf("benign parent: %v", err)
+		}
+	})
+}
+
+func TestProviderCredentialResolvedHandlePathIdentityError(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	protected := filepath.Join(root, "credentials")
+	want := errors.New("fixture identity failure")
+	for _, lazy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "existing", true: "lazy"}[lazy], func(t *testing.T) {
+			guard := &ProviderCredentialProtection{deny: loadedDenySet([]string{protected})}
+			calls := 0
+			guard.deny.stat = func(string) (os.FileInfo, error) {
+				calls++
+				if lazy {
+					guard.identityErr = want
+				}
+				return nil, want
+			}
+			if !lazy {
+				guard.identityErr = want
+			}
+			for _, name := range []string{"ordinary", "another"} {
+				if err := guard.CheckResolvedHandlePath(filepath.Join(root, name)); !errors.Is(err, want) {
+					t.Errorf("identity error lost: %v", err)
+				}
+			}
+			if calls != 1 {
+				t.Errorf("credential identity lookups = %d, want 1", calls)
+			}
+			if err := guard.CheckResolvedHandlePath(protected); !errors.Is(err, errProviderCredentialPath) {
+				t.Errorf("name denial must precede identity error: %v", err)
+			}
+		})
+	}
+}
+
+func TestProviderCredentialResolvedHandlePathDoesNotResolveAgain(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	protected, path := filepath.Join(root, "credentials"), filepath.Join(root, "ordinary")
+	for _, name := range []string{protected, path} {
+		if err := os.WriteFile(name, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guard := &ProviderCredentialProtection{deny: loadedDenySet([]string{protected})}
+	if err := guard.CheckResolvedHandlePath(path); err != nil {
+		t.Fatal(err)
+	}
+	// A handle path is a snapshot. Simulate a pathname retarget after lookup:
+	// the trusted check reuses the cached identity verdict, while CheckPath
+	// must still resolve an ordinary caller's current symlink target.
+	if err := os.Rename(path, filepath.Join(root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(protected, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := guard.CheckResolvedHandlePath(path); err != nil {
+		t.Fatalf("trusted handle path was resolved again: %v", err)
+	}
+	if err := guard.CheckPath(path); !errors.Is(err, errProviderCredentialPath) {
+		t.Fatalf("ordinary symlink path lost protection: %v", err)
+	}
+}

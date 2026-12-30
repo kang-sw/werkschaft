@@ -240,3 +240,60 @@ func (h *grantReachHost) AgentRevoke(c wsagent.AgentCaller, req wsagent.AgentRev
 	h.grants = wsfs.CapabilityGrants{}
 	return h.fakePiAgents.AgentRevoke(c, req)
 }
+
+// Public grant/revoke handlers update the same host view read by the worker's
+// bound callback. Runner persistence and ownership use their wsagent tests;
+// these cases exercise read admission without reconnecting the worker.
+func TestFSReadConfinementLiveGrantsAndRevoke(t *testing.T) {
+	f := newFSReadConfinementFixture(t)
+	f.setMode(t, f.key, "enforce")
+	host := &grantReachHost{fakePiAgents: newFakePiAgents()}
+	lead := newCallTestServerWithEnv(f.leadRoot, f.leadEnv)
+	lead.agents = host
+	t.Cleanup(lead.Close)
+	f.binding.Grants = func() wsfs.CapabilityGrants {
+		host.mu.RLock()
+		defer host.mu.RUnlock()
+		return wsfs.CapabilityGrants{ReadRoots: append([]string(nil), host.grants.ReadRoots...)}
+	}
+	check := func(granted bool) {
+		t.Helper()
+		for _, action := range fsReadConfinementActions() {
+			for _, inner := range []bool{false, true} {
+				args := action.args(f.external, f.leadKey)
+				var resp response
+				if inner {
+					resp = f.do(t, f.siblingKey, "return "+fsReadConfinementJS(t, action, args)+";")
+				} else {
+					resp = f.call(t, action.tool, args)
+				}
+				if responseIsError(resp) == granted {
+					t.Fatalf("%s inner=%v granted=%v: %s", action.name, inner, granted, doResponseText(resp))
+				}
+				if !granted {
+					assertFSReadConfinementIssue(t, resp, "enforce", f.root, args["path"].(string), "outside_reach")
+				} else if _, diagnostic := fsReadConfinementBlocks(t, resp); diagnostic != "" {
+					t.Fatalf("granted path warned: %s", diagnostic)
+				}
+			}
+		}
+	}
+	check(false)
+	for cycle := 0; cycle < 2; cycle++ {
+		grant := prepareGateCall(lead, f.leadKey, "agent.grant", map[string]any{
+			"address": "id:" + f.s.conversation, "format": "json",
+			"extra_paths": []any{map[string]any{"path": f.external, "access": "read"}},
+		})
+		if responseIsError(grant) {
+			t.Fatal(doResponseText(grant))
+		}
+		check(true)
+		revoke := prepareGateCall(lead, f.leadKey, "agent.revoke", map[string]any{
+			"address": "id:" + f.s.conversation, "all": true, "format": "json",
+		})
+		if responseIsError(revoke) {
+			t.Fatal(doResponseText(revoke))
+		}
+		check(false)
+	}
+}

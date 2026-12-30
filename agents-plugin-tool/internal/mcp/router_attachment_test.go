@@ -53,6 +53,11 @@ func newRouterAttachmentFixture(t *testing.T) *routerAttachmentFixture {
 	t.Helper()
 	f := newHostedKeyFixture(t)
 	lead := wsmailbox.ReplyID(f.hosted)
+	// A real silent worker and its owning lead both have live runner records,
+	// even though its private router_ key has no ordinary session-store row.
+	f.records.Set(wsagent.Record{ReplyID: lead, WSKey: f.hosted, Root: f.root, Lead: true})
+	f.records.Set(wsagent.Record{ReplyID: wsmailbox.ReplyID(routerAttachmentKey), WSKey: routerAttachmentKey, Root: f.root,
+		Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: lead}})
 	b := &routerAttachmentBinding{routerTestBinding: &routerTestBinding{
 		stubCallerBinding: stubCallerBinding{backend: wsagent.BackendClaude}, fakeTranscriptHost: newFakeTranscriptHost(),
 		childKey: routerAttachmentKey, leadID: lead, root: f.root,

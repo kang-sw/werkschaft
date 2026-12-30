@@ -5107,6 +5107,8 @@
   "js.settings.key.exec.native_tool_removal.label": "네이티브 셸 도구 대체",
   "js.settings.key.fs.native_tool_removal.description": "기본값인 켜기는 검증된 하네스 버전의 대시보드 호스팅 Claude 또는 Pi 세션이 다음 프로세스 시작 시 네이티브 파일 도구 대신 ws fs.* 도구를 사용합니다. Codex, AGY, Werk에는 영향이 없습니다. 끄기는 네이티브 도구를 유지합니다.",
   "js.settings.key.fs.native_tool_removal.label": "네이티브 파일 도구 대체",
+  "js.settings.key.fs.read_confinement.description": "read-only 또는 workdir-write 권한을 가진 호스티드 자식 에이전트의 fs.* 읽기를 제어합니다. off(기본값)는 기존 동작을 유지하고, warn은 워크트리와 허용된 읽기 범위 밖의 읽기를 진단과 함께 허용하며, enforce는 거부합니다. 리드와 full 권한의 자식 에이전트는 제외됩니다. 세션, 프로젝트, 저장소, 전역 범위를 지원하며 기본 범위는 프로젝트입니다.",
+  "js.settings.key.fs.read_confinement.label": "파일 읽기 범위 제한",
   "js.settings.key.git.merge_size_extensions.description": "git.merge 크기 경고가 검사할 파일 확장자(점 제외, 공백 구분). 비우면 검사를 끕니다.",
   "js.settings.key.git.merge_size_extensions.label": "병합 크기 검사 확장자",
   "js.settings.key.git.merge_size_hard_bytes.description": "git.merge 후 이 바이트 수 이상인 파일을 수정했을 때 무조건 경고를 출력합니다 (81920 = 80 KiB, 0은 끔).",

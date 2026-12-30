@@ -329,6 +329,17 @@ var userMessagePreRouterKey = declaredConfigKey{
 	DefaultValue: false,
 }
 
+// fsReadConfinementKey types fs.read_confinement as an opt-in enum.
+var fsReadConfinementKey = declaredConfigKey{
+	Key:          wsconfig.ItemFSReadConfinement,
+	Type:         declaredTypeEnum,
+	Enum:         []string{"off", "warn", "enforce"},
+	Description:  "Hosted child fs.* read confinement for read-only and workdir-write authority: off (builtin) preserves existing reads; warn allows reads outside the worktree and parent-granted reach with a diagnostic; enforce refuses them. Leads and full-authority children are exempt. Session, project, repo, or global scope; defaults to project scope.",
+	DefaultScope: wsconfig.ScopeProject,
+	Default:      "off",
+	DefaultValue: "off",
+}
+
 // prepareModeKey types prepare.mode as an enum.
 var prepareModeKey = declaredConfigKey{
 	Key:          wsconfig.ItemPrepareMode,

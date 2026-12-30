@@ -189,7 +189,7 @@ export function defaultSettingsSpecs(tr: (key: string) => string, win: HostWindo
   if (Array.isArray(cat) && cat.length > 0) {
     const out: SettingsActionSpec[] = [];
     for (const s of cat) {
-      if (!s || !s.key || s.surface === "deprecated" || s.surface === "unimplemented") continue;
+      if (!s || !s.key || s.surface === "hidden" || s.surface === "deprecated" || s.surface === "unimplemented") continue;
       out.push({
         key: s.key,
         section: s.section || "workflow",

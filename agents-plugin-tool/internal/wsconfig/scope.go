@@ -341,6 +341,11 @@ const (
 	// Only claude and pi-rpc honor it.
 	ItemFSNativeToolRemoval = "fs.native_tool_removal"
 
+	// ItemFSReadConfinement selects hosted child fs.* read confinement:
+	// off (builtin default), warn, or enforce. All four scopes are allowed;
+	// a scope-less write lands in project.
+	ItemFSReadConfinement = "fs.read_confinement"
+
 	// ItemMCPCodeMode selects compact tool discovery at connection start.
 	ItemMCPCodeMode = "mcp.code_mode"
 
@@ -505,6 +510,7 @@ func init() {
 	// writer; declaring it makes config.list's scoped view always list it with
 	// its repo-scope flag, so a team sees the key before it commits one.
 	RegisterDefaultScope(ItemTicketAssigneeAware, ScopeProject)
+	RegisterAllowedScopes(ItemFSReadConfinement, ScopeProject, ScopeGlobal, ScopeRepo, ScopeProject, ScopeSession)
 	RegisterAllowedScopes(ItemPrepareMode, ScopeProject, ScopeGlobal, ScopeProject, ScopeSession)
 	RegisterAllowedScopes(ItemPrepareTimeoutSec, ScopeGlobal, ScopeGlobal, ScopeProject)
 }
