@@ -528,7 +528,7 @@ func (p *fsProtection) CheckOpened(file *os.File, info os.FileInfo) error {
 		return err
 	}
 	if reach != nil {
-		if err := p.cred.CheckPath(path); err != nil {
+		if err := p.cred.CheckResolvedHandlePath(path); err != nil {
 			return err
 		}
 		return reach.check(file.Name(), path, filepath.IsAbs(path), file.Name() != reach.requested)
