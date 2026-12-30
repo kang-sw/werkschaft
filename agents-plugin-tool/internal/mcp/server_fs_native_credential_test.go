@@ -103,6 +103,41 @@ func TestFSNativeCredentials(t *testing.T) {
 	}
 }
 
+func TestFSNativeCredentialsConfinement(t *testing.T) {
+	isolateFSProviderEnv(t)
+	f := newFSReadConfinementFixture(t)
+	secret := filepath.Join(os.Getenv("HOME"), ".codex", "auth.json")
+	fsCacheGuardWrite(t, secret, "native-confinement-secret")
+	symlink := filepath.Join(f.root, "credential-symlink.txt")
+	fsReadConfinementSymlink(t, secret, symlink)
+	hardlink := filepath.Join(f.root, "credential-hardlink.txt")
+	if err := os.Link(secret, hardlink); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	f.setGrants(filepath.Dir(secret))
+	for _, mode := range []string{"off", "warn", "enforce"} {
+		f.setMode(t, f.key, mode)
+		for _, path := range []string{secret, symlink, hardlink} {
+			for _, tool := range []string{"fs.read", "fs.list", "fs.grep", "fs.glob"} {
+				for _, inner := range []bool{false, true} {
+					args := fsCacheGuardArgs(tool, path, "json")
+					args["session_key"] = f.key
+					resp := fsReadConfinementInvoke(t, f, inner, tool, args)
+					// A listing of an ordinary hard-link file can also fail its
+					// directory-shape check; reads and searches must prove identity.
+					if !responseIsError(resp) || strings.Contains(doResponseText(resp), "native-confinement-secret") ||
+						(tool != "fs.list" || path != hardlink) && !strings.Contains(doResponseText(resp), "protected") {
+						t.Fatalf("%s %s inner=%v weakened native credential guard: %s", mode, tool, inner, doResponseText(resp))
+					}
+					if _, diagnostic := fsReadConfinementBlocks(t, resp); diagnostic != "" {
+						t.Fatalf("mandatory credential refusal became reach warning: %s", diagnostic)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestFSNativeCredentialOpenedIdentity(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
