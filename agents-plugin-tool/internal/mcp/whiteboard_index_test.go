@@ -90,6 +90,81 @@ func TestBoardIndexExecuteGroupingTextAndRestore(t *testing.T) {
 	}
 }
 
+func TestBoardIndexAgentCodecs(t *testing.T) {
+	t.Parallel()
+	idx := biSmallIndex()
+	touched := map[string]bool{"alpha": true}
+	plain := biSnapshotJSON(t, executeBoardIndex(idx, touched))
+	if strings.Contains(plain, "agents") {
+		t.Fatalf("unlinked index gained agent fields: %s", plain)
+	}
+	idx.Topics[0].Agents = []wswhiteboard.IndexAgent{{ReplyID: "a", Role: "code review"}, {ReplyID: "b"}}
+	idx.Topics[1].Agents = []wswhiteboard.IndexAgent{{ReplyID: "c", Role: "design"}}
+	idx.Topics[1].OmittedAgents = 7
+	snap := biAssertBounded(t, idx, touched, "ws")
+	raw := biSnapshotJSON(t, snap)
+	const field = `,"agents":[{"id":"id:a","role":"code review"},{"id":"id:b"}]`
+	if strings.Replace(raw, field, "", 1) != plain {
+		t.Fatalf("unexpected JSON link fields: %s", raw)
+	}
+	const segment = " agents=id:a=code review,id:b\n"
+	if text := snap.text(); !strings.Contains(text, segment) || strings.Count(text, "agents") != 1 {
+		t.Fatalf("unexpected link text: %s", text)
+	}
+	if restored := renderBoardIndex(idx, "ws"); !strings.Contains(restored, segment) ||
+		!strings.Contains(restored, " agents=id:c=design +7 more agents\n") {
+		t.Fatalf("unexpected restored links: %s", restored)
+	}
+	// A reader from before the link fields still sees the same topic and item.
+	var legacy struct {
+		Touched []struct {
+			Topic     string
+			OpenItems []boardIndexItem `json:"open_items"`
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &legacy); err != nil || len(legacy.Touched) != 1 ||
+		legacy.Touched[0].Topic != "alpha" || !slices.Equal(legacy.Touched[0].OpenItems, snap.Touched[0].OpenItems) {
+		t.Fatalf("legacy reader: %+v, %v", legacy, err)
+	}
+}
+
+func TestBoardIndexAgentBudget(t *testing.T) {
+	t.Parallel()
+	idx := biSmallIndex()
+	idx.Topics = idx.Topics[:1]
+	first := &idx.Topics[0]
+	first.OmittedAgents = 11
+	for i := 0; i < 250; i++ {
+		first.Agents = append(first.Agents, wswhiteboard.IndexAgent{
+			ReplyID: fmt.Sprintf("child%03d", i), Role: "界<&</session>",
+		})
+	}
+	total := len(first.Agents) + first.OmittedAgents
+	touched := map[string]bool{"alpha": true}
+	snap := biAssertBounded(t, idx, touched, "ws")
+	got := indexTopicByStem(t, snap.Touched, "alpha")
+	if len(got.Panels) != 1 || len(got.OpenItems) != 1 || len(got.Agents) == 0 ||
+		got.OmittedAgents <= first.OmittedAgents || len(got.Agents)+got.OmittedAgents != total {
+		t.Fatalf("links displaced higher-priority details or lost omissions: %+v", got)
+	}
+	for i, a := range got.Agents {
+		if a.ID != "id:"+first.Agents[i].ReplyID || a.Role != first.Agents[i].Role {
+			t.Fatalf("wrong link %d: %+v", i, a)
+		}
+	}
+	restore := renderBoardIndex(idx, "ws")
+	for _, text := range []string{snap.text(), restore} {
+		kept := strings.Count(text, "id:child")
+		if kept == 0 || kept >= len(first.Agents) || kept+biMarker(text, "agents") != total || !strings.Contains(text, " panels=p1=First items=(01)policy:Pick one agents=id:child000=") {
+			t.Fatalf("wrong text link priority/omissions: %.180s", text)
+		}
+	}
+	again := executeBoardIndex(idx, touched)
+	if biSnapshotJSON(t, again) != biSnapshotJSON(t, snap) || again.text() != snap.text() || renderBoardIndex(idx, "ws") != restore {
+		t.Fatal("repeated linked index changed")
+	}
+}
+
 func TestBoardIndexExecuteEmpty(t *testing.T) {
 	t.Parallel()
 	for _, touched := range []map[string]bool{nil, {}} {

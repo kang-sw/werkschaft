@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 	"time"
@@ -11,13 +12,31 @@ import (
 )
 
 // Validation and lifecycle routing share the conversation ParentRef walker.
-func (s *Server) relatableAgent(key string) func(string) bool {
+func (s *Server) relatableAgent(key string, update *boardIntentUpdate) func(string) bool {
 	return func(id string) bool {
-		if s == nil || s.agents == nil {
+		if s == nil {
 			return false
 		}
-		st, err := s.agents.Lineage(id)
-		return err == nil && wsagent.SpawnLead(st, s.agents.Lineage) == wsmailbox.ReplyID(key)
+		var get func(string) (wsagent.State, error)
+		switch {
+		case s.agents != nil:
+			get = s.agents.Lineage
+		case update != nil && update.locked && update.execution.route == nil && !s.routerExplore &&
+			update.execution.boardKey == key && s.recordReader != nil:
+			// Only after update.admit verified the bound executor. Forwarding
+			// workers have no agent host. Records supply ancestry, never authority.
+			get = func(id string) (wsagent.State, error) {
+				rec, ok := s.recordReader.RecordByReplyID(id)
+				if !ok || id == "" || rec.ReplyID != id {
+					return wsagent.State{}, errors.New("missing agent lineage")
+				}
+				return wsagent.State{ID: rec.ReplyID, Parent: rec.Parent}, nil
+			}
+		default:
+			return false
+		}
+		st, err := get(id)
+		return err == nil && wsagent.SpawnLead(st, get) == wsmailbox.ReplyID(key)
 	}
 }
 

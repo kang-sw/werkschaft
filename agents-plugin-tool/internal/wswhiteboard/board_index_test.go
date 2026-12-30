@@ -373,8 +373,83 @@ func boardIndexCostEstimate(idx BoardIndex) int {
 		for _, item := range topic.OpenItems {
 			cost += len(fmt.Sprint(item.ID)) + len(item.Kind) + len(item.Title) + 3
 		}
+		for _, agent := range topic.Agents {
+			cost += len("id:"+agent.ReplyID) + len(agent.Role) + 2
+		}
 	}
 	return cost
+}
+
+func TestBoardIndexAgentRelations(t *testing.T) {
+	fixture := boardIndexFixture()
+	env := Env{Now: stateNow, RelatableAgent: func(string) bool { return true }}
+	if _, problems := Apply(&fixture, `<wb:topic name="alpha"><wb:relate agent="id:z"/><wb:relate agent="id:a" role="design"/></wb:topic><wb:topic name="beta"><wb:relate agent="id:b" role="build"/></wb:topic>`, env); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	var obs displayObserver
+	b := openTestBoardDB(t, createDisplayDB(t, fixture), nil, obs.options())
+	touched := map[string]bool{"Alpha Topic": true}
+	check := func(want []TopicAgentLink) {
+		t.Helper()
+		links := b.TopicAgentRelations()
+		if !slices.Equal(links["alpha"], want) {
+			t.Fatalf("committed links = %v, want %v", links, want)
+		}
+		for _, selection := range []map[string]bool{nil, touched} {
+			idx := b.BoardIndex(selection)
+			for _, name := range []string{"alpha", "beta"} {
+				got := indexTopic(t, idx, name)
+				expected := links[name]
+				if selection != nil && name == "beta" {
+					expected = nil
+				}
+				if !slices.Equal(got.Agents, expected) || got.OmittedAgents != 0 {
+					t.Fatalf("%s (%v) links = %v, omitted %d, want %v", name, selection, got.Agents, got.OmittedAgents, expected)
+				}
+			}
+			indexTopic(t, idx, "alpha").Agents[0].Role = "mutated"
+			if !slices.Equal(indexTopic(t, b.BoardIndex(selection), "alpha").Agents, want) {
+				t.Fatal("mutating a result reached the memo")
+			}
+		}
+	}
+	rows := obs.readRows()
+	want := []TopicAgentLink{{ReplyID: "a", Role: "design"}, {ReplyID: "z"}}
+	check(want)
+	if b.full || obs.readRows() != rows {
+		t.Fatal("cold index loaded history")
+	}
+	apply := func(command string) {
+		t.Helper()
+		if _, problems, _, err := b.Apply(`<wb:topic name="alpha">`+command+`</wb:topic>`, env, nil); err != nil || len(problems) > 0 {
+			t.Fatalf("apply: %v %v", problems, err)
+		}
+	}
+	apply(`<wb:relate agent="id:a" role="review"/>`)
+	want[0].Role = "review"
+	check(want)
+	apply(`<wb:unrelate agent="id:z"/>`)
+	check(want[:1])
+}
+
+func TestBoardIndexAgentBudget(t *testing.T) {
+	fixture := boardIndexFixture()
+	const count = 120
+	for i := count - 1; i >= 0; i-- {
+		fixture.appendAgentEvent("alpha", AgentEvent{Kind: "add", ReplyID: fmt.Sprintf("child%03d", i), Role: strings.Repeat("界", 20)}, "linked", stateNow)
+	}
+	b := openTestBoardDB(t, createDisplayDB(t, fixture), nil, BoardDBOptions{})
+	idx := b.BoardIndex(map[string]bool{"alpha": true})
+	links := b.TopicAgentRelations()["alpha"]
+	got := indexTopic(t, idx, "alpha")
+	n := len(got.Agents)
+	if len(got.Panels) != 3 || len(got.OpenItems) != 2 || n == 0 || got.OmittedAgents == 0 ||
+		n+got.OmittedAgents != count || !slices.Equal(got.Agents, links[:n]) {
+		t.Fatalf("unexpected agent prefix or priority: %+v", got)
+	}
+	if cost := boardIndexCostEstimate(idx); cost > 4096 || cost+len("id:child000=")+60+1 <= 4096 {
+		t.Fatalf("wrong compact cost for %d links: %d", n, cost)
+	}
 }
 
 func TestBoardIndexByteBudgetCountsOversizeTails(t *testing.T) {

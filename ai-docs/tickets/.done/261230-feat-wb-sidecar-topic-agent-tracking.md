@@ -11,6 +11,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 60695e63dc947226
 sage-review-completeness-reviewed: 60695e63dc947226
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Whiteboard Sidecar Topic-Agent Tracking Contract and Board Index Agent Metadata
@@ -273,3 +274,49 @@ Goal: deliver the Option A contract (10673) as settled by (10680)-(10682).
    - From the repo root, run
      `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and
      `python3 -m unittest discover agents-plugin-wsflow/tests`.
+
+### Result (086a5ffa59) - 2026-12-30
+
+The two sidecar Lead guides now request per-topic child addresses, roles, status
+and explicit link instructions. The executor uses only supplied IDs, keeps
+live status out of roles and reports ambiguous or refused changes. I read both
+rendered guides and the spawned executor instructions against (10681), (10705)
+and (10706). The Lead keeps links between turns and requests removal on
+completion or replacement. Only the executor names the relation tags.
+
+Detailed touched and restore topics expose sorted links and omission counts
+from cached display facts. Both budgets allocate agents after panels and open
+items. The 15-topic and 4096-byte limits remain, roles are scrubbed before
+encoding, and `other_open` stays compact. The generated catalog and two
+`whiteboard.execute` baseline hashes changed. The wire golden and
+`conv-board.txt` remain unchanged. T0 transparent versus v0.57.1, with no
+Compat Ledger row.
+
+Two prerequisites approved by the lead were needed for real executor updates.
+
+- Forwarding workers lack an agent host. After admission, only a non-router
+  sidecar on the rewritten owner board may use RecordReader to supply ID
+  and Parent to SpawnLead. Malformed chains fail closed. Unlinking a stale
+  agent needs no fresh lineage check.
+- Agent events are system entries outside semantic Effects. The Go-only
+  `Outcome.AgentLinkTopics` records actual appends after rollback checks.
+  Only committed changes count toward status and touched topics. An unchanged
+  role remains a no-op. Neither change adds tools or durable fields.
+
+Verification passed with zero warnings.
+
+- The whiteboard and resource suites reported 4167 passing tests and subtests
+  and 9 skips. The ticket's focused MCP run plus freshness and evidence checks
+  reported 987 passes and 6 skips. Six targeted MCP race checks passed.
+- Dashboard Agent and Overview checks passed using a non-hidden temporary
+  fixture directory. Windows static guards and the wait ratchet passed
+  with no baseline additions. Linux and Windows amd64 test builds passed for
+  MCP and whiteboard.
+- Package asset regeneration and check passed. Python discovery ran 285 tests
+  with 5 skips. Return shape preservation, executor catalog, generated freshness
+  and tool golden parity passed after regeneration.
+
+Four independent read-only large reviewers recorded clean receipts for
+`8f2cab15d0..086a5ffa59`. Correctness, tests and performance had no findings.
+Fit noted two minor consistency points about zero-length slices and iteration
+style. Neither affects serialized output or the detached projection.

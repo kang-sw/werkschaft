@@ -139,6 +139,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		}
 		topics := commandTopics(work, cmd, topicOf)
 		id, withdrawn, snooze := 0, []int(nil), ""
+		var linkedTopic string
 		key := ""
 		if len(cp.List) == 0 && env.StatusAuthor != "" {
 			statusProblems(cp, work, cmd, topicOf)
@@ -177,7 +178,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 			case "wb:state":
 				applyTopicState(p, work, cmd, topicOf, env.Now)
 			case "wb:relate", "wb:unrelate":
-				applyRelate(p, work, cmd, topicOf, env)
+				linkedTopic = applyRelate(p, work, cmd, topicOf, env)
 			case "wb:eta":
 				applyTopicETA(p, work, cmd, topicOf, env.Now)
 			case "wb:snooze":
@@ -229,6 +230,9 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 			if !cmd.Scope.HasExtra() {
 				continue
 			}
+		}
+		if linkedTopic != "" {
+			out.AgentLinkTopics = append(out.AgentLinkTopics, linkedTopic)
 		}
 		out.Accepted++
 		boardChange = boardChange || cmd.Tag != "wb:snooze"

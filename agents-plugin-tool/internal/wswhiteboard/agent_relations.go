@@ -66,7 +66,8 @@ func (s *State) appendAgentEvent(topic string, a AgentEvent, text string, now ti
 	s.appendEntry(topic, Entry{Kind: EntrySystem, Text: text, AgentEvent: raw}, now)
 }
 
-func applyRelate(p *problems, work *State, cmd command, topicOf topicResolver, env Env) {
+// applyRelate returns a topic only when it appends an agent link event.
+func applyRelate(p *problems, work *State, cmd command, topicOf topicResolver, env Env) (linkedTopic string) {
 	topic, ok := topicOf(cmd)
 	if !ok {
 		return
@@ -120,6 +121,7 @@ func applyRelate(p *problems, work *State, cmd command, topicOf topicResolver, e
 		label += " (" + role + ")"
 	}
 	work.appendAgentEvent(topic, AgentEvent{ReplyID: reply, Kind: action, Role: role}, "Related agent "+label+": "+action+".", env.Now)
+	return topic
 }
 
 // AgentResolver reads live agent state supplied by the host, without store I/O.
