@@ -978,6 +978,10 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 	cmd.Env = harnessBinaryEnvironmentFor(cmd.Env, resolvedBinary, spec.binaryResolver)
 	mapper := newClaudeMapper(spec)
 	mapper.mcpConfig = cfgHandle
+	if !attach && spec.Holder != nil && spec.Lead != nil && spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
+		// Persist the new holder's proof before MCP startup and initialization.
+		spec.Holder.spawned = spec.Lead.Spawned
+	}
 	p, err := startChild(spec, cmd, mapper, claudeProtocol{})
 	if err != nil {
 		return nil, err
