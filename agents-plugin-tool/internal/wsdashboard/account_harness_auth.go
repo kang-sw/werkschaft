@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -165,16 +167,10 @@ func (d *Daemon) harnessAuthSnapshots() []harnessAuthSnapshot {
 
 func (d *Daemon) handleAccountHarnessAuth(w http.ResponseWriter, r *http.Request, action string) {
 	if action == "harness-auth/status" {
-		writeJSON(w, http.StatusOK, struct {
-			Providers []harnessAuthSnapshot   `json:"providers"`
-			SignIn    harnessAuthSignInStatus `json:"sign_in"`
-		}{
-			Providers: d.harnessAuthSnapshots(),
-			SignIn:    d.harnessAuth.status(),
-		})
+		d.writeHarnessAuthStatus(w, r)
 		return
 	}
-	if !loopbackPeer(r.RemoteAddr) {
+	if !loopbackPeer(r.RemoteAddr) && !remoteHarnessAccountAction(action) {
 		accountError(w, http.StatusForbidden, "loopback_required")
 		return
 	}
@@ -203,6 +199,13 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 	}
 	harness := strings.TrimSpace(body.Harness)
 	mode := wscred.SlotLoginMode(strings.TrimSpace(body.Mode))
+	remote := !localViewer(r)
+	if remote {
+		body.CopyOnly = true
+		if harness == "codex" {
+			mode = wscred.SlotLoginModeDeviceAuth
+		}
+	}
 	if mode == "" {
 		mode = wscred.SlotLoginModeBrowser
 	}
@@ -213,6 +216,10 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 	}
 	if !slices.Contains(wscred.SlotLoginModes(harness), mode) {
 		accountError(w, http.StatusBadRequest, "harness_auth_unsupported")
+		return
+	}
+	if remote && !d.harnessAuthInstalled(provider) {
+		accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
 		return
 	}
 	if provider.signInBlocked != nil && provider.signInBlocked() {
@@ -284,8 +291,16 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 		openFn = nil
 	}
 	env = d.binaryEnvironment(harness, env)
+	if remote && harness == "claude" && runtime.GOOS != "windows" {
+		// Apply last so a binary environment hook cannot restore the host
+		// opener. An empty environment otherwise inherits the daemon's.
+		if len(env) == 0 {
+			env = os.Environ()
+		}
+		env = applyEnvContract(env, map[string]string{"BROWSER": "/usr/bin/false"}, nil, false)
+	}
 	go d.runHarnessAuth(ctx, attempt, mode, provider, exe, args, env, openFn)
-	writeJSON(w, http.StatusAccepted, resp)
+	writeHarnessAuthSignIn(w, r, http.StatusAccepted, resp)
 }
 
 func (d *Daemon) runHarnessAuth(
@@ -536,7 +551,7 @@ func (d *Daemon) handleAccountHarnessAuthComplete(w http.ResponseWriter, r *http
 			accountError(w, http.StatusUnprocessableEntity, "callback_rejected")
 			return
 		}
-		writeJSON(w, http.StatusAccepted, m.status())
+		writeHarnessAuthSignIn(w, r, http.StatusAccepted, m.status())
 		return
 	}
 
@@ -558,7 +573,7 @@ func (d *Daemon) handleAccountHarnessAuthComplete(w http.ResponseWriter, r *http
 		accountError(w, http.StatusConflict, "stdin_write_failed")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, m.status())
+	writeHarnessAuthSignIn(w, r, http.StatusAccepted, m.status())
 }
 
 func (d *Daemon) handleAccountHarnessAuthCancel(w http.ResponseWriter, r *http.Request) {
@@ -587,7 +602,7 @@ func (d *Daemon) handleAccountHarnessAuthCancel(w http.ResponseWriter, r *http.R
 	m.mu.Unlock()
 
 	cancel()
-	writeJSON(w, http.StatusAccepted, resp)
+	writeHarnessAuthSignIn(w, r, http.StatusAccepted, resp)
 }
 
 func (d *Daemon) handleAccountHarnessAuthReverify(w http.ResponseWriter, r *http.Request) {
@@ -603,7 +618,8 @@ func (d *Daemon) handleAccountHarnessAuthReverify(w http.ResponseWriter, r *http
 		accountError(w, http.StatusBadRequest, "harness_auth_unsupported")
 		return
 	}
-	if provider.clearHoldAndReverify == nil || !provider.clearHoldAndReverify() {
+	if (!localViewer(r) && !d.harnessAuthInstalled(provider)) ||
+		provider.clearHoldAndReverify == nil || !provider.clearHoldAndReverify() {
 		accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
 		return
 	}
@@ -619,5 +635,9 @@ func (d *Daemon) handleAccountHarnessAuthReverify(w http.ResponseWriter, r *http
 		snap.Available = harnessUpdateBinaryAvailable(snap.HarnessBinaryStatus)
 	}
 	snap = d.withHarnessInstallStatus(snap)
+	if !localViewer(r) {
+		writeJSON(w, http.StatusAccepted, remoteHarnessAuthSnapshot(snap))
+		return
+	}
 	writeJSON(w, http.StatusAccepted, snap)
 }
