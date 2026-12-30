@@ -177,6 +177,7 @@ scroll-listener	internal/wsdashboard/assets/cards-scroll.js	scrollTrack.listen	d
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	buildStateFilter	debt	Existing raw scroll registration in buildStateFilter	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	floatToolbar	debt	Existing raw scroll registration in floatToolbar	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-bg-exec-monitor.js	bgRenderDock	debt	Existing raw scroll registration in bgRenderDock	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wsdashboard/assets/dashboard-board-anchor.js	anchorInit	adapter	Capturing scroll adapter queues a keyed coalesced scheduler check without listener geometry reads	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/dashboard-board-mount.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-companion-relay.js	startCompanionRelay	adapter	Lease-managed capturing scroll adapter records intent and queues coalesced wsReadPhase geometry refresh	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/dashboard-companion-stage-layout.js	create.bindLayout	debt	Existing raw scroll registration in create.bindLayout	migrate this component to the document scheduler in follow-up work

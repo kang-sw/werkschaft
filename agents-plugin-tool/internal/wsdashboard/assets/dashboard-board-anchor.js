@@ -473,7 +473,9 @@ function anchorInit() {
   });
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();
   if (typeof sessionScoped === AF) sessionScoped(() => window.wsLayoutScheduler.cancelOwner("board-order"));
-  for (let event of ["scroll", "ws-board-scroll-idle", "ws-page-visibility", "visibilitychange"]) {
+  doc.addEventListener("scroll", boardOrderCheck, { passive: true, capture: true });
+  if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener("scroll", boardOrderCheck, true));
+  for (let event of ["ws-board-scroll-idle", "ws-page-visibility", "visibilitychange"]) {
     doc.addEventListener(event, boardOrderCheck, { passive: true, capture: true });
     if (typeof sessionScoped === AF) sessionScoped(() => doc.removeEventListener(event, boardOrderCheck, true));
   }
