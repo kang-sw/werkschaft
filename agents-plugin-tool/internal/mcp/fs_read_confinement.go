@@ -33,6 +33,12 @@ type fsReadReach struct {
 // admitFSRead binds policy to the authenticated conversation, never arguments.
 // Off and exempt calls keep the legacy root and cache-identity resolution.
 func (s *Server) admitFSRead(raw string, diagnostics *fsReadDiagnostics) (*fsReadReach, error) {
+	return s.admitFSReadPolicy(raw, diagnostics, false)
+}
+
+// Pipes force the same hosted-child reach regardless of the regular tools'
+// mode. Keep the legacy entry point so off/warn fs.* calls remain unchanged.
+func (s *Server) admitFSReadPolicy(raw string, diagnostics *fsReadDiagnostics, force bool) (*fsReadReach, error) {
 	if s.conversation == "" || s.isRigStudioConnection() {
 		return nil, nil
 	}
@@ -84,7 +90,11 @@ func (s *Server) admitFSRead(raw string, diagnostics *fsReadDiagnostics) (*fsRea
 			return nil, errFSReadConfinement
 		}
 	}
-	mode, err := s.resolveFSReadConfinement(policyKey, root)
+	mode := "enforce"
+	var err error
+	if !force {
+		mode, err = s.resolveFSReadConfinement(policyKey, root)
+	}
 	refuse := func(reason string) (*fsReadReach, error) {
 		diagnostics.add(mode, root, raw, reason)
 		return nil, errFSReadConfinement

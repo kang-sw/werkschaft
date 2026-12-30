@@ -68,6 +68,22 @@ func (d *fsReadDiagnostics) addIssue(mode, root, path, reason string, walk bool)
 	default:
 		reason = "identity_error"
 	}
+	d.collectIssue(mode, root, path, reason, walk)
+}
+
+// addPipe accepts only bounded engine codes, never arbitrary host error text.
+// It shares the existing keyed block, deduplication and ws/do response budget.
+func (d *fsReadDiagnostics) addPipe(root, path, reason string) {
+	if !fsPipeReasonCode(reason) {
+		reason = "runtime_refused"
+	}
+	d.collectIssue("enforce", root, path, reason, false)
+}
+
+func (d *fsReadDiagnostics) collectIssue(mode, root, path, reason string, walk bool) {
+	if d == nil {
+		return
+	}
 	if !d.active {
 		d.active = true
 		d.worktree = fsReadDiagnosticPrefix(root, fsReadDiagnosticPath)
