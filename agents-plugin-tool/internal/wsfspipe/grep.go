@@ -87,7 +87,8 @@ func grepCompile(raw string, extended, fixed, fold, whole, word bool) (*grepMatc
 	} else if !extended {
 		pattern = grepBasic(raw)
 	}
-	if word {
+	// Whole-line mode supersedes word mode; boundary wrappers consume padding.
+	if word && !whole {
 		pattern = "(?:^|[^[:alnum:]_])(?:" + pattern + ")(?:$|[^[:alnum:]_])"
 	}
 	if fold {

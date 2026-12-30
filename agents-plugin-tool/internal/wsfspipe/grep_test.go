@@ -50,6 +50,55 @@ func TestPipeGrepBehavior(t *testing.T) {
 	}
 }
 
+func TestGrepWholeLineOverridesWord(t *testing.T) {
+	for _, mode := range []struct {
+		name, flag string
+	}{
+		{"basic", ""},
+		{"extended", "-E"},
+		{"fixed", "-F"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, flags, input, want string
+				status                   int
+			}{
+				{"exact", "", "foo\n", "foo\n", 0},
+				{"padded", "", " foo \n", "", 1},
+				{"embedded", "", "food\nxfoo\nxfooy\n", "", 1},
+				{"mixed", "", "foo\n foo \nfood\nxfoo\n", "foo\n", 0},
+				{"inverted", "-v", "foo\n foo \nfood\nxfoo\n", " foo \nfood\nxfoo\n", 0},
+				{"inverted_exact", "-v", "foo\n", "", 1},
+				{"inverted_padded", "-v", " foo \n", " foo \n", 0},
+				{"quiet_exact", "-q", "foo\n", "", 0},
+				{"quiet_nonmatch", "-q", " foo \nfood\nxfoo\n", "", 1},
+				{"count", "-c", "foo\n foo \nfood\nxfoo\n", "1\n", 0},
+				{"count_nonmatch", "-c", " foo \nfood\nxfoo\n", "0\n", 1},
+				{"inverted_count", "-vc", "foo\n foo \nfood\nxfoo\n", "3\n", 0},
+				{"inverted_quiet_exact", "-vq", "foo\n", "", 1},
+				{"inverted_quiet_padded", "-vq", " foo \n", "", 0},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					args := []string{"grep"}
+					if mode.flag != "" {
+						args = append(args, mode.flag)
+					}
+					args = append(args, "-wx")
+					if tc.flags != "" {
+						args = append(args, tc.flags)
+					}
+					args = append(args, "foo")
+					var out, stderr bytes.Buffer
+					status, err := grepBuiltin(context.Background(), &textTestFS{}, strings.NewReader(tc.input), &out, &stderr, &textTestBudget{}, args, nil)
+					if status != tc.status || err != nil || out.String() != tc.want || stderr.Len() != 0 {
+						t.Fatalf("status=%d err=%v out=%q stderr=%q want status=%d out=%q", status, err, out.String(), stderr.String(), tc.status, tc.want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestPipeGrepFiles(t *testing.T) {
 	for _, tc := range []struct {
 		args   []string
