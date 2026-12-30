@@ -276,8 +276,12 @@
         return;
       }
       if (ev.name === "board") {
-        if (typeof boardJsonActive !== "undefined" && boardJsonActive) return;
-        if (typeof boardMotionReset === "function") boardMotionReset();
+        if (typeof boardJsonActive !== "undefined" && boardJsonActive) {
+          // A source failure switches this stream to HTML with a full board
+          // region. Only that baseline authorizes subsequent topic patches.
+          if (typeof ev.html !== "string") return;
+          boardJsonDowngrade();
+        } else if (typeof boardMotionReset === "function") boardMotionReset();
       }
       if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
       if (ev.name === "rail") migrationRailUpdate({ kind: "full", html: ev.html });
