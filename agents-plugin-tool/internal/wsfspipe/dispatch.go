@@ -12,6 +12,16 @@ import (
 // neither extensions nor command implementations can mutate an invocation table.
 var coreBuiltins = map[string]ExtensionBuiltin{"cat": catBuiltin}
 
+// InterpreterExtensions returns fresh bindings for the read-only interpreters.
+// Run snapshots them alongside the core commands for each pipeline and xargs.
+func InterpreterExtensions() map[string]ExtensionBuiltin {
+	return map[string]ExtensionBuiltin{
+		"awk": awkBuiltin,
+		"jq":  jqBuiltin,
+		"sed": sedBuiltin,
+	}
+}
+
 func reservedCore(name string) bool {
 	switch name {
 	case "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr",

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsfspipe"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
@@ -101,7 +102,7 @@ func splitBaseShapeFor(tool string, args map[string]any) splitBaseShape {
 		if state == splitBaseArgUnknown || state == splitBaseArgMalformed {
 			return splitBaseShape{}
 		}
-		if state == splitBaseArgString && filepath.IsAbs(fsPipeNativePath(value)) {
+		if state == splitBaseArgString && filepath.IsAbs(wsfspipe.NativePath(value)) {
 			return splitBaseShape{}
 		}
 		return splitBaseShape{candidate: true, retry: splitBaseRetryCwd}

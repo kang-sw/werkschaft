@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsfspipe"
 )
 
 const fsReadConfinementGuidance = "Read reach includes the worktree, parent-granted paths, and sanctioned workflow artifacts. Ask your spawning parent for agent.grant extra_paths to read additional paths."
@@ -74,7 +76,7 @@ func (d *fsReadDiagnostics) addIssue(mode, root, path, reason string, walk bool)
 // addPipe accepts only bounded engine codes, never arbitrary host error text.
 // It shares the existing keyed block, deduplication and ws/do response budget.
 func (d *fsReadDiagnostics) addPipe(root, path, reason string) {
-	if !fsPipeReasonCode(reason) {
+	if !wsfspipe.ValidReasonCode(reason) {
 		reason = "runtime_refused"
 	}
 	d.collectIssue("enforce", root, path, reason, false)

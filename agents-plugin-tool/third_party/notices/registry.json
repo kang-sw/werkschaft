@@ -1182,6 +1182,20 @@
     },
     {
       "copyright": [
+        "Copyright (c) 2022 Ben Hoyt"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "b4140c3fc88007a9fef095447104c8977a3a1c728f485d231b56f73425e6cdce"
+        }
+      ],
+      "name": "github.com/benhoyt/goawk",
+      "spdx": "MIT",
+      "version": "v1.34.0"
+    },
+    {
+      "copyright": [
         "Copyright (c) Doug Clark"
       ],
       "files": [
@@ -1322,6 +1336,34 @@
       "name": "github.com/hashicorp/golang-lru/v2",
       "spdx": "MPL-2.0",
       "version": "v2.0.7"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2019-2024 itchyny"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "0a4f2b71cac1c72259e616f92e61537697b45834552c95393cb63fbcfea4e581"
+        }
+      ],
+      "name": "github.com/itchyny/gojq",
+      "spdx": "MIT",
+      "version": "v0.12.17"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2020-2022 itchyny"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "ed76be872cfa9127de7290be8aaf7d2400790e69d684bc655b020481eba0c95a"
+        }
+      ],
+      "name": "github.com/itchyny/timefmt-go",
+      "spdx": "MIT",
+      "version": "v0.1.6"
     },
     {
       "copyright": [

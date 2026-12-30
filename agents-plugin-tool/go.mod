@@ -5,11 +5,13 @@ toolchain go1.23.12
 
 require (
 	github.com/alecthomas/chroma/v2 v2.24.1
+	github.com/benhoyt/goawk v1.34.0
 	github.com/dop251/goja v0.0.0-20260603125802-cfe4039cb6d7
 	github.com/evanw/esbuild v0.28.2
 	github.com/gofrs/flock v0.12.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
+	github.com/itchyny/gojq v0.12.17
 	github.com/klauspost/compress v1.18.4
 	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/odvcencio/gotreesitter/grammars/wsruntime v0.0.0
@@ -28,6 +30,7 @@ require (
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
 	github.com/google/pprof v0.0.0-20240409012703-83162a5b38cd // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
+	github.com/itchyny/timefmt-go v0.1.6 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect

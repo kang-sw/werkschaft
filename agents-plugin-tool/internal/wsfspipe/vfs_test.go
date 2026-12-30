@@ -459,6 +459,7 @@ func TestPipeVFSConcurrentAccess(t *testing.T) {
 func TestPipeVFSNativeWindowsPath(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{"/c/work/link/../file", "C:\\work\\link\\..\\file"},
+		{`/c\work/link/../file`, `C:\work\link\..\file`},
 		{"/Z", "Z:\\"},
 		{"c:\\work\\link\\..\\file", "c:\\work\\link\\..\\file"},
 		{"c:/work/link/../file", "c:\\work\\link\\..\\file"},

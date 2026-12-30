@@ -161,7 +161,8 @@ func TestPipelineSharedInputBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reports []string
-	got := pipelineRun(t, wsfspipe.Options{Dir: dir, Script: `wc -c input | cat; wc -c input | cat; true`, Report: func(s string) { reports = append(reports, s) }})
+	// Per-rune wc work needs the supported maximum budget to reach the shared input cap.
+	got := pipelineRun(t, wsfspipe.Options{Dir: dir, Timeout: wsfspipe.MaxTimeout, Script: `wc -c input | cat; wc -c input | cat; true`, Report: func(s string) { reports = append(reports, s) }})
 	if got.ExitCode == 0 || !reflect.DeepEqual(reports, []string{"input_limit"}) || got.Truncated {
 		t.Fatalf("shared input limit: %+v reports=%v", got, reports)
 	}

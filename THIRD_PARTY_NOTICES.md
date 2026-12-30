@@ -13,14 +13,14 @@ Regenerate with: `python3 agents-plugin-tool/scripts/generate-third-party-notice
 
 ## Contents
 
-1. Go modules (ws-mcp): 32
+1. Go modules (ws-mcp): 35
 2. Frontend packages (dashboard bundle): 88
 3. Rust crates (Desktop speech addon): 65
 4. Vendored dashboard and whiteboard assets: 10
 5. Code index grammars
 6. Pi SDK: 122 bundled packages
 7. Electron and Chromium (Desktop app): Electron 45.3.2
-8. License texts: 95
+8. License texts: 98
 
 ## 1. Go modules (ws-mcp)
 
@@ -31,6 +31,7 @@ Some modules may not be linked into every binary; all are listed.
 | Module | Version | License |
 |---|---|---|
 | github.com/alecthomas/chroma/v2 | v2.24.1 | MIT AND OFL-1.1 |
+| github.com/benhoyt/goawk | v1.34.0 | MIT |
 | github.com/dlclark/regexp2 | v1.12.0 | MIT |
 | github.com/dop251/goja | v0.0.0-20260603125802-cfe4039cb6d7 | MIT |
 | github.com/dustin/go-humanize | v1.0.1 | MIT |
@@ -41,6 +42,8 @@ Some modules may not be linked into every binary; all are listed.
 | github.com/google/pprof | v0.0.0-20240409012703-83162a5b38cd | Apache-2.0 |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause |
 | github.com/hashicorp/golang-lru/v2 | v2.0.7 | MPL-2.0 |
+| github.com/itchyny/gojq | v0.12.17 | MIT |
+| github.com/itchyny/timefmt-go | v0.1.6 | MIT |
 | github.com/klauspost/compress | v1.18.4 | Apache-2.0 AND BSD-3-Clause AND MIT |
 | github.com/mattn/go-isatty | v0.0.20 | MIT |
 | github.com/ncruces/go-strftime | v0.1.9 | MIT |
@@ -72,6 +75,16 @@ Some modules may not be linked into every binary; all are listed.
 ```text
 Copyright (C) 2017 Alec Thomas
 Copyright (c) 2012 Red Hat, Inc.
+```
+
+### github.com/benhoyt/goawk v1.34.0
+
+- Ecosystem: go
+- License: MIT
+- License text: L-b4140c3fc880 (LICENSE.txt)
+
+```text
+Copyright (c) 2022 Ben Hoyt
 ```
 
 ### github.com/dlclark/regexp2 v1.12.0
@@ -175,6 +188,26 @@ Copyright (c) 2009,2014 Google Inc. All rights reserved.
 
 ```text
 Copyright (c) 2014 HashiCorp, Inc.
+```
+
+### github.com/itchyny/gojq v0.12.17
+
+- Ecosystem: go
+- License: MIT
+- License text: L-0a4f2b71cac1 (LICENSE)
+
+```text
+Copyright (c) 2019-2024 itchyny
+```
+
+### github.com/itchyny/timefmt-go v0.1.6
+
+- Ecosystem: go
+- License: MIT
+- License text: L-ed76be872cfa (LICENSE)
+
+```text
+Copyright (c) 2020-2022 itchyny
 ```
 
 ### github.com/klauspost/compress v1.18.4
@@ -7225,6 +7258,34 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+### L-0a4f2b71cac1
+
+Used by: go github.com/itchyny/gojq v0.12.17
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2019-2024 itchyny
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### L-0a8d61ed3cbf
 
 Used by: go github.com/google/uuid v1.6.0
@@ -10714,6 +10775,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### L-b4140c3fc880
+
+Used by: go github.com/benhoyt/goawk v1.34.0
+
+```text
+MIT License
+
+Copyright (c) 2022 Ben Hoyt
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### L-b85dcd3e453d
 
 Used by: cargo std 1.95
@@ -11448,6 +11537,34 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
 OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### L-ed76be872cfa
+
+Used by: go github.com/itchyny/timefmt-go v0.1.6
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2020-2022 itchyny
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### L-f5dff44740d5
