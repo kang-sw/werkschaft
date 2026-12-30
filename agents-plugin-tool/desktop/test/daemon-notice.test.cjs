@@ -135,7 +135,7 @@ test('in Chromium: the toast reaches only the dashboard and keeps its document',
     await toast.locator('.wst-act').click();
     assert.equal(await tab.evaluate(() => window.__checked), 1);
     assert.equal(await toast.count(), 0, 'the action closes the notice');
-    for (const [file, heading] of [['index', 'Connecting to your dashboard…'], ['python-missing', 'Python 3 is required']]) {
+    for (const [file, heading] of [['index', 'Connecting to your dashboard…']]) {
       await tab.goto(pathToFileURL(path.join(desktop, 'ui', file + '.html')).href);
       assert.equal(await tab.locator('h1').innerText(), heading);
     }

@@ -2,7 +2,6 @@
 const test = require('node:test');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
 const identity = require('../electron/identity.cjs');
 
 test('identity constants match the Tauri shell', () => {
@@ -58,77 +57,6 @@ test('applyAppIdentity sets name, userData, sessionData and the AUMID', () => {
   calls.length = 0;
   identity.applyAppIdentity(app, { platform: 'darwin', env: { HOME: '/Users/a' } });
   assert.equal(calls.some(([key]) => key === 'aumid'), false);
-});
-
-function fakeSpawn(behaviour) {
-  const calls = [];
-  const spawn = (command, args, options) => {
-    calls.push({ command, args, options });
-    if (behaviour === 'throw') throw new Error('spawn refused');
-    const child = new EventEmitter();
-    child.kill = () => { child.killed = true; };
-    setImmediate(() => {
-      if (behaviour === 'error') child.emit('error', new Error('ENOENT'));
-      else if (typeof behaviour === 'number') child.emit('exit', behaviour);
-    });
-    return child;
-  };
-  return { spawn, calls };
-}
-
-const PYTHON_PROBE_CODE = 'import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)';
-
-test('pythonAvailable: python3 -c version probe exit 0 means available', async () => {
-  const ok = fakeSpawn(0);
-  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: ok.spawn }), true);
-  assert.equal(ok.calls[0].command, 'python3');
-  assert.deepEqual(ok.calls[0].args, ['-c', PYTHON_PROBE_CODE]);
-  const custom = fakeSpawn(0);
-  await identity.pythonAvailable({ platform: 'darwin', env: { WS_MCP_HOLDER_PYTHON: '/opt/py' }, spawn: custom.spawn });
-  assert.equal(custom.calls[0].command, '/opt/py');
-  assert.deepEqual(custom.calls[0].args, ['-c', PYTHON_PROBE_CODE]);
-});
-
-test('pythonAvailable: a failing, missing or refused interpreter is unavailable', async () => {
-  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: fakeSpawn(1).spawn }), false);
-  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: fakeSpawn('error').spawn }), false);
-  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: fakeSpawn('throw').spawn }), false);
-  const hung = fakeSpawn('hang');
-  assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: hung.spawn, timeoutMs: 5 }), false);
-});
-
-test('pythonAvailable: Windows probes python3, python, then py -3 with windowsHide', async () => {
-  const calls = [];
-  const spawn = (command, args, options) => {
-    calls.push({ command, args, options });
-    const child = new EventEmitter();
-    child.kill = () => { child.killed = true; };
-    setImmediate(() => {
-      if (command === 'py' && args[0] === '-3') child.emit('exit', 0);
-      else child.emit('exit', 1);
-    });
-    return child;
-  };
-  assert.equal(await identity.pythonAvailable({ platform: 'win32', env: {}, spawn }), true);
-  assert.deepEqual(
-    calls.map((c) => [c.command, c.args, c.options.windowsHide]),
-    [
-      ['python3', ['-c', PYTHON_PROBE_CODE], true],
-      ['python', ['-c', PYTHON_PROBE_CODE], true],
-      ['py', ['-3', '-c', PYTHON_PROBE_CODE], true],
-    ],
-  );
-
-  const failing = fakeSpawn(1);
-  assert.equal(await identity.pythonAvailable({ platform: 'win32', env: {}, spawn: failing.spawn }), false);
-  assert.deepEqual(failing.calls.map((c) => c.command), ['python3', 'python', 'py']);
-
-  const override = fakeSpawn(0);
-  assert.equal(
-    await identity.pythonAvailable({ platform: 'win32', env: { WS_MCP_HOLDER_PYTHON: 'C:\\Python312\\python.exe' }, spawn: override.spawn }),
-    true,
-  );
-  assert.deepEqual(override.calls.map((c) => [c.command, c.args]), [['C:\\Python312\\python.exe', ['-c', PYTHON_PROBE_CODE]]]);
 });
 
 test('Linux releases use XDG data home and its home fallback', () => {

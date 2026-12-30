@@ -245,7 +245,7 @@ function releaseDocument(window) {
   } catch {}
 }
 
-// A bundled local page (recovery, python-missing): file: under desktop/ui.
+// A bundled local page (recovery): file: under desktop/ui.
 function defaultIsLocalUrl(url) {
   try {
     const parsed = new URL(String(url));

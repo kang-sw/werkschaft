@@ -100,7 +100,7 @@ function createRecovery(deps = {}) {
     this._setStartupProgress(null);
     this.log(payload.reason);
     const out = new Error(payload.reason);
-    Object.assign(out, { code: failure.code, reason: payload.reason, pythonRequired: failure.pythonRequired,
+    Object.assign(out, { code: failure.code, reason: payload.reason,
       payload, diagnostics: report(payload),
       attempted: !!failure.attempted, launched: failure.launched || null });
     // Closed-set T0 diagnostics ride the failure object only; the

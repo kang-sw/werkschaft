@@ -3,15 +3,14 @@
 // served its bundled pages from `tauri://localhost` (macOS) or
 // `http://tauri.localhost` (Windows); Electron serves them as `file:` URLs
 // under the app's `ui/` directory. Every one of those hosts and schemes stays
-// reserved: only the exact connect and Python views are Local, anything else
+// reserved: only the exact connect view is Local, anything else
 // on them (another path, a query, a fragment, another port) is Block.
 
 const Destination = Object.freeze({ Dashboard: 'Dashboard', Local: 'Local', Browser: 'Browser', Block: 'Block' });
 const Popup = Object.freeze({ Secondary: 'Secondary', Browser: 'Browser', Block: 'Block' });
 
 const CONNECT_VIEW = '/index.html';
-const PYTHON_VIEW = '/python-missing.html';
-const LOCAL_VIEWS = Object.freeze([CONNECT_VIEW, PYTHON_VIEW]);
+const LOCAL_VIEWS = Object.freeze([CONNECT_VIEW]);
 
 // The bundled pages' base, without a trailing slash: `file:///…/ui` in
 // Electron (set once at startup by main.cjs), the Tauri origin in ports of
@@ -97,6 +96,6 @@ function originOf(url) {
 }
 
 module.exports = {
-  Destination, Popup, CONNECT_VIEW, PYTHON_VIEW, LOCAL_VIEWS,
+  Destination, Popup, CONNECT_VIEW, LOCAL_VIEWS,
   setLocalBase, localBase, localView, classify, destination, popup, frameAllowed, originOf, parse,
 };

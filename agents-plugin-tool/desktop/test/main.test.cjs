@@ -236,8 +236,6 @@ test('titles: notices and local pages (shell.rs)', () => {
   assert.equal(policy.noticeTitle({ reason: 'x', fallback: { version: '1.0.0' } }), 'Werkschaft — Safe Fallback v1.0.0');
   assert.equal(policy.localTitle(nav.CONNECT_VIEW), 'Werkschaft — Recovery');
   assert.equal(policy.localTitle(nav.CONNECT_VIEW, { floor_blocked: true }), 'Werkschaft — Recovery (Fallback Blocked)');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 not found' }), 'Werkschaft — Python 3 not found — Connection → Retry');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW), 'Werkschaft — Python 3 is required — Connection → Retry');
 });
 
 test('connectNotice reads RuntimeManager answers', () => {
@@ -292,23 +290,13 @@ test('connectNotice and local titles localize known daemon refusals without muta
   assert.deepEqual(policy.connectNotice({ refusal: 'Busy in 2030' }, 'ko'),
     { reason: 'Busy in 2030', fallback: null, title: 'Werkschaft — Busy in 2030' });
 
-  // noticeTitle and the Python local title follow the same rule.
+  // noticeTitle follows the same localization rule.
   assert.equal(policy.noticeTitle({ reason: raw, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
   assert.equal(policy.noticeTitle({ reason: koPlain, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
   assert.equal(policy.noticeTitle({ reason: 'Busy in 2030', fallback: null }, 'ko'), 'Werkschaft — Busy in 2030');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }, 'ko'),
-    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }),
-    'Werkschaft — Python 3 is required — Connection → Retry');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 not found' }, 'ko'),
-    'Werkschaft — Python 3 not found — 연결 → 다시 연결', 'unknown diagnostics reason is preserved');
-  assert.equal(policy.localTitle(nav.PYTHON_VIEW, {}, 'ko'),
-    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
 });
 
-test('failurePage: python errors show the Python view', () => {
-  assert.equal(policy.failurePage({ code: 'python-missing' }), nav.PYTHON_VIEW);
-  assert.equal(policy.failurePage({ code: 'launch-failed', pythonRequired: true }), nav.PYTHON_VIEW);
+test('failurePage: connect errors show recovery', () => {
   assert.equal(policy.failurePage({ code: 'launch-failed' }), nav.CONNECT_VIEW);
   assert.equal(policy.failurePage(null), nav.CONNECT_VIEW);
 });

@@ -8,7 +8,6 @@ const { Floor, eligible } = require('./lkg.cjs');
 const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
 const { sanitizeDiagnostics } = require('./daemon-recover.cjs');
 
-const PYTHON_REQUIRED = 'Python 3 is required';
 const STAGING_FAILED = 'Could not prepare the replacement daemon. Retry later.';
 const VERSION_UNKNOWN = 'Cannot determine the daemon version. Update the plugin before retrying.';
 const NEWER_RUNNING = 'The running daemon is newer than this app. Update Werkschaft before retrying.';
@@ -19,7 +18,6 @@ const NOT_HEALTHY = 'Dashboard did not become healthy. Retry to reconnect.';
 const START_FAILED = 'Could not start the dashboard daemon. Retry to reconnect.';
 const CANNOT_SELECT = 'Cannot select the replacement daemon. Keeping the current connection.';
 const CANNOT_AUTHENTICATE = 'Cannot authenticate the replacement. Keeping the current connection.';
-const PYTHON_FOR_REPLACE = 'Python 3 is required to replace the daemon. Keeping the current connection.';
 const NONE_AFTER_REPLACEMENT = 'No healthy daemon was found after replacement. Retry to reconnect.';
 const OLDER_ATTACHED = 'Another daemon is serving an older core than this app. Attaching to it.';
 const OLDER_WON = 'An older or unidentified daemon won the handoff. Retry to reconnect.';
@@ -34,7 +32,7 @@ const CUTOVER_OWNER_CORE = [0, 55];
 const REFUSAL_CODES = new Map([
   [STAGING_FAILED, 'staging-failed'], [VERSION_UNKNOWN, 'version-unknown'], [NEWER_RUNNING, 'newer-running'],
   [REPLACEMENT_FAILED, 'replacement-failed'], [HEALTH_UNCERTAIN, 'unhealthy'], [CANNOT_SELECT, 'no-package'],
-  [CANNOT_AUTHENTICATE, 'unauthenticated'], [PYTHON_FOR_REPLACE, 'python-missing'], [OLDER_ATTACHED, 'older-attached'],
+  [CANNOT_AUTHENTICATE, 'unauthenticated'], [OLDER_ATTACHED, 'older-attached'],
   [CUTOVER_HOLDERS_ACTIVE, 'cutover-holders-active'], [CUTOVER_RECORDS_UNRESOLVED, 'cutover-records-unresolved'],
   [BELOW_FLOOR, 'below-floor'], [FORWARD_RETRY, 'below-floor-forward'], [FLOOR_UNKNOWN, 'floor-unknown'],
 ]);
@@ -70,10 +68,9 @@ function starterEvidenceMatches(launch, daemon) {
 }
 
 class ConnectionError extends Error {
-  constructor(reason, { pythonRequired = false, diagnostics = null, code = 'connect-failed' } = {}) {
+  constructor(reason, { diagnostics = null, code = 'connect-failed' } = {}) {
     super(reason);
     this.reason = reason;
-    this.pythonRequired = pythonRequired;
     this.diagnostics = diagnostics;
     this.code = code;
   }
@@ -185,9 +182,6 @@ async function connectWith(lc, intent, options = {}) {
   const log = lc.log ? (msg) => lc.log(msg) : () => {};
   const running = options.running || await lc.discover();
   if (intent === 'recover' && running) return answer(running);
-  if (!running && !(await lc.pythonAvailable())) {
-    throw new ConnectionError(PYTHON_REQUIRED, { pythonRequired: true, code: 'python-missing' });
-  }
   let selected;
   try { selected = await lc.select(); } catch (error) {
     if (running) return intent === 'replace' ? refuse(running, CANNOT_SELECT) : answer(running);
@@ -210,7 +204,6 @@ async function connectWith(lc, intent, options = {}) {
     // cutover state machine revalidates absence before asking for it.
     if (options.cutoverStopHolders) return refuse(running, CUTOVER_HOLDERS_ACTIVE, { candidate: selected });
     try { identity = running.predecessor(); } catch { return refuse(running, CANNOT_AUTHENTICATE, { candidate: selected }); }
-    if (!(await lc.pythonAvailable())) return refuse(running, PYTHON_FOR_REPLACE, { candidate: selected });
   }
   // Never launch a selected candidate below the committed floor
   // (bundled included): re-read the floor now, at launch decision time.
@@ -505,8 +498,8 @@ async function reopenCutoverOwner(lc) {
 }
 
 module.exports = {
-  PYTHON_REQUIRED, STAGING_FAILED, VERSION_UNKNOWN, NEWER_RUNNING, REPLACEMENT_FAILED, HEALTH_UNCERTAIN, PACKAGE_REJECTED,
-  NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, PYTHON_FOR_REPLACE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
+  STAGING_FAILED, VERSION_UNKNOWN, NEWER_RUNNING, REPLACEMENT_FAILED, HEALTH_UNCERTAIN, PACKAGE_REJECTED,
+  NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
   CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, BELOW_FLOOR, FORWARD_RETRY, FLOOR_UNKNOWN, REFUSAL_CODES,
   ConnectionError, sameDaemon, replacement, attachWinner, connectWith, fallBack,
   cutoverReason, isCutoverOwner, cutoverOwnerEntries, reopenCutoverOwner, starterEvidenceMatches,

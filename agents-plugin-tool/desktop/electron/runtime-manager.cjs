@@ -62,7 +62,6 @@ class RuntimeManager extends EventEmitter {
     this.logPath = options.logPath || null;
     this.setCookie = options.setCookie || null; // async ({ url, name, value, maxAge }) => boolean
     this.channelSetting = options.channel; // 'stable' | 'canary' | () => string
-    this.python = options.python || (() => identity.pythonAvailable({ platform: this.platform, env: this.env, spawn: this.spawn }));
     this.cwd = options.cwd || process.cwd();
     this.development = this.env.WERKSCHAFT_DAEMON_ROOT || null;
     this.lkg = new lkg.LkgStore(this.paths?.daemonStages || null, { platform: this.platform, log: this.log, now: this.now });
@@ -166,7 +165,7 @@ class RuntimeManager extends EventEmitter {
     });
     return new NativeLifecycle({
       cache, resourcesDir: this.resourcesDir, development: this.development, userData: this.paths.userData, stages: this.lkg,
-      selectFn, python: this.python, platform: this.platform, env: this.env, spawn: this.spawn, fetch: this.fetch,
+      selectFn, platform: this.platform, env: this.env, spawn: this.spawn, fetch: this.fetch,
       timers: this.timers, now: this.now, log: this.log, logPath: this.logPath, excludeSha,
       daemonRecover: this._daemonRecoverRunner(cache),
       onProgress: (progress) => this._setStartupProgress(progress),

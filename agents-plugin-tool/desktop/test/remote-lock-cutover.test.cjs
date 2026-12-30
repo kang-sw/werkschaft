@@ -212,7 +212,7 @@ function setupWorld(t, options = {}) {
     paths, resourcesDir: fx.appRoot, apiVersion: 1, shellVersion: '0.56.0',
     platform: PLATFORM, arch: 'arm64', env, fetch: world.fetch, spawn: world.spawn,
     now: clock.now, timers: clock.timers, random: () => 0.5, log: message => logs.push(message),
-    python: async () => true, setCookie: async () => true,
+    setCookie: async () => true,
     confirmCutoverStopHolders: async () => { s.cutoverAsks++; return options.confirmCutover ? options.confirmCutover() : true; },
     cutoverProcessTools: options.cutoverProcessTools || defaultCutoverTools,
     confirmRemoteLockRescue: async prompt => {

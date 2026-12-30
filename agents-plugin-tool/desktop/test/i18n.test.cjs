@@ -201,7 +201,6 @@ test('runtime-manager messages and daemon notice localize without losing en defa
 
 test('known daemon refusal reasons localize at presentation sinks only, unknown text is preserved', () => {
   const rawToKey = new Map([
-    ['Python 3 is required', 'policy.pythonRequired'],
     ['Could not prepare the replacement daemon. Retry later.', 'daemonRefusal.stagingFailed'],
     ['Cannot determine the daemon version. Update the plugin before retrying.', 'daemonRefusal.versionUnknown'],
     ['The running daemon is newer than this app. Update Werkschaft before retrying.', 'daemonRefusal.newerRunning'],
@@ -212,7 +211,6 @@ test('known daemon refusal reasons localize at presentation sinks only, unknown 
     ['Could not start the dashboard daemon. Retry to reconnect.', 'daemonRefusal.startFailed'],
     ['Cannot select the replacement daemon. Keeping the current connection.', 'daemonRefusal.cannotSelect'],
     ['Cannot authenticate the replacement. Keeping the current connection.', 'daemonRefusal.cannotAuthenticate'],
-    ['Python 3 is required to replace the daemon. Keeping the current connection.', 'daemonRefusal.pythonForReplace'],
     ['No healthy daemon was found after replacement. Retry to reconnect.', 'daemonRefusal.noneAfterReplacement'],
     ['Another daemon is serving an older core than this app. Attaching to it.', 'daemonRefusal.olderAttached'],
     ['An older or unidentified daemon won the handoff. Retry to reconnect.', 'daemonRefusal.olderWon'],
