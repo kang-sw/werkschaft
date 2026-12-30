@@ -72,6 +72,7 @@ const (
 	updatesCodeInternal       = "internal_error"
 	harnessOpStop             = "stop"
 	harnessOpUpdate           = "update"
+	harnessOpInstall          = "install"
 	harnessActionStop         = "stop"
 	harnessActionUpdate       = "update"
 	updatesMsgInvalid         = "invalid request body"
@@ -80,7 +81,7 @@ const (
 	updatesMsgMethod          = "method not allowed"
 	updatesMsgNotFound        = "not found"
 	updatesMsgUnsupported     = "harness stop and one-click update run only on Windows"
-	updatesMsgBusy            = "another stop or update of this harness is in progress"
+	updatesMsgBusy            = "another stop, update or install of this harness is in progress"
 	updatesMsgBinaryChanged   = "the harness binary changed; rescan before updating"
 	updatesMsgInternal        = "internal error"
 	updatesMsgManual          = "this install cannot be updated automatically; update it manually, then rescan"
@@ -287,7 +288,7 @@ func (d *Daemon) handleHarnessRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, action, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, harnessRoutePrefix), "/")
-	if !ok || name == "" || (action != harnessActionStop && action != harnessActionUpdate) {
+	if !ok || name == "" || (action != harnessActionStop && action != harnessActionUpdate && action != "install" && action != "install/cancel") {
 		writeUpdates(w, http.StatusNotFound, updatesFail(harnessStopCodeNotFound, updatesMsgNotFound, nil))
 		return
 	}
@@ -297,6 +298,10 @@ func (d *Daemon) handleHarnessRoute(w http.ResponseWriter, r *http.Request) {
 	target, binary, ok := d.harnessUpdateTarget(name)
 	if !ok {
 		writeUpdates(w, http.StatusNotFound, updatesFail(harnessStopCodeNotFound, harnessStopMsgUnknownTarget, nil))
+		return
+	}
+	if action == "install" || action == "install/cancel" {
+		d.handleHarnessInstall(w, r, target, binary, action == "install/cancel")
 		return
 	}
 	if action == harnessActionStop {
@@ -583,6 +588,10 @@ func (d *Daemon) handleHarnessStop(w http.ResponseWriter, r *http.Request, t wsh
 		writeUpdates(w, http.StatusBadRequest, updatesFail(updatesCodeInvalid, updatesMsgInvalid, nil))
 		return
 	}
+	if d.harnessOps.running(t.Name) == harnessOpInstall {
+		writeUpdates(w, http.StatusConflict, updatesFail(updatesCodeBusy, updatesMsgBusy, harnessBusyDetails{Operation: harnessOpInstall}))
+		return
+	}
 	if d.harnessUpdatePlatformName() != "windows" {
 		writeUpdates(w, http.StatusConflict, updatesFail(wsharnessupdate.CodeUnsupportedPlatform, updatesMsgUnsupported, nil))
 		return
@@ -643,6 +652,10 @@ func harnessStopFailure(err error) (int, updatesEnvelope) {
 
 func (d *Daemon) handleHarnessUpdate(w http.ResponseWriter, r *http.Request, t wsharnessupdate.Target, binary *HarnessBinaryTraits) {
 	if !updatesEmptyBody(w, r) {
+		return
+	}
+	if d.harnessOps.running(t.Name) == harnessOpInstall {
+		writeUpdates(w, http.StatusConflict, updatesFail(updatesCodeBusy, updatesMsgBusy, harnessBusyDetails{Operation: harnessOpInstall}))
 		return
 	}
 	if d.harnessUpdatePlatformName() != "windows" {

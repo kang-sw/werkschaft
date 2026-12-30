@@ -47,17 +47,19 @@ type harnessAuthProvider struct {
 // implicit Keychain account), empty for providers without slots.
 type harnessAuthSnapshot struct {
 	HarnessBinaryStatus
-	Harness      string                  `json:"harness"`
-	Label        string                  `json:"label"`
-	SingleSlot   bool                    `json:"single_slot"`
-	SlotID       string                  `json:"slot_id,omitempty"`
-	Available    bool                    `json:"available"`
-	Probed       bool                    `json:"probed"`
-	Probing      bool                    `json:"probing"`
-	AuthRequired bool                    `json:"auth_required"`
-	BilledLatch  bool                    `json:"billed_latch,omitempty"`
-	Status       string                  `json:"status,omitempty"`
-	SignIn       harnessAuthSignInStatus `json:"sign_in"`
+	Harness        string                  `json:"harness"`
+	Label          string                  `json:"label"`
+	SingleSlot     bool                    `json:"single_slot"`
+	SlotID         string                  `json:"slot_id,omitempty"`
+	Available      bool                    `json:"available"`
+	Probed         bool                    `json:"probed"`
+	Probing        bool                    `json:"probing"`
+	AuthRequired   bool                    `json:"auth_required"`
+	BilledLatch    bool                    `json:"billed_latch,omitempty"`
+	Status         string                  `json:"status,omitempty"`
+	SignIn         harnessAuthSignInStatus `json:"sign_in"`
+	Install        *harnessInstallInfo     `json:"install,omitempty"`
+	InstallAttempt *harnessInstallAttempt  `json:"install_attempt,omitempty"`
 }
 
 // harnessAuthSignInStatus tracks an in-progress single-account CLI login
@@ -154,7 +156,11 @@ func (d *Daemon) harnessAuthSnapshots() []harnessAuthSnapshot {
 		snap.SignIn = d.harnessAuth.statusFor(p.harness)
 		out = append(out, snap)
 	}
-	return d.withHarnessBinaryStatus(out)
+	out = d.withHarnessBinaryStatus(out)
+	for i := range out {
+		out[i] = d.withHarnessInstallStatus(out[i])
+	}
+	return out
 }
 
 func (d *Daemon) handleAccountHarnessAuth(w http.ResponseWriter, r *http.Request, action string) {
@@ -608,5 +614,10 @@ func (d *Daemon) handleAccountHarnessAuthReverify(w http.ResponseWriter, r *http
 		snap.Available = true
 	}
 	snap.SignIn = d.harnessAuth.statusFor(provider.harness)
+	if binary := d.harnessBinary(provider.harness); binary != nil && binary.Status != nil {
+		snap.HarnessBinaryStatus = binary.Status()
+		snap.Available = harnessUpdateBinaryAvailable(snap.HarnessBinaryStatus)
+	}
+	snap = d.withHarnessInstallStatus(snap)
 	writeJSON(w, http.StatusAccepted, snap)
 }
