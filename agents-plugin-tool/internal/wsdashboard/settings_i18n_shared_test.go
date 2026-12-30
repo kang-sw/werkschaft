@@ -151,6 +151,14 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		"js.onboarding.step.tier_routing_non_sw": {},
 		"js.onboarding.toc.hidden_in_mode":       {},
 	}
+	// The global Settings prepare.mode choices reuse the session controls' stage
+	// labels. Only these four js.controls.* keys may ride along.
+	sharedPrepareChoiceKeys := map[string]struct{}{
+		"js.controls.prepare.off":     {},
+		"js.controls.prepare.shadow":  {},
+		"js.controls.prepare.warn":    {},
+		"js.controls.prepare.enforce": {},
+	}
 	// The Settings HTTP Auth Store panel reuses the session controls' wording
 	// on its "several usable slots for this scope" row pill.
 	const curlCollisionKey = "js.controls.curl_collision"
@@ -178,14 +186,21 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 				t.Errorf("%s: Settings page table has %q = %q, want the localized installer label %q", lang.Code, sharedKey, got, want)
 			}
 		}
+		for sharedKey := range sharedPrepareChoiceKeys {
+			got, want := table[sharedKey], wsi18n.T(lang.Code, sharedKey)
+			if got == "" || got == sharedKey || got != want {
+				t.Errorf("%s: Settings page table has %q = %q, want the localized stage label %q", lang.Code, sharedKey, got, want)
+			}
+		}
 		// Only the listed shared keys ride along: no other namespace leaks in.
 		// js.hb.bundle.title titles the custom tier bundle badges Settings paints.
 		for k := range table {
 			_, isSharedUsageKey := sharedUsageKeys[k]
 			_, isSharedHarnessInstallKey := harnessInstallKeys[k]
 			_, isSharedWorkflowModeOnboardingKey := sharedWorkflowModeOnboardingKeys[k]
+			_, isSharedPrepareChoiceKey := sharedPrepareChoiceKeys[k]
 			isSharedWorkflowModeOnboardingPrefix := strings.HasPrefix(k, "js.onboarding.page0.") || strings.HasPrefix(k, "js.onboarding.mode_bar.")
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !strings.HasPrefix(k, "js.http_auth.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != curlCollisionKey && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey && !isSharedHarnessInstallKey {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !strings.HasPrefix(k, "js.http_auth.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != curlCollisionKey && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey && !isSharedHarnessInstallKey && !isSharedPrepareChoiceKey {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}
