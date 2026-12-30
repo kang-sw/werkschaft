@@ -397,7 +397,8 @@
 .d-session-controls .d-sc-prepare [aria-disabled="true"] { cursor: not-allowed; }
 .d-session-controls .d-sc-prepare [aria-disabled="true"]:not([aria-checked="true"]) { color: var(--wb-muted-fg); background: transparent; }
 .d-session-controls .d-sc-prepare-foot { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 8px; }
-.d-session-controls .d-sc-prepare-foot .d-sc-hint { flex: 1 1 120px; min-width: 0; }
+/* Intrinsic width: the reset wraps before it squeezes the description. */
+.d-session-controls .d-sc-prepare-foot .d-sc-hint { flex: 0 1 auto; min-width: 0; text-wrap: balance; }
 .d-session-controls .d-sc-prepare-foot .d-sc-workflow-reset { width: auto; max-width: 100%; margin-inline-start: auto; }
 .d-session-controls .d-sc-pre-router {
   margin-top: 6px;

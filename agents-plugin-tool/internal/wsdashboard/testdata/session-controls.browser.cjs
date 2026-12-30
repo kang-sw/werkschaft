@@ -206,7 +206,18 @@ async function workflowCase(frame, S, tap, holdMode) {
         const buttons = [...bar.querySelectorAll('[role="radio"]')];
         const rects = buttons.map(b => b.getBoundingClientRect());
         const box = panel.getBoundingClientRect();
+        // A reset beside the description must not squeeze it: it stays on one
+        // line where the footer is wide enough, else it takes the whole footer.
+        const foot = el.querySelector('.d-sc-prepare-foot');
+        const description = foot.querySelector('.d-sc-hint');
+        const shown = description.getBoundingClientRect();
+        // flex-basis would override the width, so lift both while measuring.
+        description.style.cssText = 'flex: none; width: max-content';
+        const oneLine = description.getBoundingClientRect();
+        description.style.cssText = '';
+        const footWidth = foot.getBoundingClientRect().width;
         return {
+          descriptionUsesWidth: oneLine.width <= footWidth ? shown.height <= oneLine.height : shown.width >= footWidth - 1,
           leftColumn: panel.querySelector('.d-sc-column').contains(el),
           titleRow: Math.max(...parts.map(r => r.top)) < Math.min(...parts.map(r => r.bottom)),
           choicesBelow: rects.every((r, i) => r.top >= head.getBoundingClientRect().bottom &&
@@ -216,7 +227,7 @@ async function workflowCase(frame, S, tap, holdMode) {
             [panel, el, head, bar, ...buttons].every(n => n.scrollWidth <= n.clientWidth + 1)
         };
       });
-      assert.deepEqual(layout, { leftColumn: true, titleRow: true, choicesBelow: true,
+      assert.deepEqual(layout, { descriptionUsesWidth: true, leftColumn: true, titleRow: true, choicesBelow: true,
         modes: ['off', 'shadow', 'warn', 'enforce'], fits: true }, pass + ' ' + surface);
       if (shots) await control.screenshot({ path: out(`prepare-${surface}-${pass}-ko-dark.png`) });
       await tap(selector + ' ' + reset);
