@@ -39,7 +39,7 @@ func segmentPageKey(info *sessionInfo, seg retainedSegment, generation ...uint64
 func (s *Store) cachedSegment(key pageSegmentKey) *pageSegment {
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	return s.reads.touchSegment(key)
+	return s.reads.touchSegment(key, s.opts.Now)
 }
 
 // segmentPublishable reports whether metadata scanned at gen may still be
@@ -67,7 +67,7 @@ func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
 			s.reads.dropSegment(k)
 		}
 	}
-	s.reads.putSegment(key, c, total)
+	s.reads.putSegment(key, c, total, s.opts.Now)
 }
 
 // inspectPageSegment scans immutable metadata once, then executes later cursor,
