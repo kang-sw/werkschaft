@@ -656,7 +656,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-30T03:06:42Z"
+        "touched_at": "2026-12-30T03:08:57Z",
+        "impl": {
+          "branch": "impl/develop/owl-valid-grime"
+        }
       }
     },
     "261230-feat-harness-cli-one-click-install": {
