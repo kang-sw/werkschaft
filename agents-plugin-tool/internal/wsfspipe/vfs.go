@@ -59,7 +59,17 @@ func NativePath(path string) string {
 	if runtime.GOOS != "windows" {
 		return path
 	}
-	return filepath.FromSlash(normalizeWindowsDrivePrefix(path))
+	return nativeWindowsPath(path)
+}
+
+// nativeWindowsPath keeps VFS cwd and relative operands in native spelling.
+// Only shell drive syntax needs normalization; do not clean link/.. or change
+// the drive casing of an already-native path.
+func nativeWindowsPath(path string) string {
+	if strings.HasPrefix(path, "/") {
+		path = normalizeWindowsPath(path)
+	}
+	return strings.ReplaceAll(path, "/", "\\")
 }
 
 func driveLetter(c byte) bool {

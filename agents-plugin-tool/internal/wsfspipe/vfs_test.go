@@ -457,11 +457,9 @@ func TestPipeVFSConcurrentAccess(t *testing.T) {
 }
 
 func TestPipeVFSNativeWindowsPath(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("native Windows path adapter")
-	}
 	for _, tc := range []struct{ raw, want string }{
 		{"/c/work/link/../file", "C:\\work\\link\\..\\file"},
+		{`/c\work/link/../file`, `C:\work\link\..\file`},
 		{"/Z", "Z:\\"},
 		{"c:\\work\\link\\..\\file", "c:\\work\\link\\..\\file"},
 		{"c:/work/link/../file", "c:\\work\\link\\..\\file"},
@@ -469,7 +467,7 @@ func TestPipeVFSNativeWindowsPath(t *testing.T) {
 		{"//server/share/link/../file", "\\\\server\\share\\link\\..\\file"},
 		{"relative/link/../file", "relative\\link\\..\\file"},
 	} {
-		if got := NativePath(tc.raw); got != tc.want {
+		if got := nativeWindowsPath(tc.raw); got != tc.want {
 			t.Errorf("%q -> %q want %q", tc.raw, got, tc.want)
 		}
 	}
