@@ -52,6 +52,7 @@ import type {
   TopicProjection,
 } from "./board-json/types.ts";
 
+export { patchEntryDerived, type EntryPatchOptions } from "./board-json/patch-parts.ts";
 export { appliedItemsChanged, historyOrderChanged } from "./board-json/projection.ts";
 
 export {
@@ -114,6 +115,7 @@ export interface BoardJsonOptions {
   readonly onChoiceReset?: (card: Element) => void;
   readonly replaceSlot?: ReplaceSlotFn;
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
+  readonly evictedEntries?: (history: Element) => Iterable<string>;
   readonly caps?: BoardJsonCaps;
   readonly onConflictDismissed?: (topicName: string, key: string, result: PatchResult) => void;
 }
@@ -178,8 +180,11 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
 
   function runPatch(section: Element, name: string, forceKeys?: ReadonlySet<string>): PatchResult {
     const next = state.topic(name);
-    const prev = state.applied(name);
-    if (!next || !prev) {
+    const applied = state.applied(name);
+    const partial = deferredSections.get(name);
+    const prev = applied && (!partial || partial.deref() === section) &&
+      section.getAttribute("data-th") === applied.th ? applied : undefined;
+    if (!next || section.getAttribute("data-topic") !== name) {
       deferredSections.delete(name);
       if (!next) state.forgetApplied(name);
       return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0 };
@@ -193,10 +198,13 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       return { status: "patched", deferred: [], conflicts: [], inserted: [], mutations: 0 };
     }
 
-    const tracked = deferredSections.get(name);
+    // A failed resync can leave a live notice after its applied projection
+    // has been retired. Its explicit actions still own this exact section.
+    const tracked = deferredSections.get(name) ?? notices.get(section);
     const owner = tracked?.deref() === section ? tracked : new WeakRef(section);
     const res = patchTopicDOM(section, prev, next, state.dict(), {
       hydrate: options.hydrate,
+      evictedEntries: options.evictedEntries,
       isProtected,
       wsT: options.wsT,
       onChoiceReset: options.onChoiceReset,
@@ -209,8 +217,7 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
         if (!active || !entry.contains(active) || !active.matches(".d-min, .d-max, .sheet-width")) {
           return isProtected(entry);
         }
-        const selection = doc.defaultView?.getSelection();
-        if (selection && !selection.isCollapsed) return true;
+        if (selectionIn(entry)) return true;
         return !!options.isProtected?.(entry) || Array.from(entry.querySelectorAll(
           "input, textarea, .bpc-pending-pill, [data-bpc-trigger], [data-opt], [data-v]",
         )).some(isProtected);

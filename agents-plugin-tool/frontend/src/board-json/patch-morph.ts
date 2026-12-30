@@ -121,47 +121,88 @@ export function currentPanel(entry: Element | null, key: string, panel: string):
   return shells.length === 1 && shells[0]!.id === panel ? shells[0]! : null;
 }
 
-// Both versions are connected during prepare, before hydration and retirement.
-// Keep the sheet object, focused controls and mounted browsing contexts while
-// the new article supplies its entry identity, links, recap and document.
-export function transferPanel(old: Element, fresh: Element, options: PatchTopicOptions): void {
-  const parent = fresh.parentElement!;
-  const max = old.hasAttribute("data-max");
-  if (max) parent.style.height = old.parentElement!.style.height;
-  const controls = [".d-min", ".d-max", ".ppin", ".sheet-width"];
-  const incoming = fresh.querySelector(":scope > .entry-panel-tools");
+// The article and its body belong to eN. Only the current sheet, its
+// controls and the outgoing frame during paint belong to pN.
+export function transferPanel(old: Element, fresh: Element, historical: Element | null, options: PatchTopicOptions): void {
+  const parent = fresh.parentElement!, prior = old.parentElement!;
+  const open = old.hasAttribute("data-open");
+  const move = (host: Element, el: ChildNode, before: ChildNode | null) => {
+    if (host.moveBefore && el.isConnected) host.moveBefore(el, before);
+    else host.insertBefore(el, before);
+  };
+  if (old.hasAttribute("data-max")) {
+    parent.style.height = prior.style.height;
+    prior.style.removeProperty("height");
+  }
+  const history = historical ?? old.cloneNode(false) as Element;
+  if (!historical) {
+    history.removeAttribute("id");
+    history.removeAttribute("data-max");
+    history.removeAttribute("style");
+    history.setAttribute("data-key", "entry:" + prior.id + ":history");
+    for (const child of Array.from(old.children)) {
+      if (!child.matches(".entry-body, .wb-pair-reply, .bpc-pill-slot")) history.appendChild(child.cloneNode(true));
+    }
+    const link = history.querySelector(".mref");
+    if (link) {
+      link.classList.add("pfnewer");
+      link.setAttribute("href", "#" + parent.id);
+      link.textContent = "→ #" + parent.id;
+    }
+  }
+  prior.insertBefore(history, old);
   const tools = old.querySelector(":scope > .entry-panel-tools");
+  const incoming = fresh.querySelector(":scope > .entry-panel-tools");
   if (tools && incoming) {
-    for (const selector of controls) {
+    for (const selector of [".d-min", ".d-max", ".ppin", ".sheet-width"]) {
       const retained = tools.querySelector(selector);
       if (!retained) continue;
       const target = incoming.querySelector(selector);
-      const before = target ?? incoming.querySelector(selector === ".ppin" ? ".d-max" : ".d-min");
-      if (before) {
-        incoming.moveBefore(retained, before);
-        target?.remove();
-      }
+      move(incoming, retained, target ?? incoming.querySelector(selector === ".ppin" ? ".d-max" : ".d-min"));
+      target?.remove();
     }
   }
-  // A paired reply owns its own document, independent of the panel body.
-  const frames = fresh.querySelectorAll(":scope > .entry-body .doc-frame");
-  const current = old.querySelectorAll(":scope > .entry-body .doc-frame:not(.doc-frame-next)");
-  if (current.length === 1 && frames.length === 1) options.replacePanelFrame?.(current[0]!, frames[0]!);
+  const body = old.querySelector(":scope > .entry-body");
+  const replacement = history.querySelector(":scope > .entry-body");
+  const frame = body?.querySelector(".doc-frame:not(.doc-frame-next)");
+  const nextFrame = fresh.querySelector(":scope > .entry-body")?.querySelector(".doc-frame");
+  if (frame && nextFrame && nextFrame.parentElement?.moveBefore && options.replacePanelFrame) {
+    options.replacePanelFrame(frame, nextFrame);
+    if (replacement && replacement.childNodes.length) body!.replaceChildren(...Array.from(replacement.childNodes));
+    else {
+      body!.replaceChildren();
+      body!.setAttribute("data-lazy", "");
+    }
+  }
+  if (body) {
+    move(history, body, replacement);
+    replacement?.remove();
+  }
+  const paired = old.querySelector(":scope > .wb-pair-reply");
+  if (paired) {
+    const placeholder = history.querySelector(":scope > .wb-pair-reply");
+    move(history, paired, placeholder ?? body);
+    placeholder?.remove();
+  }
+  prior.classList.add("historical");
+  prior.classList.remove("current");
   const kept = new Set(["data-open", "data-max", "data-has-sheet-width", "style"]);
   morphAttributes3Way(old, old.cloneNode(false) as Element, fresh, kept);
-  parent.moveBefore(old, fresh);
+  move(parent, old, fresh);
   for (const child of Array.from(old.childNodes)) child.remove();
-  for (const child of Array.from(fresh.childNodes)) old.moveBefore(child, null);
+  for (const child of Array.from(fresh.childNodes)) move(old, child, null);
   fresh.remove();
   // The retained shell keeps the reader's fold; the adopted parts follow it.
-  const open = old.hasAttribute("data-open");
-  for (const button of [":scope > .entry-panel-head", ":scope > .entry-panel-tools > .pchev"]) {
-    old.querySelector(button)?.setAttribute("aria-expanded", String(open));
+  for (const shell of [old, history]) {
+    shell.toggleAttribute("data-open", open);
+    for (const button of [":scope > .entry-panel-head", ":scope > .entry-panel-tools > .pchev"]) {
+      shell.querySelector(button)?.setAttribute("aria-expanded", String(open));
+    }
+    shell.querySelector(":scope > .entry-body")?.toggleAttribute("hidden", !open);
   }
-  old.querySelector(":scope > .entry-body")?.toggleAttribute("hidden", !open);
 }
 
-function morphAttributes3Way(
+export function morphAttributes3Way(
   liveEl: Element,
   oldEl: Element,
   newEl: Element,

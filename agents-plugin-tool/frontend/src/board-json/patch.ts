@@ -1,3 +1,6 @@
+import { mountedTopic } from "./mounted-topic.ts";
+import { historyRoot, planHistory } from "./patch-history.ts";
+import { patchParts } from "./patch-parts.ts";
 import {
   type NodeProjection,
   type TopicProjection,
@@ -38,15 +41,13 @@ import {
 } from "./patch-inspect.ts";
 import {
   boardOrderSlots,
-  currentPanel,
+  morphAttributes3Way,
   morphElement3Way,
   morphShellStaticParts,
   panelVersions,
   serializedNodeWithSlots,
-  transferPanel,
   virtualTopicHeader,
   type MorphContext,
-  type PanelVersion,
 } from "./patch-morph.ts";
 
 export {
@@ -78,6 +79,7 @@ function classifyItemConflict(key: string, prev: TopicProjection, next: TopicPro
 
 // A conflict outlives blur, clearing the field, and even a remote revert.
 // Only scalar keys follow the synthetic projection through retries.
+const retries = new WeakMap<TopicProjection, Set<string>>();
 const unresolved = new WeakMap<TopicProjection, Set<string>>();
 
 function skippableBranches(
@@ -87,7 +89,7 @@ function skippableBranches(
   parents: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const same = unchangedBranches(prev, next);
-  const revisit = new Set(pending);
+  const revisit = new Set([...pending, ...retries.get(prev) ?? []]);
   for (const key of Object.keys(prev.items)) {
     if (!sameItem(prev.items[key], next.items[key])) revisit.add(key);
   }
@@ -151,12 +153,18 @@ function cloneNodeSubtreeInto(
  */
 export function patchTopicDOM(
   section: Element,
-  prev: TopicProjection,
+  previous: TopicProjection | undefined,
   next: TopicProjection,
   dict: FragmentLookup,
   options: PatchTopicOptions,
 ): PatchTopicInternalResult {
   const doc = section.ownerDocument;
+  // A closed projection may omit a previously loaded timeline. The DOM
+  // retains those rows and supplies the keys again on reopening.
+  const retainedStream = previous && !previous.nodes.stream && next.nodes.stream &&
+    section.querySelector(".topic-stream");
+  const prev = previous && !retainedStream ? previous : mountedTopic(section, next, dict);
+  if (!prev) return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
   const rootPrev = prev.nodes[prev.root];
   const rootNext = next.nodes[next.root];
   if (
@@ -176,67 +184,26 @@ export function patchTopicDOM(
   }
   const pending = unresolved.get(prev) ?? new Set<string>();
   const unchanged = skippableBranches(prev, next, pending, parents);
-  const located = locatePrevTree(section, prev, dict, unchanged);
+  const priorHistory = historyRoot(prev);
+  const historyKey = historyRoot(next) && priorHistory;
+  const located = locatePrevTree(section, prev, dict, unchanged, next.nodes.stream ? historyKey : priorHistory);
   if (!located) {
     return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
   }
 
   const isForced = (key: string): boolean => Boolean(options.forceKeys?.has(key));
   const protectedKeys = new Set<string>();
-  const retiring = new Set<string>();
-  const transfers = new Map<string, Element>();
   const checkProtected = (key: string, el: Element): boolean =>
-    !isForced(key) && !retiring.has(key) && (protectedKeys.has(key) || options.isProtected(el));
+    !isForced(key) && (protectedKeys.has(key) || options.isProtected(el));
 
   // Group identities can change when their first item disappears. Keep a
   // protected child in its old group and omit it from the new parent until
   // release, otherwise an insertion would duplicate the same live item.
   const heldInsertions = new Set<string>();
-  const heldVersions: PanelVersion[] = [];
-  for (const version of panelVersions(prev, next)) {
-    const { from, to, panel } = version;
-    const live = located.nodes.get(from);
-    const shell = live && currentPanel(live, from, panel);
-    const node = next.nodes[to];
-    const incoming = node && parseSanitizedHTML(doc, dict.get(node.ref)?.html ?? "").firstElementChild;
-    if (!/^e[1-9]\d*$/.test(to) || !next.entries_order.includes(to) ||
-        !live || !shell || !shell.isConnected || !shell.moveBefore || !incoming ||
-        incoming.nextElementSibling || !currentPanel(incoming, to, panel) ||
-        transfers.has(to) || retiring.has(from) || protectedKeys.has(from) ||
-        (next.nodes[from] && !next.entries[from]?.historical)) {
-      return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
-    }
-    if ((options.isPanelProtected ?? options.isProtected)(live) || options.draftOwner?.text(live) != null) {
-      protectedKeys.add(from);
-      heldInsertions.add(to);
-      heldVersions.push(version);
-    } else {
-      retiring.add(from);
-      transfers.set(to, shell);
-    }
-  }
-  if (heldVersions.length) {
-    // Keep the previous eN and pN facts through repeated arrivals. A new row
-    // containing only the held version must not appear as an empty timeline row.
-    const entries = { ...next.entries }, order = next.entries_order.slice();
-    for (const { from, to, panel } of heldVersions) {
-      delete entries[to];
-      entries[from] = prev.entries[from]!;
-      if (prev.entries[panel]) entries[panel] = prev.entries[panel];
-      else delete entries[panel];
-      order.splice(order.indexOf(to), 1);
-      if (!order.includes(from)) order.splice(prev.entries_order.indexOf(from), 0, from);
-    }
-    for (const [key, node] of Object.entries(next.nodes)) {
-      if (node.kind === "row" && !prev.nodes[key] && node.children?.length &&
-          node.children.every(child => heldInsertions.has(child))) heldInsertions.add(key);
-    }
-    next = { ...next, entries, entries_order: order };
-  }
   for (const key of Object.keys(prev.items)) {
     const el = located.nodes.get(key);
     if (!el || isForced(key)) continue;
-    if (pending.has(key) || options.draftOwner?.text(el) != null) {
+    if (pending.has(key) || hasDirtyFormControl(el) || options.draftOwner?.text(el) != null) {
       let owner: string | undefined = key;
       while (owner && !protectedKeys.has(owner)) {
         protectedKeys.add(owner);
@@ -250,7 +217,9 @@ export function patchTopicDOM(
       const question = "ask:" + key.slice("item-".length);
       if (next.nodes[question]?.kind === "ask" && checkProtected(key, el)) {
         protectedKeys.add(key);
-        if (prev.nodes[question]) protectedKeys.add(question);
+        const mounted = !prev.nodes[question] && !prev.nodes.live?.ref &&
+          section.querySelector('[data-history-item="' + key.slice(5) + '"]');
+        if (prev.nodes[question] || mounted) protectedKeys.add(question);
         else heldInsertions.add(question);
       }
     }
@@ -275,11 +244,14 @@ export function patchTopicDOM(
     next = { ...next, nodes };
   }
 
+  const host = historyKey && !unchanged.has(historyKey) && located.nodes.get(historyKey);
+  const history = host ? planHistory(host, prev, next, dict, unchanged, options, protectedKeys) : null;
+  if (host && !history) {
+    return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
+  }
+
   // Phase 2: Execute minimal in-place mutations.
   const dropped: Element[] = [];
-  // A historical version may carry the exact same slot ref. Its new body
-  // must never take the current sheet's connected document from the pool.
-  for (const key of retiring) located.nodes.delete(key);
   const rich = richInsertion(prev, located.nodes, dict, dropped);
   const ctx: MorphContext = {
     dict,
@@ -298,16 +270,6 @@ export function patchTopicDOM(
           }
         }
       }
-      if (!transfers.size) return;
-      for (const root of roots) {
-        for (const [key, old] of transfers) {
-          const entry = root.id === key ? root : root.querySelector(`[data-entry="${key}"]`);
-          const fresh = currentPanel(entry, key, old.id);
-          if (!fresh) continue;
-          transferPanel(old, fresh, options);
-          transfers.delete(key);
-        }
-      }
     },
     hydrate: options.hydrate,
     isProtected: options.isProtected,
@@ -316,7 +278,7 @@ export function patchTopicDOM(
     mutations: 0,
   };
 
-  const deferredSet = new Set(heldVersions.map(version => version.from));
+  const deferredSet = new Set<string>();
   const conflicts: ConflictInfo[] = [];
 
   const draftFreeChoice = (el: Element): boolean =>
@@ -361,6 +323,7 @@ export function patchTopicDOM(
    */
   const handleDroppedSubtree = (key: string, liveEl: Element): boolean => {
     const prevNode = prev.nodes[key];
+    if (key === "stream" && liveEl.classList.contains("topic-stream")) return false;
     if (!prevNode) {
       dropped.push(liveEl);
       ctx.mutations++;
@@ -404,8 +367,7 @@ export function patchTopicDOM(
       const forced = located.nodes.get(k);
       return forced && liveEl.contains(forced);
     });
-    const transferred = prevChildren.some(child => retiring.has(child));
-    if (keptChildren.length === 0 && (forcedBelow || transferred || !checkProtected(key, liveEl))) {
+    if (keptChildren.length === 0 && (forcedBelow || !checkProtected(key, liveEl))) {
       dropped.push(liveEl);
       ctx.mutations++;
       return false;
@@ -423,6 +385,10 @@ export function patchTopicDOM(
 
   const patchShellNode = (key: string, liveEl: Element, isRoot: boolean): boolean => {
     if (unchanged.has(key)) return true;
+    if (key === historyKey) {
+      history?.apply(ctx, deferredSet);
+      return true;
+    }
     const prevNode = prev.nodes[key]!;
     const nextNode = next.nodes[key]!;
     const loc = located.shells.get(key);
@@ -447,16 +413,45 @@ export function patchTopicDOM(
     if (prevNode.ref !== nextNode.ref) {
       const oldFrag = dict.get(prevNode.ref);
       const newFrag = dict.get(nextNode.ref);
-      if (!oldFrag || !newFrag) return false;
-      const oldStruct = inspectShellFragment(doc, oldFrag.html ?? "");
+      if (!newFrag) return false;
       const newStruct = inspectShellFragment(doc, newFrag.html ?? "");
+      const oldStruct = oldFrag ? inspectShellFragment(doc, oldFrag.html ?? "") : newStruct;
       if (!oldStruct || !newStruct) return false;
       const skipAttrs = isRoot ? new Set(["data-th"]) : undefined;
+      if (!prevNode.ref) {
+        const skip = new Set(["data-th", "open", "style", "data-size", "data-max"]);
+        for (let i = 0; i < liveEl.attributes.length; i++) {
+          const name = liveEl.attributes[i]!.name;
+          if (!/^(class|title|data-state.*|data-open-asks|data-open-tickets|data-waiting-ready)$/.test(name)) skip.add(name);
+        }
+        // A mounted root can also carry client layout and docking classes.
+        skip.add("class");
+        if (isRoot) {
+          for (const token of ["quiet", "closed"]) {
+            const on = newStruct.root.classList.contains(token);
+            if (liveEl.classList.contains(token) === on) continue;
+            if (on) liveEl.classList.add(token);
+            else liveEl.classList.remove(token);
+            ctx.mutations++;
+          }
+        }
+        ctx.mutations += morphAttributes3Way(liveEl, liveEl, newStruct.root, skip);
+      }
       const heldPrefix = oldStruct.prefixElements > 0 &&
         Array.from(loc.host.children).slice(0, oldStruct.prefixElements).some(el => options.isProtected(el));
       if (heldPrefix) {
         deferredSet.add(key);
         appliedNodes[key] = { ...nextNode, ref: prevNode.ref, match: prevNode.match };
+      } else if (!prevNode.ref) {
+        for (let i = 0; i < newStruct.prefixElements; i++) {
+          const prefix = liveEl.children[i];
+          if (prefix) {
+            const result = patchParts(prefix, newStruct.host.children[i]!, options);
+            ctx.mutations += result.mutations;
+            ctx.inserted.push(...result.inserted);
+            if (result.deferred) deferredSet.add(key);
+          }
+        }
       } else if (!morphShellStaticParts(ctx, liveEl, oldStruct, newStruct, firstChildBoundary, skipAttrs)) {
         return false;
       }
@@ -603,23 +598,29 @@ export function patchTopicDOM(
     const prevNode = prev.nodes[key]!;
     const nextNode = next.nodes[key]!;
     if (unchanged.has(key) && !isForced(key)) return;
-    if (checkProtected(key, liveEl)) {
-      keepLeaf(key, liveEl);
+    if (nextNode.kind === "head" || nextNode.kind === "recap") {
+      const fresh = parseSanitizedHTML(doc, assembleNode(next, dict, key)).firstElementChild!;
+      const result = patchParts(liveEl, fresh, options);
+      ctx.mutations += result.mutations;
+      ctx.inserted.push(...result.inserted);
+      if (result.deferred) keepLeaf(key, liveEl);
       return;
     }
-
-    if (retiring.has(key)) {
-      // Install the historical article now. Keep its outgoing sheet connected
-      // until the new current row has been inserted and prepared.
-      const wasDraftFreeChoice = isDraftFreeChoiceItem(key, liveEl);
-      const roots = insertBeforeHTML(liveEl.parentElement!, liveEl, assembleNode(next, ctx.insertionDict, key), ctx.hydrate, ctx.prepare);
-      if (roots[0]) {
-        loc.childElements.set(key, roots[0]);
-        notifyChoiceReset(roots[0], wasDraftFreeChoice);
+    if (liveEl.classList.contains("wb-treply")) {
+      const fresh = parseSanitizedHTML(doc, assembleNode(next, dict, key)).firstElementChild!;
+      for (const attr of ["data-treply-label", "data-wb-mention-label"]) {
+        const source = attr === "data-treply-label" ? fresh : fresh.querySelector(".wb-treply-mention");
+        const target = attr === "data-treply-label" ? liveEl : liveEl.querySelector(".wb-treply-mention");
+        const label = source?.getAttribute(attr);
+        if (target && label != null && target.getAttribute(attr) !== label) {
+          target.setAttribute(attr, label);
+          ctx.mutations++;
+        }
       }
-      ctx.inserted.push(...roots);
-      dropped.push(liveEl);
-      ctx.mutations++;
+      return;
+    }
+    if (checkProtected(key, liveEl)) {
+      keepLeaf(key, liveEl);
       return;
     }
 
@@ -641,6 +642,15 @@ export function patchTopicDOM(
     const oldFrag = dict.get(prevNode.ref);
     // Three-way morphing intentionally retains client-owned dirty fields.
     // Explicit resolution instead restores the entire canonical card.
+    if (!prevNode.ref && newRoot && !isForced(key)) {
+      const outcome = morphElement3Way(ctx, liveEl, liveEl, newRoot);
+      if (outcome === "deferred") return keepLeaf(key, liveEl);
+      if (outcome === "ok") {
+        if (wasDraftFreeChoice) ctx.mutations += restoreDraftFreeChoiceState(liveEl, newRoot);
+        notifyChoiceReset(liveEl, wasDraftFreeChoice);
+        return;
+      }
+    }
     if (isForced(key) || !oldFrag || !newFrag) return replace();
 
     const oldParsed = parseSanitizedHTML(doc, oldFrag.html ?? "");
@@ -681,6 +691,35 @@ export function patchTopicDOM(
     };
   }
 
+  if (history?.held.length) {
+    const entries = { ...next.entries }, order = next.entries_order.slice();
+    // A held version has no live article yet. Keep its key out of both
+    // the applied node tree and entry order so version detection can
+    // distinguish a retry from an already mounted panel.
+    const missing = new Set<string>();
+    for (const { from, panel, to } of history.held) {
+      deferredSet.add(to);
+      missing.add(to);
+      if (appliedNodes[from] && prev.nodes[from]) appliedNodes[from] = prev.nodes[from]!;
+      entries[panel] = prev.entries[panel] ?? { node: from, kind: "panel", panel };
+      entries[from] = prev.entries[from] ?? entries[panel];
+      delete entries[to];
+      const index = order.indexOf(to);
+      if (index >= 0) order.splice(index, 1);
+      if (!order.includes(from)) order.splice(Math.max(0, prev.entries_order.indexOf(from)), 0, from);
+    }
+    for (const [key, node] of Object.entries(appliedNodes)) {
+      if (node.kind === "row" && node.children?.length &&
+          node.children.every(child => missing.has(child))) missing.add(key);
+    }
+    for (const key of missing) delete appliedNodes[key];
+    for (const node of Object.values(appliedNodes)) {
+      if (node.children?.some(child => missing.has(child))) {
+        node.children = node.children.filter(child => !missing.has(child));
+      }
+    }
+    next = { ...next, entries, entries_order: order };
+  }
   if (deferredSet.size > 0) {
     const retainedItems = [...deferredSet].filter(key => appliedItems[key] && !next.items[key]);
     const partialApplied: TopicProjection = {
@@ -690,6 +729,9 @@ export function patchTopicDOM(
       items: appliedItems,
       items_order: retainedItems.length ? [...next.items_order, ...retainedItems] : next.items_order,
     };
+    const retry = new Set(deferredSet);
+    if (history && historyKey) retry.add(historyKey);
+    retries.set(partialApplied, retry);
     if (conflicts.length) unresolved.set(partialApplied, new Set(conflicts.map(c => c.key)));
     return {
       status: "deferred",

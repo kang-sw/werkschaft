@@ -190,7 +190,7 @@ test("expanded and draft-preview wb-treply stay protected across keyed CSR patch
   assert.equal(section.children[section.children.length - 1], treply, "live treply DOM node preserved");
   assert.equal((ta as unknown as { value: string }).value, "in-progress draft");
 
-  // 2) Label change touching treply ref while expanded defers treply without falling back.
+  // Label metadata can advance independently of the active editor.
   const nextRenamed = structuredClone(f.next);
   nextRenamed.th = "2222222222222222";
   nextRenamed.nodes.treply = { kind: "static", ref: "treply-v2", match: ".wb-treply" };
@@ -198,8 +198,10 @@ test("expanded and draft-preview wb-treply stay protected across keyed CSR patch
     isProtected: (el) => defaultIsProtected(el),
     wsT: (k) => k,
   });
-  assert.equal(res2.status, "deferred");
-  assert.ok(res2.deferred.includes("treply"));
+  assert.equal(res2.status, "patched");
+  assert.equal(treply.getAttribute("data-treply-label"), "Renamed");
+  assert.equal(treply.getAttribute("data-treply-open"), "1");
+  assert.equal(treply.firstElementChild, ta);
   assert.equal(section.children[section.children.length - 1], treply, "live treply DOM node preserved across ref change");
   assert.equal((ta as unknown as { value: string }).value, "in-progress draft");
 });
@@ -234,9 +236,16 @@ function patcherDocument() {
       const body = el.children.length ? el.children.map(child => child.dom.outerHTML).join("") : el.textContent;
       return `<${tag}${attributes}>${body}</${tag}>`;
     } });
+    const clone = el.cloneNode.bind(el);
+    el.cloneNode = deep => adapt(clone(deep));
     const baseMatches = el.matches.bind(el);
     el.matches = (selector: string): boolean => selector.split(",").some(raw => {
       let s = raw.trim();
+      const not = /:not\(([^)]+)\)/.exec(s);
+      if (not) {
+        if (baseMatches(not[1]!)) return false;
+        s = s.replace(not[0], "");
+      }
       const nth = /:nth-child\((\d+)\)$/.exec(s);
       if (nth) {
         if (el.parentNode?.children.indexOf(el) !== Number(nth[1]) - 1) return false;
@@ -1390,9 +1399,12 @@ test("adapter patches a panel version and historical alias without legacy replac
   const { section, stats, receive, version, ctrl, swaps } = transitionFixture();
   const shell = elementById(section, "p1");
   const next = version();
+  const article = elementById(section, "e1"), body = article.querySelector(".entry-body");
   receive({ topic_upserts: { alpha: next } }).write();
+  assert.equal(elementById(section, "e1"), article);
+  assert.equal(article.querySelector(".entry-body"), body);
   assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, swaps.length], [0, 0, 0, 0]);
-  assert.deepEqual([stats.patched, stats.inserted, stats.mutations], [1, 3, 4]);
+  assert.deepEqual([stats.patched, stats.inserted, stats.mutations], [1, 2, 4]);
   assert.equal(elementById(section, "p1"), shell);
   assert.equal(shell.parentNode?.id, "e2");
   assert.equal(shell.firstElementChild?.getAttribute("data-version"), "e2");
@@ -1485,6 +1497,8 @@ test("held panel keeps its alias while the log and virtual header advance, then 
   assert.deepEqual(Object.keys(ctx.boardPending), ["alpha"]);
   assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
   assert.equal(ctx.boardRendered.projections.alpha.entries.p1.node, "e1");
+  assert.equal(ctrl.applied("alpha")!.nodes.e2, undefined);
+  assert.deepEqual(ctrl.applied("alpha")!.nodes.live!.children, ["e1", "e3"]);
   assert.equal(input.projections.alpha.entries.p1.node, "e2");
   assert.equal(ctx.boardLatest.html.projections.alpha, input.projections.alpha);
   assert.deepEqual(commits, [2]);
@@ -1621,4 +1635,268 @@ test("a burst retires its first observer and a missed intersection cannot replay
   assert.equal(disconnected, 2);
   assert.equal(ctx.boardMotionActive, null);
   assert.equal(row.hasAttribute("data-wb-motion"), false);
+});
+
+const liveOptions = { isProtected: defaultIsProtected, wsT: (key: string) => key };
+
+function mountedTimeline() {
+  const { section, host, doc, prev, dict } = boardFixture([]);
+  section.className = "topic docked";
+  const wrapper = doc.createElement("div");
+  wrapper.className = "gal-pbody";
+  section.appendChild(wrapper);
+  const stream = parseRoot(doc, '<div class="topic-stream"><div class="wb-history"><div class="mhead"><span class="n">1</span></div></div></div>');
+  wrapper.appendChild(stream);
+  stream.firstElementChild!.appendChild(host);
+  const next = structuredClone(prev);
+  next.th = "0000000000000002";
+  next.nodes.topic!.children = ["stream"];
+  next.nodes.stream = { kind: "stream", ref: "stream", match: ".topic-stream", children: ["history"] };
+  next.nodes.history = { kind: "stream", ref: "history", match: ".wb-history", children: ["live"] };
+  putFragment(dict, "root", '<section class="topic" data-topic="alpha" data-state="ready"><wb-children></wb-children></section>');
+  putFragment(dict, "stream", '<div class="topic-stream"><wb-children></wb-children></div>');
+  putFragment(dict, "history", '<div class="wb-history"><div class="mhead"><span class="n">2</span></div><wb-children></wb-children></div>');
+  function row(id: string, html: string) {
+    next.nodes.live!.children!.push("row:" + id);
+    next.nodes["row:" + id] = { kind: "row", ref: "row:" + id, match: '.timeline-row[data-row="' + id + '"]', children: [id] };
+    putFragment(dict, "row:" + id, '<div class="timeline-row" data-row="' + id + '"><wb-children></wb-children></div>');
+    next.nodes[id] = { kind: "entry", ref: id, match: "#" + id };
+    next.entries_order.push(id);
+    next.entries[id] = { node: id, kind: "log" };
+    putFragment(dict, id, html);
+  }
+  function mount(id: string, html: string) {
+    const root = parseRoot(doc, '<div class="timeline-row" data-row="' + id + '">' + html + '</div>');
+    host.appendChild(root);
+    return root;
+  }
+  return { section, doc, wrapper, host, next, dict, row, mount };
+}
+
+test("unadopted docked shell retries only selected header text and preserves the reply editor", () => {
+  const { section, doc, wrapper, next, dict } = mountedTimeline();
+  const header = (name: string, eta: string) =>
+    '<div class="tophead"><div class="tbar"><span class="tname">' + name + '</span><span class="eta">' + eta + '</span></div></div>';
+  const head = parseRoot(doc, header("old", "10"));
+  section.insertBefore(head, wrapper);
+  const editor = parseRoot(doc, '<div class="wb-treply"><textarea class="wb-treply-input"></textarea></div>');
+  wrapper.appendChild(editor);
+  const input = editor.firstElementChild!;
+  setDraft(input, "unfinished");
+  next.nodes.topic!.children = ["head", "stream", "treply"];
+  next.nodes.head = { kind: "head", ref: "head", match: ".tophead" };
+  next.nodes.treply = { kind: "static", ref: "treply", match: ".wb-treply" };
+  putFragment(dict, "head", header("new", "5"));
+  putFragment(dict, "treply", '<div class="wb-treply" data-treply-label="updated"></div>');
+  const title = head.querySelector(".tname")!, selection = setSelection(doc, title);
+  const first = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+  assert.deepEqual(first.deferred, ["head"]);
+  assert.equal(title.textContent, "old");
+  assert.equal(head.querySelector(".eta")!.textContent, "5");
+  assert.equal(section.getAttribute("data-state"), "ready");
+  assert.ok(section.classList.contains("docked"));
+  assert.equal(section.querySelector(".n")!.textContent, "2");
+  selection.collapse();
+  assert.equal(patchTopicDOM(section.dom, first.appliedProjection!, next, dict, liveOptions).status, "patched");
+  assert.equal(title.textContent, "new");
+  assert.equal(section.querySelector(".wb-treply-input"), input);
+  assert.equal(fieldValue(input), "unfinished");
+});
+
+test("unadopted duplicate shells fail before insertion or hydration", () => {
+  const { section, doc, wrapper, row, next, dict } = mountedTimeline();
+  row("e1", '<article data-entry="e1" id="e1"></article>');
+  wrapper.appendChild(parseRoot(doc, '<div class="topic-stream"></div>'));
+  const before = section.dom.outerHTML;
+  const result = patchTopicDOM(section.dom, undefined, next, dict, { ...liveOptions, hydrate: () => assert.fail("unexpected insertion") });
+  assert.equal(result.status, "fallback");
+  assert.equal(result.mutations, 0);
+  assert.equal(section.dom.outerHTML, before);
+});
+
+test("sliding tail retains range cursors, merged folds, spacer membership and selected derived parts", () => {
+  const { section, doc, host, row, mount, next, dict } = mountedTimeline();
+  const gap = parseRoot(doc, '<div class="history-gap" data-after="0" data-before="17" data-count="2"></div>');
+  host.appendChild(gap);
+  const spacer = doc.createElement("div");
+  spacer.className = "wb-history-spacer";
+  host.appendChild(spacer);
+  const article = (id: string, ref: string) => '<article class="wb-entry" id="' + id + '" data-entry="' + id +
+    '"><div class="entry-text"><a class="wbref" href="#' + ref + '">' + ref + '</a><time class="entry-at">' + ref + '</time></div></article>';
+  const fold = mount("e28", '<details class="system-run" open="">' + article("e28", "old") + article("e40", "old") + '</details>');
+  const body = elementById(fold, "e40").firstElementChild!, link = body.querySelector(".wbref")!;
+  const selection = setSelection(doc, link);
+  next.nodes.live!.children = ["gap:0:40"];
+  next.nodes["gap:0:40"] = { kind: "gap", match: ".history-gap", ref: "gap" };
+  putFragment(dict, "gap", '<div class="history-gap" data-after="0" data-before="40" data-count="4"></div>');
+  row("e40", article("e40", "new"));
+  row("e53", article("e53", "new"));
+  const opts = { ...liveOptions, evictedEntries: () => ["e17"] };
+  const first = patchTopicDOM(section.dom, undefined, next, dict, opts);
+  assert.deepEqual(first.deferred, ["e40"]);
+  assert.equal(link.getAttribute("href"), "#old");
+  assert.equal(body.querySelector("time")!.textContent, "new");
+  const newest = elementById(host, "e53");
+  assert.deepEqual(host.children.map(el => el.getAttribute("data-row")), [null, null, "e28", "e53"]);
+  selection.collapse();
+  assert.equal(patchTopicDOM(section.dom, first.appliedProjection!, next, dict, opts).status, "patched");
+  assert.equal(link.getAttribute("href"), "#new");
+  const later = structuredClone(next);
+  later.th = "0000000000000003";
+  later.nodes.live!.children = ["gap:0:53", "row:e53"];
+  later.nodes["gap:0:53"] = { kind: "gap", match: ".history-gap", ref: "later" };
+  putFragment(dict, "later", '<div class="history-gap" data-after="0" data-before="53" data-count="5"></div>');
+  delete later.nodes["gap:0:40"];
+  delete later.nodes["row:e40"];
+  delete later.nodes.e40;
+  delete later.entries.e40;
+  later.entries_order = ["e53"];
+  const result = patchTopicDOM(section.dom, next, later, dict, opts);
+  assert.equal(result.appliedProjection, later);
+  assert.deepEqual(host.children, [gap, spacer, fold, newest.parentNode]);
+  assert.equal(gap.getAttribute("data-before"), "17");
+  assert.equal(elementById(host, "e40").firstElementChild, body);
+  assert.ok(fold.firstElementChild!.hasAttribute("open"));
+  assert.equal(host.querySelectorAll("#e53").length, 1);
+});
+
+test("unadopted panel advance keeps the historical article and body through frame handoff", () => {
+  const { section, row, mount, next, dict } = mountedTimeline();
+  const panel = (id: string, current: boolean) =>
+    '<article class="wb-entry" data-panel="p2" id="' + id + '" data-entry="' + id + '"><div class="entry-panel"' +
+    (current ? ' id="p2" data-open=""' : "") + '><div class="entry-body"><div class="doc-frame" data-srcdoc="' + id + '"></div></div></div></article>';
+  const old = mount("e2", panel("e2", true)).firstElementChild!;
+  const shell = old.firstElementChild!, body = shell.firstElementChild!, frame = body.firstElementChild!;
+  row("e2", panel("e2", false));
+  row("e9", panel("e9", true));
+  next.entries.e2 = { node: "e2", kind: "panel", panel: "p2", historical: true };
+  next.entries.p2 = next.entries.e9 = { node: "e9", kind: "panel", panel: "p2" };
+  let transfers = 0;
+  const result = patchTopicDOM(section.dom, undefined, next, dict, { ...liveOptions, replacePanelFrame(outgoing, incoming) {
+    ++transfers;
+    assert.equal(outgoing, frame.dom);
+    assert.equal(incoming.getAttribute("data-srcdoc"), "e9");
+    incoming.parentElement!.moveBefore(outgoing, incoming);
+  } });
+  assert.equal(result.status, "patched");
+  assert.equal(transfers, 1);
+  assert.equal(elementById(section, "e2"), old);
+  assert.equal(old.querySelector(".entry-body"), body);
+  assert.equal(elementById(section, "p2"), shell);
+  assert.equal(shell.parentElement?.id, "e9");
+  assert.equal(shell.querySelector(".doc-frame"), frame);
+});
+
+test("range derived refresh expires only the mockup frame, with selection release and one handoff", () => {
+  const doc = patcherDocument();
+  const markup = (body: string) => '<article data-entry="e6"><div class="entry-panel"><div class="entry-body">' + body + '</div></div></article>';
+  const live = parseRoot(doc, markup('<div class="mockup-wrap"><div class="doc-frame mockup-frame" data-mockup-src="old"></div></div>'));
+  const incoming = () => parseRoot(doc, markup('<div class="doc-frame" data-srcdoc="expired"></div>'));
+  const body = live.querySelector(".entry-body")!, frame = body.querySelector(".doc-frame")!;
+  const selection = setSelection(doc, frame);
+  let transfers = 0;
+  const patch = () => boardJson.patchEntryDerived(live.dom, incoming().dom, { replacePanelFrame(old, fresh) {
+    ++transfers;
+    fresh.parentElement!.moveBefore(old, fresh);
+    fresh.classList.add("doc-frame-next");
+  } });
+  assert.ok(patch().deferred);
+  assert.equal(transfers, 0);
+  selection.collapse();
+  assert.equal(patch().deferred, false);
+  assert.equal(transfers, 1);
+  assert.equal(live.querySelector(".entry-body"), body);
+  assert.equal(frame.parentElement, body);
+  assert.equal(body.querySelector(".mockup-wrap"), null);
+  assert.equal(patch().mutations, 0);
+});
+
+test("pairing and unpairing move the original reply and its hydrated body after selection release", () => {
+  const { doc, section, host, row, mount, next, dict } = mountedTimeline();
+  const standalone = '<article class="wb-entry" data-entry="e4" id="e4"><div class="wb-rcard"><div class="wb-rbody">reply</div></div></article>';
+  const reply = mount("e4", standalone).firstElementChild!, body = reply.querySelector(".wb-rbody")!;
+  const panel = (paired: boolean) => '<article class="wb-entry" id="e5" data-entry="e5" data-panel="p1"' +
+    (paired ? ' data-reply-entry="e4"' : '') + '><div class="entry-panel" id="p1">' +
+    (paired ? '<div class="wb-pair-reply" id="e4" data-entry="e4"><div class="wb-rbody">reply</div></div>' : '') + '</div></article>';
+  row("e5", panel(true));
+  next.entries.p1 = next.entries.e5 = { node: "e5", kind: "panel", panel: "p1" };
+  next.entries.e4 = { node: "e5", kind: "reply", parent: "e5" };
+  const selection = setSelection(doc, body);
+  const held = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+  assert.deepEqual(held.deferred, ["e5"]);
+  assert.equal(host.querySelectorAll("#e4").length, 1);
+  assert.equal(reply.parentElement?.getAttribute("data-row"), "e4");
+  selection.collapse();
+  assert.equal(patchTopicDOM(section.dom, held.appliedProjection!, next, dict, liveOptions).status, "patched");
+  assert.equal(reply.parentElement?.id, "p1");
+  assert.equal(reply.querySelector(".wb-rbody"), body);
+  assert.equal(host.children.length, 1);
+  const paired = structuredClone(next);
+  row("e4", standalone);
+  next.nodes.live!.children!.reverse();
+  next.nodes.e5!.ref = "separate";
+  putFragment(dict, "separate", panel(false));
+  next.th = "0000000000000003";
+  assert.equal(patchTopicDOM(section.dom, paired, next, dict, liveOptions).status, "patched");
+  assert.deepEqual(host.children.map(e => e.getAttribute("data-row")), ["e4", "e5"]);
+  assert.equal(elementById(host, "e4"), reply);
+  assert.equal(reply.querySelector(".wb-rbody"), body);
+  assert.equal(host.querySelectorAll("#e4").length, 1);
+});
+
+test("settlement waits for explicit draft resolution without duplicating the mounted history item", () => {
+  const { doc, section, wrapper, row, mount, next, dict } = mountedTimeline();
+  const asks = parseRoot(doc, '<div class="wb-asks"><div class="card policy" id="item-7" data-id="7"><textarea></textarea></div></div>');
+  wrapper.appendChild(asks);
+  const card = asks.firstElementChild!, field = card.querySelector("textarea")!;
+  setDraft(field, "answer");
+  const question = (state: string) => '<article class="wb-entry timeline-ask" data-entry="e8" data-history-item="7" id="e8">' +
+    '<div class="wb-hitem" data-state="' + state + '"' + (state === "settled" ? ' id="item-7"' : '') + '>' + state + '</div></article>';
+  const original = mount("e8", question("open")).firstElementChild!;
+  row("e8", question("settled"));
+  next.nodes["row:e8"]!.children = ["ask:7"];
+  next.nodes["ask:7"] = { kind: "ask", ref: "e8", match: '[data-history-item="7"]' };
+  delete next.nodes.e8;
+  next.entries.e8 = { node: "ask:7", kind: "system", item: "item-7" };
+  next.settled_items = [{ id: "item-7", class: "policy", status: "answered", node: "ask:7" }];
+  row("e9", '<article class="wb-entry" id="e9" data-entry="e9">safe</article>');
+  const first = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+  assert.deepEqual(first.conflicts.map(c => c.kind), ["settled"]);
+  assert.equal(fieldValue(field), "answer");
+  assert.equal(elementById(section, "e9").textContent, "safe");
+  assert.equal(original.firstElementChild?.getAttribute("data-state"), "open");
+  assert.equal(section.querySelectorAll("#item-7").length, 1);
+  const retry = patchTopicDOM(section.dom, first.appliedProjection!, next, dict, liveOptions);
+  assert.equal(retry.status, "deferred");
+  assert.equal(conflictBars(card).length, 1);
+  const resolved = patchTopicDOM(section.dom, retry.appliedProjection!, next, dict, { ...liveOptions, forceKeys: new Set(["item-7"]) });
+  assert.equal(resolved.status, "patched");
+  assert.equal(elementById(section, "e8"), original);
+  assert.equal(elementById(section, "item-7").parentNode, original);
+  assert.equal(section.querySelectorAll("#item-7").length, 1);
+});
+
+test("closing and reopening retain the loaded timeline even when the closed projection omits it", () => {
+  const { section, mount, host, row, next, dict } = mountedTimeline();
+  const entry = '<article class="wb-entry" data-entry="e8" id="e8"><details open=""><p>read</p></details></article>';
+  const loaded = mount("e3", '<article class="wb-entry" data-entry="e3" id="e3"></article>');
+  const tail = mount("e8", entry), details = tail.querySelector("details")!;
+  row("e8", entry);
+  const closed = structuredClone(next);
+  closed.closed = true;
+  closed.th = "0000000000000003";
+  closed.nodes = { topic: { ...next.nodes.topic!, ref: "closed", children: [] } };
+  closed.entries = {};
+  closed.entries_order = [];
+  putFragment(dict, "closed", '<section class="topic closed" data-topic="alpha"><wb-children></wb-children></section>');
+  const result = patchTopicDOM(section.dom, next, closed, dict, liveOptions);
+  assert.equal(result.status, "patched");
+  assert.equal(section.querySelector(".history-live"), host);
+  assert.ok(section.classList.contains("closed"));
+  assert.ok(details.hasAttribute("open"));
+  assert.equal(patchTopicDOM(section.dom, closed, next, dict, liveOptions).status, "patched");
+  assert.deepEqual(host.children, [loaded, tail]);
+  assert.equal(tail.querySelector("details"), details);
+  assert.equal(section.querySelectorAll(".history-live").length, 1);
+  assert.ok(!section.classList.contains("closed"));
 });
