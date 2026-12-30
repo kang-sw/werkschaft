@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -258,6 +259,68 @@ func TestLeadRejoinOwnershipClassification(t *testing.T) {
 	}
 }
 
+func TestLeadRejoinOwnershipDeadHolderRetirement(t *testing.T) {
+	for _, mode := range []string{"retained-local", "foreign", "released-now-matching"} {
+		t.Run(mode, func(t *testing.T) {
+			r, _, rec, _ := lifecycleFixture(t)
+			hosts := newFakeHolders(t)
+			r.opts.Holders = hosts
+			rec.Lead, rec.Parent = true, nil
+			meta := holderSession{Kind: holderKindLead, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir()}
+			if mode == "foreign" {
+				meta.ReplyID = "foreign-lead"
+			}
+			rec.HolderID = hosts.add(meta)
+			hosts.Scan()
+			listed := hosts.List().Holders
+			rec.HostPID = listed[0].Child.PID
+			wantOwnership := leadHolderMatched
+			if mode == "foreign" {
+				wantOwnership = leadHolderForeign
+			}
+			if got, why := classifyLeadHolder(rec, rec.HolderID, listed[0]); got != wantOwnership {
+				t.Fatalf("fixture ownership=%v (%s), want=%v", got, why, wantOwnership)
+			}
+			if mode == "released-now-matching" {
+				// Release an unclassified association first. Even a later
+				// matching census must not restore explicit stop authority.
+				c := &conv{r: r, id: rec.ReplyID, rec: rec, dir: wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)}
+				c.beginLeadRejoin(rec)
+				if released, ok := c.releaseUnadmittedLead(rec, nil); !ok || released.HolderID != "" {
+					t.Fatal("unadmitted lead release did not clear its binding")
+				}
+			}
+			closeDeadRecord(&rec, r.opts.Now(), deadCheckoutRefusal(rec.Root))
+			if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
+				t.Fatal(err)
+			}
+			r.loadClosed(rec)
+			r.rememberDeadBinding(rec, rec.Root, rec.Root, deadCheckoutRefusal(rec.Root), true)
+			if !r.holders.isRejected(rec.HolderID) {
+				t.Fatal("retained dead binding lacks its orphan sweep fence")
+			}
+			if r.holders.isLeadRejected(rec.HolderID) != (mode == "released-now-matching") {
+				t.Fatal("generic sweep fence changed explicit lead retirement authority")
+			}
+			r.finalizeDeadHolders([]Record{rec}, listed)
+			wantStops := 0
+			if mode == "retained-local" {
+				wantStops = 1
+			}
+			if got := hosts.opCount("stop " + rec.HolderID); got != wantStops {
+				t.Fatalf("holder stops=%d, want=%d: %v", got, wantStops, hosts.opList())
+			}
+			if r.holders.isLeadRejected(rec.HolderID) != (mode != "retained-local") {
+				t.Fatal("foreign or release rejection was lost during retirement")
+			}
+			saved := lifecyclePersisted(t, r, rec.ReplyID, false)
+			if saved.HolderID != "" || saved.HostPID != 0 || saved.ClosedAt == "" || len(r.deadHolderRecords()) != 0 {
+				t.Fatal("retirement did not persist and forget the closed holder binding")
+			}
+		})
+	}
+}
+
 func TestLeadRejoinOwnershipForeignNeverAdmitsOrKills(t *testing.T) {
 	for _, backend := range ownershipLeadBackends {
 		t.Run(backend, func(t *testing.T) {
@@ -441,15 +504,17 @@ func TestLeadRejoinAdmissionFullAndBypassStillWaitForOwnership(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			h, id, holder := ownershipLead(t, backend)
 			c := h.runner.conv(id)
+			var permissionErr error
 			c.do(func() {
 				if backend == BackendAgy {
-					c.update(func(rec *Record) { rec.AgyBypass = true })
+					permissionErr = c.update(func(rec *Record) { rec.AgyBypass = true })
 					return
 				}
-				if err := c.setPermissionLevel(PermissionFull, true, true); err != nil {
-					t.Fatal(err)
-				}
+				permissionErr = c.setPermissionLevel(PermissionFull, true, true)
 			})
+			if permissionErr != nil {
+				t.Fatal(permissionErr)
+			}
 			h.quiesce(id)
 			h.runner.Close()
 			h.holders.restart()
