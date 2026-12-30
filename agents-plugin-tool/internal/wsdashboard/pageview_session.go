@@ -378,6 +378,7 @@ func buildSessionView(in pageInputs) SessionView {
 	}
 	if in.Snapshot != nil {
 		v.ActivityAt = in.Snapshot.UpdatedAt
+		v.LiveHosted = in.Snapshot.InProcessLive
 		if o := in.Snapshot.Lead.Observed; o != nil {
 			v.ModelHistory = append(v.ModelHistory, ModelHistoryRow{Observed: o})
 			if v.Model == "" {
@@ -423,6 +424,9 @@ func buildSessionView(in pageInputs) SessionView {
 	}
 	lookup := in.Lookup
 	v.Lead = leadView(in.Snapshot.Lead)
+	if g := v.Lead.Generating; v.LiveHosted && g != nil && v.Lead.LiveAt > 0 {
+		v.QuietSince = max(v.Lead.LiveAt, g.PhaseStartedAt)
+	}
 	v.Band = bandView(in.Snapshot)
 	v.Commands = in.Snapshot.Commands
 	v.Host = in.Snapshot.Host

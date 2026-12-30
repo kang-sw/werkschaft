@@ -4,9 +4,15 @@
   function tickTrack(el, kind, now) {
     if (!tickSets) tickSets = { times: new Map(), paces: new Set() };
     if (kind === "pace") { tickSets.paces.add(el); return; }
-    if (!/^(since|ago|rel|relago|del|user)$/.test(kind)) return;
+    if (!/^(since|ago|quiet|rel|relago|del|user)$/.test(kind)) return;
     var ms = +el.getAttribute("data-ms"), age = now - ms, unit = 1000, shift = 0;
-    if (kind === "since" || kind === "ago") {
+    // The quiet note starts at an exact threshold, then follows rounded durations.
+    // connected() invalidates all deadlines on stream transitions.
+    if (kind === "quiet" && (!sseOn || age < QUIET_THRESHOLD_MS)) {
+      tickSets.times.set(el, sseOn ? ms + QUIET_THRESHOLD_MS : Infinity);
+      return;
+    }
+    if (kind === "since" || kind === "ago" || kind === "quiet") {
       shift = 500;
       if (age + shift >= 3600000) unit = 60000;
     } else if (kind === "user") {
