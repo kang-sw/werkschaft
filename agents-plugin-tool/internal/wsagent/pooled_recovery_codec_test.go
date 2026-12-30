@@ -28,6 +28,7 @@ type pooledRecoveryV0571Compaction struct {
 // unknown top-level members survive. No current Record decoder runs here.
 type pooledRecoveryV0571Record struct {
 	PendingCompaction *pooledRecoveryV0571Compaction `json:"pending_compaction,omitempty"`
+	PendingRestoreID  string                         `json:"pending_restore_id,omitempty"`
 	Label             string                         `json:"label,omitempty"`
 	ReplyID           string                         `json:"reply_id"`
 	Backend           string                         `json:"backend"`
@@ -202,6 +203,7 @@ func TestPooledRecoveryCodecV0571StaleReceipt(t *testing.T) {
 			{"new_turn_boundary", func(old *pooledRecoveryV0571Record) { old.TurnStartedAt++ }},
 			{"new_send", func(old *pooledRecoveryV0571Record) { old.Sends++ }},
 			{"new_generation", func(old *pooledRecoveryV0571Record) { old.OpenGen++ }},
+			{"new_restore", func(old *pooledRecoveryV0571Record) { old.PendingRestoreID = "replacement-restore" }},
 			{"new_identity", func(old *pooledRecoveryV0571Record) { old.ReplyID = "other-record" }},
 			{"new_target", func(old *pooledRecoveryV0571Record) { old.Model = "replacement-model" }},
 			{"new_backend", func(old *pooledRecoveryV0571Record) { old.Backend = BackendClaude }},

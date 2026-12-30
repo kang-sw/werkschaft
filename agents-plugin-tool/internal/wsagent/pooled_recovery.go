@@ -49,7 +49,7 @@ func (rec Record) sessionRecoveryFence() string {
 	fmt.Fprintf(h, "%q %q %q %q %q %q %q %q %q %q %q %q %d %d ",
 		rec.ReplyID, rec.Root, rec.Cwd, rec.Backend, rec.Profile, rec.Model, rec.Provider, rec.Effort,
 		rec.AccountSlotID, rec.PendingAccountSlotID, rec.SessionID, rec.SessionFile, rec.OpenGen, rec.Sends)
-	fmt.Fprintf(h, "%q %q %t %d %d %d %d %v ", rec.HolderID, rec.ClosedAt,
+	fmt.Fprintf(h, "%q %q %q %t %d %d %d %d %v ", rec.PendingRestoreID, rec.HolderID, rec.ClosedAt,
 		rec.TurnOpen, rec.TurnMark, rec.TurnStartedAt, rec.LastTurnStartedAt, rec.ActivityStartedAt, rec.LastTurn)
 	fmt.Fprintf(h, "%q %t %t %t %q %q %d %q ", pc.Note, pc.RestoreBundle, pc.Resume,
 		pc.ResumeInternal, pc.Origin, pc.Stage, pc.AfterSeq, pc.Hint)
