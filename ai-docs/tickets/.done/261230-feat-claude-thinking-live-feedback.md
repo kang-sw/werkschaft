@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 56e659f92a162497
 sage-review-completeness-reviewed: 56e659f92a162497
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Claude Long-Thinking Live Feedback and 90-Second Spinner Freeze Fix
@@ -325,3 +326,56 @@ Deliver Option A `(10672)` with the mechanisms settled in `(10675)`–`(10678)` 
    - Stale cases: a hosted turn keeps animating past 90s while connected, and
      falls back 90s after the stream drops, even when `data-activity-at` is already
      old; a reconnect resumes the animation.
+
+### Result (d35a6945bf) - 2026-12-30
+
+Implemented the complete phase across the Claude mapper, hosted live reducer,
+dashboard motion and shared clock, and all 11 locales. Hosted running turns
+retain motion while the live stream is connected; disconnect fallback starts at
+the drop and reconnect resumes motion. Lead preparation, thinking estimates,
+and quiet time remain independent of real tool-batch accounting and context
+usage. Holder pulses never restore generation and are excluded from audit.
+
+- **Capture gate:** committed sanitized real CLI 2.1.358 partial-message evidence
+  in `a183db0470`: thinking block start precedes estimates 50/350/550. The
+  estimate counter is included; thinking/signature/input-JSON delta filtering
+  remains unchanged. One real request was captured; fake-clock tests cover
+  block/request reset and the one-second event throttle.
+- **Compatibility:** T0 against v0.57.1, additive omitempty snapshot fields and
+  existing ring-pulse negotiation; internal inputs use empty-AgentID KindAgent
+  and json:"-" fields. No compatibility-ledger row is needed.
+- **Verification:** focused wsagent tests (21), wslive test compilation and
+  reducer/projection regressions, wsholdergo parity/pulse tests (3), dashboard
+  projection/render tests (10), motion Node tests (64), related stream/VM tests
+  (84), quiet/ticker tests (40), and all wsi18n tests (42, including
+  TestEveryEnglishKeyIsUsed) passed. Final-head
+  `go test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'`,
+  TestWindowsTestStaticGuards and TestTestwaitRatchet passed; baseline files
+  have no diff.
+- **Frontend/integration:** `node frontend/build.mjs --install` built 109
+  bundles; `npm run --prefix frontend verify` passed typechecking, Node
+  suites (5837 pass/3 skip; 5686 pass/3 skip; 322 pass/0 skip), and frontend
+  source/JS-wait contracts. Both
+  `python3 scripts/generate-package-assets.py` and its `--check` passed.
+  Local headless
+  `go test -count=1 -v -tags browser -run '^TestConvExtraMotion' ./internal/wsdashboard`
+  passed both tests, including dark/light, settings synchronization, hover
+  mute and reduced motion. Compiler/test warning count: 0; each remote
+  invocation emitted one existing SSH transport warning.
+- **Review:** independent full correctness, fit, test and performance :large
+  reviews are clean over
+  `f59783975154ae5f1a1ed1dc18c2919255ad3b47..d35a6945bfcf78f54ef1f297e38b691205581505`.
+  Authenticated read-only receipts: poutregaliaslamcabdriver,
+  wildlyhalfcopierunstitch, helpfulslappingconsultbunt and
+  threefoldtranspirezippyivy. Every findings artifact was inspected; no
+  escalation signal or Critical/Important finding. Fit noted two Minor items:
+  raw phase strings instead of existing constants, and a second JSON decode
+  while generating.
+- **Preserved boundaries:** both frozen fixtures retain their original blobs;
+  no new wait baselines. Source inspection confirmed NotifySessionState
+  invalidates the remote directory only for task/directory or turn changes.
+- **Omitted:** no unfiltered backend race/browser suite under the bounded
+  verification contract. Generic frontend suites skipped five unrelated
+  optional Chromium cases and one built-in skipped case; the requested real
+  Chromium motion acceptance ran and passed. No merge, push or live-daemon
+  access.
