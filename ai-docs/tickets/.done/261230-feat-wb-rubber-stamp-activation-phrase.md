@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a73646e969ba69e5
 sage-review-completeness-reviewed: a73646e969ba69e5
 promoted: 2026-12-30
+completed: 2026-12-30
 ---
 
 # Clarify Whiteboard Rubber-Stamp ON/OFF Activation Delivery Wording
