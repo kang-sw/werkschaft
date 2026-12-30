@@ -284,7 +284,7 @@
     // A resumed lookup still competes for the Overview continuation, but
     // only the first admission of this navigation may release pending bytes.
     if (options?.keep) return true;
-    boardFlushViewed();
+    boardFlushViewed(options);
     return true;
   }
   function boardApplied(released) {
@@ -317,11 +317,25 @@
     if (!boardReturnTimer) return;
     if (boardApplyPending(boardReturnApply) && boardReturnFresh && !Object.keys(boardPending).length) boardReturnEnd();
   }
+  // For a synchronous jump, let the destination replace the old reading
+  // hold before the reorder writes a correction. Document and docked panes
+  // must first commit their independent history anchors in the board swap.
+  function boardOrderBatch() {
+    if (!boardRendered?.presentation?.reorder || window.WsOverview?.holding() ||
+        !BoardViewport.free() || window.WsCards.docked().length) return null;
+    return BoardViewport.beginUpdate("board");
+  }
   // The up-arrow selects the first topic admitted by the current filter.
   function boardHome() {
     var generation = anchorUserScroll;
     function go() {
-      if (gate && !gate(go)) return;
+      var batch = boardOrderBatch();
+      try {
+        if (gate && !gate(go, { reconcileOrder: true })) return;
+        land();
+      } finally { if (batch) BoardViewport.commitUpdate(batch); }
+    }
+    function land() {
       var first = anchorCards().filter(function (n) { return topicKey(n) !== null; })[0];
       if (generation !== anchorUserScroll) console.warn("Board navigation skipped", "generation");
       else if (first) {
@@ -351,12 +365,12 @@
       }
     });
   }
-  function boardFlushViewed() {
+  function boardFlushViewed(options) {
     if (boardReleaseFrame) boardReleaseFrame.cancel();
     boardReleaseFrame = null;
     if (boardFailed || boardDragHeld || (!boardRendered?.presentation && !Object.keys(boardPending).length)) return;
     var next = boardLatest;
-    if (next) boardSwapIsolated(next.hash, next.html ?? next.raw, true, true);
+    if (next) boardSwapIsolated(next.hash, next.html ?? next.raw, true, true, { reconcileOrder: options?.reconcileOrder });
   }
   function boardSelectionReleased(frame) {
     window.wbHistory?.retryEntries?.();

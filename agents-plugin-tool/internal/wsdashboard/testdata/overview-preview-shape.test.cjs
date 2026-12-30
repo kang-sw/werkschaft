@@ -474,7 +474,11 @@ test('a cancelled landing releases its preview lease and runs done despite a fai
   const errors = [], events = [];
   ctx.console = { error: (...args) => errors.push(args) };
   let cancel;
-  win.wbPill = { beforeNavigate(retry, intent) { cancel = intent.cancel; return false; } };
+  win.wbPill = { beforeNavigate(retry, intent) {
+    assert.equal(intent.reconcileOrder, true);
+    cancel = intent.cancel;
+    return false;
+  } };
   win.WsCards.syncHoldAll = () => { throw Error('SECRET'); };
   win.WsOverview.exit(body.querySelector('.d-ov-card'), () => events.push('done'));
   assert.equal(topic.parentNode, board);

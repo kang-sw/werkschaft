@@ -353,7 +353,7 @@
         currentJson();
         // Resync through the same renderer, with the normal interaction guards.
         phase = "prepare";
-        if (run(prepareSwap("board", hash, input, true, forced, blocked)) === true) {
+        if (run(prepareSwap("board", hash, input, true, forced, blocked, options?.reconcileOrder)) === true) {
           complete();
           return;
         }
@@ -374,7 +374,7 @@
     }
     try {
       if (explicit) currentJson();
-      apply = prepareSwap("board", hash, input, still, forced, blocked);
+      apply = prepareSwap("board", hash, input, still, forced, blocked, options?.reconcileOrder);
     } catch (error) { failed = true; failure = error; }
     if (batch) batch.push(commit);
     else commit();

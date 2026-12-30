@@ -42,7 +42,7 @@ function vars(source, names) {
 const shipped = anchorSrc + '\n' +
   vars(boardSrc, ['boardSeen', 'boardOwn', 'boardReleaseFrame', 'boardPaged', 'boardUserCloses']) +
   funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardBindNavigation', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardPresentation', 'boardOrderRetain', 'boardOrderWatch',
-    'boardSwapIsolated', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
+    'boardSwapIsolated', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardOrderBatch', 'boardHome', 'boardFlushViewed', 'boardScheduleFlushViewed', 'boardSelectionReleased']) +
   vars(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingGuard']) +
   funcs(readAssetSource('wsdashboard', 'dashboard-frame-cap.js'), ['boardLandingRelease', 'boardLandingDrain', 'boardLandingRetire', 'boardLandingMeasured']) +
   vars(framesSrc, ['frameSizes']) + funcs(framesSrc, ['queueFrameHeight', 'applyFrameHeights']);

@@ -296,6 +296,7 @@
     view.saved.clear();
     view.visible.clear();
     delete view.holds;
+    delete view.reconcileOrder;
     if (view.watch.size || view.folds.size) displayed.presentation = view;
   }
   // Cards and the toolbar are already immovable. Keep their relative order
@@ -303,6 +304,19 @@
   // Only the offscreen prefix and suffix may be permuted by settle.
   function boardOrderFreeze(el, plan, view) {
     var fixed = new Set(view.visible.values()), want = plan.board;
+    // A jump releases only the order constraint for this placement. Keep the
+    // real overlap snapshot for delayed closes, departures and page ownership.
+    if (view.reconcileOrder) {
+      fixed.clear();
+      if (!el.moveBefore) {
+        var composing = virtualComposing?.deref();
+        want.forEach(function (n) {
+          if (n.parentNode !== el || topicKey(n) === null) return;
+          if (n.contains(doc.activeElement) || (composing && n.contains(composing)) ||
+              window.WsBoardSelection?.activeIn(n)) fixed.add(n);
+        });
+      }
+    }
     view.paged.forEach(function (key) {
       var page = view.visible.get(key);
       while (page && page.parentNode !== el) page = page.parentNode;

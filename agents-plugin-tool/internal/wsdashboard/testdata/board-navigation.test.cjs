@@ -35,6 +35,7 @@ function environment(pending) {
     anchorUserScroll: 0, virtualComposing: null, boardJsonComposition: null,
     boardFailed: null, boardJsonActive: false, boardOwn: {}, boardSeen: {}, boardImmediate: {}, boardRendered: null, boardUserCloses: new Map(),
     prepareSwap(...args) {
+      context.reconciledOrder = !!args[6];
       const apply = () => { context.swap(...args); return true; };
       apply.dispose = () => {};
       return apply;
@@ -59,7 +60,7 @@ function environment(pending) {
     loadClosed() { throw Error('applied topic must exist before closed-page lookup'); },
     go() { throw Error('not a session navigation'); }
   });
-  vm.runInContext(['boardApplyError', 'boardSwapIsolated', 'boardBindNavigation', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardBindNavigation();', context);
+  vm.runInContext(['boardApplyError', 'boardSwapIsolated', 'boardBindNavigation', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardOrderBatch', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardBindNavigation();', context);
   context.window.wbHistory = { loadTarget(root, id) {
     if (!context.ignorePendingAck) assert.equal(Object.keys(context.boardPending).length, 0, 'apply before materialization');
     events.push('load:' + id); if (nodes[id]) nodes[id].scrollIntoView(); return nodes[id] || null;
@@ -304,6 +305,7 @@ for (const pending of [false, true]) for (const id of ['topic-aa', 'p33', 'item-
     assert.ok(events.includes('scroll:' + id));
     if (pending) assert.equal(events[0], 'apply');
     assert.equal(Object.keys(context.boardPending).length, 0);
+    if (pending) assert.equal(context.reconciledOrder, id === 'topic-aa');
     if (entry === 'effectJump') assert.ok(events.includes('focus:' + id));
   });
 }
@@ -326,7 +328,10 @@ for (const pending of [false, true]) test('palette and topic-note navigation use
     }
     assert.equal(events.filter(e => e === 'apply').length, pending ? 1 : 0);
     assert.ok(events.includes('scroll:topic-aa'));
-    if (pending) assert.equal(events[0], 'apply');
+    if (pending) {
+      assert.equal(events[0], 'apply');
+      assert.equal(context.reconciledOrder, entry === 'palette');
+    }
   }
 });
 

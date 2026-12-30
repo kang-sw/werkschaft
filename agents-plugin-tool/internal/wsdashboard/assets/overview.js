@@ -293,7 +293,7 @@
     if (gate) {
       // A newer destination still owes this preview its cleanup and caller
       // completion. A cancelled landing never moves the viewport or focus.
-      var intent = { topic: selKey.topic, cancel: function () { commitLand(null, done, { keep: true }, liveKeep); } };
+      var intent = { topic: selKey.topic, reconcileOrder: !!selKey.topic, cancel: function () { commitLand(null, done, { keep: true }, liveKeep); } };
       var land = function () {
         var ready;
         try { ready = gate(land, intent); }

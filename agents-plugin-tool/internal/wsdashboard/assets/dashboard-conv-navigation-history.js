@@ -75,10 +75,16 @@
     function step() {
       if (epoch !== effectJumpEpoch) return;
       var gate = window.wbPill && window.wbPill.beforeNavigate;
-      if (gate) {
-        if (!gate(step, { keep: lopts?.keep })) return;
-        lopts = { quiet: quiet, keep: true };
-      }
+      var batch = gate && id === topicID && !lopts?.keep && boardOrderBatch();
+      try {
+        if (gate) {
+          if (!gate(step, { keep: lopts?.keep, reconcileOrder: id === topicID })) return;
+          lopts = { quiet: quiet, keep: true };
+        }
+        lookup();
+      } finally { if (batch) BoardViewport.commitUpdate(batch); }
+    }
+    function lookup() {
       var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
       if (boardWide && id !== topicID) {
         var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });

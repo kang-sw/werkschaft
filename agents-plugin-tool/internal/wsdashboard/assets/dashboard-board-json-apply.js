@@ -97,7 +97,7 @@
     });
     return displayed;
   }
-  function boardJsonPrepare(hash, input, still, blocked) {
+  function boardJsonPrepare(hash, input, still, blocked, reconcileOrder) {
     if (!boardJsonActive || !input?.boardJson) return null;
     if (input !== boardJsonInput) {
       boardJsonStats.slowReasons.coalesced++;
@@ -143,6 +143,7 @@
     });
     if (closing) layout = true;
     var view = !reset && (closing || reorder || shellChanged) ? boardPresentation() : null;
+    if (reconcileOrder && view) view.reconcileOrder = true;
     var token = layout ? BoardScroll.beginUpdate("board") : null;
     var done = false;
     function finish() {

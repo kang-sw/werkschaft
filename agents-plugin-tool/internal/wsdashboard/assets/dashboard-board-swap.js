@@ -63,7 +63,7 @@
   };
   // A deferred board swap lands still (no board motion), so the board never
   // moves under a just-blurred input.
-  function prepareSwap(name, hash, html, still, forced, blocked) {
+  function prepareSwap(name, hash, html, still, forced, blocked, reconcileOrder) {
     var el = region(name);
     if (!el) return;
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
@@ -91,7 +91,7 @@
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
     if (board && html?.boardJson) {
-      var jsonApply = boardJsonPrepare(hash, html, still, blocked);
+      var jsonApply = boardJsonPrepare(hash, html, still, blocked, reconcileOrder);
       return jsonApply;
     }
     // A rail render from before the layout change this page saw applied
@@ -128,6 +128,7 @@
         return;
       }
       html = staged;
+      if (reconcileOrder && html?.view) html.view.reconcileOrder = true;
     }
     var pin = (name === "entries" || name === "convlive") && pinned();
     // #rlist owns rail scrolling. Other panes' contents do not move during

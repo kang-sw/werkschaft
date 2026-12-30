@@ -16,7 +16,7 @@ function funcs(names) {
         apply.dispose = () => {};
         return apply;
       }`}
-  ` + ['boardSwapIsolated', ...names].map(name => {
+  ` + ['boardSwapIsolated', 'boardOrderBatch', ...names].map(name => {
     const found = source.match(new RegExp('\\n  function ' + name + '\\([^\\n]*\\{[^\\n]*\\}\\n|\\n  function ' + name + '\\([\\s\\S]*?\\n  \\}\\n'));
     assert.ok(found, 'missing shipped function ' + name);
     return found[0];

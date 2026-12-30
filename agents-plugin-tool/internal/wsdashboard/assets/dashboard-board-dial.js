@@ -476,13 +476,37 @@
   }
 
   function dialBindEvents(el) {
+    function pick(index, key) {
+      // A click belongs to the topic shown on that dot. Resolve its identity
+      // again after admission, since the index may now name another topic.
+      var topic = dialCards[index].getAttribute("data-topic");
+      var gate = window.wbPill && window.wbPill.beforeNavigate;
+      function land() {
+        var batch = topic !== null && gate && boardOrderBatch();
+        try {
+          var list = dialCards;
+          if (topic !== null && gate) {
+            if (!gate(land, { reconcileOrder: true })) return;
+            list = anchorCards();
+            if (key === "Home") index = 0;
+            else if (key === "End") index = list.length - 1;
+            else index = list.findIndex(function (n) { return n.getAttribute("data-topic") === topic; });
+          }
+          if (!list[index]) return;
+          anchorSelect(list[index], { smooth: false });
+        } finally { if (batch) BoardViewport.commitUpdate(batch); }
+        var dot = key && dialDots[index - dialWinStart];
+        if (dot) { dot.focus({ preventScroll: true }); dialShowTip(dot, index); }
+      }
+      land();
+    }
     el.addEventListener("click", function (e) {
       if (dialSwallowClick) { dialSwallowClick = false; return; }
       var btn = e.target && e.target.closest && e.target.closest(".d-board-dial-dot");
       if (!btn) return;
       var idx = parseInt(btn.getAttribute("data-idx"), 10);
       if (isNaN(idx) || !dialCards[idx]) return;
-      anchorSelect(dialCards[idx], { smooth: false });
+      pick(idx);
     });
 
     el.addEventListener("pointerover", function (e) {
@@ -518,11 +542,7 @@
       else if (k === "Escape") { dialHideTip(); return; }
       else return;
       e.preventDefault();
-      if (next !== dialActive && dialCards[next]) {
-        anchorSelect(dialCards[next], { smooth: false });
-        var dot = dialDots[next - dialWinStart];
-        if (dot) { dot.focus({ preventScroll: true }); dialShowTip(dot, next); }
-      }
+      if ((next !== dialActive || k === "Home" || k === "End") && dialCards[next]) pick(next, k);
     });
 
     el.addEventListener("wheel", function (e) {
