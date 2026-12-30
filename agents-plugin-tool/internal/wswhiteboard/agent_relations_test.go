@@ -156,20 +156,26 @@ func TestTopicCardAgentPresentation(t *testing.T) {
 	if !strings.Contains(board, `<span class="tname" title="work">work</span>`) || !strings.Contains(board, "Related agent id:child (builder): add.") {
 		t.Fatalf("topic header or system log missing from board:\n%s", board)
 	}
-	for _, want := range []string{`class="dw wbag"`, `>1/1</span>`, `class="wb-agent-strip"`, `href="/s/child"`} {
+	for _, want := range []string{`class="dw wbag"`, `>1/1</span>`, `href="/s/child"`} {
 		if !strings.Contains(board, want) {
 			t.Fatalf("board markup missing %s:\n%s", want, board)
 		}
+	}
+	if strings.Contains(board, "wb-agent-strip") {
+		t.Fatalf("board renders a live agent strip:\n%s", board)
 	}
 	frags, err := RenderTopicFragments(view, []string{"work"})
 	if err != nil || len(frags) != 1 {
 		t.Fatalf("RenderTopicFragments: %v (%d)", err, len(frags))
 	}
 	frag := string(frags[0].HTML)
-	for _, want := range []string{`class="dw wbag"`, `>1/1</span>`, `class="wb-agent-strip"`, `href="/s/child"`} {
+	for _, want := range []string{`class="dw wbag"`, `>1/1</span>`, `href="/s/child"`} {
 		if !strings.Contains(frag, want) {
 			t.Fatalf("topic fragment missing %s:\n%s", want, frag)
 		}
+	}
+	if strings.Contains(frag, "wb-agent-strip") {
+		t.Fatalf("topic fragment renders a live agent strip:\n%s", frag)
 	}
 }
 
@@ -332,14 +338,14 @@ func TestAgentPresentationStates(t *testing.T) {
 
 func TestRelatedAgentLabelsLocalized(t *testing.T) {
 	for _, tc := range []struct {
-		lang, related, active, none, history, show, live string
+		lang, related, active, none, history, show string
 	}{
-		{"en", "Related agents", "Active (running / idle)", "None", "Completed / Closed history", "Show history (3)", "Live related agents"},
-		{"ko", "관련 에이전트", "활성 (실행 중 / 대기 중)", "없음", "완료 / 종료 이력", "이력 보기 (3)", "실시간 관련 에이전트"},
-		{"ja", "関連エージェント", "アクティブ（実行中 / 待機中）", "なし", "完了 / 終了の履歴", "履歴を表示（3）", "稼働中の関連エージェント"},
+		{"en", "Related agents", "Active (running / idle)", "None", "Completed / Closed history", "Show history (3)"},
+		{"ko", "관련 에이전트", "활성 (실행 중 / 대기 중)", "없음", "완료 / 종료 이력", "이력 보기 (3)"},
+		{"ja", "関連エージェント", "アクティブ（実行中 / 待機中）", "なし", "完了 / 終了の履歴", "履歴を表示（3）"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
-			// Failed agents remain in the live strip but leave the active list empty.
+			// Failed agents leave the active list empty.
 			view := View{Layout: LayoutFull, Lang: tc.lang, Topics: []TopicView{{Name: "work", Agents: []AgentBadge{{ReplyID: "failed", Status: "failed"}, {Status: "done"}, {Status: "closed"}}}}}
 			regions, err := RenderRegions(view)
 			if err != nil {
@@ -350,10 +356,13 @@ func TestRelatedAgentLabelsLocalized(t *testing.T) {
 				t.Fatalf("topic fragments: %v (%d)", err, len(frags))
 			}
 			for _, markup := range []string{string(regions.Board), string(frags[0].HTML)} {
-				for _, want := range []string{`aria-label="` + tc.related + `"`, `title="` + tc.related + `"`, `>` + tc.active + `<`, `>` + tc.none + `<`, `>` + tc.history + `<`, `<summary>` + tc.show + `</summary>`, `aria-label="` + tc.live + `"`} {
+				for _, want := range []string{`aria-label="` + tc.related + `"`, `title="` + tc.related + `"`, `>` + tc.active + `<`, `>` + tc.none + `<`, `>` + tc.history + `<`, `<summary>` + tc.show + `</summary>`} {
 					if !strings.Contains(markup, want) {
 						t.Errorf("missing localized markup %q", want)
 					}
+				}
+				if strings.Contains(markup, "wb-agent-strip") {
+					t.Error("live agent strip rendered")
 				}
 			}
 		})
