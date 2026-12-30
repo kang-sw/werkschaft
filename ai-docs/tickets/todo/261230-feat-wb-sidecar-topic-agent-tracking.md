@@ -54,6 +54,39 @@ A codebase audit (`internal/wswhiteboard`, `internal/mcp`,
   - *Rejected:* Option C (Lead sidecar prompt only): leaves
     `whiteboard-executor.md` without a self-contained anti-guessing contract and
     leaves `board_index` blind.
+- **(10680) [confirmed]** Expose resident `TopicAgentRelations()` as an optional
+  sorted `agents: [{id, role}]` slice, plus an `omitted_agents` count on budget
+  truncation (both `omitempty`), on detailed `touched` topics in `board_index`.
+  This stays purely inside the `BoardDB` boundary with zero extra I/O or
+  lock-ordering/snapshot races, keeps the 4096-byte cap unchanged, and respects
+  the existing split where the Lead owns live child status (`agent_list`) and the
+  dashboard UI resolves live status at render time once `<wb:relate>` is recorded.
+  - *Rejected:* live-enriching `{id, role, status}` via
+    `dashboard_agent_relations.go`.
+  - *Rejected:* adding agent arrays to `other_open` summaries, which must stay
+    compact so panels and items are not displaced under the byte cap.
+- **(10681) [confirmed]** Sidecar prompt contract:
+  `agents-plugin-wsflow/rsrc/lead-workflow-manual/whiteboard-execute.md` and
+  `vanilla-whiteboard-execute.md` have the Lead include each affected topic's
+  tracked child agent IDs (`id:<reply-id>`), roles, current status context, and
+  attach/detach/replace instructions in `whiteboard.execute` intents and
+  reconcile against the linked agents returned by `board_index`.
+  `agents-plugin-wsflow/rsrc/whiteboard-executor/whiteboard-executor.md` has the
+  executor emit `<wb:relate agent="id:<reply-id>" role="..."/>` and
+  `<wb:unrelate .../>` strictly from Lead-supplied IDs, never guess, search for,
+  or invent agent IDs, and report missing or contradictory metadata in
+  `## Issues`. Regenerate `rsrc/manifest.json` and embedded Go package assets via
+  `python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest`.
+  This fixes the exact sidecar contract gap with minimal blast radius.
+  - *Rejected:* modifying direct-mode `rsrc/whiteboard/whiteboard.md`.
+  - *Rejected:* modifying `wswhiteboard/query.go`.
+- **(10682) [confirmed]** Standalone ticket, T0 vs `v0.57.1` with no Compat Ledger
+  row. Update `internal/mcp/toolsot/08_board_tracker.d.ts`, run
+  `go generate ./internal/mcp`, and update `testdata/tools_golden.json` and
+  `testdata/return-shapes/baseline.json` (+ `conv-board.txt`) if reachable shapes
+  change. Verify with targeted Go tests, `generate-package-assets.py --check`,
+  Python unittest discovery, and structural contract tests without brittle
+  prose pins.
 
 ## Constraints
 
@@ -86,82 +119,26 @@ A codebase audit (`internal/wswhiteboard`, `internal/mcp`,
   - Convention: `ai-docs/manuals/performance.md` (paths: `agents-plugin-tool/`)
   - Convention: `ai-docs/manuals/testing.md` (paths: `agents-plugin-tool/`)
 
-## Open Decision Queue
-
-Last ID: (10683)
-
-- **(10680) [open] [technical] Persisted `{id, role}` projection on detailed `touched` topics in `board_index` (no live resolver call, 4096-byte cap unchanged)**
-  - Expose resident `TopicAgentRelations()` as an optional sorted
-    `agents: [{id, role}]` slice (plus an `omitted_agents` count on budget
-    truncation, both `omitempty`) on detailed `touched` topics in `board_index`,
-    over live-enriching `{id, role, status}` via `dashboard_agent_relations.go`
-    or adding agent arrays to `other_open` summaries. This stays purely inside
-    the `BoardDB` boundary with zero extra I/O or lock-ordering/snapshot races,
-    keeps `other_open` compact so panels and items are not displaced under the
-    unchanged 4096-byte cap, and respects the existing split where the Lead owns
-    live child status (`agent_list`) and the dashboard UI resolves live status at
-    render time once `<wb:relate>` is recorded.
-
-- **(10681) [open] [technical] Sidecar Lead and executor prompt contract (`whiteboard-execute.md`, `vanilla-whiteboard-execute.md`, `whiteboard-executor.md`)**
-  - Update
-    `agents-plugin-wsflow/rsrc/lead-workflow-manual/whiteboard-execute.md` and
-    `vanilla-whiteboard-execute.md` so the Lead includes each affected topic's
-    tracked child agent IDs (`id:<reply-id>`), roles, current status context, and
-    attach/detach/replace instructions in `whiteboard.execute` intents and
-    reconciles against returned `board_index` linked agents; update
-    `agents-plugin-wsflow/rsrc/whiteboard-executor/whiteboard-executor.md` so the
-    executor emits `<wb:relate agent="id:<reply-id>" role="..."/>` and
-    `<wb:unrelate .../>` strictly from Lead-supplied IDs, never
-    guesses/searches/invents agent IDs, and reports missing or contradictory
-    metadata in `## Issues`, over touching direct
-    `rsrc/whiteboard/whiteboard.md` or `wswhiteboard/query.go`. This fixes the
-    exact sidecar contract gap with minimal blast radius. Regenerate
-    `rsrc/manifest.json` and embedded Go package assets via
-    `python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest`.
-
-- **(10682) [open] [announced] T0 compatibility, placement, codegen/golden regeneration, and verification boundary**
-  - Cited: `ai-docs/manuals/release-compatibility.md`,
-    `ai-docs/manuals/shipped-surface-boundary.md`,
-    `ai-docs/manuals/skill-authoring.md`, `ai-docs/manuals/wsflow-mirroring.md`,
-    `ai-docs/manuals/performance.md`, and `ai-docs/manuals/testing.md`.
-    Standalone `todo/` ticket `261230-feat-wb-sidecar-topic-agent-tracking`, T0
-    vs `v0.57.1` (no Compat Ledger row); update
-    `internal/mcp/toolsot/08_board_tracker.d.ts`, run
-    `go generate ./internal/mcp` (`tools_generated.go`), inspect/update
-    `testdata/tools_golden.json` and `testdata/return-shapes/baseline.json`
-    (+ `conv-board.txt`) if reachable shapes change; verify with targeted Go
-    tests (`wswhiteboard`, `mcp`, `wsdashboard`, `wsrsrc`),
-    `generate-package-assets.py --check`, and
-    `python3 -m unittest discover agents-plugin-wsflow/tests`.
-
-- **(10683) [open] [policy] Promote `261230-feat-wb-sidecar-topic-agent-tracking` to `ready/` immediately after ODQ settlement?**
-  - Options:
-    - **a (Recommended):** Promote to `ready/` via local `ticket-handler` (Sage
-      design + completeness review), push branch, and hand off to the primary
-      implementation host execution queue.
-    - **b:** Retain in `todo/` backlog for now.
-
 ## Phases
 
 ### Phase 1: Add Sidecar Topic-Agent Tracking Prompt Contract and `board_index` Linked-Agent Projection
 
-Goal: deliver the confirmed Option A contract (10673). The mechanism details
-below are proposals that depend on open items (10680)–(10682); reconcile this
-phase with their settlement before implementation.
+Goal: deliver the Option A contract (10673) as settled by (10680)-(10682).
 
-1. **`board_index` projection and wire schema** (pending (10680), (10682)):
+1. **`board_index` projection and wire schema** ((10680), (10682)):
    - Extend `internal/wswhiteboard/board_index.go` to project resident
-     `TopicAgentRelations()` (`TopicAgentLink{ReplyID, Role}`) under the existing
-     `BoardDB` mutex and byte budget, keeping relation-free topics omitting the
-     field completely, with deterministic sort order and zero live-resolver
-     calls.
+     `TopicAgentRelations()` (`TopicAgentLink{ReplyID, Role}`) on detailed
+     `touched` topics as sorted `agents: [{id, role}]` with `omitted_agents` on
+     budget truncation (both `omitempty`), under the existing `BoardDB` mutex and
+     unchanged 4096-byte budget. Relation-free topics omit the field completely;
+     no live resolver is called and `other_open` gains no agent arrays.
    - Extend `internal/mcp/whiteboard_index.go` (JSON and compact text
      formatting, omission count propagation) and
      `internal/mcp/toolsot/08_board_tracker.d.ts`, run
      `go generate ./internal/mcp` (`tools_generated.go`), and update
      `testdata/tools_golden.json` and `testdata/return-shapes/baseline.json`
      (+ `conv-board.txt`) if reachable shapes change.
-2. **Sidecar Lead and executor prompt contracts and shipped assets** (pending (10681)):
+2. **Sidecar Lead and executor prompt contracts and shipped assets** ((10681)):
    - Update `agents-plugin-wsflow/rsrc/lead-workflow-manual/whiteboard-execute.md`,
      `agents-plugin-wsflow/rsrc/lead-workflow-manual/vanilla-whiteboard-execute.md`,
      and `agents-plugin-wsflow/rsrc/whiteboard-executor/whiteboard-executor.md`.
@@ -170,7 +147,7 @@ phase with their settlement before implementation.
      and verify with `--check`.
    - Keep `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md` and
      `internal/wswhiteboard/query.go` untouched.
-3. **Tests and verification** (pending (10682)):
+3. **Tests and verification** ((10682)):
    - Add or update tests covering relation-free omission, exact `{id, role}`
      projection without live-resolver calls, byte-budget and omission
      determinism, old-decoder tolerance (T0), and structural prompt contracts
