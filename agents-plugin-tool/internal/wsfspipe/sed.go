@@ -11,9 +11,8 @@ import (
 
 var _ ExtensionBuiltin = sedBuiltin
 
-// sedBuiltin is intentionally unregistered until integration. Its parser admits
-// only inline, read-only commands. Records/pattern spaces exclude their framing
-// LF and are capped at 4 MiB; even legitimate over-cap inputs are rejected.
+// sedBuiltin admits only inline read-only commands. Records and pattern spaces
+// exclude their framing LF. Even legitimate inputs over 4 MiB are rejected.
 // Command visits and substitution matches share 100,000 instructions across all
 // operands. Regex programs and cumulative NFA work have additional fixed bounds.
 func sedBuiltin(ctx context.Context, vfs VFS, stdin io.Reader, stdout, stderr io.Writer, budget Budget, argv, env []string) (int, error) {

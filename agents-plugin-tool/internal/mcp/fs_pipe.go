@@ -65,6 +65,7 @@ func (s *Server) callFSPipe(ctx context.Context, id json.RawMessage, args, meta 
 	guard := &fsPipeGuard{protection: newFSProtection(cache), diagnostics: diagnostics, root: root}
 	value, err := wsfspipe.Run(ctx, wsfspipe.Options{
 		Script: script, Dir: dir, Timeout: timeout, Guard: guard, Report: guard.report,
+		Extensions: wsfspipe.InterpreterExtensions(),
 	})
 	return toolJSONResponse(id, value, err)
 }
