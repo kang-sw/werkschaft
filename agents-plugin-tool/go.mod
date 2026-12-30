@@ -5,6 +5,7 @@ toolchain go1.23.12
 
 require (
 	github.com/alecthomas/chroma/v2 v2.24.1
+	github.com/benhoyt/goawk v1.34.0
 	github.com/dop251/goja v0.0.0-20260603125802-cfe4039cb6d7
 	github.com/evanw/esbuild v0.28.2
 	github.com/gofrs/flock v0.12.1

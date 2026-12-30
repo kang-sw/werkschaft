@@ -15,6 +15,12 @@ import (
 type guardedVFS struct {
 	inv *invocation
 	dir string
+
+	// Only stock AWK's command-local copy sets these. File getline must see
+	// -1 before the command latches a guard denial. All resource failures and
+	// cancellation still act immediately through the original invocation.
+	guard            Guard
+	deferGuardDenial bool
 }
 
 var _ VFS = (*guardedVFS)(nil)
@@ -60,6 +66,20 @@ func driveLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
+func (v *guardedVFS) commandGuard() Guard {
+	if v.guard != nil {
+		return v.guard
+	}
+	return v.inv.guard
+}
+
+func (v *guardedVFS) guardDenied() error {
+	if !v.deferGuardDenial {
+		v.inv.Fail("")
+	}
+	return errGuardDenied
+}
+
 func (v *guardedVFS) absolute(raw string) (string, error) {
 	if runtime.GOOS == "windows" {
 		raw = NativePath(raw)
@@ -93,11 +113,10 @@ func (v *guardedVFS) checkPath(path string) error {
 		i.callbacks.Unlock()
 		return err
 	}
-	err := i.guard.CheckPath(path)
+	err := v.commandGuard().CheckPath(path)
 	i.callbacks.Unlock()
 	if err != nil {
-		i.Fail("")
-		return errGuardDenied
+		return v.guardDenied()
 	}
 	if err := platformPathError(path); err != nil {
 		i.Fail(reasonSpecialFile)
@@ -154,12 +173,11 @@ func (v *guardedVFS) openChecked(path string) (*os.File, fs.FileInfo, string, er
 		i.closeHandle(f)
 		return nil, nil, "", err
 	}
-	opened, err := i.guard.CheckOpened(f, info)
+	opened, err := v.commandGuard().CheckOpened(f, info)
 	i.callbacks.Unlock()
 	if err != nil {
 		i.closeHandle(f)
-		i.Fail("")
-		return nil, nil, "", errGuardDenied
+		return nil, nil, "", v.guardDenied()
 	}
 	if err := i.active(); err != nil {
 		i.closeHandle(f)

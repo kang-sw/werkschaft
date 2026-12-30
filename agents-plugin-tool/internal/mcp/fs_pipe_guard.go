@@ -15,9 +15,19 @@ type fsPipeGuard struct {
 	protection  *fsProtection
 	diagnostics *fsReadDiagnostics
 	root        string
+	redacted    bool
 }
 
 var _ wsfspipe.Guard = (*fsPipeGuard)(nil)
+
+// RedactedGuard is an optional command-local provider used for AWK file
+// opens. The engine holds its callback lock during creation and use. Policy
+// and the real requested path remain shared; only diagnostic paths change.
+func (g *fsPipeGuard) RedactedGuard() wsfspipe.Guard {
+	copy := *g
+	copy.redacted = true
+	return &copy
+}
 
 func (g *fsPipeGuard) reach() *fsReadReach { return g.protection.guard.reach }
 
@@ -26,6 +36,9 @@ func (g *fsPipeGuard) CheckPath(path string) error {
 		// Every runtime operand is explicit here. Only HideEntry emits walk
 		// issues, so aggregate skips cannot displace explicit refusals.
 		r.requested, r.requestedRaw = path, path
+		if g.redacted {
+			r.requestedRaw = ""
+		}
 	}
 	err := g.protection.CheckPath(path)
 	if err == nil && g.reach() == nil {
@@ -41,6 +54,9 @@ func (g *fsPipeGuard) CheckPath(path string) error {
 func (g *fsPipeGuard) CheckOpened(file *os.File, info fs.FileInfo) (string, error) {
 	if r := g.reach(); r != nil {
 		r.requested, r.requestedRaw = file.Name(), file.Name()
+		if g.redacted {
+			r.requestedRaw = ""
+		}
 	}
 	if err := g.protection.CheckOpened(file, info); err != nil {
 		return "", g.denial(file.Name(), err)
@@ -52,6 +68,9 @@ func (g *fsPipeGuard) denial(path string, err error) error {
 	if err != nil && !errors.Is(err, errFSReadConfinement) {
 		// Reach refusals have already recorded their specific reason. These
 		// mandatory denials must also be visible without a reach object.
+		if g.redacted {
+			path = ""
+		}
 		g.diagnostics.addPipe(g.root, path, "protection_denied")
 	}
 	return err
