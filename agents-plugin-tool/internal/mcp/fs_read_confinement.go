@@ -22,6 +22,7 @@ var errFSReadConfinement = errors.New("fs_read_confinement: read could not be ad
 type fsReadReach struct {
 	root, key               string
 	roots                   []string
+	caseRoots               []string // at most one verified stored spelling per authority
 	mode                    string
 	diagnostics             *fsReadDiagnostics
 	requested, requestedRaw string
@@ -228,13 +229,60 @@ func fsReadWithin(root, path string) bool {
 	return true
 }
 
+// fsReadCaseMatch requires both stored spelling and filesystem identity.
+// A probe is platform-specific; failed or ambiguous proofs add no authority.
+func fsReadCaseMatch(root, path string, probe func(string) (string, os.FileInfo)) (string, string) {
+	if !filepath.IsAbs(root) || !filepath.IsAbs(path) {
+		return "", ""
+	}
+	root = filepath.Clean(root)
+	r, p := strings.Split(root, "/"), strings.Split(filepath.Clean(path), "/")
+	if len(r) > len(p) {
+		return "", ""
+	}
+	prefix := strings.Join(p[:len(r)], "/")
+	if root == prefix || !strings.EqualFold(root, prefix) {
+		return "", ""
+	}
+	stored, info := probe(root)
+	if info == nil || !strings.EqualFold(root, stored) {
+		return "", ""
+	}
+	candidate, other := probe(prefix)
+	if other == nil || candidate != stored || !os.SameFile(info, other) {
+		return "", ""
+	}
+	// Return the requested spelling, so ignore discovery stops at that exact
+	// boundary. Only the exact stored spelling may be retained by the caller.
+	return prefix, stored
+}
+
 // admittedRoot finds the narrowest admitted subtree for internal discovery.
-// It does no I/O, and never makes an exact-file artifact enumerable.
+// Case-only Darwin mismatches require a no-follow authority-prefix proof.
+// Exact-file artifacts never become enumerable.
 func (r *fsReadReach) admittedRoot(path string) string {
 	best := ""
-	for _, root := range r.roots {
-		if fsReadWithin(root, path) && len(root) > len(best) {
-			best = root
+	for i, root := range r.roots {
+		matched := root
+		if !fsReadWithin(root, path) {
+			matched = ""
+			if len(r.caseRoots) > i && r.caseRoots[i] != "" && fsReadWithin(r.caseRoots[i], path) {
+				matched = r.caseRoots[i]
+			} else {
+				var stored string
+				matched, stored = fsReadCasePrefix(root, path)
+				if stored != "" {
+					if r.caseRoots == nil {
+						r.caseRoots = make([]string, len(r.roots))
+					}
+					// Retain only the exact stored spelling, never an arbitrary
+					// case-folded variant or a resolved symlink destination.
+					r.caseRoots[i] = stored
+				}
+			}
+		}
+		if len(matched) > len(best) {
+			best = matched
 		}
 	}
 	return best
