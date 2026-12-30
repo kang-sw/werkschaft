@@ -87,10 +87,13 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
       window.__wbPillSource = pill;
       window.__wbRailSource = rail;
       window.wbForm();
-      window.wbPill.pending = 2;
       document.getElementById('bcol').scrollTop = 130;
     }, {pill, rail, phase});
-    await page.waitForTimeout(120);
+    await page.waitForFunction(() => {
+      const count = document.querySelector('.wb-oq-top > .oq-pill:not([hidden]) .oq-seg[data-k="open"]:not([hidden]) .n');
+      return count?.textContent === '1' && document.querySelector('.entry-panel-head.wb-panel-stuck') &&
+        window.__wbRailMetrics.resizeCallbacks > 0 && !Object.values(window.wsLayoutScheduler.pending()).some(Boolean);
+    });
 
     const initialIdle = await page.evaluate(async () => {
       const before = {...window.__wbRailMetrics};
@@ -109,7 +112,7 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
     });
     assert.equal(initial.stuck, true, 'the panel header is stuck before the incremental refresh');
     assert.notEqual(initial.comp, '', 'stuck panel compensation is published');
-    assert.equal(initial.pillVisible, true, 'the pending jump pill is visible before the incremental refresh');
+    assert.equal(initial.pillVisible, true, 'the open question pill is visible before the incremental refresh');
     assert.equal(initial.pillConnected, true);
 
     const refreshResult = await page.evaluate(async () => {

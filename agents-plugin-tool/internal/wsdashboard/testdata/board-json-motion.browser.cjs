@@ -166,7 +166,7 @@ async function run(browser) {
   const state = () => page.evaluate(() => {
     const p = window.motion;
     const { snapshots, deltas, patched, slow, fallback } = __wsBoardJsonStats;
-    return { snapshots, deltas, patched, slow, fallback, pending: wbPill.pending,
+    return { snapshots, deltas, patched, slow, fallback, pending: WsBoardState().pending.length,
       ids: p.ids, stops: p.stops, finishes: p.finishes, markers: p.markers, blink: p.blink,
       observes: p.observes, disconnects: p.disconnects, peak: p.peak, listeners: p.listeners,
       reads: p.reads, scheduled: p.scheduled, elements: p.elements, active: document.querySelectorAll('[data-wb-motion], .wb-log-blink').length,
@@ -422,7 +422,7 @@ async function run(browser) {
     // log no longer moves an exposed older row behind a fold: it opens a
     // fresh run after the replies, patched in place with no history slow
     // path and no hold. The keyed owner commits the folded arrival once (a
-    // new fold-run member counts as an arrival for unread/follow); its one
+    // new fold-run member counts as an arrival for the unread count); its one
     // motion watch stops without playing, since the row is folded.
     await page.evaluate(() => {
       const s = WsBoardScroll, commit = s.commitUpdate;

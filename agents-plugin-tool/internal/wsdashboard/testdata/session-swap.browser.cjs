@@ -184,13 +184,14 @@ const probe = () => {
     });
     async function swap(id, ok = true, transition = null, layoutOnly = false) {
       if (ok) {
-        await f.evaluate(() => {
+        const unreadShown = await f.evaluate(() => {
           window.__oldCardChrome = [...window.WsCards.list().map(c => c.el),
             ...document.querySelectorAll('#bgal .gal-page:not(.gal-plus):not([data-page-panel]), #bgal .gal-pane')];
           window.__oldPageDots = [...document.querySelectorAll('#bgal .gal-dot.page')];
-          window.wbPill.pending = 3; window.wbPill.update();
+          window.wbPill.unread = 3; window.wbPill.showUnread();
+          return !!document.querySelector('.wb-oq-bot > .oq-pill:not([hidden]) .oq-unread:not([hidden])');
         });
-        await f.waitForFunction(() => !!document.querySelector('.oq-updates:not([hidden])'));
+        assert.equal(unreadShown, true, 'outgoing session shows unread arrivals before reset');
       }
       const beforeSlot = await slot();
       heldFragment = null;
@@ -243,9 +244,9 @@ const probe = () => {
         assert.equal(await f.locator('#bgal').count(), 1, 'one gallery after every swap');
         assert.equal(await f.locator('.board-toolbar').count(), 1, 'one board toolbar after every swap');
         assert.equal(await f.locator('.dcv-edge').count(), 1, 'one conversation split handle after every swap');
-        assert.equal(await f.evaluate(() => window.wbPill.pending), 0, 'session reset clears pending updates');
+        assert.equal(await f.evaluate(() => window.wbPill.unread), 0, 'session reset clears unread arrivals');
         assert.equal(await f.locator('#bcol > .oq-wrap').count(), 2, 'one wrapper per edge after every swap');
-        assert.equal(await f.locator('.oq-updates:not([hidden])').count(), 0, 'old pending pill is gone');
+        assert.equal(await f.locator('.wb-oq-bot .oq-unread:not([hidden])').count(), 0, 'old unread segment is gone');
         await f.evaluate(() => {
           document.getElementById('bcol').dispatchEvent(new Event('scroll'));
           document.dispatchEvent(new Event('visibilitychange'));

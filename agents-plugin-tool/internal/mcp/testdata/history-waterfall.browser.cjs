@@ -334,8 +334,8 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
 
     // Back at the fill topic: the reader reads its bottom when the write lands.
     await toTopic('fill');
-    // The pending pill guards exposed entries. A collapsed summary alone
-    // does not expose the reply that the write will move behind the gap.
+    // Expose the reply that the write will move behind the gap, including
+    // when it initially sits inside a collapsed run.
     const tail = page.locator('section.topic[data-topic="fill"] .history-live');
     const reply = tail.locator('.wb-entry.agent').last();
     const closed = reply.locator('xpath=ancestor::details[not(@open)]/summary');
@@ -363,11 +363,8 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     mark = log.length;
     const upd = await fetch(side + '/__update', {method: 'POST'});
     assert.equal(upd.status, 204, 'board update committed: ' + await upd.text());
-    // The fill card is in view, so its update is staged behind the pending
-    // pill; the reader applies it as the pill does.
-    await page.waitForFunction(() => window.wbPill && window.wbPill.pending > 0, null, {timeout: 30000});
-    await page.evaluate(() => window.wbPill.apply());
-    await page.waitForFunction(() => /restore-trigger-line/.test(document.querySelector('section.topic[data-topic="fill"]').textContent), null, {timeout: 30000}).catch(async e => {
+    // Delivery must restore the live tail while the reader stays in view.
+    await page.waitForFunction(() => /restore-trigger-line/.test(document.querySelector('section.topic[data-topic="fill"]').textContent)).catch(async e => {
       console.error('SOCKETS ' + JSON.stringify(sockets.map(s => [s.url, s.frames.slice(-12)])));
       console.error('FILL ' + JSON.stringify(await page.evaluate(() => { const s = document.querySelector('section.topic[data-topic="fill"]'); return [s ? s.textContent.slice(-300) : 'absent', (document.querySelector('[data-region="board"]') || {getAttribute() {}}).getAttribute('data-h'), document.body.textContent.includes('restore-trigger-line'), document.documentElement.getAttribute('data-rid')]; })));
       console.error('ERRORS ' + JSON.stringify(errors));

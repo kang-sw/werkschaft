@@ -53,12 +53,6 @@ const [base, updates] = process.argv.slice(2);
     async function update(state, marker) {
       const response = await fetch(updates + '?state=' + state);
       assert.equal(response.status, 204);
-      // Viewed protection may stage a change across these exposed panels.
-      // Apply it through the real control, without moving either topic away.
-      await page.waitForFunction(selector => document.querySelector(selector) ||
-        [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden), marker);
-      const pending = page.locator('.wb-oq-top .oq-updates:visible');
-      if (await pending.count()) await pending.click();
       await page.locator(marker).waitFor({ state: 'attached' });
       // Sample only after the morph, body double buffer and mount pass settle.
       await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));

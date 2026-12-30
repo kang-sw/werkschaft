@@ -100,13 +100,6 @@ const [base] = process.argv.slice(2);
       return 8;
     }, servedBoardHTML);
     assert.equal(boardDelivered, 8);
-    // Exposed panels deliberately stage incoming revisions. Acknowledge through
-    // the same real control as a reader, rather than bypassing that ownership.
-    await f.waitForFunction(() => document.querySelector('#look-anchor')?.textContent === 'board burst 7' ||
-      [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(button => !button.hidden &&
-        button.getClientRects().length && getComputedStyle(button).visibility !== 'hidden'));
-    const pending = f.locator('.wb-oq-top .oq-updates:visible');
-    if (await pending.count()) await pending.first().click();
     await f.waitForFunction(() => document.querySelector('#look-anchor')?.textContent === 'board burst 7' &&
       document.querySelector('#look-diagram[data-loading] > .spin'));
     // Start after the burst has mounted the final nodes. Sample actual frame
@@ -183,11 +176,9 @@ const [base] = process.argv.slice(2);
           marker: document.getElementById('look-anchor')?.textContent?.slice(0, 120),
           diagram: pre && { loading: pre.hasAttribute('data-loading'), spinner: !!pre.querySelector('.spin'),
             processed: pre.getAttribute('data-processed'), reserved: pre.style.minHeight, source: pre.getAttribute('data-wb-src')?.slice(0, 120) },
-          pending: window.wbPill?.pending, burst: window.lookBurst,
-          pills: [...document.querySelectorAll('.wb-oq-top .oq-updates')].map(button => ({ hidden: button.hidden,
-            visible: !!button.getClientRects().length, text: button.textContent?.slice(0, 120) })),
+          boardState: window.WsBoardState?.(), burst: window.lookBurst,
           topics: [...(board?.querySelectorAll('section.topic') || [])].slice(0, 3).map(topic => ({
-            hash: topic.getAttribute('data-th'), held: topic.getAttribute('data-board-held'), virtual: topic.hasAttribute('data-wb-virtual') })) };
+            hash: topic.getAttribute('data-th'), virtual: topic.hasAttribute('data-wb-virtual') })) };
       }).catch(diagnosticError => ({ diagnosticError: String(diagnosticError) }));
       console.error('LOOK state ' + JSON.stringify({ servedBoardBytes: servedBoardHTML?.length, ...state }));
     }

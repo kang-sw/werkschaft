@@ -133,24 +133,20 @@ async function until(fn, msg, limit = 8000) {
 
     // 3. SSE update while filtered keeps pinned gallery cards visible while updating board filter.
     await action('filterordinary', 'transition');
-    const apply = page.locator('.oq-updates');
     await until(async () => {
-      if (await apply.count() && await apply.first().isVisible()) return true;
       const wc = await page.locator('.board-state-radio[data-filter="waiting"] .board-state-count').textContent();
       return wc.trim() === '0';
-    }, 'SSE update offered or admitted').catch(async err => {
+    }, 'waiting count drops to 0 after transition').catch(async err => {
       const diag = await page.evaluate(() => ({
         url: location.href,
         stream: window.WsStreamState && window.WsStreamState(),
         booting: window.wsDashboardBooting,
         wc: document.querySelector('.board-state-radio[data-filter="waiting"] .board-state-count')?.textContent,
-        oq: [...document.querySelectorAll('.oq-updates')].map(el => ({ hidden: el.hidden, text: el.textContent, parentHidden: el.parentElement && el.parentElement.hidden, disp: getComputedStyle(el).display })),
+        boardState: window.WsBoardState?.(),
         w0: document.querySelector('#r-board section.topic[data-topic="waiting0"]')?.getAttribute('data-state')
       }));
       throw new Error(err.message + ' diag=' + JSON.stringify(diag) + ' ws=' + JSON.stringify(wsLog) + ' con=' + JSON.stringify(conLog.slice(-10)) + ' reqs=' + JSON.stringify(reqs.slice(-15)));
     });
-    if (await apply.count() && await apply.first().isVisible()) await apply.first().click();
-    await until(async () => (await page.locator('.board-state-radio[data-filter="waiting"] .board-state-count').textContent()).trim() === '0', 'waiting count drops to 0 after transition');
     await until(async () => (await page.locator('#r-board section.topic[data-topic="waiting0"][data-state="discussing"]').count()) === 1, 'SSE state transition landed');
     await pinnedVisible('discussing1');
     await pinnedVisible('implementing0');

@@ -95,7 +95,7 @@ async function run(browser, transport, mode) {
     await page.locator(topic+' iframe.doc-frame').first().waitFor({state:'attached'});
     // Set up an actual popup note editor, including an active IME composition
     // and a non-collapsed selection. The reading anchor is before new entries.
-    await page.evaluate(() => {
+    const openDraft = () => page.evaluate(() => {
       const section=document.querySelector('section.topic[data-topic="metrics-00"]');
       const card=section.querySelector('#item-13');
       card.querySelector('.note-toggle').click();
@@ -111,10 +111,14 @@ async function run(browser, transport, mode) {
       }
       input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'draft'}));
       input.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:'draft'}));
+      window.__metricInput=input;
+    });
+    await openDraft();
+    await page.evaluate(() => {
       window.__metricIdentity={
-        input, frames:Array.from(document.querySelectorAll('#bcol iframe.doc-frame')),
+        frames:Array.from(document.querySelectorAll('#bcol iframe.doc-frame')),
         virtuals:Array.from(document.querySelectorAll('section.topic[data-wb-virtual]')),
-        anchor:section.querySelector('.tophead'), bcol:document.getElementById('bcol'),
+        bcol:document.getElementById('bcol'),
         marker:document.querySelector('template[data-history-images][data-board-incarnation]')
       };
       window.__metricDOM={inserted:0,records:0};
@@ -140,11 +144,12 @@ async function run(browser, transport, mode) {
     const stability={frames:true,focus:true,selection:true,draft:true,scroll:0,anchor:0};
     async function snapshot() {
       return page.evaluate(() => {
-        const x=window.__metricIdentity, input=x.input, s=getSelection(), stats=window.__wsBoardJsonStats;
+        const x=window.__metricIdentity, input=window.__metricInput, s=getSelection(), stats=window.__wsBoardJsonStats;
+        const section=document.querySelector('section.topic[data-topic="metrics-00"]');
         return {
-          top:x.bcol.scrollTop,offset:x.anchor.getBoundingClientRect().top-x.bcol.getBoundingClientRect().top,
+          top:x.bcol.scrollTop,offset:section.querySelector('.tophead').getBoundingClientRect().top-x.bcol.getBoundingClientRect().top,
           dom:{...window.__metricDOM}, stream:window.__metricStream.board,
-          hash:document.querySelector('section.topic[data-topic="metrics-00"]').getAttribute('data-th'),
+          hash:section.getAttribute('data-th'),
           frames:x.frames.every(f=>f.isConnected && Array.from(document.querySelectorAll('#bcol iframe.doc-frame')).includes(f)),
           virtualRetained:x.virtuals.every(v=>v.isConnected && v.hasAttribute('data-wb-virtual')),
           marker:x.marker?.isConnected && x.marker===document.querySelector('template[data-history-images][data-board-incarnation]'),
@@ -162,20 +167,23 @@ async function run(browser, transport, mode) {
       assert.equal(response.status,200);
       const server=await response.json();
       await page.waitForFunction(n=>window.__metricStream.board>n,before.stream);
-      // Either mode may stage: legacy while the reading anchor/editor is
-      // protected, both while an exposed row's shown bytes change (the
-      // read-state guard; a log append moves the visible `current` marker).
-      // Release via the existing control so both modes measure a visibly
-      // applied update, and report how many updates staged.
-      await page.waitForFunction(old => {
+      // HTML replacement must wait for the active note. JSON patches keep
+      // the same composition alive across the entire run.
+      let protectedDraft;
+      if (mode==='legacy') {
+        await page.waitForFunction(()=>window.WsBoardState().pending.some(p=>p.key==='metrics-00' && p.reason==='edit'));
+        protectedDraft=await snapshot();
+        assert.equal(protectedDraft.hash,before.hash,'HTML remains unchanged during composition');
+        assert(protectedDraft.focus && protectedDraft.selection && protectedDraft.draft,'HTML protects the active note until release');
+        await page.evaluate(()=>{
+          window.__metricInput.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'draft'}));
+          window.BoardPopupComposer.shared().discard();
+        });
+      }
+      await page.waitForFunction(old=>{
         const section=document.querySelector('section.topic[data-topic="metrics-00"]');
-        return section.getAttribute('data-th')!==old ||
-          Array.from(document.querySelectorAll('.wb-oq-top .oq-updates')).some(el=>el.getClientRects().length>0);
+        return section?.dataset.th && section.dataset.th!==old && !window.WsBoardState().pending.some(p=>p.key==='metrics-00');
       },before.hash);
-      const release=page.locator('.wb-oq-top .oq-updates');
-      const staged=await release.isVisible();
-      if (staged) await release.evaluate(el=>el.click());
-      await page.waitForFunction(old=>document.querySelector('section.topic[data-topic="metrics-00"]').getAttribute('data-th')!==old,before.hash);
       // Observe the applied DOM, after MutationObserver delivery and the layout
       // pass. This is a completion boundary, not an elapsed-time sleep.
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -194,19 +202,21 @@ async function run(browser, transport, mode) {
         assert(after.cache.dictEntries<=after.cache.protectedEntries+512,'total dictionary is active refs plus bounded LRU');
         caches.push(after.cache);
       }
+      const editor=protectedDraft || after;
       stability.frames &&= after.frames;
-      stability.focus &&= after.focus;
-      stability.selection &&= after.selection;
-      stability.draft &&= after.draft;
+      stability.focus &&= editor.focus;
+      stability.selection &&= editor.selection;
+      stability.draft &&= editor.draft;
       stability.scroll=Math.max(stability.scroll,Math.abs(after.top-before.top));
       stability.anchor=Math.max(stability.anchor,Math.abs(after.offset-before.offset));
       if (record) samples[kind].push({
         bytes:wireBytes-bytes, inserted:after.dom.inserted-before.dom.inserted, mutations:after.dom.records-before.dom.records,
         renders:server.counts['render/topic-html']||0, ns:server.topic_ns,
         nodes:server.counts['render/node']||0, panels:server.counts['render/panel-body']||0,
-        patched:after.stats.patched-before.stats.patched, slow:after.stats.slow-before.stats.slow, staged:staged?1:0,
+        patched:after.stats.patched-before.stats.patched, slow:after.stats.slow-before.stats.slow, guarded:protectedDraft?1:0,
         statsInserted:after.stats.inserted-before.stats.inserted,statsMutations:after.stats.mutations-before.stats.mutations
       });
+      if (mode==='legacy') await openDraft();
     }
     for(const kind of ['log','metadata','item']) for(let i=0;i<N;i++) await mutate(kind);
     for(let i=0;i<CHURN;i++) {
@@ -227,7 +237,7 @@ async function run(browser, transport, mode) {
     }:null};
   } catch(error) {
     if (page) console.error('metrics diagnostics',transport,mode,await page.evaluate(()=>({
-      stream:window.__metricStream,stats:window.__wsBoardJsonStats,
+      stream:window.__metricStream,stats:window.__wsBoardJsonStats,pending:window.WsBoardState?.().pending,
       topics:document.querySelectorAll('section.topic').length,
       frames:document.querySelectorAll('#bcol iframe.doc-frame').length,
       gaps:Array.from(document.querySelectorAll('[class*="gap"]')).slice(0,4).map(x=>x.outerHTML.slice(0,200)),
@@ -259,13 +269,13 @@ async function run(browser, transport, mode) {
         add(prefix+' observed inserted nodes/update',fmt(avg(a,'inserted')),fmt(avg(b,'inserted')));
         add(prefix+' DOM records/update',fmt(avg(a,'mutations')),fmt(avg(b,'mutations')));
         add(prefix+' render/node; panel-body calls/update',fmt(avg(a,'nodes'))+'; '+fmt(avg(a,'panels')),fmt(avg(b,'nodes'))+'; '+fmt(avg(b,'panels')));
-        add(prefix+' updates staged behind the pill',String(a.reduce((n,x)=>n+x.staged,0)),String(b.reduce((n,x)=>n+x.staged,0)));
+        add(prefix+' updates deferred for editing',String(a.reduce((n,x)=>n+x.guarded,0)),String(b.reduce((n,x)=>n+x.guarded,0)));
         add(prefix+' stats patched/slow/inserted/mutations per update',
           ['patched','slow','statsInserted','statsMutations'].map(k=>fmt(avg(a,k))).join('/'),
           ['patched','slow','statsInserted','statsMutations'].map(k=>fmt(avg(b,k))).join('/'));
       }
       const retained=x=>[x.frames,x.focus,x.selection,x.draft].map(v=>v?'yes':'no').join('/');
-      add(transport+' iframe/focus/selection/IME retained (336 updates)',retained(legacy.stability),retained(json.stability));
+      add(transport+' iframe/focus/selection/IME retained (336 updates, legacy editor sampled before release)',retained(legacy.stability),retained(json.stability));
       add(transport+' max scrollTop / reading-anchor delta px',fmt(legacy.stability.scroll)+' / '+fmt(legacy.stability.anchor),fmt(json.stability.scroll)+' / '+fmt(json.stability.anchor));
       add(transport+' initial transferred B (cold browser cache)',legacy.first.bytes,json.first.bytes);
       if(measured) {

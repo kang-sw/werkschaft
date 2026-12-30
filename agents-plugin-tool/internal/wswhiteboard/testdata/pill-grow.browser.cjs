@@ -18,44 +18,53 @@ const assets = path.join(__dirname, '../assets');
       <div id="bcol"><section class="topic"><div class="card policy" id="item-a">Question</div></section>
       <section class="topic"><div class="card policy" id="item-b">Question</div></section>
       <section class="topic"><div class="card policy" id="item-c">Question</div></section></div>`);
-    await page.evaluate(() => { window.wsT = key => key; });
+    await page.evaluate(() => { window.wsT = (key, count) => count == null ? key : key + ' ' + count; });
     await page.addScriptTag({content: fs.readFileSync(path.join(assets, fs.existsSync(path.join(assets, 'layout-phase.js')) ? 'layout-phase.js' : '../../wsdashboard/assets/dashboard-layout-phase.js'), 'utf8')});
     await page.addScriptTag({content: readAssetSource('wswhiteboard', 'pill.js')});
-    await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 300; });
-    async function settle() { await page.waitForTimeout(500); }
-    await settle();
-    async function change(pending) {
-      return page.evaluate(async pending => {
-        const p = document.querySelector('.wb-oq-top > .oq-pill');
+    await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 250; });
+    async function settle(unread) {
+      await page.waitForFunction(count => {
+        const pill = document.querySelector('.wb-oq-bot > .oq-pill:not([hidden])');
+        if (!pill || pill.wbMeasure || pill.wbGrow?.playState === 'running') return false;
+        const button = pill.querySelector('.oq-unread');
+        return pill.querySelector('.oq-seg[data-k="open"]:not([hidden]) .n')?.textContent === '1' &&
+          button.hidden === !count && (!count || button.textContent.endsWith(' ' + count)) &&
+          document.querySelectorAll('.oq-pill').length === 2;
+      }, unread);
+    }
+    await settle(0);
+    async function change(unread) {
+      return page.evaluate(async unread => {
+        const p = document.querySelector('.wb-oq-bot > .oq-pill');
         const before = p.getBoundingClientRect().width;
-        window.wbPill.pending = pending; window.wbPill.update();
+        window.wbPill.unread = unread; window.wbPill.update();
         const frames = [];
         for (let i = 0; i < 3; i++) frames.push(await new Promise(resolve => requestAnimationFrame(() => resolve(p.getBoundingClientRect().width))));
         return {before, frames};
-      }, pending);
+      }, unread);
     }
-    for (const pending of [12345, 0]) {
-      const sample = await change(pending);
+    for (const unread of [12345, 0]) {
+      const sample = await change(unread);
       assert.ok(Math.abs(sample.frames[0] - sample.before) <= 1, JSON.stringify(sample));
       assert.ok(Math.abs(sample.frames[1] - sample.before) <= 1, JSON.stringify(sample));
-      assert.ok(pending ? sample.frames[2] > sample.before : sample.frames[2] < sample.before, JSON.stringify(sample));
-      await settle();
+      assert.ok(unread ? sample.frames[2] > sample.before : sample.frames[2] < sample.before, JSON.stringify(sample));
+      await settle(unread);
       assert.equal(await page.locator('.oq-pill').count(), 2, 'measurement copies leave after the grow starts');
-      assert.equal(await page.locator('.wb-oq-top > .oq-pill').evaluate(p => p.style.width), '', 'final width stays intrinsic');
+      assert.equal(await page.locator('.wb-oq-bot > .oq-pill').evaluate(p => p.style.width), '', 'final width stays intrinsic');
     }
     // Superseding a pending measurement and teardown must not strand copies
     // or the real capsule's held width.
     await page.evaluate(async () => {
-      window.wbPill.pending = 12345; window.wbPill.update();
+      window.wbPill.unread = 12345; window.wbPill.update();
       await new Promise(requestAnimationFrame);
-      window.wbPill.pending = 12; window.wbPill.update();
+      window.wbPill.unread = 12; window.wbPill.update();
     });
-    await settle();
+    await settle(12);
     assert.equal(await page.locator('.oq-pill').count(), 2);
     const originalPills = await page.locator('.oq-pill').elementHandles();
     assert.equal(originalPills.length, 2);
     await page.evaluate(async () => {
-      window.wbPill.pending = 0; window.wbPill.update();
+      window.wbPill.unread = 0; window.wbPill.update();
       await new Promise(requestAnimationFrame);
       window.wbPill.off();
     });

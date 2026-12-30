@@ -103,7 +103,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
         const p = document.querySelector('#p1'), f = p?.querySelector('.doc-frame-next');
         return p?.dataset.key === 'entry:e' + v && f?.wbShowing;
       }, version).catch(async err => {
-        console.error('stage state', await page.evaluate(() => ({ key: document.querySelector('#p1')?.dataset.key, same: sheetProbe.shell === document.querySelector('#p1'), max: document.querySelector('#p1')?.hasAttribute('data-max'), frames: [...document.querySelectorAll('#p1 .doc-frame')].map(f => ({ tag: f.tagName, key: f.dataset.docKey, next: f.wbNext, showing: f.wbShowing, classes: f.className })), callbacks: revealGate.callbacks.length, removals: sheetProbe.removals, panels: [...document.querySelectorAll('div.entry-panel')].map(p => [p.id,p.dataset.key]), updated: document.body.textContent.includes('Updated panel'), held: [...document.querySelectorAll('[data-board-held]')].map(n => n.dataset.topic), pending: document.querySelector('#board-pending')?.outerHTML })));
+        console.error('stage state', await page.evaluate(() => ({ key: document.querySelector('#p1')?.dataset.key, same: sheetProbe.shell === document.querySelector('#p1'), max: document.querySelector('#p1')?.hasAttribute('data-max'), frames: [...document.querySelectorAll('#p1 .doc-frame')].map(f => ({ tag: f.tagName, key: f.dataset.docKey, next: f.wbNext, showing: f.wbShowing, classes: f.className })), callbacks: revealGate.callbacks.length, removals: sheetProbe.removals, panels: [...document.querySelectorAll('div.entry-panel')].map(p => [p.id,p.dataset.key]), updated: document.body.textContent.includes('Updated panel'), boardState: window.WsBoardState?.() })));
         throw err;
       });
       pending.push(await panel.locator('.doc-frame-next').elementHandle());
@@ -138,14 +138,12 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
       const p = document.querySelector('#p2'), b = p.getBoundingClientRect();
       return window.wbHistory.rendered(p) && b.top < innerHeight && b.bottom > 0;
     });
+    assert.equal(await page.locator('#p2').getAttribute('data-key'), 'entry:e3');
     await update('sibling-held');
-    await page.waitForFunction(() => window.wbPill.pending > 0);
-    assert.equal(await page.locator('#p2').getAttribute('data-key'), 'entry:e3', 'the exposed sibling keeps its old bytes while its own change is deferred');
-    assert.equal(await panel.getAttribute('data-max'), '', 'the sheet remains maximized during the sibling hold');
-    await page.evaluate(() => window.wbPill.apply());
     await page.waitForFunction(() => document.querySelector('#p2')?.dataset.key === 'entry:e7');
+    assert.equal(await panel.getAttribute('data-max'), '', 'the sheet remains maximized through the sibling update');
     assert.equal(await page.evaluate(() => sheetProbe.shell === document.querySelector('#p1')), true);
-    console.log('changed exposed sibling remains deferred until explicit apply');
+    console.log('exposed sibling updated while the sheet remained maximized');
 
     for (const [version, exit] of [[8, 'button'], [9, 'Escape']]) {
       // Pause the staged frame at its actual load event. Its production

@@ -115,11 +115,6 @@ const SEL = 'section.topic[data-topic="range"]';
       const old = await page.evaluate(() => document.documentElement.getAttribute('data-board-incarnation'));
       const oldGap = await page.evaluateHandle(sel => document.querySelector(sel + ' .history-gap'), SEL);
       await fetch(updates);
-      const pending = page.locator('.wb-oq-top .oq-updates');
-      await Promise.race([
-        pending.waitFor({ state: 'visible' }).then(() => pending.click()),
-        page.waitForFunction(g => !g.isConnected, oldGap)
-      ]);
       await page.waitForFunction(g => !g.isConnected, oldGap);
       const incarnation = await page.evaluate(() => document.querySelector('template[data-history-images][data-board-incarnation]').getAttribute('data-board-incarnation'));
       assert.notEqual(incarnation, old, 'fixture board actually crossed a load boundary');

@@ -83,11 +83,7 @@ const V2 = 'ws.whiteboard.panels.v2', V1 = 'ws.whiteboard.panels', SHUT2 = 'ws.d
     s = await state(page);
     assert.deepEqual(recorded(s), [[ids.b, true]], 'explicit fold recorded ' + JSON.stringify(s.store));
     await update();
-    // A reader away from the live edge may hold the update behind its pill.
-    const morphed = page.waitForFunction(sel => /MORPH-LOG-MARKER/.test(document.querySelector(sel).innerHTML), TOPIC);
-    const pending = page.locator('.wb-oq-top .oq-updates');
-    await Promise.race([morphed, pending.waitFor({ state: 'visible' }).then(() => pending.click())]);
-    await morphed;
+    await page.waitForFunction(sel => /MORPH-LOG-MARKER/.test(document.querySelector(sel).innerHTML), TOPIC);
     s = await state(page);
     assert.deepEqual([s.a, s.b, s.aOld], [true, false, true], 'explicit choices survive a morph ' + JSON.stringify(s));
     console.log('explicit fold and superseded unfold survive a morph');

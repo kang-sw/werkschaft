@@ -59,7 +59,7 @@ async function run(browser) {
   };
   const stats = () => page.evaluate(() => {
     const { deltas, patched, slow, fallback } = __wsBoardJsonStats;
-    return { deltas, patched, slow, fallback, pending: wbPill.pending };
+    return { deltas, patched, slow, fallback, pending: WsBoardState().pending.length };
   });
   async function update(op, sheet, reset) {
     const before = await stats();
@@ -181,7 +181,7 @@ async function run(browser) {
     assert.deepEqual(errors, []);
   } catch (e) {
     console.error('view diagnostics', errors, await page.evaluate(() => ({
-      stats: window.__wsBoardJsonStats, pending: window.wbPill?.pending,
+      stats: window.__wsBoardJsonStats, pending: window.WsBoardState?.().pending,
       frames: [...document.querySelectorAll('#p1 .doc-frame')].map(f =>
         [f.dataset.docKey, f.wbViewRevision, f.wbViewState, f.wbNext, f.wbOut]),
       notices: document.querySelector('#wstoasts')?.textContent

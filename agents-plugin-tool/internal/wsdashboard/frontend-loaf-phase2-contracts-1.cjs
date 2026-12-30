@@ -376,7 +376,6 @@ test('Minor 2: real BoardViewport controller integration with inside-topic place
     anchorToolbarFace() { return null; },
     boardReadingResolve() { return null; },
     boardReadingRebase() { return null; },
-    freeFlushScrolledOutHeld() {},
     boardPending: {},
     WsCards: { isDocked: () => false, toolbar: () => null },
     wbHistory: h.window.wbHistory,

@@ -171,8 +171,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
       }
       requestAnimationFrame(sample);
     });
-    // A live board update replaces the fullscreen panel without waiting for
-    // the update pill and keeps the Mermaid frame in its maximized size.
+    // The Mermaid panel stays maximized while its live revision arrives.
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
     await page.waitForFunction(() => document.querySelector('div.entry-panel#p1[data-max]'));
     await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e2');
@@ -207,7 +206,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
       const vp = document.querySelector('.wsv-cam-viewport');
       return vp && vp.getBoundingClientRect().width >= 900;
     });
-    assert.equal(await page.locator('.wb-oq-top .oq-updates:visible').count(), 0, 'fullscreen panel update bypasses the update pill');
+    assert.deepEqual(await page.evaluate(() => WsBoardState().pending), [], 'fullscreen update is fully applied');
 
     assert.equal(await page.locator('div.entry-panel[data-max]').getAttribute('data-key'), 'entry:e2');
     // The real unified selection-note popup must retain its draft, mention,
@@ -271,24 +270,23 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
 
     await assertMermaidArticleState(frame, 'after-unmax', { expectMax: false, minWidth: 400, marker: 'Updated panel marker stays live again.' });
 
-    // Leaving fullscreen restores the normal exposed-panel deferral.
+    // Wait for the promoted frame in both ordinary and maximized topic views.
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
-    await page.waitForFunction(() => [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
-    await page.locator('.wb-oq-top .oq-updates:visible').click();
-    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 &&
+      document.querySelector('#p1 iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e5');
 
-    // A maximized topic card is not an individual panel exemption.
     await page.locator('section.topic[data-topic="fullscreen-repro"] > .tophead .d-max').dispatchEvent('click');
     await page.waitForFunction(() => document.querySelector('section.topic[data-max]'));
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
-    await page.waitForFunction(() => [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
-    assert.equal(await page.locator('section.topic[data-max]').count(), 1, 'topic card remains maximized while its update is pending');
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 &&
+      document.querySelector('#p1 iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e6');
+    assert.equal(await page.locator('section.topic[data-max] #p1').count(), 1, 'topic card remains maximized through the update');
     await page.locator('section.topic[data-max] > .tophead .d-min').dispatchEvent('click');
-    await page.locator('.wb-oq-top .oq-updates:visible').click();
     await page.locator('div.entry-panel#p1 > .entry-panel-tools > .d-max').click();
-    for (const action of ['unrelated', 'sibling']) {
-      await page.evaluate(action => fetch('/s/wbfull/update?action=' + action, { method: 'POST' }), action);
-      await page.waitForFunction(() => !!document.querySelector('div.entry-panel[data-max]'));
+    for (const [action, marker] of [['unrelated', 'section.topic[data-topic="unrelated"]'], ['sibling', '#p2[data-key="entry:e8"]']]) {
+      assert.equal(await page.evaluate(action => fetch('/s/wbfull/update?action=' + action, { method: 'POST' }).then(r => r.status), action), 204);
+      await page.locator(marker).waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#p1[data-max]').count(), 1, action + ' keeps the panel maximized');
     }
     const source = page.locator('#p1 iframe.doc-frame:not(.doc-frame-next)');
     await source.contentFrame().locator('[data-cam="zoom"]').first().evaluate(b => b.click());

@@ -206,9 +206,6 @@ function buildBootstrapScript(topicCount = 24) {
       function boardRevealInit() {}
       function boardFlushViewed() {}
       function boardKeep() { return { h: { apply: function () {}, end: function () {} }, scroller: function () { return $("bcol"); } }; }
-      function boardRecordPending() {}
-      function boardPendingBadge() {}
-      function boardHoldIndicators() {}
       function boardReturnApply() {}
       function boardApplied() {}
       function boardStageInput(x) { return x; }

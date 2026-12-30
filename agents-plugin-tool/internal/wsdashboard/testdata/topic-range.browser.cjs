@@ -153,11 +153,6 @@ function snapshot({ html, sel }) {
     assert.equal(rec.query, `name=${TOPIC}&before=141&limit=50&stubs=1`, 'up asks one page before the gap');
     const oldGap = await page.evaluateHandle(sel => document.querySelector(sel + ' .history-gap'), SEL);
     await fetch(updates);
-    const pending = page.locator('.wb-oq-top .oq-updates');
-    await Promise.race([
-      pending.waitFor({ state: 'visible' }).then(() => pending.click()),
-      page.waitForFunction(g => !g.isConnected, oldGap)
-    ]);
     await page.waitForFunction(g => !g.isConnected, oldGap);
     await page.waitForFunction(sel => /Edited range body marker/.test(document.querySelector(sel).innerHTML) ||
       [...document.querySelectorAll(sel + ' .doc-frame')].some(f => /Edited range body marker/.test(f.getAttribute('data-srcdoc') || f.getAttribute('srcdoc') || '')), SEL);

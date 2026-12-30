@@ -52,8 +52,6 @@ async function run(browser) {
     const before = await page.evaluate(() => __wsBoardJsonStats.deltas);
     assert.equal((await fetch(controls + '?op=' + op)).status, 204);
     await page.waitForFunction(n => __wsBoardJsonStats.deltas > n, before);
-    // Reading the page can stage an update behind the pill; release it.
-    await page.evaluate(() => { if (wbPill.pending) wbPill.apply(); });
   }
 
   try {
@@ -177,7 +175,7 @@ async function run(browser) {
     console.log('ask-card views ok', JSON.stringify({ cards: asks.map(a => cardKey(a.id)), folded }));
   } catch (e) {
     console.error('ask-card diagnostics', errors, JSON.stringify(await page.evaluate(() => ({
-      stats: window.__wsBoardJsonStats, pending: window.wbPill?.pending,
+      stats: window.__wsBoardJsonStats, pending: window.WsBoardState?.().pending,
       frames: [...document.querySelectorAll('.doc-frame')].map(f => [f.tagName, f.dataset.docKey, f.style.height, !!f.closest('details:not([open])')])
     })), null, 1));
     throw e;

@@ -125,7 +125,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
           assert.equal(await panel.locator('iframe').count(), 1);
         } else {
           await page.waitForFunction(() => holdProbe.resolve && holdProbe.row.hasAttribute('data-wb-held')).catch(async e => {
-            console.error('hold state', await page.evaluate(() => ({ calls: holdProbe.calls, queries: holdProbe.queries, connected: holdProbe.shell.isConnected, row: holdProbe.row.outerHTML.slice(0, 600), topic: holdProbe.section.dataset.th, live: holdProbe.section.querySelector('.history-live')?.innerHTML.slice(0, 1500), max: document.querySelectorAll('[data-max]').length, pending: window.wbPill?.pending })), errors); throw e;
+            console.error('hold state', await page.evaluate(() => ({ calls: holdProbe.calls, queries: holdProbe.queries, connected: holdProbe.shell.isConnected, row: holdProbe.row.outerHTML.slice(0, 600), topic: holdProbe.section.dataset.th, live: holdProbe.section.querySelector('.history-live')?.innerHTML.slice(0, 1500), max: document.querySelectorAll('[data-max]').length, pending: window.WsBoardState?.().pending })), errors); throw e;
           });
           assert.equal(await page.evaluate(() => holdProbe.queries.filter(q => q === 'target=' + holdProbe.id).length), 1, 'one confirming fetch per hold');
           assert.equal(await page.evaluate(() => holdProbe.shell.isConnected && holdProbe.frame === holdProbe.shell.querySelector('iframe') && !holdProbe.scrim.hidden), true, outcome + ' keeps nodes through pending lookup');

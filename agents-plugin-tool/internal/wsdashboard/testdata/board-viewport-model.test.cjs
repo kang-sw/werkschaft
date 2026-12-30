@@ -86,7 +86,6 @@ function loadController(heights, opts = {}) {
     boardReadingResolve() { return null; },
     virtualReconcile() {},
     virtualReset() {},
-    freeFlushScrolledOutHeld() {},
     BoardViewportDOM: {
       origin() { return 0; },
       scroll(c, t) { c.scrollTop = t; },

@@ -135,9 +135,6 @@ async function whole(locator) {
       await source.locator('[data-cam="zoom"]').click();
       await tab.locator('.wsv-fullscreen').waitFor();
       assert.equal((await fetch(updates)).status, 204);
-      await session.waitForFunction(() => document.querySelector('#p1')?.dataset.key === 'entry:e2' ||
-        [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
-      await session.locator('.wb-oq-top .oq-updates:visible').evaluateAll(buttons => buttons.forEach(b => b.click()));
       await session.waitForFunction(() => document.querySelector('#p1')?.dataset.key === 'entry:e2' && !document.querySelector('.doc-frame-next'));
       // ac512ac563 double-buffers replacements: take the promoted frame, not the staged or outgoing one.
       const rebound = await content(tab.locator('.wsv-fullscreen-frame:not([data-wsv-staged])[srcdoc*=\'content="entry:e2"\']'));
