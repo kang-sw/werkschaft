@@ -661,6 +661,9 @@
     "261230-feat-ws-bash-core-engine-and-mcp-tool": {
       "registered_at": "2026-12-30T08:29:39Z"
     },
+    "261230-feat-ws-fs-pipe-core-engine-and-mcp-tool": {
+      "registered_at": "2026-12-30T10:50:18Z"
+    },
     "261230-feat-ws-fs-pipe-sandboxed-text-pipeline": {
       "registered_at": "2026-12-30T10:15:03Z"
     }
