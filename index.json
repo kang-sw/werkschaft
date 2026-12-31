@@ -684,19 +684,6 @@
         }
       }
     },
-    "270101-refactor-canary135-wref-reference-summary-alloc": {
-      "registered_at": "2026-12-31T20:57:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-31T21:12:16Z",
-        "impl": {
-          "branch": "impl/develop/clump-cacti-dose"
-        }
-      }
-    },
     "270101-refactor-canary135-wsmailbox-clone-write-roots": {
       "registered_at": "2026-12-31T20:43:01Z",
       "lease": {
