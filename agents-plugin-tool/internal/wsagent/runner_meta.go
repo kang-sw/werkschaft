@@ -95,6 +95,16 @@ func (r *Runner) persistSQLiteRecord(dir string, rec Record) error {
 	if rec.SchemaVersion == 0 {
 		rec.SchemaVersion = recordSchemaVersion
 	}
+	// Baselines are immutable: every writer replaces or deletes its slice.
+	// Borrow only the current baseline, do the proof outside the lock, then
+	// recheck identity before skipping. A rebase/delete forces the normal
+	// marshal/diff path below, which always reads the current baseline.
+	r.recordBaseMu.Lock()
+	baseline := r.recordBase[rec.ReplyID]
+	r.recordBaseMu.Unlock()
+	if recordMatchesPlainJSON(rec, baseline) && r.recordBaseUnchanged(rec.ReplyID, baseline) {
+		return nil
+	}
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
@@ -130,6 +140,17 @@ func (r *Runner) persistSQLiteRecord(dir string, rec Record) error {
 		(*observe)(dir, rec)
 	}
 	return nil
+}
+
+// recordBaseUnchanged rejects replacements as well as deletion/recreation.
+// Holding baseline keeps its allocation alive, so pointer equality cannot ABA
+// through allocation reuse. No secondary per-session proof state is retained.
+func (r *Runner) recordBaseUnchanged(id string, baseline []byte) bool {
+	r.recordBaseMu.Lock()
+	defer r.recordBaseMu.Unlock()
+	current, have := r.recordBase[id]
+	return have && len(baseline) > 0 && len(current) == len(baseline) &&
+		&current[0] == &baseline[0] && bytes.Equal(current, baseline)
 }
 
 func (r *Runner) persistSQLiteHolderSeq(id, holderID string, seq uint64) error {
