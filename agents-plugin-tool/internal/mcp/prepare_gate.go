@@ -60,7 +60,7 @@ func (s *Server) prepareGate(name string, args map[string]any, key string, entry
 		modeKey = s.connectionSessionKey()
 		modeEntry, modeFound = sessionEntry{}, false
 	}
-	// Reuse prepareListed's generation-aware memo. The off path adds no config,
+	// Reuse prepareConfiguredListed's generation-aware memo. The off path adds no config,
 	// profile, ledger or daemon read after the connection's first resolution.
 	s.codeCatalog.mu.RLock()
 	memo, cached := s.codeCatalog.prepareModes[strings.TrimSpace(modeKey)]

@@ -23,7 +23,7 @@ type prepareModeMemo struct {
 }
 
 // prepareMode resolves prepare.mode for sessionKey and remembers it for
-// prepareListed. An empty key means the connection's own session, as in
+// prepareConfiguredListed. An empty key means the connection's own session, as in
 // tools/list. An unreadable or unknown value is off, so a config error never
 // exposes the tool.
 func (s *Server) prepareMode(sessionKey string) string {
@@ -66,29 +66,39 @@ func (s *Server) resolvePrepareMode(sessionKey string) string {
 }
 
 func (s *Server) prepareEnabled(sessionKey string) bool {
-	return s.prepareMode(sessionKey) != PrepareModeOff
+	return s.effectivePrepareMode(sessionKey) != PrepareModeOff
 }
 
-// prepareListed answers prepareEnabled from memory for catalog projection,
-// which runs on every response. It resolves only on a first read or after a
-// config write in this daemon; admission paths refresh it otherwise.
 func (s *Server) prepareListed(sessionKey string) bool {
+	return s.prepareEnabled(sessionKey)
+}
+
+// prepareConfiguredListed answers the stored switch from memory for catalog projection,
+// which runs on every response. It resolves only on a first read or after a
+// config write in this daemon. Capability keys apply live admission afterwards.
+func (s *Server) prepareConfiguredListed(sessionKey string) bool {
 	s.codeCatalog.mu.RLock()
 	memo, ok := s.codeCatalog.prepareModes[strings.TrimSpace(sessionKey)]
 	s.codeCatalog.mu.RUnlock()
 	if ok && memo.generation == webResearchConfigGeneration.Load() {
 		return memo.mode != PrepareModeOff
 	}
-	return s.prepareEnabled(sessionKey)
+	return s.prepareMode(sessionKey) != PrepareModeOff
 }
 
-// prepareDisabledRefusal is the off-mode refusal for a prepare call, or "".
+// prepareDisabledRefusal refuses configured-off and unavailable prepare calls
+// before dispatch side effects, preserving distinct diagnostics for each.
 func (s *Server) prepareDisabledRefusal(args map[string]any) string {
 	key, _ := args["session_key"].(string)
-	if s.prepareEnabled(key) {
-		return ""
+	configured := s.prepareMode(key)
+	if configured == PrepareModeOff {
+		return s.prepareDisabledText()
 	}
-	return s.prepareDisabledText()
+	if strings.TrimSpace(key) == "" {
+		key = s.connectionSessionKey()
+	}
+	entry, found := s.lookupSession(key)
+	return s.prepareCapabilityDiagnostic(s.livePrepareEligibilitySnapshot(key, entry, found))
 }
 
 func (s *Server) prepareDisabledText() string {
@@ -103,10 +113,10 @@ func (s *Server) handlePrepare(ctx context.Context, id json.RawMessage, args map
 		return strings.TrimSpace(value)
 	}
 	key := text("session_key")
-	mode := s.prepareMode(key)
-	if mode == PrepareModeOff {
-		return toolErrorTextResponse(id, s.prepareDisabledText())
+	if refusal := s.prepareDisabledRefusal(args); refusal != "" {
+		return toolErrorTextResponse(id, refusal)
 	}
+	mode := s.prepareMode(key)
 	call := prepareCall{key: key, intent: text("intent"), step: text("step")}
 	if call.intent == "" {
 		return toolErrorTextResponse(id, "prepare: intent is required")

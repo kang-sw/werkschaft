@@ -42,6 +42,7 @@ func prepareWireNames(t *testing.T, s *Server) map[string]bool {
 // directions, without a reconnect.
 func TestPrepareVisibilityFollowsMode(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	key := f.hosted
 	check := func(stage string, want bool) (codeCatalogKey, codeSurfaceKey) {
 		t.Helper()

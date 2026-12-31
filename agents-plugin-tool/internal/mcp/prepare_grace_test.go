@@ -34,11 +34,13 @@ func TestPrepareLegacyGraceCutoverDispatch(t *testing.T) {
 					}
 				} else {
 					// A restart is not a compaction boundary and must retain grace.
-					if _, err := RenderHostedRestoreBundle(r.s.environ(), r.s.root, HostedRender{Harness: wsagent.BackendClaude}, r.key, "restart", nil); err != nil {
+					render := HostedRender{Harness: wsagent.BackendClaude, Conversation: r.s.conversation, FileWrites: r.s.fileWrites, NativeReadsRemoved: true}
+					if _, err := RenderHostedRestoreBundle(r.s.environ(), r.s.root, render, r.key, "restart", nil); err != nil {
 						t.Fatal(err)
 					}
 					assertPrepareConfirmed(t, r.s.sessions, r.key, false, initial != "null")
-					if _, err := RenderHostedRestoreBundle(r.s.environ(), r.s.root, HostedRender{Harness: wsagent.BackendClaude, CompactionRestoreToken: "cutover"}, r.key, "compaction", nil); err != nil {
+					render.CompactionRestoreToken = "cutover"
+					if _, err := RenderHostedRestoreBundle(r.s.environ(), r.s.root, render, r.key, "compaction", nil); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -130,6 +132,7 @@ func testPrepareGraceCloneDispatch(t *testing.T, admitted bool) {
 	if !ok || clone.Key == f.srcKey {
 		t.Fatal("missing independent clone identity")
 	}
+	bindPrepareTestCapabilities(t, s, clone.Key)
 	assertPrepareConfirmed(t, s.sessions, clone.Key, false, false)
 	if admitted {
 		// The admission return proves allocation completed; assert grace both

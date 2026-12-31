@@ -153,7 +153,7 @@ func TestPrepareGatePreflightLiveEligibility(t *testing.T) {
 	if refusal, _ := r.s.prepareGate("todo.list", nil, r.key, entry, found, opts); refusal != "" {
 		t.Fatal(refusal)
 	}
-	r.s.env = newProcEnv(append(r.s.environ(), envAllowedTools+"=do,prepare,git.status"))
+	r.s.env = newProcEnv(append(r.s.environ(), envAllowedTools+"=do,prepare,fs.read,git.status"))
 	if refusal, _ := r.s.prepareGate("todo.list", nil, r.key, entry, found, opts); !strings.Contains(refusal, "prepare_ineligible:") {
 		t.Fatalf("cached U bypassed live E: %s", refusal)
 	}

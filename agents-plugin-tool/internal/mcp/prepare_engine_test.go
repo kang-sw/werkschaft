@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -541,11 +542,45 @@ type prepareRig struct {
 func newPrepareRig(t *testing.T) *prepareRig {
 	t.Helper()
 	s, key := prepareSession{mode: wsflowmode.ModeWSFlow}.open(t)
+	bindPrepareTestCapabilities(t, s, key)
 	r := &prepareRig{s: s, key: key, clock: newPrepareFakeClock(), records: newTestRecordReader()}
 	s.recordReader, s.prepareClock = r.records, r.clock
 	setPrepareSlots(t, s.sessionConfigOptions(key))
 	setPrepareMode(t, s, key, PrepareModeShadow, wsconfig.ScopeGlobal)
 	return r
+}
+
+// bindPrepareTestScratch models the daemon's binding from recorded ancestry.
+// Tests for unavailable capabilities deliberately do not call this helper.
+func bindPrepareTestScratch(t *testing.T, s *Server, key string) {
+	t.Helper()
+	root := key
+	for {
+		entry, found := s.lookupSession(root)
+		if !found {
+			t.Fatalf("scratch ancestor %q is missing", root)
+		}
+		if entry.parent == "" {
+			break
+		}
+		root = entry.parent
+	}
+	if s.fileWrites == nil {
+		s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
+	}
+	s.fileWrites.Scratch = wsfs.ScratchBinding{
+		CacheRoot:   wstestutil.CanonicalTempDir(t),
+		RootReplyID: wsmailbox.ReplyID(root), ReplyID: wsmailbox.ReplyID(key),
+	}
+}
+
+func bindPrepareTestCapabilities(t *testing.T, s *Server, key string) {
+	t.Helper()
+	bindPrepareTestScratch(t, s, key)
+	if s.conversation == "" {
+		s.conversation = wsmailbox.ReplyID(key)
+	}
+	s.nativeReadsRemoved = true
 }
 
 func (r *prepareRig) setCaller(backend, model string) {
@@ -1356,6 +1391,7 @@ func TestPrepareRunnerSharedAcrossServers(t *testing.T) {
 func TestPrepareVisibilityMemoIsBounded(t *testing.T) {
 	t.Parallel()
 	s, key := prepareSession{mode: wsflowmode.ModeWSFlow}.open(t)
+	bindPrepareTestCapabilities(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeShadow, wsconfig.ScopeGlobal)
 	s.codeCatalog.mu.Lock()
 	s.codeCatalog.prepareModes = map[string]prepareModeMemo{}

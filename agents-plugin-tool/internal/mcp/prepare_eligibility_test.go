@@ -18,16 +18,17 @@ func TestPrepareEffectiveModeCapabilities(t *testing.T) {
 		for _, capability := range []string{"enabled", "code-off", "missing-do", "missing-prepare", "companion"} {
 			t.Run(configured+"/"+capability, func(t *testing.T) {
 				s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+				bindPrepareTestCapabilities(t, s, f.hosted)
 				if capability == "code-off" {
 					setPrepareConfig(t, s, f.hosted, wsconfig.ItemMCPCodeMode+".all", "off")
 				} else {
 					enableCatalogMode(t, s, f.hosted)
 				}
 				if capability == "missing-do" {
-					s.env = newProcEnv(append(s.environ(), envAllowedTools+"=prepare,git.status"))
+					s.env = newProcEnv(append(s.environ(), envAllowedTools+"=prepare,fs.read,git.status"))
 				}
 				if capability == "missing-prepare" {
-					s.env = newProcEnv(append(s.environ(), envAllowedTools+"=do,git.status"))
+					s.env = newProcEnv(append(s.environ(), envAllowedTools+"=do,fs.read,git.status"))
 				}
 				setPrepareMode(t, s, f.hosted, configured, wsconfig.ScopeSession)
 				entry, found := s.lookupSession(f.hosted)
@@ -41,7 +42,11 @@ func TestPrepareEffectiveModeCapabilities(t *testing.T) {
 				if degraded {
 					want = PrepareModeShadow
 				}
-				if got != want || (diagnostic != "") != degraded {
+				unavailable := capability == "companion" && configured != PrepareModeOff
+				if unavailable {
+					want = PrepareModeOff
+				}
+				if got != want || (diagnostic != "") != (degraded || unavailable) {
 					t.Fatalf("effective=%s diagnostic=%q, want=%s degraded=%v", got, diagnostic, want, degraded)
 				}
 				if capability != "companion" && s.effectivePrepareMode(f.hosted) != want {
@@ -57,6 +62,7 @@ func TestPrepareEffectiveModeCapabilities(t *testing.T) {
 
 func TestPrepareEffectiveModeLiveConfigAndKeyless(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	if got := s.effectivePrepareMode(""); got != PrepareModeEnforce {
@@ -90,11 +96,13 @@ func TestPrepareEffectiveModeDiagnostic(t *testing.T) {
 
 func TestPrepareEligibilityNativeAutoAndEnvelopes(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeSession)
 	s.execCutover = wsagent.BackendClaude
 	s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
 	s.fileWrites = &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite}
+	bindPrepareTestScratch(t, s, f.hosted)
 	s.approvalStrategy = func() string { return string(wsagent.ApprovalStrategyNativeAuto) }
 	entry, found := s.lookupSession(f.hosted)
 	snapshot := s.livePrepareEligibilitySnapshot(f.hosted, entry, found)
@@ -134,6 +142,7 @@ func TestPrepareEligibilityNativeAutoAndEnvelopes(t *testing.T) {
 func TestPrepareEligibilityReadOnlyDoesNotBecomeDirect(t *testing.T) {
 	w := werkHelloEnvWorker(t)
 	s := w.worker
+	bindPrepareTestScratch(t, s, w.key)
 	setPrepareMode(t, s, w.key, PrepareModeEnforce, wsconfig.ScopeSession)
 	entry, found := s.lookupSession(w.key)
 	snapshot := s.livePrepareEligibilitySnapshot(w.key, entry, found)
@@ -234,6 +243,7 @@ func TestPrepareEligibilitySnapshotDoesNotPrepare(t *testing.T) {
 
 func TestPrepareEligibilityConversationLive(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeShadow, wsconfig.ScopeSession)
 	host := &fakeConvHost{}
@@ -264,6 +274,7 @@ func TestPrepareEligibilityConversationLive(t *testing.T) {
 
 func TestPrepareEffectiveModeUntrustedRouterKey(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	key := "router_unknown"
@@ -339,6 +350,7 @@ func TestPrepareEligibilityDiscoveryDirectReads(t *testing.T) {
 			enableCatalogMode(t, s, f.hosted)
 			setPrepareMode(t, s, f.hosted, mode, wsconfig.ScopeSession)
 			s.execCutover, s.fileWrites, s.nativeReadsRemoved = "", nil, false
+			bindPrepareTestScratch(t, s, f.hosted)
 			entry, found := s.lookupSession(f.hosted)
 			if s.fsReadDirectForRole(entry) || !s.fsReadInnerForRole(entry) {
 				t.Fatal("fixture must admit inner reads only")

@@ -305,6 +305,7 @@ func TestPrepareResetConfirmation(t *testing.T) {
 
 func TestPrepareLegacyGraceDuplicateResetConfirmsWithoutNewEpoch(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeShadow, wsconfig.ScopeGlobal)
 	if _, _, err := s.resetPrepareLedger(key, "same-handoff"); err != nil {

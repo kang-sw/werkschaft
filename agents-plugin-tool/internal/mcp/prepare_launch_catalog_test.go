@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
@@ -94,6 +95,7 @@ func TestPrepareLaunchCatalogRenderAndRestore(t *testing.T) {
 						Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands,
 						ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools,
 						Conversation: s.conversation, Records: records, Worker: role != "Lead", WorkerForwards: role != "Lead",
+						FileWrites: &wsfs.FileWriteSession{Scratch: s.fileWrites.Scratch},
 					}
 					strategy := wsagent.ApprovalStrategyManual
 					if native {

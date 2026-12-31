@@ -15,7 +15,7 @@ func (s *Server) effectivePrepareMode(key string) string {
 		key = s.connectionSessionKey()
 	}
 	configured := s.prepareMode(key)
-	if configured != PrepareModeEnforce && configured != PrepareModeWarn {
+	if configured == PrepareModeOff {
 		return configured
 	}
 	entry, found := s.lookupSession(key)
@@ -24,9 +24,22 @@ func (s *Server) effectivePrepareMode(key string) string {
 }
 
 // effectivePrepareModeFor also supplies handlePrepare's model-visible
-// degradation diagnostic. Later gate, latch, mint/reset, and render consumers
-// must reuse it rather than testing the stored switch independently.
+// degradation diagnostic. Live gate, latch, reset, and render consumers must
+// reuse it; pending mints resolve only enforce intent via preparePolicyModeFor.
 func (s *Server) effectivePrepareModeFor(snapshot prepareEligibilitySnapshot, configured string) (string, string) {
+	if configured == PrepareModeOff {
+		return configured, ""
+	}
+	if diagnostic := s.prepareCapabilityDiagnostic(snapshot); diagnostic != "" {
+		return PrepareModeOff, diagnostic
+	}
+	return s.preparePolicyModeFor(snapshot, configured)
+}
+
+// preparePolicyModeFor resolves enforce intent, including for a pending mint
+// before the daemon can expose its live read/scratch binding. It grants no
+// availability: live admission always uses effectivePrepareModeFor above.
+func (s *Server) preparePolicyModeFor(snapshot prepareEligibilitySnapshot, configured string) (string, string) {
 	if configured != PrepareModeEnforce && configured != PrepareModeWarn {
 		return configured, ""
 	}
@@ -40,7 +53,7 @@ func (s *Server) effectivePrepareModeFor(snapshot prepareEligibilitySnapshot, co
 		reason = "code_mode_bypass"
 	case !s.sessionToolEligibility(snapshot, "do").Eligible:
 		reason = "do_ineligible"
-	case !s.sessionToolEligibility(snapshot, prepareTool).Eligible:
+	case !s.sessionToolPolicyEligibilityForDispatch(snapshot, prepareTool, false).Eligible:
 		reason = "prepare_ineligible"
 	}
 	if reason == "" {

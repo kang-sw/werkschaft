@@ -15,6 +15,7 @@ import (
 
 func TestPrepareListingExternalExplicitKeyStable(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	if s.connectionSessionKey() != "" {
@@ -97,6 +98,7 @@ func TestPrepareListingWorkerInnerReadsOnly(t *testing.T) {
 
 func TestPrepareListingAuxiliaryReadAuthorityShapes(t *testing.T) {
 	s, lead := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, lead)
 	enableCatalogMode(t, s, lead)
 	setPrepareMode(t, s, lead, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	key, err := s.sessions.mint(s.root, roleLeaf, "")
@@ -104,19 +106,20 @@ func TestPrepareListingAuxiliaryReadAuthorityShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry, found := s.lookupSession(key)
-	s.conversation = "worker"
+	s.conversation, s.nativeReadsRemoved = "worker", false
 	innerOnly, _ := s.prepareListingFor(key, entry, found)
 	innerBlock, innerHash, _ := s.codeModeCatalog(key, entry, found)
 	s.conversation = ""
-	unavailable, _ := s.prepareListingFor(key, entry, found)
-	if !reflect.DeepEqual(innerOnly.directNames, unavailable.directNames) {
-		t.Fatal("fixture requires identical direct sets")
+	unavailable, narrowed := s.prepareListingFor(key, entry, found)
+	if narrowed || unavailable.directNames[prepareTool] {
+		t.Fatal("unavailable reads retained prepare projection")
 	}
 	if !discoveryToolNames(innerOnly.catalog)["fs.read"] || discoveryToolNames(unavailable.catalog)["fs.read"] {
 		t.Fatal("auxiliary cache coalesced distinct inner read authority")
 	}
-	if block, _, _ := s.codeModeCatalog(key, entry, found); strings.Contains(block, "function read(") {
-		t.Fatal("unavailable read inherited an inner catalog declaration")
+	if ck, sk := s.codeModeCapabilityKeys(key, entry, found); ck.PrepareEnabled || sk.PrepareEnabled ||
+		discoveryToolNames(s.codeModeVisibleTools(key, entry, found, ck, sk))["fs.read"] {
+		t.Fatal("unavailable read retained preparation or inner read eligibility")
 	}
 	s.conversation, s.nativeReadsRemoved = "worker", true
 	direct, _ := s.prepareListingFor(key, entry, found)
@@ -130,13 +133,14 @@ func TestPrepareListingAuxiliaryReadAuthorityShapes(t *testing.T) {
 	if block, hash, _ := s.codeModeCatalog(key, entry, found); block != innerBlock || hash != innerHash {
 		t.Fatal("restored inner authority did not reuse its catalog")
 	}
-	if len(s.prepareListing.projections) != 3 {
-		t.Fatalf("retained auxiliary shapes=%d want=3", len(s.prepareListing.projections))
+	if len(s.prepareListing.projections) != 2 {
+		t.Fatalf("retained auxiliary shapes=%d want=2", len(s.prepareListing.projections))
 	}
 }
 
 func TestPrepareListingEnforceStable(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeSession)
 	entry, found := s.lookupSession(f.hosted)
@@ -168,12 +172,14 @@ func TestPrepareListingEnforceStable(t *testing.T) {
 
 func TestPrepareListingWorkerBaselineAndReporting(t *testing.T) {
 	s, lead := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, lead)
 	enableCatalogMode(t, s, lead)
 	setPrepareMode(t, s, lead, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	s.conversation = "test"
 	s.execCutover = wsagent.BackendClaude
 	s.nativeReadsRemoved = true
 	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
+	bindPrepareTestScratch(t, s, lead)
 	entry, found := s.lookupSession(lead)
 	if _, enforce := s.prepareListingFor(lead, entry, found); !enforce {
 		t.Fatal("lead did not latch enforce")
@@ -218,11 +224,13 @@ func TestPrepareListingWorkerBaselineAndReporting(t *testing.T) {
 
 func TestPrepareListingNativeAutoDirect(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeSession)
 	s.execCutover = wsagent.BackendClaude
 	s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
 	s.fileWrites = &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite}
+	bindPrepareTestScratch(t, s, f.hosted)
 	s.approvalStrategy = func() string { return string(wsagent.ApprovalStrategyNativeAuto) }
 	entry, found := s.lookupSession(f.hosted)
 	projection, enforce := s.prepareListingFor(f.hosted, entry, found)
@@ -251,6 +259,7 @@ func TestPrepareListingNativeAutoDirect(t *testing.T) {
 
 func TestPrepareListingBoundedIdentityCache(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	s.env = newProcEnv(append(s.environ(), wsagent.EnvAgentSessionKey+"="+key))
@@ -274,6 +283,7 @@ func TestPrepareListingBoundedIdentityCache(t *testing.T) {
 
 func TestPrepareDocLockedSchemasAndLiveMode(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeSession)
 	if _, err := s.sessions.updatePrepareLedger(f.hosted, func(l *PrepareLedger) error {
@@ -325,6 +335,7 @@ func TestPrepareDocLockedSchemasAndLiveMode(t *testing.T) {
 
 func TestPrepareRoleTier0ReadOnly(t *testing.T) {
 	s, lead := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, lead)
 	enableCatalogMode(t, s, lead)
 	setPrepareMode(t, s, lead, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	key, err := s.sessions.mint(s.root, roleLeaf, lead)
@@ -334,6 +345,7 @@ func TestPrepareRoleTier0ReadOnly(t *testing.T) {
 	s.env = newProcEnv(append(s.environ(), wsagent.EnvAgentSessionKey+"="+key, wsagent.EnvPermissionLevel+"=read-only"))
 	s.conversation, s.execCutover, s.nativeReadsRemoved = "test", wsagent.BackendClaude, true
 	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityReadOnly}
+	bindPrepareTestScratch(t, s, lead)
 	want := map[string]bool{
 		"do": true, prepareTool: true, "fs.read": true, "fs.grep": true,
 		"fs.list": true, "fs.glob": true, "code.symbols": true,
@@ -345,6 +357,7 @@ func TestPrepareRoleTier0ReadOnly(t *testing.T) {
 
 func TestPrepareDocDirectOnly(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	enableCatalogMode(t, s, f.hosted)
 	setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeSession)
 	s.execCutover = wsagent.BackendClaude
