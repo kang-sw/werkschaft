@@ -40,6 +40,10 @@ func panelReferenceKey(topic, panel string) string {
 }
 
 func referenceSummary(source string) string {
+	return referenceSummaries.get(source)
+}
+
+func uncachedReferenceSummary(source string) string {
 	source = strings.Join(strings.Fields(PlainHTML(source)), " ")
 	if utf8.RuneCountInString(source) > 480 {
 		return string([]rune(source)[:480]) + "…"
@@ -104,6 +108,16 @@ func newTextReferenceLookup(s *State) ReferenceLookup {
 // NewReferenceLookup includes closed topics and every retained entry/version.
 // It does no I/O and retains no mutable State data.
 func NewReferenceLookup(s *State) ReferenceLookup {
+	return buildReferenceLookup(s, true)
+}
+
+// Projection resolves entries by point read. Only the last version of each
+// panel can supply a surviving panel reference or topic-local alias.
+func newNonEntryReferenceLookup(s *State) ReferenceLookup {
+	return buildReferenceLookup(s, false)
+}
+
+func buildReferenceLookup(s *State, includeEntries bool) ReferenceLookup {
 	if s == nil {
 		return ReferenceLookup{}
 	}
@@ -162,19 +176,37 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 			status = "closed"
 		}
 		out[referenceKey("topic", topic.Name)] = Reference{Kind: "topic", ID: topic.Name, Label: label, Anchor: anchor, Topic: anchor, Resolved: true, Summary: referenceSummary(summary), Status: status}
-		names := make(map[string]string)
-		for _, e := range topic.Entries {
-			if e.PanelName != "" {
-				names[e.PanelID] = e.PanelName
-			}
+		type panelVersion struct {
+			name string
+			last int
 		}
-		for _, e := range topic.Entries {
+		panels := make(map[string]panelVersion)
+		for i, e := range topic.Entries {
+			if e.PanelID == "" {
+				continue
+			}
+			p := panels[e.PanelID]
+			if e.PanelName != "" {
+				p.name = e.PanelName
+			}
+			p.last = i
+			panels[e.PanelID] = p
+		}
+		// Keep traversal order even when different panels share an alias.
+		for i, e := range topic.Entries {
+			p, ok := panels[e.PanelID]
+			finalPanel := ok && p.last == i
+			if !includeEntries && !finalPanel {
+				continue
+			}
 			sum := referenceSummary(e.Recap + " " + e.Text)
-			out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true, Summary: sum, Status: status}
-			if e.PanelID != "" {
+			if includeEntries {
+				out[referenceKey("e", e.ID)] = Reference{Kind: "e", ID: e.ID, Label: e.ID, Anchor: e.ID, Topic: anchor, Resolved: true, Summary: sum, Status: status}
+			}
+			if finalPanel {
 				ref := Reference{Kind: "p", ID: e.PanelID, Label: e.PanelID, Anchor: e.PanelID, Topic: anchor, Resolved: true, Summary: sum, Status: status}
 				out[referenceKey("p", e.PanelID)] = ref
-				if name := names[e.PanelID]; name != "" {
+				if name := p.name; name != "" {
 					ref.Kind, ref.Label = "topic", label+" · "+name
 					out[panelReferenceKey(topic.Name, name)] = ref
 				}
