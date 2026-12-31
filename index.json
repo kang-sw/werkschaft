@@ -662,7 +662,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T05:06:58Z"
+        "touched_at": "2026-12-31T05:07:46Z",
+        "impl": {
+          "branch": "impl/develop/juice-bunch-poser"
+        }
       }
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
