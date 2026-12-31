@@ -699,6 +699,9 @@
     },
     "261231-refactor-canary135-backend-alloc-and-directory-churn": {
       "registered_at": "2026-12-31T14:33:47Z"
+    },
+    "261231-refactor-canary135-render-wref-cache-and-region-split": {
+      "registered_at": "2026-12-31T14:33:53Z"
     }
   }
 }
