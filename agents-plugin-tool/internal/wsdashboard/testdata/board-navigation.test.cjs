@@ -3,7 +3,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
+const { makeEl, makeTopic, loadVirtualWorld } = require('./board-virtualize-harness.cjs');
 const dashboard = readAssetSource('wsdashboard', 'dashboard.js');
+const stream = readAssetSource('wswhiteboard', 'stream.js');
 function func(source, name, indent = '  ') {
   const found = source.match(new RegExp('\\n' + indent + 'function ' + name + '\\([^\\n]*\\{[^\\n]*\\}\\n|\\n' + indent + 'function ' + name + '\\([\\s\\S]*?\\n' + indent + '\\}\\n'));
   assert.ok(found, 'missing production function ' + name);
@@ -51,7 +53,6 @@ function environment(pending) {
     grid: null, live: false, tkApi: null, effectJumpEpoch: 0,
     boardPending: pending ? { T: "edit" } : {},
     boardReleaseFrame: null, deferred: null, boardDragHeld: null, boardOverviewHeld: null, boardAfterApply: [],
-    cancelBoardJump() {},
     boardLatest: { hash: 'latest', html: {} }, boardHome() {},
     swap() {
       events.push('apply'); Object.values(nodes).forEach(n => { n.isConnected = false; }); populate();
@@ -60,7 +61,7 @@ function environment(pending) {
     loadClosed() { throw Error('applied topic must exist before closed-page lookup'); },
     go() { throw Error('not a session navigation'); }
   });
-  vm.runInContext(['boardApplyError', 'boardSwapIsolated', 'boardBindNavigation', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardOrderBatch', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardBindNavigation();', context);
+  vm.runInContext(['boardApplyError', 'boardSwapIsolated', 'boardBindNavigation', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardReturnApply', 'boardReturnEnd', 'boardFlushViewed', 'boardOrderBatch', 'boardJump', 'cancelBoardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardBindNavigation();', context);
   context.window.wbHistory = { loadTarget(root, id) {
     if (!context.ignorePendingAck) assert.equal(Object.keys(context.boardPending).length, 0, 'apply before materialization');
     events.push('load:' + id); if (nodes[id]) nodes[id].scrollIntoView(); return nodes[id] || null;
@@ -454,6 +455,172 @@ test('boardJump quiet option preserves panel folds and forwards quiet to loadTar
   assert.deepEqual(seenOpts.map(o => o && o.quiet), [true, false]);
   assert.deepEqual(seenOpts.map(o => o.keep), [true, true]);
   assert.equal(panel.open, true, 'non-quiet boardJump opens panel disclosure');
+});
+
+// Use the real admission gate, virtual cache, history claim and final landing.
+function latestJump() {
+  const { context: c, events } = environment(false);
+  const sec = makeTopic('aa');
+  const { ctx, board, bcol } = loadVirtualWorld([sec]);
+  bcol.scrollTop = 137;
+  function pair(root) {
+    const reply = makeEl('div', { class: 'wb-pair-reply', id: 'e42', 'data-entry': 'e42' });
+    root.appendChild(makeEl('div', { class: 'entry-panel' }, [makeEl('div', { class: 'entry-body' }), reply]));
+    return reply;
+  }
+  Object.assign(c, {
+    $: ctx.$, boardBoxes: () => [board], boardQ: () => [], inBoard: node => board.contains(node),
+    virtualHydrateForTarget: ctx.virtualHydrateForTarget,
+    wbPanelApi: () => ({ setOpen: () => events.push('open-panel') }),
+    targets: new Map(), seeks: new Set(), seekHold() {}, historyEpoch: 0, fetchFailures: 0,
+    rangeBoard: () => board, resume: (_, run) => run(), isStub: () => false,
+    lazyIn: () => false, deferredPending: () => [],
+    materialize(root, id) {
+      const node = root.querySelector('#' + id);
+      // The virtual DOM fixture implements add/remove but lacks the flash toggle.
+      if (node) node.classList.toggle = (name, on) => {
+        if (on) node.classList.add(name);
+        else node.classList.remove(name);
+        return on;
+      };
+      return node;
+    },
+    navigate: (node, opts) => events.push('land:' + node.id + ':' + opts.keep),
+  });
+  vm.runInContext(['valid', 'loadTarget', 'loading', 'landTarget', 'openTarget'].map(name => func(stream, name)).join(''), c);
+  c.window.WsBoardScroll = { owns: () => true, jump: () => events.push('fallback') };
+  c.window.wbHistory = {
+    loadTarget(root, id, unfold, fetched, opts) {
+      events.push('lookup:' + id + ':' + fetched);
+      return c.loadTarget(root, id, unfold, fetched, opts);
+    },
+    loading: c.loading, navigate: () => events.push('fallback'),
+  };
+  const jump = () => c.boardJump('e42', { onMiss: () => events.push('miss') });
+  return { c, ctx, sec, bcol, events, pair, jump };
+}
+
+test('boardJump reports a live terminal miss synchronously once without moving the reader', () => {
+  const { jump, bcol, events } = latestJump();
+  jump();
+  assert.deepEqual(events, ['lookup:e42:false', 'miss']);
+  assert.equal(bcol.scrollTop, 137);
+});
+
+test('boardJump hydrates a virtual paired reply and lands on the fresh band once', () => {
+  const { jump, c, ctx, sec, pair, events } = latestJump();
+  const old = pair(sec);
+  assert.equal(ctx.virtualCollapse(sec), true);
+  assert.equal(c.$('e42'), null);
+  const target = jump();
+  assert.equal(target, c.$('e42'));
+  assert.notEqual(target, old);
+  assert.ok(target.classList.contains('wb-pair-reply'));
+  assert.ok(target.classList.contains('flash'));
+  assert.deepEqual(events, ['lookup:e42:false', 'land:e42:true']);
+});
+
+for (const [outcome, after] of [
+  ['found', ['lookup:e42:true', 'land:e42:true']],
+  ['missing', ['miss']],
+  ['rejected', ['miss']],
+  ['replaced', ['lookup:e42:true', 'miss']],
+  ['cancelled', []],
+  ['superseded', ['lookup:e43:false', 'land:e43:true']],
+]) {
+  test('boardJump claims pending history and respects its outcome: ' + outcome, async () => {
+    const { jump, c, sec, pair, bcol, events } = latestJump();
+    const load = Promise.withResolvers();
+    c.lazyIn = () => true;
+    c.hydrateTarget = () => load.promise;
+    if (outcome === 'replaced') {
+      // Remove the loaded target after history resolves, before boardJump retries.
+      c.window.wbHistory.loading = id => c.loading(id).then(ok => {
+        c.$(id).remove();
+        return ok;
+      });
+    }
+    assert.equal(jump(), true);
+    assert.deepEqual(events, ['lookup:e42:false']);
+    const attempt = c.boardJump.attempt;
+    if (outcome === 'cancelled') c.cancelBoardJump();
+    if (outcome === 'superseded') {
+      sec.appendChild(makeEl('article', { id: 'e43' }));
+      c.boardJump('e43');
+    }
+    if (['found', 'replaced', 'superseded'].includes(outcome)) pair(sec);
+    if (outcome === 'rejected') load.reject(new Error('history unavailable'));
+    else load.resolve(1);
+    // Drain the load, claim and boardJump promise reactions in this turn.
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['lookup:e42:false', ...after]);
+    assert.equal(attempt.controller.signal.aborted, outcome === 'cancelled' || outcome === 'superseded');
+    assert.equal(bcol.scrollTop, 137);
+  });
+}
+
+for (const found of [true, false]) test('boardJump awaits a stub fill before landing or reporting a miss, found=' + found, async () => {
+  const { jump, c, ctx, sec, pair, events, bcol } = latestJump();
+  sec.children[1].remove();
+  sec.setAttribute('data-wb-stub', '1');
+  sec.setAttribute('data-wb-virtual', '1');
+  const fill = Promise.withResolvers();
+  Object.assign(c, {
+    boardStubs: () => [sec], topicKey: ctx.topicKey, stubState: null, stubLoadingApply() {},
+    boardStubLoadAll: () => fill.promise, stubFlushAsync: () => Promise.resolve(0),
+  });
+  c.BoardViewport.generation = () => 1;
+  vm.runInContext(['stubSt', 'stubSession', 'stubCurrent', 'stubAttemptAlive', 'stubLoading', 'boardStubWait']
+    .map(name => func(dashboard, name)).join(''), c);
+  assert.equal(jump(), true);
+  assert.deepEqual(events, ['lookup:e42:false']);
+  assert.equal(c.stubState.loading, 1);
+  if (found) {
+    const incoming = makeTopic('aa');
+    pair(incoming);
+    assert.equal(ctx.virtualInstallStub('aa', incoming), true);
+    fill.resolve(1);
+  } else fill.reject(new Error('stub unavailable'));
+  await c.stubState.wait;
+  assert.equal(c.stubState.loading, 0);
+  assert.equal(c.boardJump.attempt.stubPending, 0);
+  assert.deepEqual(events, found ? ['lookup:e42:false', 'lookup:e42:false', 'land:e42:true'] : ['lookup:e42:false', 'miss']);
+  assert.equal(bcol.scrollTop, 137);
+});
+
+test('boardJump defers a closed-page miss until the failed request releases its cursor', async () => {
+  const { jump, c, events, bcol } = latestJump();
+  const more = makeEl('button', { 'data-closed-next': '10' });
+  const page = Promise.withResolvers();
+  c.boardQ = selector => selector === 'button.closed-more[data-closed-next]' ? [more] : [];
+  c.boardImageStamp = () => 1;
+  c.boardSwapGen = 1;
+  c.rid = 'session';
+  c.fetch = c.window.fetch = () => page.promise;
+  vm.runInContext(func(dashboard, 'loadClosed'), c);
+  assert.equal(jump(), true);
+  assert.equal(more.disabled, true);
+  assert.deepEqual(events, ['lookup:e42:false']);
+  page.resolve({ ok: false, status: 503 });
+  await more.wbClosedLoad;
+  assert.equal(more.disabled, false);
+  assert.deepEqual(events, ['lookup:e42:false', 'miss']);
+  assert.equal(bcol.scrollTop, 137);
+});
+
+test('boardJump keeps a held miss silent and drops the superseded destination on gate release', () => {
+  const { jump, c, sec, events } = latestJump();
+  let holding = true;
+  const callbacks = [];
+  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
+  assert.equal(jump(), true);
+  sec.appendChild(makeEl('article', { id: 'e43' }));
+  c.boardJump('e43');
+  assert.equal(callbacks.length, 1);
+  assert.deepEqual(events, []);
+  holding = false;
+  callbacks[0]();
+  assert.deepEqual(events, ['lookup:e43:false', 'land:e43:true']);
 });
 
 test('explicit recap resolves its applied topic before materializing the target', () => {

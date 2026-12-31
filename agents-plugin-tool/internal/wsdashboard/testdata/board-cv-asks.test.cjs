@@ -1,8 +1,8 @@
 'use strict';
 // Safari stopped painting .wb-asks policy cards once data-wbcv put them under
 // content-visibility: auto; cvWatch must never stamp them. The open-question
-// jump bar (.wb-pg-bar, a client-only sibling right before .wb-asks) sticks
-// to the scroller and is never cv-managed either.
+// jump bar and the latest-message footer sentinel are client-only siblings
+// that must also stay outside content-visibility management.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -77,6 +77,14 @@ test('cvWatch never observes or stamps the .wb-pg-bar jump bar', () => {
   assert.ok(!observed.includes(bar), '.wb-pg-bar never observed');
   assert.ok(observed.includes(stream));
   assert.equal('data-wbcv' in bar.attrs, false, '.wb-pg-bar never stamped');
+  assert.equal(stream.attrs['data-wbcv'], '');
+});
+
+test('cvWatch clears the no-editor sentinel and ignores stale resize reports', () => {
+  const end = el(['wb-pg-end', 'wb-pg-ui'], { 'data-wbcv': '' });
+  const stream = el(['tbody', 'topic-stream']);
+  assert.deepEqual(run([stream, end], [stream, end]), [stream]);
+  assert.equal('data-wbcv' in end.attrs, false);
   assert.equal(stream.attrs['data-wbcv'], '');
 });
 
