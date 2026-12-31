@@ -237,6 +237,12 @@ func projectUserBlocks(text string) []userBlockProjection {
 		}
 		return p
 	}
+	// Without a user envelope the scanner may have trimmed legacy prose or
+	// split a quoted cron tag mid-line. Only trust distinct, line-separated
+	// spans here. Otherwise match against the original bytes exactly once.
+	if !enveloped && !separateVerbatimBlocks(text, blocks) {
+		return []userBlockProjection{project(wsinbox.UserMessage{Text: text})}
+	}
 	hasSystems := false
 	for _, b := range blocks {
 		p := project(b)
@@ -250,6 +256,25 @@ func projectUserBlocks(text string) []userBlockProjection {
 		return []userBlockProjection{project(wsinbox.UserMessage{Text: text})}
 	}
 	return out
+}
+
+func separateVerbatimBlocks(text string, blocks []wsinbox.UserMessage) bool {
+	if len(blocks) < 2 {
+		return false
+	}
+	for i, b := range blocks {
+		if i > 0 {
+			if !strings.HasPrefix(text, "\n") {
+				return false
+			}
+			text = strings.TrimLeft(text, "\n")
+		}
+		var ok bool
+		if text, ok = strings.CutPrefix(text, b.Text); !ok {
+			return false
+		}
+	}
+	return text == ""
 }
 
 // splitUserEntries keeps one stream root and direct user-bubble siblings.
