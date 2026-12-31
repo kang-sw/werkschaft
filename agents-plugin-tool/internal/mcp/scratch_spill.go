@@ -39,7 +39,11 @@ func writeScratchSpill(scratch wsfs.ScratchBinding, subdir, name string, content
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
 	_, werr := tmp.Write(content)
 	if cerr := tmp.Close(); werr == nil {
 		werr = cerr
