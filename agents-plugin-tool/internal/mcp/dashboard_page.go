@@ -143,10 +143,11 @@ type boardRender struct {
 // (boardMemoBase) and every file the render named still stamps the same
 // (wsdashboard.StampWatched).
 type boardMemo struct {
-	mu          sync.Mutex
-	entries     map[string]boardMemoEntry
-	jsonEntries map[string]boardJSONMemoEntry
-	nodes       boardNodeCache
+	mu           sync.Mutex
+	entries      map[string]boardMemoEntry
+	jsonEntries  map[string]boardJSONMemoEntry
+	ticketStamps map[string]*boardTicketStamp
+	nodes        boardNodeCache
 	// observe is an opt-in test probe, installed before reads.
 	observe      func(string)
 	agentSources boardAgentSources
@@ -165,6 +166,8 @@ type boardMemo struct {
 type boardMemoEntry struct {
 	base  string
 	stamp string
+	// ticketStamp is captured before rendering, never refreshed at publication.
+	ticketStamp string
 	// stampOK is false when the stamp was taken over another watch list
 	// than this render's: the next read renders again.
 	stampOK bool
@@ -245,7 +248,8 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 	var stamp string
 	if had {
 		stamp = boardWatchStamp(prev.board.watch)
-		if prev.base == base && prev.stampOK && stamp == prev.stamp && src.BoardAgentStamp(replyID, prev.board.agents) == prev.board.agentStamp {
+		ticketsCurrent := prev.ticketStamp == "" || m.ticketDirectoryStamp(record.Root, boardTicketDirectoryStamp) == prev.ticketStamp
+		if prev.base == base && prev.stampOK && stamp == prev.stamp && ticketsCurrent && src.BoardAgentStamp(replyID, prev.board.agents) == prev.board.agentStamp {
 			decision = "hit"
 			return prev.board, true
 		}
@@ -261,6 +265,9 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 	// or reads an image; never complete an incomplete stamp after those reads.
 	candidates := boardWatchCandidates(record.Root, images)
 	for i := range candidates {
+		if candidates[i].tickets {
+			candidates[i].ticketStamp = m.ticketDirectoryStamp(record.Root, boardTicketDirectoryStamp)
+		}
 		if had && slices.Equal(candidates[i].paths, prev.board.watch) {
 			candidates[i].stamp = stamp
 		} else {
@@ -275,7 +282,7 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 		// rendering may repeat paths, but must not introduce another dependency.
 		discovered, discoveredOK = matchingBoardWatch(candidates, out.externalWatch)
 		if discoveredOK {
-			shared = sharedBase + discovered.stamp
+			shared = sharedBase + discovered.stamp + discovered.ticketStamp
 		}
 		checked := len(out.externalWatch)
 		return func(id, revision string, render func() (wswhiteboard.TopicUnit, error)) (wswhiteboard.TopicUnit, error) {
@@ -323,7 +330,7 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 		// shared stamp must never bless stale units on a subsequent render.
 		shared, topics = "", nil
 	}
-	entry := boardMemoEntry{base: base, board: board, stamp: discovered.stamp, stampOK: stampOK, shared: shared, topics: topics}
+	entry := boardMemoEntry{base: base, board: board, stamp: discovered.stamp, ticketStamp: discovered.ticketStamp, stampOK: stampOK, shared: shared, topics: topics}
 	if m.beforeStore != nil {
 		m.beforeStore()
 	}

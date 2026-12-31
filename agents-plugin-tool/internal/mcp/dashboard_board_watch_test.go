@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -298,5 +299,147 @@ func TestDashboardBoardWatchSetMismatchFailsClosed(t *testing.T) {
 	slices.Reverse(withTickets)
 	if _, ok := matchingBoardWatch(candidates, withTickets); !ok {
 		t.Fatal("complete reordered ticket and image watch set rejected")
+	}
+}
+
+func TestDashboardBoardWatchWarmTicketMoveAndNudge(t *testing.T) {
+	for _, projected := range []bool{true, false} {
+		for _, waitingOnly := range []bool{false, true} {
+			for _, sweep := range []bool{false, true} {
+				t.Run(fmt.Sprintf("projected=%t/waitingOnly=%t/sweep=%t", projected, waitingOnly, sweep), func(t *testing.T) {
+					f, src, read := dashboardBoardWatchFixture(t, projected)
+					const stem = "261231-feat-warm-ticket-move"
+					writeTicket(t, f.root, "ready", stem, "Warm ticket")
+					command := `<wb:topic name="ticket" tickets="` + stem + `"><wb:body>linked ticket</wb:body></wb:topic>`
+					to, want := "idea", `data-ticket="`+stem+`" data-status="idea"`
+					if waitingOnly {
+						command = `<wb:topic name="ticket"><wb:body>waiting ticket</wb:body><wb:state value="waiting" on="ticket:` + stem + `"/></wb:topic>`
+						to, want = ".done", `data-waiting-ready="true"`
+					}
+					f.update(t, command)
+					reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+					refresh := func() {
+						t.Helper()
+						if sweep {
+							if _, ok, err := src.ReadSessionSweep(reg, &wsdashboard.RefreshSweep{}); !ok || err != nil {
+								t.Fatalf("session sweep: found=%t err=%v", ok, err)
+							}
+						} else {
+							readFingerprint(t, src, reg)
+						}
+					}
+					first := read()
+					if hit := read(); boardRenders(src) != 1 || topicRenderCounts(src)["ticket"] != 1 || hit.units != first.units {
+						t.Fatal("cold ticket board did not hit after one render")
+					}
+					before := dashboardBoardWatchMemo(t, src)
+					refresh()
+					if hit := read(); boardRenders(src) != 1 || topicRenderCounts(src)["ticket"] != 1 || hit.units != first.units {
+						t.Fatal("unchanged authoritative refresh rebuilt the warm ticket board")
+					}
+					base := filepath.Join(f.root, filepath.FromSlash(wsdoc.TicketsDir))
+					dest := filepath.Join(base, to, stem+".md")
+					if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(filepath.Join(base, "ready", stem+".md"), dest); err != nil {
+						t.Fatal(err)
+					}
+					// The completed move and authoritative refresh are the causal
+					// boundaries: read immediately without advancing watch caches.
+					refresh()
+					fresh := read()
+					entry := dashboardBoardWatchMemo(t, src)
+					if boardRenders(src) != 2 || topicRenderCounts(src)["ticket"] != 2 ||
+						!strings.Contains(string(fresh.units.HTML("")), want) ||
+						!strings.Contains(string(entry.topics["ticket"].unit.HTML), want) {
+						t.Fatal("authoritative ticket move was hidden by the board or topic memo")
+					}
+					if before.ticketStamp == "" || before.ticketStamp == entry.ticketStamp || before.shared == entry.shared {
+						t.Fatal("refreshed ticket evidence did not change both memo keys")
+					}
+					refresh()
+					if hit := read(); boardRenders(src) != 2 || topicRenderCounts(src)["ticket"] != 2 || hit.units != fresh.units {
+						t.Fatal("unchanged nudge after the move rebuilt the board or topic")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestDashboardBoardWatchTicketMoveAfterDependentReads(t *testing.T) {
+	for _, projected := range []bool{true, false} {
+		t.Run(fmt.Sprintf("projected=%t", projected), func(t *testing.T) {
+			f, src, read := dashboardBoardWatchFixture(t, projected)
+			const stem = "261231-feat-ticket-read-race"
+			writeTicket(t, f.root, "ready", stem, "Ticket race")
+			f.update(t, `<wb:topic name="ticket" tickets="`+stem+`"><wb:body>ticket race</wb:body></wb:topic>`)
+			reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+			beforeStamp := src.boards.ticketDirectoryStamp(f.root, boardTicketDirectoryStamp)
+			hookCalls := 0
+			src.boards.afterDependentReads = func() {
+				hookCalls++
+				if hookCalls != 1 {
+					t.Fatal("ticket mutation hook ran more than once")
+				}
+				base := filepath.Join(f.root, filepath.FromSlash(wsdoc.TicketsDir))
+				if err := os.MkdirAll(filepath.Join(base, "idea"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(base, "ready", stem+".md"), filepath.Join(base, "idea", stem+".md")); err != nil {
+					t.Fatal(err)
+				}
+				readFingerprint(t, src, reg)
+			}
+			stale := read()
+			src.boards.afterDependentReads = nil
+			entry := dashboardBoardWatchMemo(t, src)
+			if hookCalls != 1 || !strings.Contains(string(stale.units.HTML("")), `data-status="ready"`) || entry.ticketStamp != beforeStamp {
+				t.Fatal("in-flight ticket HTML was not retained with its pre-render evidence")
+			}
+			fresh := read()
+			if boardRenders(src) != 2 || topicRenderCounts(src)["ticket"] != 2 ||
+				!strings.Contains(string(fresh.units.HTML("")), `data-status="idea"`) {
+				t.Fatal("nudge during rendering blessed stale board or topic HTML")
+			}
+			if hit := read(); boardRenders(src) != 2 || hit.units != fresh.units {
+				t.Fatal("ticket race refresh did not settle to a hit")
+			}
+		})
+	}
+}
+
+func TestDashboardBoardWatchTicketStampInvalidation(t *testing.T) {
+	var memo boardMemo
+	reads := 0
+	fresh := func(string) string {
+		reads++
+		return "fresh"
+	}
+	// Re-enter at the metadata-read boundary. This models the exact ordering
+	// of a held pre-nudge calculation finishing after a newer one publishes,
+	// and also proves neither shared-map nor detached-slot locks block it.
+	stale := memo.ticketDirectoryStamp("root", func(root string) string {
+		reads++
+		memo.invalidateTicketDirectoryStamp(root)
+		if got := memo.ticketDirectoryStamp(root, fresh); got != "fresh" {
+			t.Fatalf("post-nudge stamp=%q", got)
+		}
+		return "stale"
+	})
+	if stale != "stale" || memo.ticketDirectoryStamp("root", fresh) != "fresh" || reads != 2 {
+		t.Fatalf("detached calculation republished stale evidence: reads=%d", reads)
+	}
+	// Expire only the slot's clock evidence, without waiting on elapsed time.
+	memo.ticketStamps["root"].at = time.Time{}
+	if got := memo.ticketDirectoryStamp("root", fresh); got != "fresh" || reads != 3 {
+		t.Fatalf("expired stamp did not revalidate: stamp=%q reads=%d", got, reads)
+	}
+	for i := 0; i < boardMemoMax+1; i++ {
+		memo.ticketDirectoryStamp(fmt.Sprint(i), fresh)
+		if len(memo.ticketStamps) > boardMemoMax {
+			t.Fatal("ticket stamp roots exceeded the board memo bound")
+		}
 	}
 }
