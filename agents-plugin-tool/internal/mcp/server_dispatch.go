@@ -665,6 +665,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.leadDelegationRefusal(params.Name, params.Arguments, params.Meta); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if s.routerExplore && s.routerBoard == nil && wsagent.IsRouterLeadReadTool(params.Name) {
+		return s.handleRouterLeadRead(ctx, req.ID, params.Name, params.Arguments)
+	}
 
 	// Successful board and panel writes wake the served page.
 	if dashboardNudgingTool(params.Name) {

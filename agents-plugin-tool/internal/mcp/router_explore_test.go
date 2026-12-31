@@ -276,12 +276,15 @@ func TestRouterExplorePrivateSession(t *testing.T) {
 		if _, failed := rigStudioCallTool(t, s, "git.status", map[string]any{"session_key": key}); !failed {
 			t.Fatal("independent or retired server used the raw key")
 		}
+		for _, tool := range routerLeadReadNames {
+			routerLeadReadCall(t, s, f.key, tool, map[string]any{}, true)
+		}
 	}
 	checkAbsent()
 	s := connect(h.Conversation, true)
-	// The production launch allowlist also carries the plain explorer's
-	// one Lead hand-off.
-	wantCatalog := append(strings.Split(routerReadTools, ","), wsagent.RouterEscalateTool)
+	// The live runner also provides owning-Lead reads and the plain
+	// explorer's one Lead hand-off.
+	wantCatalog := append(strings.Split(routerReadTools, ","), "whiteboard.query", "agenda.list", "agent.list", wsagent.RouterEscalateTool)
 	slices.Sort(wantCatalog)
 	if names := sortedCatalogNames(listToolNames(t, s)); !slices.Equal(names, wantCatalog) {
 		t.Fatalf("explorer catalog: %v", names)

@@ -72,6 +72,10 @@ type whiteboardSlot struct {
 	rev atomic.Uint64
 	// hygieneRev mirrors HygieneRevision the same way.
 	hygieneRev atomic.Uint64
+	// The classifier reads only this immutable publication, never board or mu.
+	routerIndex atomic.Pointer[whiteboardRouterIndex]
+	// Guarded by slot.mu; retained across keyless dashboard admissions.
+	routerIndexKey string
 
 	// Guarded by mu. Exact JSON is retained for the persisted index fingerprint;
 	// unchanged reads only compare the resident board generation.
@@ -208,6 +212,7 @@ func (s *WhiteboardStores) peekHeld(root, key string, fn func(*wswhiteboard.Boar
 	defer slot.mu.Unlock()
 	board := slot.board
 	if board != nil {
+		slot.setRouterIndexKey(key)
 		fn(board)
 	}
 	s.release(dir, slot, board != nil)
@@ -299,6 +304,7 @@ func (s *WhiteboardStores) admit(dir, root, key string, legacy legacyBoardReader
 	if closed {
 		return errWhiteboardDraining
 	}
+	slot.setRouterIndexKey(key)
 	loaded := slot.board == nil
 	var openErr, stagedErr error
 	if loaded {
@@ -320,6 +326,8 @@ func (s *WhiteboardStores) admit(dir, root, key string, legacy legacyBoardReader
 	instance := slot.instance
 	revision, hygiene := slot.observedRevision, slot.observedHygiene
 	err := fn(slot)
+	// A replacement callback may have closed the old slot and cleared its key.
+	slot.setRouterIndexKey(key)
 	after, hygieneAfter := slot.revisions()
 	if slot.board != nil && (loaded || slot.board.Instance() != instance || after != revision || slot.indexKey == "" && key != "") {
 		s.indexRelatedAgents(dir, root, key, slot.board)
@@ -500,6 +508,8 @@ func (s *WhiteboardStores) expireSlot(dir string, slot *whiteboardSlot, capacity
 }
 
 func (s *whiteboardSlot) close() error {
+	s.routerIndex.Store(nil)
+	s.routerIndexKey = ""
 	if s.board == nil {
 		return nil
 	}

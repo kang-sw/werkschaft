@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // boardIndexFixture builds a board whose topics exercise every
@@ -692,5 +694,52 @@ func TestBoardIndexHeldItemsAndHoldInvalidation(t *testing.T) {
 	}
 	if indexItemCost(IndexItem{ID: 1, Kind: "check", Title: "One", Held: true}) <= indexItemCost(IndexItem{ID: 1, Kind: "check", Title: "One"}) {
 		t.Fatal("held item costs no budget")
+	}
+}
+
+func TestBoardIndexRevisionsTrackHoldsAndStampOnlyChanges(t *testing.T) {
+	b, _ := createHoldTestBoard(t, "<wb:topic name=\"t\"><wb:add class=\"check\"><wb:title>Check</wb:title></wb:add></wb:topic>")
+	r, h, s := b.BoardIndexRevisions()
+	if r != b.Revision() {
+		t.Fatal("index generation differs from board revision")
+	}
+	if _, err := b.SetHold(1, true); err != nil {
+		t.Fatal(err)
+	}
+	r2, h2, s2 := b.BoardIndexRevisions()
+	if r2 != r || h2 <= h || s2 != s {
+		t.Fatalf("hold signal: (%d,%d,%d) -> (%d,%d,%d)", r, h, s, r2, h2, s2)
+	}
+	hygiene := b.HygieneRevision()
+	before := b.BoardIndex(nil)
+	on := true
+	failures, err := b.ApplyStagedActions(wsinbox.StagedDelivery{
+		EntryID: "index-revisions", Quote: "private standing quote",
+		Actions: []wsinbox.StagedAction{{Kind: wsinbox.ActionTopicRubberStamp, Topic: "t", On: &on, Incarnation: b.State().LoadedAt}},
+	})
+	if err != nil || len(failures) != 0 {
+		t.Fatalf("stamp: failures=%v err=%v", failures, err)
+	}
+	assertStampSignal := func(previous uint64, stamped bool) uint64 {
+		t.Helper()
+		r3, h3, s3 := b.BoardIndexRevisions()
+		if r3 != r || h3 != h2 || s3 <= previous || b.HygieneRevision() != hygiene {
+			t.Fatalf("stamp-only signal changed board/hold/hygiene counters or stayed stale: (%d,%d,%d)", r3, h3, s3)
+		}
+		after := indexTopic(t, b.BoardIndex(nil), "t")
+		if after.RubberStamp != stamped || len(after.OpenItems) != 1 || !after.OpenItems[0].Held {
+			t.Fatalf("index not refreshed from separate counters: %+v", after)
+		}
+		return s3
+	}
+	last := assertStampSignal(s2, true)
+	b.MaskRubberStamps(true)
+	last = assertStampSignal(last, false)
+	b.MaskRubberStamps(false)
+	last = assertStampSignal(last, true)
+	b.MaskRubberStamps(false)
+	_, _, unchanged := b.BoardIndexRevisions()
+	if unchanged != last || indexTopic(t, before, "t").RubberStamp {
+		t.Fatal("no-op advanced signal or old detached index changed")
 	}
 }

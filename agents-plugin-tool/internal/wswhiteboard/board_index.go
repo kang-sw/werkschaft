@@ -80,6 +80,15 @@ func indexItemCost(i IndexItem) int {
 	return n
 }
 
+// BoardIndexRevisions identifies the resident metadata used by BoardIndex.
+// Holds and rubber stamps can change without advancing Revision. Callers
+// also compare Instance so reopening a board cannot reuse an old projection.
+func (b *BoardDB) BoardIndexRevisions() (revision, holds, rubberStamps uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return uint64(b.generation), b.holdRev, b.rubberStampRev
+}
+
 // BoardIndex returns the best boardIndexTopicLimit topics: touched topics
 // first (including closed ones), then other open topics. Within each group,
 // active implementing/researching topics lead, then latest change

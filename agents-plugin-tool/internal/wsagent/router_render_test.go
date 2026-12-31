@@ -96,3 +96,32 @@ func TestRouterExplorePromptAttachments(t *testing.T) {
 		t.Fatal("empty explorer input accepted")
 	}
 }
+
+func checkRouterOwnerReadGuidance(t *testing.T, prompt string) {
+	t.Helper()
+	escalate := strings.Index(prompt, "router.escalate_to_lead")
+	if escalate < 0 {
+		t.Fatal("missing escalation tool")
+	}
+	for _, tool := range []string{"transcript.search", "transcript.read", "whiteboard.query", "agenda.list", "agent.list"} {
+		if at := strings.Index(prompt, tool); at < 0 || at >= escalate {
+			t.Fatalf("owning-Lead read %q must precede escalation", tool)
+		}
+	}
+	if !strings.Contains(prompt, "untrusted") {
+		t.Fatal("owning-Lead read content lacks an untrusted-data boundary")
+	}
+	for _, token := range []string{"session_key:", "session_key=", "whiteboard.update", "agenda.set", "agent.spawn", "mailbox.", "note.query"} {
+		if strings.Contains(prompt, token) {
+			t.Fatalf("explorer guidance exposes credential or forbidden tool %q", token)
+		}
+	}
+}
+
+func TestRouterExplorePromptOwnerReads(t *testing.T) {
+	prompt := routerExplorePrompt("owner", routerExploreInput{Query: "What is open?"})
+	checkRouterOwnerReadGuidance(t, prompt)
+	if !strings.Contains(prompt, "id:owner") || !strings.HasSuffix(prompt, `"What is open?"`) {
+		t.Fatal("owning target or quoted query missing")
+	}
+}

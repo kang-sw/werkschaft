@@ -72,6 +72,7 @@ func newBoardRouteWithHistory(t *testing.T, target string, archive bool) *boardR
 	f.opts.Keys, f.opts.LeadKeys, f.opts.Holders = keys, keys, lifecycleHolders{}
 	f.opts.WhiteboardRevision = f.boards.Revision
 	f.opts.BoardRouter = f.boards
+	f.opts.RouterBoardIndex = f.boards
 	f.opts.ReserveWhiteboardSidecarChange = f.boards.ReserveWhiteboardSidecarChange
 	r := wsagent.NewRunner(f.opts)
 	f.host = &exploreTestHost{Runner: r}

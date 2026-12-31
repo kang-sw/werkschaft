@@ -113,6 +113,8 @@ func (s *WhiteboardStores) recoverySnapshotLocked(dir string) whiteboardRecovery
 // publishOpenedSlot establishes raw baselines before staged replay. A retained
 // mirror supplies the old hygiene epoch, never the reopened raw counter.
 func (s *WhiteboardStores) publishOpenedSlot(dir string, slot *whiteboardSlot, imported bool) {
+	// Replay staged actions before publishing classifier metadata for this open.
+	slot.routerIndex.Store(nil)
 	r, h := slot.revisions()
 	instance, full := slot.board.Instance(), slot.board.FullHistoryLoaded()
 	s.mu.Lock()
@@ -141,6 +143,7 @@ func (s *WhiteboardStores) publishOpenedSlot(dir string, slot *whiteboardSlot, i
 // publishSlot is also the fence for direct held readers and callbacks that
 // create/import a board. Read board state before taking the store lock.
 func (s *WhiteboardStores) publishSlot(dir string, slot *whiteboardSlot) {
+	slot.publishRouterIndex()
 	r, h := slot.revisions()
 	var instance uint64
 	full := false
@@ -213,6 +216,7 @@ func (s *WhiteboardStores) invalidateDirLocked(dir string) {
 	}
 	delete(s.agentRelations, dir)
 	if slot := s.slots[dir]; slot != nil {
+		slot.routerIndex.Store(nil)
 		slot.resident = whiteboardRecovery{}
 	}
 }

@@ -159,6 +159,9 @@ func (s *Server) routerTool(name string) bool {
 		}
 		return name != whiteboardExploreTool && name != "compact" && isBoardSidecarTool(name)
 	}
+	if wsagent.IsRouterLeadReadTool(name) {
+		return s.routerLeadReadAllowed(name)
+	}
 	return wsagent.IsRouterExploreTool(name)
 }
 
@@ -191,6 +194,11 @@ func (s *Server) routerExploreRefusal(name string, args map[string]any) string {
 			return "exploration keys are private to their worker"
 		}
 		return ""
+	}
+	if s.routerBoard == nil && wsagent.IsRouterLeadReadTool(name) {
+		if _, supplied := args["session_key"]; supplied {
+			return "omit session_key for owning-Lead exploration reads"
+		}
 	}
 	if !s.routerTool(name) || !s.routerExploreActive() ||
 		s.routerBoard != nil && name == "playbook.read" && args["name"] != whiteboardPlaybookName && args["name"] != whiteboardViewsPlaybookName ||

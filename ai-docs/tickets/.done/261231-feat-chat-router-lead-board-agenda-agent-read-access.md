@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: b7ca022e9009aeeb
 sage-review-completeness-reviewed: b7ca022e9009aeeb
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # User Chat Router: Read-Only Owning-Lead Whiteboard, Agenda, and Child-Status Access & Classifier Board-Index Injection
@@ -160,3 +161,13 @@ Enable the plain silent chat-router explorer (`explore:small`) to answer factual
   5. **Observer isolation and keyless publication:** Verify a plain-explorer item query leaves the owning Lead's `WhiteboardSeen` state unchanged while an ordinary Lead query retains normal observation; a keyless dashboard/staged update containing the owning Lead key in metadata cannot leak that key through `routerPrompt`'s `board_index`.
   6. **Rubber-stamp-only invalidation:** Verify an on/off or masked stamp transition refreshes the snapshot even when board and hygiene revisions are unchanged, and preserve the existing no-cold-open and index byte/topic bounds.
   7. **Settled admission and listing matrix ((10843), (10844)):** Test omitted-key admission and property-presence rejection for null/blank/own/foreign/non-string keys on each new plain-explorer owning-Lead read; preserve existing own-key/null/blank normalization tests for other plain-explorer tools and private board executors. Verify zero delegated children yields `[]` with active/idle silent explorers present, other resident and retained closed/parked children remain visible, and ordinary Lead/shared `AgentList` results and `AgentChild` wire fields remain unchanged.
+
+### Result (0f194ecd45) - 2026-12-31
+
+The plain explorer can query its owning Lead's board, agenda, and delegated children. It stays a read-only leaf. Each call verifies the live binding and current generation, rejects any supplied `session_key` on these three reads, and redacts the owner key from responses and errors. Explicit board queries retain the existing cold-open and staged replay behavior without creating absent boards or advancing the Lead's seen state. Only the redirected child list filters silent workers and vanished records. Ordinary listings and private executor key handling are unchanged.
+
+The system and turn prompts share read and escalation guidance. The tool-free classifier consumes a detached resident `board_index` of at most 15 open topics and 4096 bytes. Publication follows board, hold, and rubber-stamp changes. Consumption outside `conv.mu` masks the Lead key again for keyless updates. The provider is wired in `cmd/ws-mcp/dashboard_runner.go`, where the daemon constructs the runner. The shared child projection lives in `internal/wsagent/agent_spawn.go`. Compatibility Ledger row #159 records T0 against `v0.57.1` with no wire or durable schema changes.
+
+Targeted `GOMAXPROCS=2 go test -v -race` checks passed 721 top-level runs across MCP (110 core runs and 86 surrounding regressions), wsagent (345), wswhiteboard (140), wsdashboard (25), and cmd/ws-mcp (15). A combined MCP run exceeded the job limit, so the focused cases ran five times and surrounding regressions once. Eight static checks passed, including the wait ratchet, Windows guards, conversation locking, and harness-name guard. No new ratchet entries. Darwin, Windows amd64, and Linux amd64 `go vet ./...` and `git diff --check` passed. No Go warnings or skips. Three remote invocations each emitted one SSH transport warning.
+
+Four independent large reviewers covered `693b4c61ed..0f194ecd45`, including revocation, generation retirement, and child teardown. All recorded clean receipts with no Critical or Important findings. The fit reviewer suggested consolidating repeated owner lookups. The test reviewer noted a gap in checking fallback wording. Manual inspection confirmed the shared narrow escalation and failure fallback in both prompts. Tests cover tool order and isolation without pinning prompt phrases, per `testing.md`.

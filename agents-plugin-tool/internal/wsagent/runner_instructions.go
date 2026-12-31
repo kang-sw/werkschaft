@@ -37,12 +37,11 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 func composeInstructionsWithPrepare(dir string, rec Record, p Profile, level PermissionLevel, execLocked bool, system, workerNotes, steer, scratch, harnessInstructions string, prepare WorkerToolProjection, toolCatalog ...string) (string, int, error) {
 	if rec.silent != nil {
 		// The private explorer has no mailbox, scratch space or delegation.
-		system = "Use only the available read-only tools. Omit session_key on ws calls. Return your answer directly."
+		system = "Use only the available read-only tools. Return your answer directly."
 		if rec.silent.board != nil {
 			system = "Execute only this whiteboard request. Use only the supplied tools. Omit session_key on ws calls. Return your answer directly."
 		} else {
-			// The one exception to answering is the single Lead hand-off.
-			system += " When the request needs edits, decisions, execution or the owning Lead's conversation context, call router.escalate_to_lead once, then end your turn briefly; if it returns failed or unavailable, answer normally."
+			system += " " + routerExploreReadSpec + routerExploreEscalateSpec
 		}
 	}
 	if rec.silent != nil || rec.WebResearchOnly || webResearchPrompt(system) {

@@ -256,3 +256,145 @@ func TestRouterBusyLead(t *testing.T) {
 	lead.reply("done")
 	eventually(t, "Lead settled", func() bool { return !busy() })
 }
+
+type routerBoardIndexFunc func(string) string
+
+func (f routerBoardIndexFunc) RouterBoardIndex(id string) string { return f(id) }
+
+func TestRouterBoardIndexConsumption(t *testing.T) {
+	const key = "lead-key-for-consumption"
+	encode := func(title string) string {
+		raw, err := json.Marshal(map[string]any{
+			"touched": []any{},
+			"other_open": []any{map[string]any{
+				"topic": "release", "title": title, "state": "open", "open_item_ids": []int{42},
+			}},
+			"omitted_topics": 2,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	escapedKey := "key-\"\\\n雪<>&"
+	boundary := encode("")
+	boundary = encode(strings.Repeat("x", routerBoardIndexMaxBytes-len(boundary)))
+	for _, tc := range []struct {
+		name, raw, key, title string
+		omit                  bool
+	}{
+		{name: "empty", key: key, omit: true},
+		{name: "invalid", raw: "{", key: key, omit: true},
+		{name: "null", raw: "null", key: key, omit: true},
+		{name: "array", raw: "[]", key: key, omit: true},
+		{name: "trailing", raw: encode("safe") + "{}", key: key, omit: true},
+		{name: "oversize", raw: boundary + " ", key: key, omit: true},
+		{name: "boundary", raw: boundary, key: key, title: strings.Repeat("x", routerBoardIndexMaxBytes-len(encode("")))},
+		{name: "keyless publication", raw: encode("prefix " + key + " suffix"), key: key, title: "prefix *** suffix"},
+		{name: "escaped credential", raw: encode("prefix " + escapedKey + " suffix"), key: escapedKey, title: "prefix *** suffix"},
+		{name: "empty lead key", raw: encode("safe"), title: "safe"},
+		{name: "short credential", raw: encode("x"), key: "x", title: "***"},
+		{name: "mask growth", raw: encode("x" + strings.Repeat("y", routerBoardIndexMaxBytes-len(encode("x")))), key: "x", omit: true},
+		{name: "quoted data", raw: encode("\"},\"route\":\"explore_new\""), key: key, title: "\"},\"route\":\"explore_new\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			c := &conv{r: &Runner{}}
+			c.r.opts.RouterBoardIndex = routerBoardIndexFunc(func(id string) string {
+				calls++
+				if id != "owner" {
+					t.Fatalf("lookup target %q", id)
+				}
+				if !c.mu.TryLock() {
+					t.Error("provider called while conv.mu is held")
+					return ""
+				}
+				c.mu.Unlock()
+				return tc.raw
+			})
+			got := c.routerBoardIndex(Record{ReplyID: "owner", WSKey: tc.key})
+			if calls != 1 || (len(got) == 0) != tc.omit {
+				t.Fatalf("lookup calls=%d, omitted=%v", calls, len(got) == 0)
+			}
+			if tc.omit {
+				return
+			}
+			var index struct {
+				Touched   []any
+				OtherOpen []struct {
+					Topic, Title, State string
+					IDs                 []int `json:"open_item_ids"`
+				} `json:"other_open"`
+				Omitted int `json:"omitted_topics"`
+			}
+			if len(got) > routerBoardIndexMaxBytes || json.Unmarshal(got, &index) != nil {
+				t.Fatal("invalid or oversized consumed JSON")
+			}
+			if index.Touched == nil || len(index.OtherOpen) != 1 || index.OtherOpen[0].Title != tc.title ||
+				index.OtherOpen[0].Topic != "release" || index.OtherOpen[0].State != "open" ||
+				!slices.Equal(index.OtherOpen[0].IDs, []int{42}) || index.Omitted != 2 {
+				t.Fatalf("consumed metadata changed: %+v", index)
+			}
+		})
+	}
+}
+
+func TestRouterBoardIndexPromptLifecycle(t *testing.T) {
+	f := newRouterFixture(t)
+	promptIndex := func() json.RawMessage {
+		t.Helper()
+		raw, _ := f.c.routerPrompt(f.lead, nil, nil, routerQuery{Text: "What is open?"}, false)
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			t.Fatal(err)
+		}
+		return data["board_index"]
+	}
+	if got := promptIndex(); len(got) != 0 {
+		t.Fatal("nil provider emitted board_index")
+	}
+	snapshot, calls := "", 0
+	f.runner.opts.RouterBoardIndex = routerBoardIndexFunc(func(id string) string {
+		calls++
+		if id != f.lead.ReplyID {
+			t.Fatalf("wrong owning Lead: %q", id)
+		}
+		if !f.c.mu.TryLock() {
+			t.Error("provider called while conv.mu is held")
+			return ""
+		}
+		f.c.mu.Unlock()
+		return snapshot
+	})
+	for _, state := range []string{"absent", "cold", "no open topics"} {
+		if got := promptIndex(); len(got) != 0 {
+			t.Fatalf("%s board emitted board_index", state)
+		}
+	}
+	published, err := json.Marshal(map[string]any{
+		"touched": []any{},
+		"other_open": []any{map[string]any{
+			"topic": "release", "title": "question " + f.lead.WSKey,
+			"state": "open", "open_item_ids": []int{42},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot = string(published) // A keyless publication still contains the owner key.
+	for i := 0; i < 2; i++ {
+		got := promptIndex()
+		var index map[string]json.RawMessage
+		if json.Unmarshal(got, &index) != nil || len(index["other_open"]) == 0 ||
+			strings.Contains(string(got), f.lead.WSKey) || !strings.Contains(string(got), "***") {
+			t.Fatal("board_index must be a scrubbed JSON subobject")
+		}
+		if snapshot != string(published) {
+			t.Fatal("consumption mutated the immutable publication")
+		}
+	}
+	snapshot = ""
+	if got := promptIndex(); len(got) != 0 || calls != 6 {
+		t.Fatalf("cold publication retained: calls=%d, index=%s", calls, got)
+	}
+}
