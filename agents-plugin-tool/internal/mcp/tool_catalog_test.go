@@ -468,7 +468,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
 		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
 		board, _, _ = strings.Cut(board, "\n  }")
-		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; info?: string[]; report?: string; board_index?: Record<string, unknown> };"
+		const signature = "function execute(args: { intents: Record<string, string>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; info?: string[]; report?: string; board_index?: Record<string, unknown> };"
 		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
 			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
 		}
@@ -1002,6 +1002,13 @@ func TestWhiteboardExecutorCatalog(t *testing.T) {
 		}
 		if detail.Name != whiteboardExecuteTool {
 			continue
+		}
+		schema := tool["inputSchema"].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		intents := properties["intents"].(map[string]any)
+		additional := catalogSchemaMap(intents["additionalProperties"])
+		if intents["type"] != "object" || additional["type"] != "string" {
+			t.Fatalf("execute intents must map keys to strings: %v", intents)
 		}
 		wire, surface, err := maxToolSchemaDefinitionSize(tool)
 		if err != nil || wire > toolSchemaByteCap || detail.Tier != ToolTierCore || len(detail.Brief) > 80 {

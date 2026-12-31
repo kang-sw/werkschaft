@@ -151,7 +151,7 @@ declare namespace ws {
       /** Your ws session key. */
       session_key: string;
       /** Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions: one topic brief or one item/action per key. Maximum 24 KiB of encoded JSON. */
-      intents: object;
+      intents: Record<string, string>;
       /**
        * Default false waits up to 60 seconds. True or timeout returns in_flight with success or failure delivered by mail.
        * @default false
