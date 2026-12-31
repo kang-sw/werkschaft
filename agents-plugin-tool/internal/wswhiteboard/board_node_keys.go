@@ -179,11 +179,11 @@ func (p *pageData) nodeDependencies(name string, data any) (any, []string) {
 		switch name {
 		case "topic":
 			return struct {
-				Name, Anchor                              string
+				Name, Anchor, LatestMessageEntry          string
 				Quiet, Closed, Asks, Acks, Tickets, Ready bool
 				State                                     *TopicState
 				Diagnostic                                *StateDiagnostic
-			}{t.Name, t.Anchor, t.Quiet, t.Closed, t.AskCount() > 0, len(t.Acks) > 0, t.HasOpenTickets, t.WaitingReady, t.State, t.StateDiagnostic}, nil
+			}{t.Name, t.Anchor, t.LatestMessageEntry, t.Quiet, t.Closed, t.AskCount() > 0, len(t.Acks) > 0, t.HasOpenTickets, t.WaitingReady, t.State, t.StateDiagnostic}, nil
 		case "stream", "live":
 			return name, nil
 		case "history":
