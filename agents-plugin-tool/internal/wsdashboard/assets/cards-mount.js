@@ -783,6 +783,7 @@
     syncHoldAll: function () { bindUnheldPill(); syncHoldAll(); syncUnheldAsks(); },
     syncUnheldAsks: syncUnheldAsks,
     countTopics: countTopics,
+    syncTopicCounts: syncTopicCounts,
     onFrameWheel: onFrameWheel,
     zoomSteps: ZOOM_STEPS,
     buildZoomGroup: buildZoomGroup,

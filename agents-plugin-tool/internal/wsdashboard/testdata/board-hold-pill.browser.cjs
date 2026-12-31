@@ -37,7 +37,7 @@ async function fixture(page, documentMode) {
   assert(reset.ok(), await reset.text());
   await page.goto(origin + '/s/holdpill' + query, {waitUntil: 'domcontentloaded'});
   await page.waitForFunction(count => window.wbPill?.update && window.wbHistory &&
-    document.querySelectorAll('section.topic').length === count, keyed || documentMode ? 10 : 25);
+    document.querySelectorAll('section.topic').length === count, scenario === 'badges' ? 21 : keyed || documentMode ? 10 : 25);
   if (!(await page.locator('#bcol').isVisible())) await page.locator('#conv-right-group [data-cv-right="board"]').click();
   await page.waitForFunction(keyed => window.WsBoardState?.().latestHash &&
     (!keyed || WsBoardState().jsonStats.snapshots === 1), keyed);
@@ -115,7 +115,7 @@ async function fixture(page, documentMode) {
       page.on('pageerror', e => report.errors.push(`${id}: ${e.stack || e}`));
       const env = await fixture(page, documentMode);
       if (keyed) {
-        const live = require('./board-live-topics.browser.cjs');
+        const live = scenario === 'badges' ? require('./board-inline-badge-sync.browser.cjs') : require('./board-live-topics.browser.cjs');
         await live[scenario](env);
         if (scenario === 'editors') {
           // A genuine stream interruption still drives the connection indicator.

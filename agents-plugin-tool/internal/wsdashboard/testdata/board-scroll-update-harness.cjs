@@ -185,7 +185,7 @@ function createWorld(count = 24, options = {}) {
   const history = { ...c.kit, init() {}, restore() {}, capture: () => [], prepare() {}, refreshImages() {} };
   c.wbHistory = history;
   vm.runInContext(fn('cards-toolbar.js', 'settle'), c);
-  c.WsCards = { toolbar: () => null, isDocked: n => !!n?.closest('.gal-pbody'), docked: () => [], dragging: () => false, decorate() {},
+  c.WsCards = { syncTopicCounts() {}, toolbar: () => null, isDocked: n => !!n?.closest('.gal-pbody'), docked: () => [], dragging: () => false, decorate() {},
     weave: want => ({ board: want, pins: [] }), settle: (n, p) => c.settle(n, p.board, node => !!p.fixed?.has(node)),
   };
   c.anchorInit();

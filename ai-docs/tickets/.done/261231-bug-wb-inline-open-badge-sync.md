@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a27e4cb9281f5776
 sage-review-completeness-reviewed: a27e4cb9281f5776
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Fix Whiteboard Inline Update Open-Badge Sync (Floating Edge Pills and Toolbar Topic Counts)
@@ -147,5 +148,17 @@ During live dogfooding on `0.57.3-dev @ f1e9c4f835f2` (which includes the 2026-1
   - `go test -count=1 ./internal/wstestutil -run '^TestWindowsTestStaticGuards$'`
   - `go test -count=1 ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'` (actual guard package: `internal/wsagent/harness_name_scan_test.go:614`).
 - These client JS/UI changes do not require `-race`; add targeted race checks only if implementation touches Go concurrency or shared mutable state (`ai-docs/manuals/testing.md:712-715`).
+
+### Result (4549d05631) - 2026-12-31
+
+Inline JSON updates now compare the filter membership visible in the DOM across mounted patches, virtual stashes and deferred cold hydration. Full stashes that replace ask nodes reconcile sent marks before a single pill rescan. Mixed updates use the existing form rescan. The shared toolbar counter updates inline, popup and trigger badges without refiltering, refitting or starting another scroll transaction. Hold-all remains owned by the pill callback.
+
+The new browser scenario reuses the private hold-pill stream and verifies 14 deltas across both virtual edges and a mounted topic, including draft, held and reading state. All 14 targeted browser-tagged Go tests and 316 focused Node tests passed without skips. Frontend verification passed, including nine contract tests. All six opt-in Chromium cases passed separately. The build reproduced 111 bundles unchanged with two existing size warnings. Package asset checks, four pill tests, nine dashboard checks, four wait and Windows guards, the harness-name guard and all six default/browser vet runs on Darwin, Linux and Windows passed.
+
+The CSS collision guard still reports `.wb-stamp-body` in `dashboard-overview.css` and `page-sticky.css`. Both rules are present on base `1c34cde47c85`, and this change leaves CSS and that guard untouched. Reported separately to the lead.
+
+T0 transparent. No wire, store or manifest changes and no ledger row.
+
+All four independent large reviews of `1c34cde47c85..4549d05631c5` were clean. No repairs were needed.
 
 --- END TICKET CONTENT ---
