@@ -1110,7 +1110,7 @@ func TestUnderscoreToolAliasGuards(t *testing.T) {
 func TestUnderscoreToolAliasParitySweep(t *testing.T) {
 	t.Parallel()
 
-	paths, underscore := doStaticPaths(connectionDescriptor{})
+	paths, underscore := doStaticPaths(connectionDescriptor{}, true)
 	admitted := make(map[string]bool, len(paths))
 	for _, path := range paths {
 		admitted[path] = true
@@ -1145,8 +1145,29 @@ func TestUnderscoreToolAliasParitySweep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, underscore := doStaticPaths(connectionDescriptor{aliases: table}); len(underscore) != 0 {
+	if _, underscore := doStaticPaths(connectionDescriptor{aliases: table}, true); len(underscore) != 0 {
 		t.Fatalf("sanitize connection should need no extra spellings: %v", underscore)
+	}
+	for _, connection := range []struct {
+		name       string
+		descriptor connectionDescriptor
+	}{
+		{"default", connectionDescriptor{}},
+		{"sanitize", connectionDescriptor{aliases: table}},
+	} {
+		t.Run(connection.name, func(t *testing.T) {
+			for _, pipeEnabled := range [][]bool{nil, {false}} {
+				paths, underscore := doStaticPaths(connection.descriptor, pipeEnabled...)
+				for _, name := range []string{"fs.pipe", "fs_pipe"} {
+					if slices.Contains(paths, name) {
+						t.Errorf("disabled fs.pipe admitted %s (pipeEnabled=%v)", name, pipeEnabled)
+					}
+					if _, ok := underscore[name]; ok {
+						t.Errorf("disabled fs.pipe mapped %s (pipeEnabled=%v)", name, pipeEnabled)
+					}
+				}
+			}
+		})
 	}
 }
 

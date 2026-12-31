@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "9be6390db2efd40b8bca6c39e4fc476d75c88d57b0c416bb5d278869c7a1b594",
+  "brief_sha256": "3b4121b29ba3681f5ccc9b5695c6b43d25957cf78f78a761fcbae8b7bc058468",
   "detail_json_sha256": {
     "agenda.clear": "bfbf8d5ab3ccfb6ba120de08db202da011d87cdda033e1fc4de31f0927a6cc58",
     "agenda.list": "d702d0aa9aadb16e8afa2b950952082bdcfadcf16700915ced6743a9065b7f4e",
@@ -88,6 +88,7 @@
     "fs.glob": "44360987398ae88e3ae528bbd42011887fd3b991fbdc39579e91edbff934c58c",
     "fs.grep": "a97dfd363b043f8bc90e37d3660b5d6e9396d967a4d47b4902552098009313fc",
     "fs.list": "b14d952ccbc663f4644f064386a0ef601de60ef40bc13392bcedbfffb5989611",
+    "fs.pipe": "b6e8e30173ce863e22db5b6f30a86c58d357cd38e22bc0b5b03ce6d563ab846c",
     "fs.read": "deecce2c8be266ac8af311f1916f50a000e09d3a931a6d23cb185b687c946922",
     "fs.write": "2bf919a71050199bad2ea92c53d64c8a191aa50203712a3a385602df9b351138",
     "git.commit": "1bfc75b0f6f5126c91c21a1c576db9e578fb296dc8d4cd9067c8e7e423db222b",
@@ -280,6 +281,7 @@
     "fs.glob": "ab42088efc7ca632b56bdbc5299ab787ea8382a20dd44904a49deff6f27fb375",
     "fs.grep": "3295599b84b0fe8a478082474a71320570a24ba2f0f9b6f071e880764ff2434f",
     "fs.list": "305f15c7c0c1ab162029bdd42a03fb3a52d573e059990374628ed5eff3db52e7",
+    "fs.pipe": "9b5d543bb5bf91cf05e8f8fc61f88e619630f4e36e1036d9d02e2749a4e232db",
     "fs.read": "45bf6ffd35d3be975fd5d6774758f54e4aa71ea2f95d9511819a569c89ae3524",
     "fs.write": "cc155e7f6f3acc959fd2269b63e30394c12431c938e2293ec9e3e6fd18de9bc9",
     "git.commit": "70464b83c3f348e02ff4384a493797ac6e7c69d2703b70b7b30e05aeb7f2775f",
@@ -472,6 +474,7 @@
     "fs.glob": "string",
     "fs.grep": "string",
     "fs.list": "string",
+    "fs.pipe": "{ stdout: string; stderr: string; exit_code: number; truncated?: boolean; warnings?: string[] }",
     "fs.read": "string",
     "fs.write": "string",
     "git.commit": "Record\u003cstring, unknown\u003e",
