@@ -661,7 +661,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-31T13:36:02Z",
         "impl": {
           "branch": "impl/develop/swoop-stove-yoga"
@@ -681,19 +681,6 @@
         "touched_at": "2026-12-31T15:15:12Z",
         "impl": {
           "branch": "impl/develop/move-deem-ditzy"
-        }
-      }
-    },
-    "261231-refactor-canary135-render-wref-cache-and-region-split": {
-      "registered_at": "2026-12-31T14:33:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-31T14:51:17Z",
-        "impl": {
-          "branch": "impl/develop/treat-map-donut"
         }
       }
     },
