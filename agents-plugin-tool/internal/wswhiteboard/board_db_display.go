@@ -154,10 +154,10 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 	if rangeFacts == nil {
 		rangeFacts = collectTopicFacts(&subset)
 	}
-	p := projectState(subset, DisplayTail, rangeFacts)
+	topics, _ := selectDisplayTopics(subset, DisplayTail, rangeFacts, nil)
 	out := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}, References: NewReferenceLookup(&meta)}
 	selected := map[string]displayTopic{}
-	for _, topic := range p.topics {
+	for _, topic := range topics {
 		selected[topic.Metadata.Name] = topic
 	}
 	paths := map[string]bool{}
@@ -199,23 +199,18 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 			if doc != nil {
 				entries = doc.Entries
 			}
-			summary = &topicDisplaySummary{Entries: topic.Entries, Facts: f, Range: buildRangeFacts(full, entries), References: ReferenceLookup{}, TailRows: timelineShells(entries)}
+			summary = &topicDisplaySummary{Entries: topic.Entries, Facts: f, Range: buildRangeFacts(full, entries), TailRows: timelineShells(entries)}
 			for _, e := range topic.Entries {
 				summary.IDs = append(summary.IDs, e.ID)
 			}
-			// NewReferenceLookup must see full history for panel aliases and the latest
-			// topic summary; entry references remain independent point reads.
+			// Panel aliases and the topic summary still require full history.
 			refState := meta
 			refState.Items = nil
 			refState.Topics = nil
 			if doc != nil {
 				refState.Topics = []TopicDoc{*doc}
 			}
-			for key, ref := range NewReferenceLookup(&refState) {
-				if ref.Kind != "e" {
-					summary.References[key] = ref
-				}
-			}
+			summary.References = newNonEntryReferenceLookup(&refState)
 		}
 		out.Topics[name] = summary
 		for key, ref := range summary.References {

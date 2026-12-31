@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: cc44e6918df92fa6
 sage-review-completeness-reviewed: cc44e6918df92fa6
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Canary #135 Track B #3: Eliminate Redundant wswhiteboard NewReferenceLookup and referenceSummary Allocations (T0)
@@ -112,3 +113,35 @@ Implement the bounded `referenceSummary` cache (`wswhiteboard/wref.go` + interna
   3. Exact output parity for `projectState` and `buildBoardDisplayWithFacts` (including old/new versions of the same panel, renamed aliases, topic recap precedence, final panel summaries, and absence of `e` references). Prove (10926) skips discarded reference construction only on the internal topic-only display call and keeps selected topic data unchanged. For `queryItems` / `queryDiscovery`, compare formatted output against the former full lookup across cross-topic references, missing/deleted targets, unchanged text/labels/anchors/output status and raw direct payloads; query target-summary computation is zero per (10925).
   4. Targeted `-race` tests exercising concurrent `referenceSummary` cache reads/evictions and concurrent `NewReferenceLookup` / `queryItems` / `queryDiscovery` / `projectState` calls.
 - Add matched before/after benchmarks in the dedicated files, measuring `NewReferenceLookup` / `projectState` / `buildBoardDisplayWithFacts` / `queryItems` / `queryDiscovery` with multi-topic retained entry history and reporting B/op and allocs/op deltas directly. Run `go test ./internal/wswhiteboard -run '^$' -bench '^<new-summary-benchmarks>$' -benchmem`, replacing the placeholder with the exact new benchmark names. Per (10927), cover repeated working sets and more summary sources than the entry cap, document chosen caps/source counts, and report cache diagnostics plus residual concatenated-key allocation cost. Use identical fixtures/settings for baseline and final runs.
+
+### Result (b2a30fc7c3) - 2027-01-01
+
+The exact-source summary cache owns compact copies of the source and result, charges both plus metadata, and parses outside its mutex. Queries use the existing label-only map. Projection keeps historical point reads and builds only non-entry references. Display selects topics without building a discarded lookup or point index. Final panel writes stay in traversal order so aliases preserve the previous winner. T0 against v0.57.1, with no change to stored data, wire formats, or plan resolution.
+
+The lead approved updating the stale display assertion in `TestWrefPlanDependencyKeyHits`. It now checks zero summary work for dependency keys and a summary hit for display. A separate cold-summary test verifies nested plan use.
+
+- Local non-exclusive verification passed 8 focused tests, 9 targeted race tests, all 3 static guards (testwait, Windows parity, harness names), and vet for whiteboard and dashboard on Darwin, Linux and Windows. Dashboard reference smoke passed 9 tests with 1 opt-in historical skip. No warnings.
+- The unfiltered whiteboard run failed four tests also reproduced with a Go overlay of the base sources. `TestAskCardViewBoardJSONParity`, `TestBoardJSONParityAndLegacyBytes`, `TestBoardJSONWarmMutationAndDelta` and `TestStemmedTopicPageNamesItsKey` cover the separately routed latest-message HTML drift. Excluding only those four, the final run passed 1241 top-level tests (3869 including subtests), with six opt-in compatibility and fixture skips. Formatting, diff and privacy checks passed.
+
+Matched local non-exclusive runs on darwin/arm64 with Go 1.26.2 used `go test ./internal/wswhiteboard -run '^$' -bench '^BenchmarkReferenceSummaries$' -benchmem -benchtime=12x -count=1 -cpu=4`. Each topic has eight items, 24 entries and two panels. Both runs warmed each path once. Values run from `7cc1322c63` to `b2a30fc7c3`. Timings are indicative under shared load.
+
+| Topics | Path | B/op | allocs/op | ns/op | Hits / misses / evictions per op | Entries / retained B |
+|---|---|---:|---:|---:|---:|---:|
+| 12 | NewReferenceLookup | 3509322 → 118323 | 26113 → 1605 | 3403278 → 120854 | 396 / 0 / 0 | 396 / 118390 |
+| 12 | projectState | 4015516 → 574613 | 27428 → 2070 | 3351115 → 290170 | 132 / 0 / 0 | 132 / 38622 |
+| 12 | buildBoardDisplayWithFacts | 8055872 → 907748 | 55817 → 3184 | 6781740 → 400319 | 144 / 0 / 0 | 132 / 38622 |
+| 12 | queryItems | 3590821 → 195113 | 26280 → 1626 | 3120809 → 95736 | 0 / 0 / 0 | 0 / 0 |
+| 12 | queryDiscovery | 3591142 → 189304 | 26246 → 1590 | 3325851 → 91288 | 0 / 0 / 0 | 0 / 0 |
+| 12 | fullSourceJoins | 26112 → 26112 | 384 → 384 | 10948 → 10590 | 0 / 0 / 0 | 0 / 0 |
+| 12 | nonEntrySourceJoins | 8064 → 8064 | 120 → 120 | 3549 → 3764 | 0 / 0 / 0 | 0 / 0 |
+| 48 | NewReferenceLookup | 14021756 → 14297106 | 104900 → 110346 | 12542892 → 15401757 | 0 / 1584 / 1584 | 768 / 231596 |
+| 48 | projectState | 16138144 → 2313668 | 110657 → 9190 | 13631219 → 1239618 | 528 / 0 / 0 | 528 / 155248 |
+| 48 | buildBoardDisplayWithFacts | 32203208 → 3622251 | 224491 → 13622 | 29693924 → 1706962 | 576 / 0 / 0 | 528 / 155248 |
+| 48 | queryItems | 14325179 → 748882 | 105212 → 6552 | 13470556 → 595108 | 0 / 0 / 0 | 0 / 0 |
+| 48 | queryDiscovery | 14191215 → 592790 | 105029 → 6368 | 12838549 → 413715 | 0 / 0 / 0 | 0 / 0 |
+| 48 | fullSourceJoins | 104448 → 104448 | 1536 → 1536 | 43764 → 46333 | 0 / 0 / 0 | 0 / 0 |
+| 48 | nonEntrySourceJoins | 32256 → 32256 | 480 → 480 | 13729 → 13517 | 0 / 0 / 0 | 0 / 0 |
+
+All measured paths had zero skipped cache requests. A 512-entry trial missed every one of the 528 projected sources per pass. With 768 entries the same projection retained 155248 B and hit every source. The 1 MiB charge limit allows larger bodies while the 32 KiB input ceiling limits each source to 1/32 of the budget. The full 1584-source scan still misses every time and costs 275350 additional B/op (2.0%). The join rows isolate residual source concatenations even on warm lookups.
+
+Full independent review of `7cc1322c63..b2a30fc7c3` returned four clean receipts. Fit noted that the label-only helper comment lists only its original caller.

@@ -222,7 +222,7 @@ func queryItems(state *State, payload any, opts QueryOptions) (QueryResult, []st
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Depth: f.depth, Fields: f.fields, Offset: f.offset, Limit: f.limit, MaxBytes: f.maxBytes, MaxBytesExplicit: f.maxBytesExplicit, maxBytesCeiling: opts.MaxBytesCeiling, references: NewReferenceLookup(state)}
+	r := QueryResult{Depth: f.depth, Fields: f.fields, Offset: f.offset, Limit: f.limit, MaxBytes: f.maxBytes, MaxBytesExplicit: f.maxBytesExplicit, maxBytesCeiling: opts.MaxBytesCeiling, references: newTextReferenceLookup(state)}
 	if state == nil {
 		return r, nil
 	}

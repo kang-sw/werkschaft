@@ -282,6 +282,7 @@ func TestWrefPlanDependencyKeyHits(t *testing.T) {
 		References    []string
 	}{builder.context, "entry", "unchanged", []string{want}})
 	before := referencePlans.stats()
+	summaries := referenceSummaries.stats()
 	if got := p.ReferenceDependencyKey(source); got != want {
 		t.Fatal("projection key differs from uncached display key")
 	}
@@ -295,16 +296,18 @@ func TestWrefPlanDependencyKeyHits(t *testing.T) {
 		}
 	}
 	after := referencePlans.stats()
-	// A plan hit returns before buildReferencePlan's Markdown parse and HTML
-	// tokenizer. Summary extraction of our nested reference would add extra hits.
+	// Even a summary cache hit would be unnecessary work on the key path.
 	if after.Parses != warm.Parses || after.Misses != warm.Misses || after.Hits-warm.Hits != 16 {
-		t.Fatalf("key hits performed extra parse/summary work: warm=%+v after=%+v", warm, after)
+		t.Fatalf("key hits performed extra plan work: warm=%+v after=%+v", warm, after)
+	}
+	if got := referenceSummaries.stats(); got != summaries {
+		t.Fatalf("key lookup touched summaries: before=%+v after=%+v", summaries, got)
 	}
 	if got := p.ReferencesFor(source)["e:e13"].Summary; got != refs["e:e13"].Summary {
 		t.Fatal("display summary changed after key hits")
 	}
-	if referencePlans.stats().Hits <= after.Hits {
-		t.Fatal("historical nested reference did not witness display summary work")
+	if got := referenceSummaries.stats(); got.Hits != summaries.Hits+1 || referencePlans.stats() != after {
+		t.Fatalf("display did not reuse the historical summary: before=%+v after=%+v", summaries, got)
 	}
 }
 
