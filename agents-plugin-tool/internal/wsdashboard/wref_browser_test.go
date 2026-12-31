@@ -20,9 +20,18 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
+func TestWrefProductionBrowser(t *testing.T) {
+	runWrefBrowser(t, "production")
+}
+
+func TestWrefTopicBottomBrowser(t *testing.T) {
+	runWrefBrowser(t, "topic-bottom")
+}
+
 // Synthetic retained state, real production page/render/history/navigation owners.
 // Each target state gets an independent session so reload starts unmaterialized.
-func TestWrefProductionBrowser(t *testing.T) {
+func runWrefBrowser(t *testing.T, suite string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("isolated browser fixture")
 	}
@@ -32,6 +41,9 @@ func TestWrefProductionBrowser(t *testing.T) {
 		artifacts = t.TempDir()
 	} else if !filepath.IsAbs(artifacts) {
 		t.Fatal("WS_WREF_ARTIFACTS must be absolute")
+	}
+	if suite == "topic-bottom" {
+		artifacts = filepath.Join(artifacts, suite)
 	}
 	if err := os.MkdirAll(artifacts, 0700); err != nil {
 		t.Fatal(err)
@@ -100,13 +112,13 @@ func TestWrefProductionBrowser(t *testing.T) {
 	defer mockup.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/wref-browser.cjs", f.base, mockup.URL, artifacts)
+	cmd := exec.CommandContext(ctx, "node", "testdata/wref-browser.cjs", f.base, mockup.URL, artifacts, suite)
 	out, err := cmd.CombinedOutput()
 	if writeErr := os.WriteFile(filepath.Join(artifacts, "browser.log"), out, 0600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	t.Log(strings.TrimSpace(string(out)))
-	t.Logf("wref production + actual mockup artifacts: %s", artifacts)
+	t.Logf("wref %s artifacts: %s", suite, artifacts)
 	if err != nil {
 		t.Fatalf("production wref browser: %v", err)
 	}
