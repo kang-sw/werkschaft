@@ -353,8 +353,9 @@ func TestBoardJSONWarmMutationAndDelta(t *testing.T) {
 	mustApply(t, st, `<wb:topic name="active"><wb:log>One appended log</wb:log></wb:topic>`)
 	appended := build()
 	// The appended log joins the run row after the panel ((8405)), so that
-	// run's summary node re-renders along with the two log entries.
-	if counts["render/panel-body"] != 0 || counts["render/doc-body"] != 0 || counts["render/node"] > 7 {
+	// run's summary node re-renders along with the two log entries. The topic
+	// shell adds one render for its changed data-latest-message-entry attribute.
+	if counts["render/panel-body"] != 0 || counts["render/doc-body"] != 0 || counts["render/node"] > 8 {
 		t.Fatalf("append render %+v", counts)
 	}
 	d, changed := appended.DeltaFrom(base)
