@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -21,6 +22,7 @@ import (
 // memory, and the daemon's caches serve unchanged files, which only skips
 // reads; stream_cache.go, entry_files.go, file_cache.go.)
 type pageReader struct {
+	streamingReplies streamingReplyContext
 	// Fragment demand is handled before reserving a render flight.
 	fragment        bool
 	archive         *sessionArchive
@@ -549,6 +551,11 @@ func (r pageReader) sessionInputsContext(ctx context.Context, s Session) (pageIn
 	}
 	replyID := s.ReplyID
 	in := pageInputs{Session: s, Snapshot: r.readSnapshot(replyID), Version: r.version}
+	in.streamingReplies = r.streamingReplies
+	in.streamingReplies.lang = r.lang
+	if r.coldID == replyID {
+		in.streamingReplies.cache = nil
+	}
 	if err := ctx.Err(); err != nil {
 		return pageInputs{}, err
 	}
@@ -945,7 +952,7 @@ func (d *Daemon) pages() pageReader {
 	if d.config != nil {
 		opts = d.config.Options
 	}
-	return pageReader{archive: d.archive, planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough, migrationNotice: d.migrationNoticeForReply}
+	return pageReader{streamingReplies: streamingReplyContext{cache: d.entries, generation: wsdevassets.Current().Gen}, archive: d.archive, planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough, migrationNotice: d.migrationNoticeForReply}
 }
 
 // pagesIn is pages reading in the viewer's language.

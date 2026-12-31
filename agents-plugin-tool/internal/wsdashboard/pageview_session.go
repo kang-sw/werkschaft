@@ -182,12 +182,13 @@ func (e ConvEntry) WhiteboardFallback() string {
 
 // pageInputs is what buildSessionView reads.
 type pageInputs struct {
-	CanSteer       *bool
-	TierBundle     string
-	TierBundleTier string
-	Badges         tierBadgeMap
-	Session        Session
-	Page           PageContent
+	streamingReplies streamingReplyContext
+	CanSteer         *bool
+	TierBundle       string
+	TierBundleTier   string
+	Badges           tierBadgeMap
+	Session          Session
+	Page             PageContent
 	// Snapshot is the session's live snapshot; nil when it has none.
 	Snapshot *wslive.Snapshot
 	Ring     []wslive.RingRecord
@@ -347,6 +348,11 @@ func observedHistoryPresent(snap *wslive.Snapshot) bool {
 func buildSessionView(in pageInputs) SessionView {
 	reg := in.Session.Registration
 	frame := buildSessionFrameView(in)
+	streaming := in.streamingReplies
+	if !frame.Adapter || in.Snapshot.Lead.Reply == nil {
+		streaming.cache.endStreaming(reg.ReplyID)
+		streaming.cache = nil
+	}
 	v := SessionView{
 		ReplyID:           reg.ReplyID,
 		Parent:            resolveParent(in.Session, in.Parents),
@@ -452,7 +458,7 @@ func buildSessionView(in pageInputs) SessionView {
 		// promote a runner child to a lead, or use stale snapshot activity.
 		if v.SavedConversation {
 			contacts := resolvedContacts(in.Page.Contacts, reg.ReplyID)
-			v.Conversation = conversation(wslive.Lead{}, in.Ring, in.Page.MailBodies, contacts, in.Lookup, pageReplyMarkdown(reg.Project, reg.ReplyID, in.Page), reg)
+			v.Conversation = conversation(wslive.Lead{}, in.Ring, in.Page.MailBodies, contacts, in.Lookup, pageReplyMarkdown(reg.Project, reg.ReplyID, in.Page, streaming), reg)
 			splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 			v.Conversation.Users = countUserEntries(v.Conversation.Entries)
 			attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets, in.Page)
@@ -503,7 +509,7 @@ func buildSessionView(in pageInputs) SessionView {
 	// already lists as cards (RAM only: the snapshot and the session index).
 	peerContacts := excludeOwnedPeers(contacts, reg.ReplyID, panelReplyIDs(v.Tree.Agents, in.Snapshot.Agents), lookup)
 	v.Tree.Peers = peerGroup(peerContacts, reg.Project, lookup, in.Now)
-	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, pageReplyMarkdown(reg.Project, reg.ReplyID, in.Page), reg)
+	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, pageReplyMarkdown(reg.Project, reg.ReplyID, in.Page, streaming), reg)
 	splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 	v.Conversation.Users = countUserEntries(v.Conversation.Entries)
 	v.CanSteer = in.CanSteer == nil || *in.CanSteer

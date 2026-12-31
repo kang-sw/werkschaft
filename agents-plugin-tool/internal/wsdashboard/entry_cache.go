@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -23,7 +24,9 @@ type entryCache struct {
 	mu       sync.Mutex
 	sessions map[string]*sessionEntries
 	// builds counts cache misses (a test seam).
-	builds int
+	builds          int
+	streaming       map[string]*streamingReplyMemo
+	streamingBuilds atomic.Int64
 }
 
 type sessionEntries struct {
@@ -155,7 +158,10 @@ func (c *entryCache) drop(replyID string) {
 	}
 	c.mu.Lock()
 	delete(c.sessions, replyID)
+	m := c.streaming[replyID]
+	delete(c.streaming, replyID)
 	c.mu.Unlock()
+	m.retire()
 }
 
 // size reports how many entries a session has cached (a test seam).

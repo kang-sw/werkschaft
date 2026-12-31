@@ -76,7 +76,34 @@ func ProjectedSystemEntries(p *wswhiteboard.BoardDisplayProjection) SystemEntryR
 }
 
 // pageReplyMarkdown resolves only tokens appearing in the requested reply.
-func pageReplyMarkdown(root, replyID string, page PageContent) replyRender {
+func pageReplyMarkdown(root, replyID string, page PageContent, contexts ...streamingReplyContext) replyRender {
+	render := pageReplyMarkdownUncached(root, replyID, page)
+	if len(contexts) == 0 || contexts[0].cache == nil {
+		return render
+	}
+	ctx := contexts[0]
+	memo := ctx.cache.streamingSession(replyID)
+	entry := ConvEntry{References: page.References, ResolveReferences: page.ResolveReferences, BoardTargets: page.BoardTargets}
+	streaming := render.streaming
+	render.streaming = func(s, salt string) template.HTML {
+		if page.ResolveReferences != nil && strings.Contains(s, "<ws:wref") {
+			if _, projected := page.BoardTargets.(projectedBoardTargetResolver); !projected {
+				// A custom resolver can change between calls or reenter rendering.
+				// Preserve its original single lookup, outside the memo lock.
+				return streaming(s, salt)
+			}
+		}
+		key := streamingReplyKey{
+			text: s, salt: salt, root: root, replyID: replyID,
+			references: entry.referenceDependencyKey(s), generation: ctx.generation,
+			lang: ctx.lang, theme: ctx.theme, policy: "served-streaming:escaped-html:code-mermaid",
+		}
+		return ctx.cache.renderStreaming(memo, key, func() template.HTML { return streaming(s, salt) })
+	}
+	return render
+}
+
+func pageReplyMarkdownUncached(root, replyID string, page PageContent) replyRender {
 	if page.ResolveReferences == nil {
 		return replyMarkdown(root, replyID, page.References)
 	}

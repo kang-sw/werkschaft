@@ -44,6 +44,8 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 				snap = wsdevassets.Current()
 			}
 			pages := pages.forFragmentRead(replyID)
+			pages.streamingReplies.generation = snap.Gen
+			pages.streamingReplies.theme = theme
 			view, inputs, reads, ok, err := pages.readSessionWithContext(ctx, replyID, nil, true, true)
 			if err != nil || !ok {
 				return pageRender{deps: []string{replyID}, err: err}

@@ -449,6 +449,8 @@ func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, asse
 				row = pages.index.fragmentRow(replyID)
 			}
 			pages := pages.forFragmentRead(replyID)
+			pages.streamingReplies.generation = snap.Gen
+			pages.streamingReplies.theme = theme
 			view, inputs, reads, ok, err := pages.readSessionWith(replyID, prev, ringChanged, inboxChanged)
 			if err != nil || !ok {
 				return pageRender{deps: []string{replyID}, err: err}
