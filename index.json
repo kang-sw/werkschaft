@@ -698,7 +698,14 @@
       }
     },
     "261231-refactor-canary135-backend-alloc-and-directory-churn": {
-      "registered_at": "2026-12-31T14:33:47Z"
+      "registered_at": "2026-12-31T14:33:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-31T15:14:35Z"
+      }
     },
     "261231-refactor-canary135-render-wref-cache-and-region-split": {
       "registered_at": "2026-12-31T14:33:53Z",
