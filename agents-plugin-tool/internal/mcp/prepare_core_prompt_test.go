@@ -53,6 +53,11 @@ func TestPrepareCorePromptWordBudgetAndAnchors(t *testing.T) {
 			} else {
 				t.Logf("rendered body: %d words", words)
 			}
+			for _, token := range []string{"ws.fs_read", "payload_path", `format:"json"`, "max_bytes:4096", "next_offset", "next_byte_offset", "byte_offset"} {
+				if !strings.Contains(body, token) {
+					t.Errorf("manifest read contract missing %q", token)
+				}
+			}
 			body, err = s.finishManualBody(body, key, s.root, false, skeptical, nil, true)
 			if err != nil {
 				t.Fatal(err)
@@ -278,4 +283,26 @@ func TestPrepareCorePromptWorkspaceModes(t *testing.T) {
 			t.Fatal("fresh Git render did not select the core exactly once")
 		}
 	})
+}
+
+func TestPrepareCorePromptHybridToolContract(t *testing.T) {
+	tool, ok := generatedToolDefByName("prepare")
+	if !ok {
+		t.Fatal("prepare tool missing")
+	}
+	for _, token := range []string{"ws/do", "ws.fs_read", "ws/fs.read", "payload_path", `format:"json"`, "max_bytes:4096", "next_offset", "next_byte_offset", "byte_offset"} {
+		if !strings.Contains(tool["description"].(string), token) {
+			t.Errorf("prepare tool read contract missing %q", token)
+		}
+	}
+	schema := toolInputSchema("prepare")
+	properties := schema["properties"].(map[string]any)
+	if step, ok := properties["step"].(map[string]string); !ok || step["type"] != "string" {
+		t.Fatal("optional step input missing")
+	}
+	for _, required := range schema["required"].([]string) {
+		if required == "step" {
+			t.Fatal("step must remain optional")
+		}
+	}
 }

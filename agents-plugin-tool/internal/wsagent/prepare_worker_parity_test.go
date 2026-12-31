@@ -68,3 +68,16 @@ func TestPrepareWorkerLegacyByteParity(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareWorkerTriggerHybridReads(t *testing.T) {
+	for _, namespace := range []string{"ws", "custom"} {
+		for _, reporting := range []bool{false, true} {
+			body := RenderWorkerPrepare(WorkerPrepareContext{Authority: PermissionReadOnly, McpNamespace: namespace, Reporting: reporting})
+			for _, token := range []string{namespace + "/prepare", namespace + "/fs.read", namespace + "/do", "ws.fs_read", "payload_path", `format:"json"`, "max_bytes:4096", "next_offset", "next_byte_offset", "byte_offset"} {
+				if !strings.Contains(body, token) {
+					t.Errorf("%s reporting=%t read contract missing %q", namespace, reporting, token)
+				}
+			}
+		}
+	}
+}
