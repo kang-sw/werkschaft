@@ -227,6 +227,56 @@ test('a pager bar present at collapse stays unserialized and hydrates in order w
   }
 });
 
+function latestFooter(sec) {
+  const bar = sec.appendChild(pagerBar());
+  const end = sec.appendChild(makeEl('div', { class: 'wb-pg-end wb-pg-ui' }));
+  return { bar, end };
+}
+
+test('hydration inserts all trailing segments before the live footer without a kept successor', () => {
+  const sec = makeTopic('latest');
+  sec.setAttribute('data-latest-message-entry', 'e8');
+  sec.appendChild(makeEl('div', { class: 'topic-stream' }, [makeEl('article', { id: 'e8' })]));
+  const { bar, end } = latestFooter(sec);
+  const { ctx } = loadVirtualWorld([sec]);
+  assert.equal(ctx.virtualCollapse(sec), true);
+  assert.deepEqual(classOrder(sec), ['tophead', bar.className, end.className]);
+  const { segments } = ctx.boardBodyCache.get('latest');
+  assert.equal(segments.length, 2);
+  for (const segment of segments) assert.doesNotMatch(segment.html, /wb-pg-ui/);
+
+  // Inspect immediately, before any observer can reposition the footer.
+  assert.equal(ctx.virtualHydrate(sec), true);
+  assert.deepEqual(classOrder(sec), ['tophead', 'tdoc', 'topic-stream', bar.className, end.className]);
+  assert.equal(sec.children[3], bar);
+  assert.equal(sec.children[4], end);
+  assert.equal(sec.getAttribute('data-latest-message-entry'), 'e8');
+});
+
+test('full stashes replace and clear the latest target without restoring client footer copies', () => {
+  for (const target of ['e9', null]) {
+    const sec = makeTopic('latest');
+    sec.setAttribute('data-latest-message-entry', 'e8');
+    const { bar, end } = latestFooter(sec);
+    const { ctx } = loadVirtualWorld([sec]);
+    ctx.virtualIsNearNode = () => false;
+    assert.equal(ctx.virtualCollapse(sec), true);
+    const incoming = makeTopic('latest', { rev: 'v2' });
+    if (target) incoming.setAttribute('data-latest-message-entry', target);
+    assert.equal(ctx.virtualStashUpdate(sec, incoming), true);
+    assert.equal(sec.getAttribute('data-latest-message-entry'), target);
+    assert.equal(bar.parentNode, null);
+    assert.equal(end.parentNode, null);
+    const cached = ctx.boardBodyCache.get('latest');
+    assert.equal(cached.isFullSection, true);
+    assert.doesNotMatch(cached.html, /wb-pg-ui/);
+    assert.equal(ctx.virtualHydrate(sec), true);
+    assert.equal(sec.getAttribute('data-latest-message-entry'), target);
+    assert.equal(sec.querySelector('.tdoc').getAttribute('data-rev'), 'v2');
+    assert.equal(sec.querySelectorAll('.wb-pg-ui').length, 0);
+  }
+});
+
 test('virtualStore LRU evicts scalar state, routes stubs and restores through the install path', () => {
   const nodes = Array.from({length: 23}, (_, i) => makeTopic('lru' + i));
   const {ctx, calls} = loadVirtualWorld(nodes);

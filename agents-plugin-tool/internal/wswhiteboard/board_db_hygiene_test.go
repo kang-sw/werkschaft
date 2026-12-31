@@ -1,6 +1,7 @@
 package wswhiteboard
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -792,5 +793,101 @@ func TestHygieneRebuildsFormatEightSummary(t *testing.T) {
 	}
 	if plan := hygienePeek(t, b, "lead", hygieneBase.Add(hygieneInterval), nil); !plan.Due() {
 		t.Fatal("rebuilt summary has no activity time")
+	}
+}
+
+func TestHygieneRebuildsFormatNineSummary(t *testing.T) {
+	s := latestMessageHistoryFixture(true)
+	dir := createDisplayDB(t, s)
+	raw, err := openBoardDBHandle(dir, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	for _, q := range []string{
+		`UPDATE display_summary SET payload=CAST(json_remove(CAST(payload AS TEXT),'$.Facts.Stream.LatestMessageEntry') AS BLOB) WHERE topic_dir IN (SELECT topic_dir FROM topics)`,
+		`UPDATE display_summary SET payload=json_set(CAST(payload AS TEXT),'$.Format',9) WHERE topic_dir='$stamp'`,
+	} {
+		if _, err := raw.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var oldStamp boardDisplayStamp
+	var payload []byte
+	if err := raw.db.QueryRow(`SELECT payload FROM display_summary WHERE topic_dir='$stamp'`).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(payload, &oldStamp); err != nil {
+		t.Fatal(err)
+	}
+	var missing int
+	if err := raw.db.QueryRow(`SELECT count(*) FROM display_summary WHERE topic_dir IN (SELECT topic_dir FROM topics) AND json_type(CAST(payload AS TEXT),'$.Facts.Stream.LatestMessageEntry') IS NULL`).Scan(&missing); err != nil {
+		t.Fatal(err)
+	}
+	if oldStamp.Format != 9 || missing != 1 {
+		t.Fatalf("fixture stamp=%+v, summaries without latest-message field=%d", oldStamp, missing)
+	}
+	// Compare immutable authored bytes as well as the generation: rebuilding
+	// derived facts must work before any board write repairs the old cache.
+	var beforeEntries string
+	if err := raw.db.QueryRow(`SELECT group_concat(CAST(entry_json AS TEXT),'') FROM (SELECT entry_json FROM entries ORDER BY entry_seq)`).Scan(&beforeEntries); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var observer displayObserver
+	b := openTestBoardDB(t, dir, nil, observer.options())
+	if got := observer.count("display-summary-rebuild"); got != 1 {
+		t.Fatalf("format 9 summary rebuilt %d times, want one", got)
+	}
+	p, generation, _, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if generation != uint64(oldStamp.Generation) {
+		t.Fatalf("cache rebuild changed generation: %d -> %d", oldStamp.Generation, generation)
+	}
+	assertLatestMessageProjection(t, p, true, collectTopicFactsTail(&s, DisplayTail)["latest"].Timeline)
+	var stamp boardDisplayStamp
+	if err := b.db.QueryRow(`SELECT payload FROM display_summary WHERE topic_dir='$stamp'`).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(payload, &stamp); err != nil {
+		t.Fatal(err)
+	}
+	if stamp.Format != 10 || stamp.Generation != oldStamp.Generation {
+		t.Fatalf("rebuilt stamp = %+v, want format 10 at generation %d", stamp, oldStamp.Generation)
+	}
+	if err := b.db.QueryRow(`SELECT payload FROM display_summary WHERE topic_dir IN (SELECT topic_dir FROM topics)`).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	var persisted topicDisplaySummary
+	if err := json.Unmarshal(payload, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Facts.Stream.LatestMessageEntry != "e2" {
+		t.Fatalf("rebuilt persistent target = %q, want e2", persisted.Facts.Stream.LatestMessageEntry)
+	}
+	var afterEntries string
+	if err := b.db.QueryRow(`SELECT group_concat(CAST(entry_json AS TEXT),'') FROM (SELECT entry_json FROM entries ORDER BY entry_seq)`).Scan(&afterEntries); err != nil {
+		t.Fatal(err)
+	}
+	if afterEntries != beforeEntries {
+		t.Fatal("derived cache rebuild changed immutable entry history")
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var reopenedObserver displayObserver
+	reopened := openTestBoardDB(t, dir, nil, reopenedObserver.options())
+	again, _, _, err := reopened.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLatestMessageProjection(t, again, true, collectTopicFactsTail(&s, DisplayTail)["latest"].Timeline)
+	if reopenedObserver.count("display-summary-rebuild") != 0 || reopenedObserver.count("entries-full-load") != 0 || reopened.full {
+		t.Fatal("rebuilt format 10 cache was not reusable on the next cold open")
 	}
 }

@@ -36,6 +36,13 @@ func askPagerState(t *testing.T) *State {
 	mustApply(t, st, `<wb:topic name="t"><wb:add class="policy"><wb:title>short policy</wb:title><wb:option>X</wb:option><wb:option>Y</wb:option></wb:add></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:add class="policy"><wb:title>very tall policy</wb:title><wb:option>`+opt("P", 6)+`</wb:option><wb:option>`+opt("Q", 6)+`</wb:option><wb:option>`+opt("R", 5)+`</wb:option><wb:option>`+opt("S", 5)+`</wb:option></wb:add></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:add class="check"><wb:title>closing check</wb:title><wb:why>last look</wb:why></wb:add></wb:topic>`)
+	// Model a single published batch so all replies start mounted. An
+	// automatic gap fill can otherwise move the reading position after
+	// the fixture has already scrolled to the top.
+	entries := st.topicDoc("t").Entries
+	for i := range entries {
+		entries[i].Seq = st.Seq
+	}
 	return st
 }
 
@@ -53,10 +60,10 @@ section.topic[data-max] { position: fixed; z-index: 70; top: 52px; left: 16px; r
 // docks flush above the stack without covering an ask, jumps smoothly to the
 // first open unheld ask (a dot to its own ask, the stack when none is left),
 // tracks answers and holds live, sticks to a maximized topic sheet without a
-// board reserve, and leaves with its stack. The page mirrors the dashboard's
-// sticky reply bar and maximized topic sheet (askJumpHarnessCSS). Requires
-// Playwright. WS_ASK_PAGER_SHOTS=<dir> saves dark and light stuck, docked and
-// maximized captures at 1280x800 and 390x844.
+// board reserve, and switches to the latest message when the stack empties.
+// The page mirrors the dashboard's sticky reply bar and maximized topic sheet
+// (askJumpHarnessCSS). Requires Playwright. WS_ASK_PAGER_SHOTS=<dir> saves
+// both modes in dark and light at 1280x800 and 390x844.
 func TestAskJumpBarBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

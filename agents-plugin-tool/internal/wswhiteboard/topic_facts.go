@@ -39,10 +39,13 @@ type panelFact struct {
 	Prior  entryIdentity
 }
 type streamFacts struct {
-	Panels                      map[string]panelFact
-	Versions                    map[string]panelVersionFact
-	Transitions                 map[int]string
-	LatestAgent                 *Entry
+	Panels      map[string]panelFact
+	Versions    map[string]panelVersionFact
+	Transitions map[int]string
+	LatestAgent *Entry
+	// LatestMessageEntry is the whole-history conversation target, including
+	// paired replies by their own eN; falls back to the newest renderable entry.
+	LatestMessageEntry          string
 	Total, Lines, PanelVersions int
 	// Replies maps every reply entry carrying a panel selector to its pairing,
 	// resolved over the topic's complete history (display-time binding of a
@@ -248,8 +251,23 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 	hidden := pairedReplies(f)
 	prior := map[string]Entry{}
 	versions := map[string]int{}
+	var latestAt, fallbackAt time.Time
+	fallback := ""
 	for _, e := range doc.Entries {
-		if !renderableEntry(e) || hidden[e.ID] {
+		if !renderableEntry(e) {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339Nano, e.At)
+		if fallback == "" || at.After(fallbackAt) || (at.Equal(fallbackAt) && folderNumber(e.ID, "e") > folderNumber(fallback, "e")) {
+			fallback, fallbackAt = e.ID, at
+		}
+		// Select before paired replies are hidden from top-level stream rows.
+		if e.IsReply() || e.Kind == EntryPanel || e.IsLog() {
+			if f.LatestMessageEntry == "" || at.After(latestAt) || (at.Equal(latestAt) && folderNumber(e.ID, "e") > folderNumber(f.LatestMessageEntry, "e")) {
+				f.LatestMessageEntry, latestAt = e.ID, at
+			}
+		}
+		if hidden[e.ID] {
 			continue
 		}
 		f.Total++
@@ -267,6 +285,9 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 			f.Panels[e.PanelID] = p
 		}
 		prior[e.PanelID] = e
+	}
+	if f.LatestMessageEntry == "" {
+		f.LatestMessageEntry = fallback
 	}
 	return f
 }

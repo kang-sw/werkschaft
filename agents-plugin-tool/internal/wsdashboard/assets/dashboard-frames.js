@@ -280,9 +280,10 @@
   // (frameGraft) and lays it out in full; the bandBoard after the graft
   // watches it again.
   var cvPending = [], cvFrame = 0;
-  // The open asks (.wb-asks) and their client-only jump bar (.wb-pg-bar,
-  // pill-pager.js, which sticks to the scroller) are never cv-managed.
-  function cvSkip(c) { return c.classList.contains("wb-asks") || c.classList.contains("wb-pg-bar"); }
+  // Keep the asks, sticky pager and its zero-height sentinel out of cvRO.
+  function cvSkip(c) {
+    return c.classList.contains("wb-asks") || c.classList.contains("wb-pg-bar") || c.classList.contains("wb-pg-ui");
+  }
   function cvFlush() {
     cvFrame = 0;
     var nodes = cvPending;

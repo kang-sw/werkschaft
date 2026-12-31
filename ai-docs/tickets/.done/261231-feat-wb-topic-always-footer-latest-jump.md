@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e3625253ca9352d2
 sage-review-completeness-reviewed: e3625253ca9352d2
 promoted: 2026-12-31
+completed: 2027-01-01
 ---
 
 # Whiteboard Topic Panel Always-Visible Footer and Latest-Message Jump
@@ -165,3 +166,12 @@ On `wb-topic-panel-always-footer-261231` (2026-12-31 21:36 KST), the Owner settl
   - Targeted headless Playwright browser suites (with canonical Darwin `TMPDIR`, `NODE_PATH`, `WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`, `WS_REQUIRE_FRONTEND_BUILD=1`):
     - `go test -tags browser ./internal/wswhiteboard -run '^(TestAskJumpBarBrowser|TestPillGrowBrowser|TestReplyPairBrowser)$'`
     - `go test -tags browser ./internal/wsdashboard -run '^(TestBoardHoldPillBrowser|TestBoardInlineBadgeSync|TestBoardLiveOrderBrowser|TestBoardLiveEditorsBrowser|TestBoardLiveDepartureBrowser)$'`
+
+### Result (e93d1e0534) - 2027-01-01
+
+The 36px topic footer now switches between the existing open-ask controls and a `View latest message ↓` button available in all 11 locales. The server selects a durable target before tail truncation and retains paired replies with their panels. A jump to a paired reply leaves the panel body folded. The footer follows live changes, rebinds its dock observer when the host changes and detaches the latest-message control on virtual collapse. Overview jumps within its own scroller. Dashboard and standalone jumps honor their existing navigation gates and report a settled miss once.
+
+- T0 against v0.57.1. The existing hashed topic shell carries the optional attribute. Mounted-root recovery copies it, and the derived display cache rebuilds format 9 as 10. The dashboard miss callback and entry resolver are optional. No durable schema change.
+- Dashboard scroll compensation uses the same height precision as the cached card measurement. The order test uses a taller viewport so its target stays mounted. The standalone browser test replaces an obsolete removal check and retires one wait baseline.
+- Verification passed on `e93d1e0534` for package-asset generation, the 111-bundle build with an empty diff, frontend verify including typecheck, all six optional browser checks run separately, 196 Node fixtures, 58 focused Go tests including cold cache, selection, tail, pairing and golden parity, five targeted race tests, 12 static guards, and vet on Darwin, Linux and Windows including the affected browser packages. Five browser-tagged navigation checks and all nine targeted headless browser tests passed. No outstanding skips. The build marked the sizes of two unrelated bundles (gallery-scenery and remote-chat).
+- Full four-lens review found one Important issue. The dashboard now reads the mounted target after the navigation gate has applied pending topic updates and keeps that target through hydration. Six new cases cover this timing and fallback behavior. Five failed on the earlier code, and all six passed after the fix. Four fresh reviewers cleared the repair in `670574972e..e93d1e0534`.

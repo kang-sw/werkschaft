@@ -12,7 +12,7 @@ import (
 // The open-question jump bar's labels: its title, the jump target's name,
 // each status dot's name and the answered counter. The retired pager's
 // page, prev/next and collapse labels are gone.
-var pillPagerDockKeys = []string{"js.pill.dock.dot", "js.pill.dock.jump", "js.pill.dock.progress", "js.pill.dock.title"}
+var pillPagerDockKeys = []string{"js.pill.dock.dot", "js.pill.dock.jump", "js.pill.dock.latest", "js.pill.dock.latest_jump", "js.pill.dock.progress", "js.pill.dock.title"}
 
 // pill-pager.js carries an English fallback for pages without window.wsT.
 // It must say exactly what the English table says for every js.pill.dock key,

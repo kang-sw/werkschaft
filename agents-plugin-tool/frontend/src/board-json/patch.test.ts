@@ -1876,6 +1876,37 @@ test("unadopted docked shell retries only selected header text and preserves the
   assert.equal(fieldValue(input), "unfinished");
 });
 
+test("unadopted docked roots add, replace and clear the latest target without replacing the footer", () => {
+  for (const [from, to] of [[null, "e8"], ["e8", "e9"], ["e9", null]] as const) {
+    const { section, doc, wrapper, next, dict } = mountedTimeline();
+    const attr = "data-latest-message-entry";
+    if (from) section.setAttribute(attr, from);
+    section.setAttribute("data-size", "wide");
+    section.setAttribute("data-max", "");
+    section.setAttribute("style", "width: 480px");
+    const bar = parseRoot(doc, '<div class="wb-pg-bar wb-pg-ui"><button></button></div>');
+    const end = parseRoot(doc, '<div class="wb-pg-end wb-pg-ui"></div>');
+    wrapper.appendChild(bar);
+    wrapper.appendChild(end);
+    const stream = wrapper.firstElementChild;
+    const target = to ? ` ${attr}="${to}"` : "";
+    putFragment(dict, "root", `<section class="topic" data-topic="alpha"${target}><wb-children></wb-children></section>`);
+
+    const result = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+    assert.equal(result.status, "patched");
+    assert.equal(section.getAttribute(attr), to);
+    assert.ok(section.classList.contains("docked"));
+    assert.equal(section.getAttribute("data-size"), "wide");
+    assert.equal(section.getAttribute("data-max"), "");
+    assert.equal(section.getAttribute("style"), "width: 480px");
+    assert.equal(wrapper.parentNode, section);
+    assert.equal(wrapper.children.length, 3);
+    assert.equal(wrapper.children[0], stream);
+    assert.equal(wrapper.children[1], bar);
+    assert.equal(wrapper.children[2], end);
+  }
+});
+
 test("unadopted duplicate shells fail before insertion or hydration", () => {
   const { section, doc, wrapper, row, next, dict } = mountedTimeline();
   row("e1", '<article data-entry="e1" id="e1"></article>');

@@ -112,6 +112,7 @@ func (b *BoardDB) historyTailLocked(name string, summary *topicDisplaySummary, t
 		add(shells[len(shells)-1].ID)
 	}
 	f := summary.Facts
+	add(f.Stream.LatestMessageEntry)
 	if f.Head != nil {
 		add(f.Head.ID)
 	}

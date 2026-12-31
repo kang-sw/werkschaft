@@ -27,8 +27,19 @@
       attempt = { pages: 0, cancelled: false, controller: typeof AbortController === "function" ? new AbortController() : null };
       boardJump.attempt = attempt;
     }
-    if (attempt.cancelled || boardJump.attempt !== attempt) return;
-    if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
+    var onMiss = opts && typeof opts.onMiss === "function" && opts.onMiss;
+    function active() { return !attempt.cancelled && !attempt.finished && boardJump.attempt === attempt; }
+    function miss() {
+      if (!onMiss || !active()) return;
+      attempt.finished = true;
+      try { Promise.resolve(onMiss()).catch(function () {}); } catch (_) {}
+    }
+    function resume(ok) {
+      if (ok) boardJump(id, opts, attempt);
+      else miss();
+    }
+    if (!active()) return;
+    if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return miss();
     var isTopic = id.indexOf("topic-") === 0;
     var gate = window.wbPill && window.wbPill.beforeNavigate;
     var jumpBatch = gate && isTopic && !attempt.gated && boardOrderBatch();
@@ -37,6 +48,15 @@
         if (!gate(function () { boardJump(id, opts, attempt); }, { keep: attempt.gated, reconcileOrder: isTopic, cancel: function () { attempt.cancelled = true; } })) return true;
         attempt.gated = true;
       }
+      // Resolve a latest-entry destination only after admission applied pending
+      // bytes. Freeze even a fallback through every async/gate continuation.
+      if (!attempt.entryResolved) {
+        attempt.entryResolved = true;
+        var resolved = opts && typeof opts.resolveEntry === "function" && /^e[1-9][0-9]*$/.test(id) && opts.resolveEntry();
+        attempt.entry = typeof resolved === "string" && /^e[1-9][0-9]*$/.test(resolved) ? resolved : id;
+      }
+      id = attempt.entry;
+      if (!active()) return;
       if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
       // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
       var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
@@ -51,44 +71,67 @@
         if (alternate !== id) virtualHydrateForTarget(alternate);
       }
       var target = null, unfoldTopic = window.WsCards && window.WsCards.unfoldTopic;
+      var fetched = !!attempt.historyLoaded;
+      function lookup(b) {
+        target = window.wbHistory.loadTarget(b, id, unfoldTopic, fetched, lopts) ||
+          (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, fetched, lopts));
+        return !!target;
+      }
       if (!isTopic && window.wbHistory) {
-        boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
-        if (!target && typeof virtualHydrateLazyTopics === "function" && virtualHydrateLazyTopics()) {
-          boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
-        }
+        boardBoxes().some(lookup);
+        if (!target && !fetched && typeof virtualHydrateLazyTopics === "function" && virtualHydrateLazyTopics()) boardBoxes().some(lookup);
       }
       var loaded = !!target;
-      // A target in history the page has not fetched yet jumps once its topic
-      // arrives (a second miss starts no further wait: its fetch fills nothing).
-      var waiting = !target && !isTopic && window.wbHistory && window.wbHistory.loading &&
+      // loading() claims the landing. For a caller awaiting a definitive
+      // result, perform one post-load lookup without starting another fetch.
+      var waiting = !target && !fetched && !isTopic && window.wbHistory && window.wbHistory.loading &&
         [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
-      if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts, attempt); }); return true; }
+      if (waiting && waiting.length) {
+        // One failed item alias cannot rule out the other pending alias.
+        if (onMiss && waiting.length > 1) waiting = waiting.map(function (p) {
+          return Promise.resolve(p).catch(function () { return false; });
+        });
+        Promise.all(waiting).then(function (results) {
+          if (!results.some(Boolean)) return miss();
+          if (onMiss) attempt.historyLoaded = true;
+          boardJump(id, opts, attempt);
+        }).catch(miss);
+        return true;
+      }
       if (!target) target = $(id) || (alternate !== id && $(alternate));
+      if (!target && fetched) return miss();
       // A target in a stub's body jumps once the stubs fill.
       var stubs = !target && typeof boardStubWait === "function" && boardStubWait(attempt);
-      if (stubs) { stubs.then(function (n) {
-        try { if (n) boardJump(id, opts, attempt); }
-        finally { if (attempt.stubPending) attempt.stubPending--; if (typeof virtualReclaim === "function") virtualReclaim(); }
-      }); return true; }
+      if (stubs) {
+        var finishStubs = function (n) {
+          try { resume(n); }
+          finally { if (attempt.stubPending) attempt.stubPending--; if (typeof virtualReclaim === "function") virtualReclaim(); }
+        };
+        stubs.then(finishStubs, function () { finishStubs(false); }).catch(miss);
+        return true;
+      }
       if (!target && !isTopic) {
         var more = boardQ("button.closed-more[data-closed-next]")[0];
         // A cancelled loader still owns its disabled cursor until fetch/batch
         // cleanup finishes. Wait for that owner before retrying the latest jump.
         if (more && more.disabled && more.wbClosedLoad) {
-          more.wbClosedLoad.then(function () { boardJump(id, opts, attempt); });
+          if (onMiss && attempt.closedWait === more.wbClosedLoad) return miss();
+          if (onMiss) attempt.closedWait = more.wbClosedLoad;
+          more.wbClosedLoad.then(function () { boardJump(id, opts, attempt); }).catch(miss);
           return true;
         }
         // Ten pages bound both network work and retained archive DOM per jump.
         var pending = more && !more.disabled && attempt.pages < 10 && (++attempt.pages, loadClosed(more, attempt));
         if (pending && pending.then) {
-          pending.then(function (loadedMore) { if (loadedMore) boardJump(id, opts, attempt); });
+          pending.then(resume).catch(miss);
           return true;
         }
       }
-      if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
-      if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
+      if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return miss();
+      if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return miss();
       function reveal() {
-        if (attempt.cancelled || boardJump.attempt !== attempt) return;
+        if (!active()) return;
+        if (onMiss) attempt.finished = true;
         if (unfoldTopic) unfoldTopic(target);
         // A panel opens like a <details>, except for a paired card's reply band
         // (#eR): reaching the answer does not unfold the card it answers.
@@ -134,10 +177,12 @@
         try {
           window.WsCards.revealTopic(target, function () {
             try {
-              if (attempt.cancelled || boardJump.attempt !== attempt) return;
+              if (!active()) return;
               // A target replaced meanwhile is looked up again, once.
               if (target.isConnected === false) {
-                if (!attempt.revealRetried) { attempt.revealRetried = true; boardJump(id, opts, attempt); }
+                if (attempt.revealRetried) return miss();
+                attempt.revealRetried = true;
+                boardJump(id, opts, attempt);
                 return;
               }
               reveal();

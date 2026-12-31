@@ -11,6 +11,9 @@ import (
 // hidden raw tail. A paired reply and version share live membership.
 func liveAnchors(doc TopicDoc, facts streamFacts, tail int) map[string]bool {
 	out := map[string]bool{}
+	if facts.LatestMessageEntry != "" {
+		out[facts.LatestMessageEntry] = true
+	}
 	if facts.LatestAgent != nil {
 		out[facts.LatestAgent.ID] = true
 	}

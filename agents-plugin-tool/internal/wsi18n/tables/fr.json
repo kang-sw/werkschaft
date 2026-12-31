@@ -3238,6 +3238,8 @@
   "js.pill.answered": "répondu(s)",
   "js.pill.dock.dot": "Question {0} sur {1}",
   "js.pill.dock.jump": "Aller aux questions ouvertes",
+  "js.pill.dock.latest": "Voir le dernier message",
+  "js.pill.dock.latest_jump": "Aller au dernier message",
   "js.pill.dock.progress": "{0}/{1} répondues",
   "js.pill.dock.title": "Questions ouvertes {0}",
   "js.pill.down": "défiler jusqu'à l'élément ouvert le plus proche en dessous",

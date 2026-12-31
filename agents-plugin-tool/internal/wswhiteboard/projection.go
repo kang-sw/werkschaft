@@ -309,6 +309,9 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 		if lastRenderable != "" {
 			keep[lastRenderable] = true
 		}
+		if src.Stream.LatestMessageEntry != "" {
+			keep[src.Stream.LatestMessageEntry] = true
+		}
 		if src.Stream.LatestAgent != nil {
 			keep[src.Stream.LatestAgent.ID] = true
 		}

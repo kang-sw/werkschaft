@@ -1349,7 +1349,6 @@ internal/wswhiteboard/testdata/reply-pair-cross-topic.browser.cjs	(top)	playwrig
 internal/wswhiteboard/testdata/reply-pair.browser.cjs	(top)	playwright-timeout	p.waitForFunction({timeout:5000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/reply-pair.browser.cjs	(top)	playwright-timeout	p.waitForFunction({timeout:5000})	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/reply-pair.browser.cjs	(top)	playwright-timeout	p.waitForFunction({timeout:5000})	3	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wswhiteboard/testdata/reply-pair.browser.cjs	(top)	playwright-timeout	p.waitForSelector({timeout:5000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/reply-pair.browser.cjs	(top)	wait-for-timeout	p.waitForTimeout(100)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/reply-pair.browser.cjs	(top)	wait-for-timeout	p.waitForTimeout(100)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/reply-pair.browser.cjs	(top)	wait-for-timeout	p.waitForTimeout(100)	3	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
