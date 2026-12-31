@@ -89,7 +89,11 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 			cv.Users++
 		case wslive.RingWake:
 			if r.Cause == "background_exit" {
-				if ev, at, ok := parseExecNoticeWithAt(r.Text); ok {
+				ev, at, ok := parseExecNoticeWithAt(r.Text)
+				if !ok {
+					ev, at, ok = parseDeliveredAlert(r.RingEntry)
+				}
+				if ok {
 					e.ExecNotice = ev
 					if at != "" {
 						e.EnvelopeAt = at
