@@ -97,11 +97,17 @@ func TestReplyEntryTxGenericParityAndNoops(t *testing.T) {
 				if err := store.Update("entry-parity", func(tx *Tx) error {
 					replyEntryTxEdit(tx, targeted, "owner", now, func(e *ReplyEntry) {
 						if tc.missing && !reflect.DeepEqual(*e, ReplyEntry{}) {
-							t.Fatalf("missing entry starts at %+v", *e)
+							t.Errorf("missing entry starts at %+v", *e)
+							return
+						}
+						if len(tc.initial) > 0 && e.Contacts == nil {
+							t.Error("existing Contacts missing before edit")
+							return
 						}
 						tc.edit(e)
 						if !reflect.DeepEqual(tx.in.st.Reply, before) {
-							t.Fatal("callback changed committed entries or Contacts")
+							t.Error("callback changed committed entries or Contacts")
+							return
 						}
 					})
 					return nil
@@ -180,17 +186,20 @@ func TestReplyEntryTxRollbackEntriesQueuesHoldsAndExpiry(t *testing.T) {
 					}
 					claimed, err := tx.ClaimQueue("", "owner", false)
 					if err != nil || contents(claimed) != "held" {
-						t.Fatalf("staged claim = %v, %v", claimed, err)
+						t.Errorf("staged claim = %v, %v", claimed, err)
+						return errReplyQueueTxAbort
 					}
 					tx.EditReplyEntry("owner", now, func(e *ReplyEntry) {
 						e.Contacts["id:peer"] = Contact{Cwd: "/rolled-back"}
 						e.Hidden = true
 					})
 					if _, ok := tx.ReplyPeer("old", now); ok {
-						t.Fatal("due deletion not staged")
+						t.Error("due deletion not staged")
+						return errReplyQueueTxAbort
 					}
 					if !reflect.DeepEqual(tx.in.st.Reply, before) || tx.in.st.replyExpiryValid != valid || !tx.in.st.replyExpiryBound.Equal(bound) {
-						t.Fatal("entry/expiry staging mutated committed state")
+						t.Error("entry/expiry staging mutated committed state")
+						return errReplyQueueTxAbort
 					}
 					if err := tx.Enqueue("", "owner", Envelope{Content: "rolled-back"}, added); err != nil {
 						return err
@@ -342,30 +351,36 @@ func TestReplyEntryTxDirectExpiryAfterStagedClaim(t *testing.T) {
 					wantPeer := old
 					wantPeer.Contacts = nil
 					if !ok || !reflect.DeepEqual(peer, wantPeer) {
-						t.Fatalf("protected peer = %+v, %v", peer, ok)
+						t.Errorf("protected peer = %+v, %v", peer, ok)
+						return errReplyQueueTxAbort
 					}
 					for _, id := range []string{"caller", "peer"} {
 						claimed, err := tx.ClaimQueue("", id, false)
 						if err != nil || contents(claimed) != "held" {
-							t.Fatalf("claim %s = %v, %v", id, claimed, err)
+							t.Errorf("claim %s = %v, %v", id, claimed, err)
+							return errReplyQueueTxAbort
 						}
 					}
 					// The committed zero bound skips a global pass. Direct
 					// checks must still see the emptied working queues.
 					tx.EditReplyEntry("caller", now, func(e *ReplyEntry) {
 						if !reflect.DeepEqual(*e, ReplyEntry{}) {
-							t.Fatalf("expired caller retained metadata/Contacts: %+v", *e)
+							t.Errorf("expired caller retained metadata/Contacts: %+v", *e)
+							return
 						}
 						e.LastSeen, e.Harness = reapStamp(now), "new"
 						if peer, ok := tx.ReplyPeer("peer", now); ok || !reflect.DeepEqual(peer, ReplyEntry{}) {
-							t.Fatalf("emptied peer = %+v, %v", peer, ok)
+							t.Errorf("emptied peer = %+v, %v", peer, ok)
+							return
 						}
 					})
 					if tx.replyExpiryStaged {
-						t.Fatal("protected bound unexpectedly scanned")
+						t.Error("protected bound unexpectedly scanned")
+						return errReplyQueueTxAbort
 					}
 					if _, ok := tx.ReplyPeer("peer", now); ok {
-						t.Fatal("staged peer deletion was not visible")
+						t.Error("staged peer deletion was not visible")
+						return errReplyQueueTxAbort
 					}
 					return nil
 				}); err != nil {
@@ -442,7 +457,8 @@ func TestReplyEntryTxExpiryBoundRefreshWithoutDeletions(t *testing.T) {
 							}
 						})
 						if tx.replyExpiryStaged != (mode != "future") {
-							t.Fatalf("expiry pass staged = %v for %s", tx.replyExpiryStaged, mode)
+							t.Errorf("expiry pass staged = %v for %s", tx.replyExpiryStaged, mode)
+							return errReplyQueueTxAbort
 						}
 						if outcome == "callback-failure" {
 							return errReplyQueueTxAbort
@@ -463,7 +479,8 @@ func TestReplyEntryTxExpiryBoundRefreshWithoutDeletions(t *testing.T) {
 						if err := store.Update("not-due-again", func(tx *Tx) error {
 							tx.EditReplyEntry("owner", now, func(*ReplyEntry) {})
 							if tx.replyExpiryStaged {
-								t.Fatal("repeated a completed no-deletion scan")
+								t.Error("repeated a completed no-deletion scan")
+								return errReplyQueueTxAbort
 							}
 							return nil
 						}); err != nil {
@@ -519,24 +536,29 @@ func TestReplyEntryTxStrictDirectExpiryBoundary(t *testing.T) {
 				}
 				tx.EditReplyEntry("caller", now, func(e *ReplyEntry) {
 					if !reflect.DeepEqual(*e, entry) {
-						t.Fatalf("caller expired at exact retention: %+v", *e)
+						t.Errorf("caller expired at exact retention: %+v", *e)
+						return
 					}
 				})
 				if peer, ok := tx.ReplyPeer("peer", now); !ok || peer.Contacts != nil || peer.LastSeen != entry.LastSeen || !peer.Hidden {
-					t.Fatalf("peer at exact retention = %+v, %v", peer, ok)
+					t.Errorf("peer at exact retention = %+v, %v", peer, ok)
+					return errReplyQueueTxAbort
 				}
 				after := now.Add(time.Nanosecond)
 				tx.EditReplyEntry("caller", after, func(e *ReplyEntry) {
 					if !reflect.DeepEqual(*e, ReplyEntry{}) {
-						t.Fatalf("caller survived strict expiry: %+v", *e)
+						t.Errorf("caller survived strict expiry: %+v", *e)
+						return
 					}
 					e.LastSeen = reapStamp(now)
 				})
 				if peer, ok := tx.ReplyPeer("peer", after); ok || !reflect.DeepEqual(peer, ReplyEntry{}) {
-					t.Fatalf("peer survived strict expiry: %+v, %v", peer, ok)
+					t.Errorf("peer survived strict expiry: %+v, %v", peer, ok)
+					return errReplyQueueTxAbort
 				}
 				if tx.replyExpiryStaged {
-					t.Fatal("direct checks ignored the future global bound")
+					t.Error("direct checks ignored the future global bound")
+					return errReplyQueueTxAbort
 				}
 				return nil
 			}); err != nil {
@@ -573,7 +595,8 @@ func TestReplyEntryTxOwnDeltasFoldIntoBound(t *testing.T) {
 					// A newly malformed staged entry survives another access
 					// because the completed pass is not repeated in this Tx.
 					if _, ok := tx.replyEntry("new"); !ok {
-						t.Fatal("repeated global scan consumed own staged entry")
+						t.Error("repeated global scan consumed own staged entry")
+						return errReplyQueueTxAbort
 					}
 					return nil
 				}); err != nil {
@@ -622,11 +645,13 @@ func TestReplyEntryTxTemporaryQueueProtectionRestoresBound(t *testing.T) {
 				}
 				tx.EditReplyEntry("owner", now, func(*ReplyEntry) {})
 				if !tx.replyExpiryStaged || !tx.replyExpiryBound.Equal(now.Add(ReplyRetention)) {
-					t.Fatalf("scan did not exclude temporarily protected candidate: %v", tx.replyExpiryBound)
+					t.Errorf("scan did not exclude temporarily protected candidate: %v", tx.replyExpiryBound)
+					return errReplyQueueTxAbort
 				}
 				claimed, err := tx.ClaimQueue("", "candidate", false)
 				if err != nil || contents(claimed) != "temporary" {
-					t.Fatalf("temporary queue claim = %v, %v", claimed, err)
+					t.Errorf("temporary queue claim = %v, %v", claimed, err)
+					return errReplyQueueTxAbort
 				}
 				return nil
 			}); err != nil {
@@ -668,7 +693,8 @@ func TestReplyEntryTxRotationClockWinsExpiryBound(t *testing.T) {
 		tx.in.ring.sinceSnapshot = tx.in.ring.rotationThreshold()
 		tx.EditReplyEntry("owner", now, func(e *ReplyEntry) { e.Cwd = "/after" })
 		if !tx.replyExpiryBound.Equal(now.Add(time.Hour)) {
-			t.Fatalf("publication scan used the wrong clock: %v", tx.replyExpiryBound)
+			t.Errorf("publication scan used the wrong clock: %v", tx.replyExpiryBound)
+			return errReplyQueueTxAbort
 		}
 		return nil
 	}); err != nil {
@@ -707,7 +733,8 @@ func TestReplyEntryTxPeerReadsCurrentView(t *testing.T) {
 					got, ok := tx.ReplyPeer(id, now)
 					want.Contacts = nil
 					if ok != present || !reflect.DeepEqual(got, want) {
-						t.Fatalf("peer %s = %+v, %v, want %+v, %v", id, got, ok, want, present)
+						t.Errorf("peer %s = %+v, %v, want %+v, %v", id, got, ok, want, present)
+						return
 					}
 				}
 				assertPeer("peer", peer, true)
