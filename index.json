@@ -662,7 +662,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T02:22:34Z"
+        "touched_at": "2026-12-31T02:23:30Z",
+        "impl": {
+          "branch": "impl/develop/magma-stage-rehab"
+        }
       }
     },
     "261231-feat-dashboard-session-switch-relay-and-fastpath": {
