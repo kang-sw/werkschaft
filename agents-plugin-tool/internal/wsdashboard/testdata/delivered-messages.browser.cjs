@@ -101,24 +101,30 @@ async function checkProjection(page, key, want, labels, userBackground) {
     assert.equal(await details.count(), 1, want.name + ': structured completion missing');
     assert.equal(await details.getAttribute('data-exec-id'), expected.id);
     assert.equal(await details.locator('.msg.user').count(), 0);
-    const body = details.locator(':scope > .row-details');
+    // Operational rows keep their inline source hidden and clone it into the conversation popup.
+    const summary = details.locator(':scope > summary');
+    const body = page.locator('#d-conv-pop[data-pop-kind="exec"] .d-conv-pop-exec');
+    assert.equal(await details.locator(':scope > .row-details').isVisible(), false);
     assert.equal(await body.isVisible(), false);
-    await details.locator(':scope > summary').click();
+    await summary.click();
     await body.waitFor({state: 'visible'});
-    assert.equal(await details.locator('.exec-details-cmd > code').textContent(), expected.command);
+    assert.equal(await summary.getAttribute('aria-expanded'), 'true');
+    assert.equal(await body.locator('.exec-details-cmd > code').textContent(), expected.command);
     const pre = body.locator(':scope > pre.wake-body');
     assert.equal(await pre.first().textContent(), expected.context, 'call_user context must remain in its own disclosure pre');
     const text = await body.textContent();
     assert(text.includes(expected.output), want.name + ': output lost');
     assert(text.includes(expected.diagnostic), want.name + ': diagnostics lost');
     if (expected.output) assert.equal(await pre.last().textContent(), expected.output);
-    await details.locator(':scope > summary').press('Enter');
+    await summary.press('Enter');
     await body.waitFor({state: 'hidden'});
   } else if (want.fallback) {
     assert.equal(await root.locator('details.exec-notice').count(), 0);
-    const body = root.locator(':scope > .row-details > pre.wake-body');
-    await root.locator(':scope > summary').click();
+    const body = page.locator('#d-conv-pop[data-pop-kind="subagent"] .d-conv-pop-section > pre.wake-body');
+    const summary = root.locator(':scope > summary');
+    await summary.click();
     await body.waitFor({state: 'visible'});
+    assert.equal(await summary.getAttribute('aria-expanded'), 'true');
     assert.equal(await body.textContent(), want.fallback, 'mismatched wake lost raw diagnostics');
   }
   assert.equal(await root.locator('script').count(), 0, 'producer text became executable HTML');
@@ -178,6 +184,14 @@ async function checkProjection(page, key, want, labels, userBackground) {
             assert.equal(await ordinary.locator(capsule).count(), 0);
             assert.equal(await ordinary.locator('.bub').textContent(), 'ordinary neighboring user message');
             const userBackground = await ordinary.locator('.bub').evaluate(n => getComputedStyle(n).backgroundColor);
+            // Leave follow mode before inspecting older rows. Playwright's automatic
+            // scroll alone lets pointerup pin the conversation past the popup trigger.
+            await page.locator('#convo').hover();
+            await page.mouse.wheel(0, -650);
+            await page.waitForFunction(() => {
+              const c = document.getElementById('convo');
+              return c.dataset.scroll === 'reading' && c.scrollTop + c.clientHeight < c.scrollHeight;
+            });
             for (let i = 8; i < ring.length; i++) {
               await checkProjection(page, ring[i].Name, expected[i], labels, userBackground);
             }
