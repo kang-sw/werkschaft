@@ -656,7 +656,14 @@
       "registered_at": "2026-12-30T08:29:39Z"
     },
     "261231-bug-wb-inline-open-badge-sync": {
-      "registered_at": "2026-12-31T04:50:19Z"
+      "registered_at": "2026-12-31T04:50:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-31T05:06:58Z"
+      }
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
