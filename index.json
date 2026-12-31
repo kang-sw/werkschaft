@@ -674,6 +674,9 @@
     "270101-refactor-canary135-wb-snapshot-premarshal-alloc": {
       "registered_at": "2026-12-31T20:43:01Z"
     },
+    "270101-refactor-canary135-wref-reference-summary-alloc": {
+      "registered_at": "2026-12-31T20:57:35Z"
+    },
     "270101-refactor-canary135-wsmailbox-clone-write-roots": {
       "registered_at": "2026-12-31T20:43:01Z"
     }
