@@ -276,6 +276,9 @@ func TestRouterExplorePrivateSession(t *testing.T) {
 		if _, failed := rigStudioCallTool(t, s, "git.status", map[string]any{"session_key": key}); !failed {
 			t.Fatal("independent or retired server used the raw key")
 		}
+		for _, tool := range routerLeadReadNames {
+			routerLeadReadCall(t, s, f.key, tool, map[string]any{}, true)
+		}
 	}
 	checkAbsent()
 	s := connect(h.Conversation, true)
