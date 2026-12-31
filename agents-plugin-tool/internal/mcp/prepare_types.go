@@ -213,6 +213,10 @@ type PrepareResponse struct {
 	Rationale           []PrepareRationaleItem  `json:"rationale,omitempty"`
 	Epoch               int64                   `json:"epoch"`
 	FallbackMode        string                  `json:"fallback_mode,omitempty"`
+	PayloadPath         string                  `json:"payload_path,omitempty"`
+	PayloadBytes        int                     `json:"payload_bytes,omitempty"`
+	PayloadLines        int                     `json:"payload_lines,omitempty"`
+	PayloadSections     []string                `json:"payload_sections,omitempty"`
 }
 
 // PreparePart is one addressable post-pipeline rendered manual/playbook part or chunk.
