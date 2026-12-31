@@ -93,6 +93,12 @@ func (p remoteSessionDirectory) GetSession(id string) (wsremote.SessionDirectory
 	return p.getSession(id, true)
 }
 
+// PeekSession supplies change notifications with the configured classifier
+// without promoting cold hydration through the demand GetSession path.
+func (p remoteSessionDirectory) PeekSession(id string) (wsremote.SessionDirectoryEntry, bool) {
+	return p.getSession(id, false)
+}
+
 func (p remoteSessionDirectory) getSession(id string, demand bool) (wsremote.SessionDirectoryEntry, bool) {
 	if p.d.index != nil {
 		lookup := p.d.index.PeekSession
@@ -295,10 +301,8 @@ func remoteTurnState(snap *wslive.Snapshot) string {
 
 func (d *Daemon) notifyRemoteSession(replyID string) {
 	if b := d.remoteBridge.Load(); b != nil {
-		b.NotifyDirectoryChanged()
-		if entry, ok := (remoteSessionDirectory{d: d}).getSession(replyID, false); ok {
-			b.NotifyTurnState(replyID, entry.TurnState)
-		}
+		entry, present := (remoteSessionDirectory{d: d}).getSession(replyID, false)
+		b.NotifySessionProjection(replyID, entry, present)
 	}
 }
 
