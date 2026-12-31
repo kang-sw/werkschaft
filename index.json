@@ -659,7 +659,14 @@
       "registered_at": "2026-12-30T15:40:22Z"
     },
     "261231-feat-ws-prepare-hybrid-spill-and-bundle-slimming": {
-      "registered_at": "2026-12-31T12:00:32Z"
+      "registered_at": "2026-12-31T12:00:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-31T12:28:57Z"
+      }
     }
   }
 }
