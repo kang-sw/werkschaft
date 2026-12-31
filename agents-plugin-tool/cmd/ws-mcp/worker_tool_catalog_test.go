@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 func TestWorkerToolCatalogRendererUsesWorkerAuthority(t *testing.T) {
@@ -255,7 +256,11 @@ func TestWorkerDirectToolsPrepareRoleTier0(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				render := mcp.HostedRender{Harness: backend, ToolNameScheme: wsagent.ToolNameSchemeSanitize, Conversation: "child", ExecCutover: backend, NativeReadsRemoved: true, FileWrites: &wsfs.FileWriteSession{Root: root, Cwd: root, Authority: wsfs.Authority(permission)}}
+				scratch := wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: wsmailbox.ReplyID(lead), ReplyID: wsmailbox.ReplyID(key)}
+				if role == "companion" {
+					scratch.RootReplyID = scratch.ReplyID
+				}
+				render := mcp.HostedRender{Harness: backend, ToolNameScheme: wsagent.ToolNameSchemeSanitize, Conversation: "child", ExecCutover: backend, NativeReadsRemoved: true, FileWrites: &wsfs.FileWriteSession{Root: root, Cwd: root, Authority: wsfs.Authority(permission), Scratch: scratch}}
 				result, err := renderWorkerToolProjection(render, root, key, allowed, permission, false)
 				if err != nil {
 					t.Fatal(err)
@@ -310,6 +315,13 @@ func TestWorkerDirectToolsPrepareModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	render := mcp.HostedRender{
+		Harness: wsagent.BackendCodex, Conversation: wsmailbox.ReplyID(key), NativeReadsRemoved: true,
+		FileWrites: &wsfs.FileWriteSession{
+			Root: root, Cwd: root, Authority: wsfs.AuthorityReadOnly,
+			Scratch: wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: wsmailbox.ReplyID(key), ReplyID: wsmailbox.ReplyID(key)},
+		},
+	}
 	for _, mode := range []string{"off", "shadow", "warn", "enforce"} {
 		if err := resolver.Set(wsconfig.ItemPrepareMode, mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 			t.Fatal(err)
@@ -317,7 +329,6 @@ func TestWorkerDirectToolsPrepareModes(t *testing.T) {
 		if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 			t.Fatal(err)
 		}
-		render := mcp.HostedRender{Harness: wsagent.BackendCodex}
 		projection, err := renderWorkerToolProjection(render, root, key, wsagent.AgentWSTools, wsagent.PermissionReadOnly, false)
 		if err != nil {
 			t.Fatal(err)
@@ -333,7 +344,7 @@ func TestWorkerDirectToolsPrepareModes(t *testing.T) {
 	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
-	projection, err := renderWorkerToolProjection(mcp.HostedRender{Harness: wsagent.BackendCodex}, root, key, wsagent.AgentWSTools, wsagent.PermissionReadOnly, false)
+	projection, err := renderWorkerToolProjection(render, root, key, wsagent.AgentWSTools, wsagent.PermissionReadOnly, false)
 	if err != nil || projection.Narrowed || projection.PrepareMode != mcp.PrepareModeShadow || projection.DirectTools != nil {
 		t.Fatalf("code-mode-off projection=%+v err=%v", projection, err)
 	}
