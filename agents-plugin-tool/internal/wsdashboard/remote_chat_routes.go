@@ -94,9 +94,14 @@ func (p remoteSessionDirectory) GetSession(id string) (wsremote.SessionDirectory
 }
 
 // PeekSession supplies change notifications with the configured classifier
-// without promoting cold hydration through the demand GetSession path.
+// without promoting cold hydration or computing task counts used only by full reads.
 func (p remoteSessionDirectory) PeekSession(id string) (wsremote.SessionDirectoryEntry, bool) {
-	return p.getSession(id, false)
+	if p.d.index != nil {
+		if s, ok := p.d.index.PeekSession(id); ok && p.eligible(s) {
+			return p.entryBase(s), true
+		}
+	}
+	return wsremote.SessionDirectoryEntry{}, false
 }
 
 func (p remoteSessionDirectory) getSession(id string, demand bool) (wsremote.SessionDirectoryEntry, bool) {
@@ -148,6 +153,14 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 }
 
 func (p remoteSessionDirectory) entryWithOwners(s Session, owned map[string]int) wsremote.SessionDirectoryEntry {
+	entry := p.entryBase(s)
+	entry.SubagentCount, entry.BackgroundTaskCount = p.d.remoteTaskCountsWithOwners(s.ReplyID, owned)
+	return entry
+}
+
+// entryBase retains the classifier and display projection without owner snapshots
+// or descendant task traversal, which notification comparisons do not consume.
+func (p remoteSessionDirectory) entryBase(s Session) wsremote.SessionDirectoryEntry {
 	compacting := false
 	if host, ok := p.d.agents.(AgentSessionMetaHost); ok && s.Hosted {
 		if meta, found := host.SessionMeta(s.ReplyID); found {
@@ -206,9 +219,7 @@ func (p remoteSessionDirectory) entryWithOwners(s Session, owned map[string]int)
 	if p.d.remoteCompanionRole(s.ReplyID) == "companion-work" {
 		label = "Companion Brain"
 	}
-	subagents, background := p.d.remoteTaskCountsWithOwners(s.ReplyID, owned)
 	return wsremote.SessionDirectoryEntry{
-		SubagentCount: subagents, BackgroundTaskCount: background,
 		RemoteWakeable: wakeable,
 		WorkspaceKey:   remoteDirectoryKey(workspace), WorkspaceName: remoteDirectoryName(workspace),
 		WorktreeKey: remoteDirectoryKey(worktree), IsRoot: !plain && samePath(workspace, worktree), IsPlainFolder: plain,
@@ -301,8 +312,7 @@ func remoteTurnState(snap *wslive.Snapshot) string {
 
 func (d *Daemon) notifyRemoteSession(replyID string) {
 	if b := d.remoteBridge.Load(); b != nil {
-		entry, present := (remoteSessionDirectory{d: d}).getSession(replyID, false)
-		b.NotifySessionProjection(replyID, entry, present)
+		b.NotifySessionProjection(replyID, (remoteSessionDirectory{d: d}).PeekSession)
 	}
 }
 

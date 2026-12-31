@@ -96,12 +96,12 @@ func TestDirectoryBuildRoutineBursts(t *testing.T) {
 						b.NotifyTaskCountsChanged()
 					case "updated-at":
 						e := directoryBuildEdit(f, "session", func(e *SessionDirectoryEntry) { e.UpdatedAt = f.now().Add(time.Duration(i)) })
-						b.NotifySessionProjection("session", e, true)
+						b.NotifySessionProjection("session", func(string) (SessionDirectoryEntry, bool) { return e, true })
 					case "session":
 						b.NotifySessionState("session", "idle", true)
 					default:
 						e, _ := f.directory.GetSession("session")
-						b.NotifySessionProjection("session", e, true)
+						b.NotifySessionProjection("session", func(string) (SessionDirectoryEntry, bool) { return e, true })
 					}
 					if got := b.directoryRevision(); got != rev+uint64(i) {
 						t.Fatalf("revision=%d want=%d", got, rev+uint64(i))
@@ -157,15 +157,15 @@ func TestDirectoryBuildStructuralSignalsIndependent(t *testing.T) {
 			}{
 				{"display", func() {
 					row := directoryBuildEdit(f, "session", func(s *SessionDirectoryEntry) { s.SessionLabel = "display changed" })
-					b.NotifySessionProjection("session", row, true)
+					b.NotifySessionProjection("session", func(string) (SessionDirectoryEntry, bool) { return row, true })
 				}},
 				{"admission", func() {
 					row := directoryBuildEdit(f, "session", func(s *SessionDirectoryEntry) { s.DeliveryMode = ManualPoll })
-					b.NotifySessionProjection("session", row, true)
+					b.NotifySessionProjection("session", func(string) (SessionDirectoryEntry, bool) { return row, true })
 				}},
 				{"masked-wakeability", func() {
 					row := directoryBuildEdit(f, "free", func(s *SessionDirectoryEntry) { s.RemoteWakeable = true })
-					b.NotifySessionProjection("free", row, true)
+					b.NotifySessionProjection("free", func(string) (SessionDirectoryEntry, bool) { return row, true })
 				}},
 				{"binding", func() {
 					if err := f.mailbox.SetBinding("free", RemoteBound); err != nil {
@@ -175,7 +175,7 @@ func TestDirectoryBuildStructuralSignalsIndependent(t *testing.T) {
 				}},
 				{"stopped", func() {
 					row := directoryBuildEdit(f, "session", func(s *SessionDirectoryEntry) { s.Status, s.TurnState = "stopped", "stopped" })
-					b.NotifySessionProjection("session", row, true)
+					b.NotifySessionProjection("session", func(string) (SessionDirectoryEntry, bool) { return row, true })
 				}},
 				{"stopped-unbound", func() {
 					if err := f.mailbox.SetBinding("session", Unbound); err != nil {
@@ -276,7 +276,7 @@ func TestDirectoryBuildBorrowedWakeRetainsDeadline(t *testing.T) {
 			// Structural work at t=1 moves the build deadline to t=4.
 			f.advance(time.Second)
 			row := directoryBuildEdit(f, "session", func(s *SessionDirectoryEntry) { s.SessionLabel = "changed" })
-			b.NotifySessionProjection("session", row, true)
+			b.NotifySessionProjection("session", func(string) (SessionDirectoryEntry, bool) { return row, true })
 			b.handleDirectoryWake()
 			b.NotifyTaskCountsChanged()
 			b.handleDirectoryWake()
@@ -348,5 +348,57 @@ func TestDirectoryBuildDemandAndStop(t *testing.T) {
 	f.advance(time.Hour)
 	if len(b.directoryWake)+len(b.dirTimerWake)+len(e.wake)+len(e.dirTimerWake) != 0 {
 		t.Fatal("cancelled timer produced a late wake")
+	}
+}
+
+// Expose the optional lookup without changing the shared full-directory fixture.
+type directoryBuildPeekProvider struct {
+	SessionDirectoryProvider
+	peek func(string) (SessionDirectoryEntry, bool)
+}
+
+func (p directoryBuildPeekProvider) PeekSession(id string) (SessionDirectoryEntry, bool) {
+	return p.peek(id)
+}
+
+func TestDirectoryBuildNotificationLookup(t *testing.T) {
+	for _, preferred := range []bool{false, true} {
+		for _, present := range []bool{false, true} {
+			t.Run(fmt.Sprintf("preferred=%v/present=%v", preferred, present), func(t *testing.T) {
+				f, p := directoryBuildFixture(t, false)
+				b := f.bridge
+				entry, ok := f.directory.GetSession("session")
+				if !ok {
+					t.Fatal("fixture session missing")
+				}
+				peeks, fallbacks := 0, 0
+				if preferred {
+					b.opts.Directory = directoryBuildPeekProvider{SessionDirectoryProvider: p, peek: func(id string) (SessionDirectoryEntry, bool) {
+						peeks++
+						if id != "session" {
+							t.Fatalf("peek id=%q", id)
+						}
+						return entry, present
+					}}
+				}
+				before := p.listCalls.Load()
+				b.NotifySessionProjection("session", func(id string) (SessionDirectoryEntry, bool) {
+					fallbacks++
+					if preferred {
+						t.Fatal("preferred lookup evaluated fallback")
+					}
+					if id != "session" {
+						t.Fatalf("fallback id=%q", id)
+					}
+					return entry, present
+				})
+				if peeks+fallbacks != 1 || preferred && peeks != 1 {
+					t.Fatalf("peeks=%d fallbacks=%d, want exactly one projection", peeks, fallbacks)
+				}
+				if p.listCalls.Load() != before || b.directoryStructural.Load() != !present {
+					t.Fatalf("notification builds=%d structural=%v, want 0/%v", p.listCalls.Load()-before, b.directoryStructural.Load(), !present)
+				}
+			})
+		}
 	}
 }

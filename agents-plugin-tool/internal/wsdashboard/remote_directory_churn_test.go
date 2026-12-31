@@ -93,7 +93,16 @@ func TestRemoteDirectoryRunnerChurnBuilds(t *testing.T) {
 
 func TestRemoteDirectoryRunnerClassifierAndVisibility(t *testing.T) {
 	d := authFixture(t)
-	d.index = NewIndex(IndexOptions{Dir: d.dir})
+	observations := 0
+	d.index = NewIndex(IndexOptions{Dir: d.dir, Now: func() time.Time {
+		observations++
+		return time.Now()
+	}})
+	ownerSnapshots := 0
+	d.hostedExecJobs = func() map[string]int {
+		ownerSnapshots++
+		return map[string]int{"session": 7}
+	}
 	d.rail = newRailLister(nil, nil, nil)
 	d.snapshots = &SnapshotCache{load: func(string) (parsedSnapshot, error) { panic("notification read disk") }}
 	remoteChurnRunner(d)
@@ -165,17 +174,34 @@ func TestRemoteDirectoryRunnerClassifierAndVisibility(t *testing.T) {
 		d.index.mu.Unlock()
 		before := provider.builds.Load()
 		peekBefore := provider.peeks.Load()
+		observedBefore, ownersBefore := observations, ownerSnapshots
 		d.agentChanged("session", "")
+		if observations != observedBefore+1 || ownerSnapshots != ownersBefore {
+			t.Fatalf("%s: notification observations=%d owner snapshots=%d, want 1/0", tc.name, observations-observedBefore, ownerSnapshots-ownersBefore)
+		}
 		e, present := find()
+		if ownerSnapshots != ownersBefore+1 {
+			t.Fatalf("%s: fresh full directory owner snapshots=%d, want 1", tc.name, ownerSnapshots-ownersBefore)
+		}
 		if provider.peeks.Load() != peekBefore+1 || provider.demands.Load() != 0 || provider.builds.Load() != before+1 {
 			t.Fatalf("%s: notification did not use one RAM peek plus one fresh-demand build", tc.name)
 		}
 		if present != tc.present || present && e.DeliveryMode != tc.mode {
 			t.Fatalf("%s: entry=%+v present=%v want=%v/%s", tc.name, e, present, tc.present, tc.mode)
 		}
+		if present && e.BackgroundTaskCount != 7 {
+			t.Fatalf("%s: full directory background count=%d, want 7", tc.name, e.BackgroundTaskCount)
+		}
 		if tc.name == "display" && e.SessionLabel != "changed display" {
 			t.Fatal("display change was stale")
 		}
 	}
-	t.Logf("%d runner transitions: one provider build per explicit fresh demand; no demand GetSession or hydration", len(cases))
+	// Direct demand retains task counts even though notifications omit them.
+	class = wsremote.ManualPoll
+	ownersBefore := ownerSnapshots
+	entry, ok := provider.GetSession("session")
+	if !ok || entry.BackgroundTaskCount != 7 || ownerSnapshots != ownersBefore+1 || provider.demands.Load() != 1 {
+		t.Fatalf("demand entry=%+v present=%v owner snapshots=%d demands=%d", entry, ok, ownerSnapshots-ownersBefore, provider.demands.Load())
+	}
+	t.Logf("%d runner transitions: one provider build per explicit fresh demand; notifications use no demand GetSession or hydration", len(cases))
 }

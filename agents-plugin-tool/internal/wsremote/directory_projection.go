@@ -3,15 +3,17 @@ package wsremote
 import "sort"
 
 // NotifySessionProjection invalidates one session observation even when only
-// activity changed. The supplied entry is a RAM-only fallback; providers with
-// PeekSession reproject the one row using their configured admission classifier.
-func (b *Bridge) NotifySessionProjection(replyID string, entry SessionDirectoryEntry, present bool) {
+// activity changed. Prefer the provider's nonhydrating configured lookup and
+// evaluate the RAM-only fallback lazily, so each notification projects one row.
+func (b *Bridge) NotifySessionProjection(replyID string, fallback func(string) (SessionDirectoryEntry, bool)) {
+	lookup := fallback
 	if p, ok := b.opts.Directory.(interface {
 		PeekSession(string) (SessionDirectoryEntry, bool)
 	}); ok {
 		// Never call demand GetSession here: it may promote cold hydration.
-		entry, present = p.PeekSession(replyID)
+		lookup = p.PeekSession
 	}
+	entry, present := lookup(replyID)
 	turnState := ""
 	rawWakeable := entry.RemoteWakeable
 	bindingUnknown := false
