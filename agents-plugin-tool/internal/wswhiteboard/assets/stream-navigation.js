@@ -143,6 +143,18 @@
     // yet; callers reveal the topic first and navigate once it is visible.
     var filteredTopic = node.closest && node.closest('.topic');
     if (filteredTopic && filteredTopic.hasAttribute && filteredTopic.hasAttribute('data-state-filtered')) return node;
+    var bottom = options && options.alignBottom === true && node.matches("section.topic[data-topic]");
+    if (bottom) {
+      // Overview keeps its live attribute through the return to the deck.
+      // Only the mounted preview owns its scroll and bypasses activation.
+      var preview = node.matches(".overview-preview-stage > section.topic[data-overview-live]");
+      var inner = preview || node.hasAttribute("data-max") ? node : node.querySelector(":scope > .gal-pbody");
+      if (inner) {
+        if (inner !== node && window.WsCards && window.WsCards.activate) window.WsCards.activate(node);
+        kit.jump(node, { alignBottom: true, scroller: inner, behavior: "instant" });
+        return node;
+      }
+    }
     // On the dashboard a topic may stand on a docked gallery page that is
     // not shown: that page shows first. A docked topic scrolls in its
     // pane's body (.gal-pbody) under a head that does not stick.
@@ -154,8 +166,13 @@
       // sees the owning panel on screen.
       var select = { smooth: node === card && smooth };
       if (options && options.keep) select.keep = true;
+      if (bottom && node === card) select.alignBottom = true;
       anchor.select(card, select);
       if (node === card) return node;
+    }
+    if (bottom && !card) {
+      kit.jump(node, { alignBottom: true, scroller: document.scrollingElement || document.documentElement, behavior: "instant" });
+      return node;
     }
     function clearance() {
       var topic = node.closest('.topic'), head = topic && topic.querySelector('.tophead'), offset = 0;
