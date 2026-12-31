@@ -459,3 +459,245 @@ func TestStreamingReplyCacheLiveProducers(t *testing.T) {
 		}
 	}
 }
+
+// Recompute owner retention from the actual IDs and immutable payloads, rather
+// than trusting the counters or either production size helper.
+func assertStreamingReplyOwner(t *testing.T, c *entryCache, wantOrder []string) {
+	t.Helper()
+	reportedCount, reportedIDs := c.streamingSessionSize()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.streaming) != len(wantOrder) || len(c.streamingOrder) != len(wantOrder) || reportedCount != len(wantOrder) {
+		t.Fatalf("owner counts = map %d, order %d, reported %d; want %d", len(c.streaming), len(c.streamingOrder), reportedCount, len(wantOrder))
+	}
+	idBytes, payloadBytes := 0, 0
+	seen := make(map[string]bool)
+	for i, id := range c.streamingOrder {
+		if id != wantOrder[i] || seen[id] {
+			t.Fatalf("owner LRU mismatch or duplicate at position %d", i)
+		}
+		seen[id] = true
+	}
+	for id, m := range c.streaming {
+		if !seen[id] {
+			t.Fatal("retained memo missing from LRU")
+		}
+		idBytes += len(id)
+		func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.retired || len(m.byKey) != m.order.Len() || m.order.Len() > streamingReplyCacheEntries {
+				t.Fatal("invalid retained memo state")
+			}
+			bytes := 0
+			for el := m.order.Front(); el != nil; el = el.Next() {
+				e := el.Value.(*streamingReplyEntry)
+				k := e.key
+				size := streamingReplyEntryOverhead + len(k.text) + len(k.salt) + len(k.root) + len(k.replyID) + len(k.references) + len(k.lang) + len(k.theme) + len(k.policy) + len(e.html)
+				if m.byKey[k] != el || k.replyID != id || e.html == "" || e.size != size {
+					t.Fatal("retained payload/key or entry accounting mismatch")
+				}
+				bytes += size
+			}
+			if bytes != m.bytes || bytes > streamingReplyCacheBytes {
+				t.Fatalf("memo bytes = %d, independently counted %d", m.bytes, bytes)
+			}
+			payloadBytes += bytes
+		}()
+	}
+	if idBytes != reportedIDs || idBytes != c.streamingKeyBytes || idBytes > streamingReplyCacheSessionKeyBytes {
+		t.Fatalf("owner ID bytes = %d, reported %d, independently counted %d", c.streamingKeyBytes, reportedIDs, idBytes)
+	}
+	// The aggregate payload bound follows from bounded cardinality times the
+	// unchanged per-memo cap; no need to allocate eight full-sized memos.
+	if len(c.streaming) > streamingReplyCacheSessions || payloadBytes+idBytes > streamingReplyCacheSessions*streamingReplyCacheBytes+streamingReplyCacheSessionKeyBytes {
+		t.Fatal("aggregate retention exceeds payload plus ID budget")
+	}
+}
+
+func assertStreamingReplyRetired(t *testing.T, m *streamingReplyMemo) {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.retired || len(m.byKey) != 0 || m.order.Len() != 0 || m.bytes != 0 {
+		t.Fatal("evicted memo retained or reacquired payloads")
+	}
+}
+
+func TestStreamingReplyCacheSessionEviction(t *testing.T) {
+	if streamingReplyCacheEntries != 32 || streamingReplyCacheBytes != 2<<20 {
+		t.Fatal("aggregate limit changed the per-session limits")
+	}
+	for _, tc := range []struct {
+		name, padding string
+		capacity      int
+	}{
+		{"count", "", streamingReplyCacheSessions},
+		{"ID-bytes", strings.Repeat("i", streamingReplyCacheSessionKeyBytes/3-1), 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newEntryCache()
+			ctx := streamingReplyContext{cache: c, lang: "en"}
+			const source = "**active** <script>attack()</script> [file](docs/a.md)"
+			var ids, order []string
+			memos := make(map[string]*streamingReplyMemo)
+			render := func(id string) {
+				t.Helper()
+				got := pageReplyMarkdown("/project", id, PageContent{}, ctx).streaming(source, "live:0")
+				want := pageReplyMarkdown("/project", id, PageContent{}).streaming(source, "live:0")
+				if got == "" || got != want || strings.Contains(string(got), "<script>") {
+					t.Fatal("owner eviction changed streaming HTML")
+				}
+			}
+			// Leave every reply active while other registered IDs are admitted.
+			for i := 0; i < tc.capacity; i++ {
+				id := fmt.Sprintf("%d%s", i, tc.padding)
+				ids = append(ids, id)
+				render(id)
+				memos[id] = c.streamingSession(id)
+				order = append([]string{id}, order...)
+				assertStreamingReplyOwner(t, c, order)
+			}
+			before := c.streamingBuildCount()
+			render(ids[0])
+			order = append([]string{ids[0]}, order[:len(order)-1]...)
+			if c.streamingBuildCount() != before {
+				t.Fatal("owner hit rebuilt a warm payload")
+			}
+			assertStreamingReplyOwner(t, c, order)
+
+			// A single oversized ID bypasses retention without cooling any memo.
+			oversized := strings.Repeat("o", streamingReplyCacheSessionKeyBytes+1)
+			for i := 0; i < 2; i++ {
+				render(oversized)
+				assertStreamingReplyOwner(t, c, order)
+			}
+			if c.streamingBuildCount() != before+2 {
+				t.Fatal("oversized session ID was memoized")
+			}
+			for _, id := range order {
+				// Inspect without acquiring again, preserving the owner's LRU.
+				want := pageReplyMarkdown("/project", id, PageContent{}).streaming(source, "live:0")
+				m := memos[id]
+				m.mu.Lock()
+				if m.order.Len() != 1 || m.order.Front().Value.(*streamingReplyEntry).html != want {
+					m.mu.Unlock()
+					t.Fatal("oversized ID displaced a hot payload")
+				}
+				m.mu.Unlock()
+			}
+
+			newID := "n" + tc.padding
+			render(newID)
+			order = append([]string{newID}, order[:len(order)-1]...)
+			assertStreamingReplyOwner(t, c, order)
+			assertStreamingReplyRetired(t, memos[ids[1]])
+			before = c.streamingBuildCount()
+			render(ids[0])
+			order[0], order[1] = order[1], order[0]
+			if c.streamingBuildCount() != before {
+				t.Fatal("recently touched session was evicted")
+			}
+			assertStreamingReplyOwner(t, c, order)
+			c.drop(newID)
+			order = append(order[:1], order[2:]...)
+			assertStreamingReplyOwner(t, c, order)
+			c.endStreaming(ids[0])
+			order = order[1:]
+			assertStreamingReplyOwner(t, c, order)
+			for _, id := range order {
+				c.endStreaming(id)
+			}
+			assertStreamingReplyOwner(t, c, nil)
+		})
+	}
+}
+
+func TestStreamingReplyCacheEvictedInFlight(t *testing.T) {
+	for _, tc := range []struct {
+		name, padding string
+		capacity      int
+	}{
+		{"count", "", streamingReplyCacheSessions},
+		{"ID-bytes", strings.Repeat("i", streamingReplyCacheSessionKeyBytes/3-1), 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newEntryCache()
+			ctx := streamingReplyContext{cache: c}
+			id := "s" + tc.padding
+			const source = "**active** <b>escaped</b>"
+			old := pageReplyMarkdown("", id, PageContent{}, ctx)
+			want := pageReplyMarkdown("", id, PageContent{}).streaming(source, "live:0")
+			if old.streaming(source, "live:0") != want {
+				t.Fatal("initial streaming HTML differs")
+			}
+			m := c.streamingSession(id)
+			key := streamingReplyKey{text: "in-flight", replyID: id}
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			result := make(chan template.HTML, 1)
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "evicted build cleanup joined", done) })
+			go func() {
+				defer close(done)
+				result <- c.renderStreaming(m, key, func() template.HTML {
+					close(entered)
+					wstestutil.WaitSignal(t, "release evicted build", release)
+					return "<p>old in-flight output</p>"
+				})
+			}()
+			wstestutil.WaitSignal(t, "evicted build entered", entered)
+			order := []string{id}
+			for i := 0; i < tc.capacity; i++ {
+				next := fmt.Sprintf("%d%s", i, tc.padding)
+				got := pageReplyMarkdown("", next, PageContent{}, ctx).streaming(source, "live:0")
+				if got != pageReplyMarkdown("", next, PageContent{}).streaming(source, "live:0") {
+					t.Fatal("admitted session HTML differs")
+				}
+				order = append([]string{next}, order...)
+				if len(order) > tc.capacity {
+					order = order[:tc.capacity]
+				}
+				assertStreamingReplyOwner(t, c, order)
+			}
+			assertStreamingReplyRetired(t, m)
+			for i := 0; i < 2; i++ {
+				before := c.streamingBuildCount()
+				if old.streaming(source, "live:0") != want || c.streamingBuildCount() != before+1 {
+					t.Fatal("captured closure hit evicted memo")
+				}
+				assertStreamingReplyRetired(t, m)
+				assertStreamingReplyOwner(t, c, order)
+			}
+			fresh := pageReplyMarkdown("", id, PageContent{}, ctx)
+			replacement := c.streamingSession(id)
+			if replacement == m || fresh.streaming(source, "live:0") != want {
+				t.Fatal("fresh acquire did not create an independent memo")
+			}
+			order = append([]string{id}, order[:len(order)-1]...)
+			assertStreamingReplyOwner(t, c, order)
+			unblock()
+			wstestutil.WaitSignal(t, "evicted build joined", done)
+			if got := <-result; got != "<p>old in-flight output</p>" {
+				t.Fatalf("in-flight result = %q", got)
+			}
+			assertStreamingReplyRetired(t, m)
+			assertStreamingReplySize(t, c, id, 1)
+			assertStreamingReplyOwner(t, c, order)
+			before := c.streamingBuildCount()
+			if fresh.streaming(source, "live:0") != want || c.streamingBuildCount() != before {
+				t.Fatal("old completion displaced replacement payload")
+			}
+			if got := c.renderStreaming(replacement, key, func() template.HTML { return "fresh in-flight output" }); got != "fresh in-flight output" || c.streamingBuildCount() != before+1 {
+				t.Fatal("old completion populated replacement miss")
+			}
+			before = c.streamingBuildCount()
+			if old.streaming(source, "live:0") != want || c.streamingBuildCount() != before+1 {
+				t.Fatal("old closure regained a hit after completion")
+			}
+			assertStreamingReplyRetired(t, m)
+			assertStreamingReplySize(t, c, id, 2)
+			assertStreamingReplyOwner(t, c, order)
+		})
+	}
+}
