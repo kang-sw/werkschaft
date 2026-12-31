@@ -112,8 +112,8 @@ func (d *Daemon) handleOverviewAgents(w http.ResponseWriter, r *http.Request, re
 		}
 		// The index enumerates resident identities only; metadata supplies parent
 		// edges for children that have not reached their parent's snapshot yet.
-		for _, s := range d.index.Sessions() {
-			p.projects[s.ReplyID] = s.Project
+		for id, project := range d.index.sessionIdentities() {
+			p.projects[id] = project
 		}
 		p.addRows(p.snapshot(replyID))
 		ids := map[string]bool{}

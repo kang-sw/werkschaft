@@ -122,6 +122,32 @@ func TestWorkspacePeersRootAndChildVisibility(t *testing.T) {
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("runner closure = %+v, %v", rows, err)
 	}
+	if calls := d.index.sessionsCalls.Load(); calls != 0 {
+		t.Fatalf("peer/filter oracle allocated full Sessions %d times", calls)
+	}
+}
+
+func TestWorkspacePeersCallerOwnsOutput(t *testing.T) {
+	d := sessionPeersFixture(t)
+	first, err := d.WorkspacePeers("caller")
+	if err != nil || len(first) == 0 {
+		t.Fatalf("peers=%+v err=%v", first, err)
+	}
+	want := append([]SessionPeer(nil), first...)
+	first[0] = SessionPeer{Mailbox: "caller edit"}
+	next, err := d.WorkspacePeers("caller")
+	if err != nil || !reflect.DeepEqual(next, want) {
+		t.Fatalf("caller edit leaked: peers=%+v err=%v", next, err)
+	}
+	d.index.sessions["cross"].session.Label = "new label"
+	d.index.publishRowsForTest()
+	latest, err := d.WorkspacePeers("caller")
+	if err != nil || latest[0].Label != "new label" || !reflect.DeepEqual(next, want) {
+		t.Fatalf("later projection changed caller-owned rows: next=%+v latest=%+v err=%v", next, latest, err)
+	}
+	if calls := d.index.sessionsCalls.Load(); calls != 0 {
+		t.Fatalf("peers allocated full Sessions %d times", calls)
+	}
 }
 
 func TestWorkspacePeersMemoryOnlyAndHTTPAuth(t *testing.T) {
@@ -261,6 +287,9 @@ func TestWorkspacePeersRigStudioBidirectional(t *testing.T) {
 		d.index.publishRowsForTest()
 	}
 	// The rail's input projection still excludes unlisted Studio sessions.
+	if calls := d.index.sessionsCalls.Load(); calls != 0 {
+		t.Fatalf("cross-project Rig Studio oracle allocated full Sessions %d times", calls)
+	}
 	d.snapshots.load = func(string) (parsedSnapshot, error) { return parsedSnapshot{}, nil }
 	d.rail.read = func(string, []Registration) (RepoWorktrees, error) { return RepoWorktrees{}, nil }
 	d.rail.pending = map[string]bool{}

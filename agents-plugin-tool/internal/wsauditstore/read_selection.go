@@ -74,7 +74,9 @@ func (r recordRef) release() {
 }
 
 type recordSelection struct {
-	refs      []recordRef
+	refs      []recordRef // reusable physical slots; use at/each/list for logical order
+	head      int
+	count     int
 	bytes     int64
 	truncated bool
 	limits    WindowReadLimits
@@ -90,30 +92,90 @@ type recordSelection struct {
 	cut       bool       // callBytes dropped a match
 }
 
+// at addresses refs oldest first, excluding the parked call.
+func (q *recordSelection) at(i int) *recordRef {
+	return &q.refs[(q.head+i)%len(q.refs)]
+}
+
+// each visits borrowed refs oldest first, including the parked call. The visit
+// must not mutate this selection; an independent selection's add retains its own
+// reader share before either owner releases anything.
+func (q *recordSelection) each(visit func(recordRef)) {
+	if q.call != nil {
+		visit(*q.call)
+	}
+	for i := 0; i < q.count; i++ {
+		visit(*q.at(i))
+	}
+}
+
 func (q *recordSelection) clear() {
-	for _, r := range q.refs {
-		r.release()
+	for q.count > 0 {
+		q.shift().release()
 	}
 	if q.call != nil {
 		q.call.release()
+		q.call = nil
 	}
-	q.refs, q.call = nil, nil
+	q.head = 0
 	q.bytes, q.kept, q.bare = 0, 0, 0
 }
 
-// list returns the selected refs, oldest first.
+// copyRefs copies the queue's two physical spans in oldest-first order.
+func (q *recordSelection) copyRefs(dst []recordRef) {
+	n := min(q.count, len(q.refs)-q.head)
+	copy(dst, q.refs[q.head:q.head+n])
+	copy(dst[n:], q.refs[:q.count-n])
+}
+
+// list returns borrowed refs, oldest first. Wrapped storage or a parked call
+// needs a contiguous copy; no reader share is acquired by that copy.
 func (q *recordSelection) list() []recordRef {
-	if q.call == nil {
-		return q.refs
+	if q.call == nil && q.head+q.count <= len(q.refs) {
+		return q.refs[q.head : q.head+q.count]
 	}
-	return append([]recordRef{*q.call}, q.refs...)
+	n := 0
+	if q.call != nil {
+		n = 1
+	}
+	refs := make([]recordRef, n+q.count)
+	if q.call != nil {
+		refs[0] = *q.call
+	}
+	q.copyRefs(refs[n:])
+	return refs
+}
+
+// useList transfers an already-owned contiguous list into the queue without
+// retaining or releasing readers. Callers must stop using the old storage.
+func (q *recordSelection) useList(refs []recordRef) {
+	q.refs = refs[:cap(refs)]
+	q.head, q.count, q.bare = 0, len(refs), 0
+	q.call = nil
+}
+
+// push takes ownership of r. Limits are applied before growing so an eviction
+// at exact capacity reuses its vacated slot, even with a parked call.
+func (q *recordSelection) push(r recordRef) {
+	if q.count == len(q.refs) {
+		size := max(1, 2*len(q.refs))
+		if q.limits.MaxRecords > 0 {
+			size = min(size, q.limits.MaxRecords)
+		}
+		refs := make([]recordRef, size)
+		q.copyRefs(refs)
+		q.refs, q.head = refs, 0
+	}
+	*q.at(q.count) = r
+	q.count++
 }
 
 // shift removes the oldest of refs, which the caller then owns.
 func (q *recordSelection) shift() recordRef {
-	old := q.refs[0]
-	q.refs[0] = recordRef{}
-	q.refs = q.refs[1:]
+	old := q.refs[q.head]
+	q.refs[q.head] = recordRef{}
+	q.head = (q.head + 1) % len(q.refs)
+	q.count--
 	q.bare = max(0, q.bare-1)
 	return old
 }
@@ -124,26 +186,44 @@ func (q *recordSelection) drop(r recordRef) {
 	r.release()
 }
 
+func (q *recordSelection) exceedsLimits(count int) bool {
+	return (q.limits.MaxRecords > 0 && count > q.limits.MaxRecords) ||
+		(q.limits.MaxBytes > 0 && q.bytes > q.limits.MaxBytes)
+}
+
+func (q *recordSelection) cutOldest(old recordRef) {
+	if e := old.entry; q.call == nil && e.CallID == q.callID && IsCallEvent(e.CallID, e.Kind, e.Subkind) {
+		parked := old
+		q.call = &parked
+		return
+	}
+	q.drop(old)
+	q.cut = true
+}
+
 func (q *recordSelection) add(r recordRef) {
 	r.retain()
 	r.scan = nil
-	q.refs = append(q.refs, r)
 	q.bytes += int64(r.entry.size)
 	q.kept += int64(len(r.line))
-	for len(q.refs) > 0 && ((q.limits.MaxRecords > 0 && len(q.refs) > q.limits.MaxRecords) || (q.limits.MaxBytes > 0 && q.bytes > q.limits.MaxBytes)) {
-		q.drop(q.shift())
+	// Account for the pending ref before inserting it. This is equivalent to
+	// append-then-evict, but never grows storage for a ref that cannot remain.
+	for q.exceedsLimits(q.count + 1) {
 		q.truncated = true
-	}
-	for q.callBytes > 0 && q.bytes > q.callBytes && len(q.refs) > 0 {
-		old := q.shift()
-		if e := old.entry; q.call == nil && e.CallID == q.callID && IsCallEvent(e.CallID, e.Kind, e.Subkind) {
-			parked := old
-			q.call = &parked
-			continue
+		if q.count == 0 {
+			q.drop(r)
+			return
 		}
-		q.drop(old)
-		q.cut = true
+		q.drop(q.shift())
 	}
+	for q.callBytes > 0 && q.bytes > q.callBytes {
+		if q.count == 0 {
+			q.cutOldest(r)
+			return
+		}
+		q.cutOldest(q.shift())
+	}
+	q.push(r)
 }
 
 // keepLine copies the archived line of the ref added last if it fits in room.
@@ -151,19 +231,19 @@ func (q *recordSelection) add(r recordRef) {
 // first.
 func (q *recordSelection) keepLine(scan []byte, room int64) {
 	n := int64(len(scan))
-	if n == 0 || n > room || len(q.refs) == 0 {
+	if n == 0 || n > room || q.count == 0 {
 		return
 	}
 	for q.kept+n > room {
 		r := q.call
-		if q.bare < len(q.refs)-1 {
-			r = &q.refs[q.bare]
+		if q.bare < q.count-1 {
+			r = q.at(q.bare)
 			q.bare++
 		}
 		q.kept -= int64(len(r.line))
 		r.line = nil
 	}
-	q.refs[len(q.refs)-1].line = bytes.Clone(scan)
+	q.at(q.count - 1).line = bytes.Clone(scan)
 	q.kept += n
 }
 

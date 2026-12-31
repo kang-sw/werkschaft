@@ -161,17 +161,25 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MarshalJSON overlays the current known fields without changing the retained
-// unknown members (other copies of this Record may still use them).
-func (rec Record) MarshalJSON() ([]byte, error) {
-	type plain Record
+// recordPlain has the same fields and tags as Record without its JSON methods.
+type recordPlain Record
+
+// recordPlainFields is the shared pre-overlay projection. Keep derived queue,
+// recovery and active stamps identical for the encoder and the no-op proof.
+func recordPlainFields(rec Record) recordPlain {
 	rec.BoardSidecarQueue = rec.boardSidecarQueue()
 	rec.StagedInputs = rec.stagedInputs()
 	rec.PendingSessionRecovery = rec.sessionRecoveryReceipt()
 	rec.validateBoardActive()
-	journal := rec.UnansweredInputs
 	rec.UnansweredInputs = nil
-	raw, err := json.Marshal(plain(rec))
+	return recordPlain(rec)
+}
+
+// MarshalJSON overlays the current known fields without changing the retained
+// unknown members (other copies of this Record may still use them).
+func (rec Record) MarshalJSON() ([]byte, error) {
+	journal := rec.UnansweredInputs
+	raw, err := json.Marshal(recordPlainFields(rec))
 	if err != nil || journal == nil && len(rec.unknown) == 0 {
 		return raw, err
 	}

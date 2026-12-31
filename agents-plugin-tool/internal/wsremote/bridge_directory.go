@@ -6,9 +6,11 @@ import (
 )
 
 type bridgeDirectorySnapshot struct {
-	rev     uint64
-	entries []SessionDirectoryEntry
-	remote  []SessionDirectoryEntry
+	rev      uint64
+	retryRev uint64
+	entries  []SessionDirectoryEntry
+	remote   []SessionDirectoryEntry
+	wakeable []bool
 }
 
 type bridgeDirectoryCache struct {
@@ -18,17 +20,33 @@ type bridgeDirectoryCache struct {
 	builtRev uint64
 	valid    bool
 	snap     bridgeDirectorySnapshot
+	// Failed actors share this watermark so their structural retry echoes
+	// cannot repeatedly bypass each other's independent build deadlines.
+	exhaustedRev uint64
 }
 
 func (b *Bridge) invalidateDirectory() {
 	b.dirCache.mu.Lock()
-	b.dirCache.rev++
+	b.invalidateDirectoryLocked(false)
 	b.dirCache.mu.Unlock()
 }
 
+// invalidateDirectoryLocked requires dirCache.mu. Each actor consumes its own
+// structural flag at the same revision boundary.
+func (b *Bridge) invalidateDirectoryLocked(structural bool) {
+	b.dirCache.rev++
+	if structural {
+		b.directoryStructural.Store(true)
+		if b.mesh != nil {
+			b.mesh.dirStructural.Store(true)
+		}
+	}
+}
+
 func (b *Bridge) NotifyDirectoryChanged() {
-	b.directoryStructural.Store(true)
-	b.invalidateDirectory()
+	b.dirCache.mu.Lock()
+	b.invalidateDirectoryLocked(true)
+	b.dirCache.mu.Unlock()
 	b.signalDirectory()
 }
 
@@ -50,34 +68,41 @@ func (b *Bridge) NotifyTurnState(replyID, turnState string) {
 }
 func (b *Bridge) NotifySessionState(replyID, turnState string, directoryChanged bool) {
 	b.mu.Lock()
-	changed := directoryChanged
-	stoppedTransition := false
-	if turnState == "busy" || turnState == "idle" || turnState == "stopped" {
-		prev := b.turns[replyID]
-		if prev != turnState {
-			b.turns[replyID] = turnState
-			published, hasPublished := b.publishedTurns[replyID]
-			if hasPublished && published == turnState {
-				delete(b.pendingTurns, replyID)
-			} else {
-				b.pendingTurns[replyID] = turnState
-			}
-			changed = true
-			stoppedTransition = turnState == "stopped" || prev == "stopped"
-		}
-	}
+	turnChanged, stoppedTransition := b.setTurnStateLocked(replyID, turnState)
+	changed := directoryChanged || turnChanged
 	if changed {
 		// Publish cannot drain a pending turn before its cache invalidation.
 		// Cache builders never hold dirCache.mu while acquiring b.mu.
-		b.invalidateDirectory()
+		b.dirCache.mu.Lock()
+		b.invalidateDirectoryLocked(stoppedTransition)
+		if stoppedTransition {
+			b.markDirectoryImmediate()
+		}
+		b.dirCache.mu.Unlock()
 	}
 	b.mu.Unlock()
-	if stoppedTransition {
-		b.markDirectoryImmediate()
-	}
 	if changed {
 		b.signalDirectory()
 	}
+}
+
+// setTurnStateLocked requires b.mu and preserves turn-only no-op/ABA suppression.
+func (b *Bridge) setTurnStateLocked(replyID, turnState string) (changed, stoppedTransition bool) {
+	if turnState != "busy" && turnState != "idle" && turnState != "stopped" {
+		return false, false
+	}
+	prev := b.turns[replyID]
+	if prev == turnState {
+		return false, false
+	}
+	b.turns[replyID] = turnState
+	published, hasPublished := b.publishedTurns[replyID]
+	if hasPublished && published == turnState {
+		delete(b.pendingTurns, replyID)
+	} else {
+		b.pendingTurns[replyID] = turnState
+	}
+	return true, turnState == "stopped" || prev == "stopped"
 }
 
 func cloneDirectoryEntries(entries []SessionDirectoryEntry) []SessionDirectoryEntry {
@@ -104,7 +129,7 @@ func (b *Bridge) directorySnapshot() bridgeDirectorySnapshot {
 	b.dirCache.buildMu.Lock()
 	defer b.dirCache.buildMu.Unlock()
 
-	const maxBuildAttempts = 8
+	const maxBuildAttempts = 2
 	for attempt := 0; attempt < maxBuildAttempts; attempt++ {
 		b.dirCache.mu.RLock()
 		if b.dirCache.valid && b.dirCache.builtRev == b.dirCache.rev {
@@ -115,11 +140,12 @@ func (b *Bridge) directorySnapshot() bridgeDirectorySnapshot {
 		targetRev := b.dirCache.rev
 		b.dirCache.mu.RUnlock()
 
-		entries := b.buildDirectory()
+		entries, wakeable := b.buildDirectory()
 		snap := bridgeDirectorySnapshot{
-			rev:     targetRev,
-			entries: entries,
-			remote:  FilterRemoteSessions(entries),
+			rev:      targetRev,
+			entries:  entries,
+			remote:   FilterRemoteSessions(entries),
+			wakeable: wakeable,
 		}
 
 		b.dirCache.mu.Lock()
@@ -130,8 +156,15 @@ func (b *Bridge) directorySnapshot() bridgeDirectorySnapshot {
 			b.dirCache.mu.Unlock()
 			return snap
 		}
+		snap.retryRev = b.dirCache.rev
+		if attempt == maxBuildAttempts-1 {
+			b.dirCache.exhaustedRev = snap.retryRev
+		}
 		b.dirCache.mu.Unlock()
 		if attempt == maxBuildAttempts-1 {
+			// Never cache a mismatched snapshot as current. Demand gets at most
+			// one retry; the actors arrange a bounded trailing refresh.
+			b.signalDirectory()
 			return snap
 		}
 	}
@@ -142,7 +175,7 @@ func (b *Bridge) ListSessions() []SessionDirectoryEntry {
 	return cloneDirectoryEntries(b.directorySnapshot().entries)
 }
 
-func (b *Bridge) buildDirectory() []SessionDirectoryEntry {
+func (b *Bridge) buildDirectory() ([]SessionDirectoryEntry, []bool) {
 	turns := b.snapshotTurns()
 	entries := []SessionDirectoryEntry{}
 	if b.opts.Directory != nil {
@@ -155,32 +188,30 @@ func (b *Bridge) buildDirectory() []SessionDirectoryEntry {
 	}
 	host := b.opts.Store.HostIdentity()
 	out := make([]SessionDirectoryEntry, 0, len(entries))
+	wakeable := []bool{}
 	for _, entry := range entries {
-		entry.BindingMode = Unbound
+		bindingMode := Unbound
 		if binding, ok := byID[entry.SessionReplyID]; ok {
-			entry.BindingMode = binding.Mode
+			bindingMode = binding.Mode
 			if entry.UpdatedAt.Before(binding.UpdatedAt) {
 				entry.UpdatedAt = binding.UpdatedAt
 			}
 		}
-		entry.RemoteWakeable = entry.RemoteWakeable && entry.BindingMode == RemoteBound
 		if turn, ok := turns[entry.SessionReplyID]; ok {
 			entry.TurnState = turn
 		}
-		if entry.Status == "stopped" {
-			entry.TurnState = "stopped"
-			if entry.BindingMode == Unbound {
-				continue
-			}
-		}
-		if entry.TurnState == "" {
-			entry.TurnState = "idle"
+		rawWakeable := entry.RemoteWakeable
+		var present bool
+		entry, present = normalizeSessionProjection(entry, bindingMode)
+		if !present {
+			continue
 		}
 		if entry.UpdatedAt.IsZero() {
 			entry.UpdatedAt = bridgeNonzeroTime(host.CreatedAt, b.opts.Now())
 		}
 		out = append(out, entry)
+		wakeable = append(wakeable, rawWakeable)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SessionReplyID < out[j].SessionReplyID })
-	return out
+	sort.Sort(directoryProjectionOrder{out, wakeable})
+	return out, wakeable
 }

@@ -72,23 +72,24 @@ type meshRead struct {
 // MeshEngine serializes relay events, durability checkpoints, and dashboard
 // mutations. Store callbacks read immutable snapshots without entering the actor.
 type MeshEngine struct {
-	bridge       *Bridge
-	store        *Store
-	notice       func(string, string) error
-	gate         atomic.Pointer[meshGateSnapshot]
-	view         atomic.Pointer[MeshStatus]
-	loop         *MeshLoopDetector
-	wake         chan struct{}
-	dirTimerWake chan struct{}
-	dirImmediate atomic.Bool
-	calls        chan meshEngineCall
-	reads        chan meshRead
-	done         chan struct{}
-	started      atomic.Bool
-	readers      sync.WaitGroup
-	tripMu       sync.Mutex
-	pendingTrips []MeshTrip
-	peerFeatures atomic.Pointer[map[string]map[string]bool]
+	bridge        *Bridge
+	store         *Store
+	notice        func(string, string) error
+	gate          atomic.Pointer[meshGateSnapshot]
+	view          atomic.Pointer[MeshStatus]
+	loop          *MeshLoopDetector
+	wake          chan struct{}
+	dirTimerWake  chan struct{}
+	dirImmediate  atomic.Bool
+	dirStructural atomic.Bool
+	calls         chan meshEngineCall
+	reads         chan meshRead
+	done          chan struct{}
+	started       atomic.Bool
+	readers       sync.WaitGroup
+	tripMu        sync.Mutex
+	pendingTrips  []MeshTrip
+	peerFeatures  atomic.Pointer[map[string]map[string]bool]
 
 	// Actor-owned state.
 	binding          meshBinding
@@ -103,6 +104,7 @@ type MeshEngine struct {
 	dirRev           uint64
 	dirValid         bool
 	dirDebounce      directoryDebouncer
+	dirBuild         directoryBuildGate
 	dirPending       []SessionDirectoryEntry
 	enabled, paused  bool
 	pauseSeq         uint64
@@ -126,10 +128,12 @@ func (b *Bridge) initMesh() {
 		return
 	}
 	dirTimerWake := make(chan struct{}, 1)
+	wake := make(chan struct{}, 1)
 	e := &MeshEngine{bridge: b, store: m.MeshStore(), notice: b.opts.MeshNotice,
-		loop: NewMeshLoopDetector(b.opts.Now), wake: make(chan struct{}, 1), dirTimerWake: dirTimerWake,
+		loop: NewMeshLoopDetector(b.opts.Now), wake: wake, dirTimerWake: dirTimerWake,
 		dirDebounce: newDirectoryDebouncer(b.opts, b.opts.MeshDirectoryDebounceDelay, b.opts.MeshDirectoryDebounceMax, dirTimerWake), calls: make(chan meshEngineCall),
-		reads: make(chan meshRead, 128), done: make(chan struct{}),
+		dirBuild: newDirectoryBuildGate(b.opts, b.opts.MeshDirectoryDebounceDelay, wake),
+		reads:    make(chan meshRead, 128), done: make(chan struct{}),
 		peers: map[string]meshEnginePeer{}, capSeen: map[string]bool{}, sessions: map[string]SessionDirectoryEntry{}, warnings: map[string]MeshRosterWarning{},
 		flights: map[string]MeshOutboxRow{}, state: ConnDisconnected, backoff: b.opts.RetryInitial}
 	e.gate.Store(&meshGateSnapshot{sessions: map[string]SessionDirectoryEntry{}, peers: map[string]meshEnginePeer{}})
@@ -310,7 +314,7 @@ func (e *MeshEngine) flushPendingDirectoryOnShutdown(ctx context.Context) {
 			drainWake = true
 		default:
 		}
-		if e.dirDebounce.active || drainWake {
+		if e.dirDebounce.active || e.dirBuild.pending || drainWake {
 			e.dirImmediate.Store(true)
 			if err := e.refresh(); err != nil {
 				e.resetDirDebounce()
@@ -346,7 +350,7 @@ func (e *MeshEngine) ResetBreakers(pairID string) MeshStatus {
 func (e *MeshEngine) run(ctx context.Context) {
 	e.started.Store(true)
 	defer func() {
-		e.resetDirDebounce()
+		e.stopDirectoryTimers()
 		e.disconnect()
 		e.readers.Wait()
 		e.bound = false
@@ -391,7 +395,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 				continue
 			}
 			// Refresh the binding before consuming any frame from its socket.
-			if err := e.refresh(); err != nil {
+			if err := e.refreshWithDirectoryDemand(true); err != nil {
 				e.failed()
 				continue
 			}
@@ -424,6 +428,10 @@ func (e *MeshEngine) run(ctx context.Context) {
 }
 
 func (e *MeshEngine) refresh() error {
+	return e.refreshWithDirectoryDemand(false)
+}
+
+func (e *MeshEngine) refreshWithDirectoryDemand(demand bool) error {
 	a, binding := e.bridge.opts.Store.meshAccountSnapshot()
 	member := a.State == "member" && a.AccountID != "" && a.RelayURL != ""
 	if e.binding != binding || e.bound && !member {
@@ -525,12 +533,25 @@ func (e *MeshEngine) refresh() error {
 	}
 	e.publishPeerFeatures()
 	e.feedDirectory()
-	e.enabled = e.bridge.opts.Store.MeshEnabled()
-	curRev := e.bridge.directoryRevision()
+	enabled := e.bridge.opts.Store.MeshEnabled()
+	peersChanged := len(peers) != len(oldPeers)
+	for id, peer := range peers {
+		if prior, ok := oldPeers[id]; !ok || prior.label != peer.label || string(prior.key) != string(peer.key) {
+			peersChanged = true
+		}
+	}
+	curRev, immediate, structural := e.bridge.takeDirectorySignals(true)
+	force := demand || immediate || !e.ready || !e.dirValid || peersChanged || enabled != e.enabled || structural
+	e.enabled = enabled
 	dirChanged := !e.dirValid || e.dirRev != curRev
+	if dirChanged && !force && !e.dirDebounce.due() && e.dirBuild.blocked() {
+		e.dirBuild.deferBuild(&e.dirDebounce)
+		dirChanged = false
+	}
 	var snap bridgeDirectorySnapshot
 	if dirChanged {
 		snap = e.bridge.directorySnapshot()
+		e.dirBuild.observe(snap, &e.dirDebounce)
 		sessions := make(map[string]SessionDirectoryEntry, len(snap.entries))
 		for _, s := range snap.entries {
 			sessions[s.SessionReplyID] = s
@@ -592,12 +613,10 @@ func (e *MeshEngine) refresh() error {
 				return err
 			}
 		}
-		if dirChanged || (e.dirDebounce.active && (!e.enabled || e.dirImmediate.Load() || e.dirDebounce.due())) {
-			if err = e.syncDirectoryDelta(remoteNext); err != nil {
+		if dirChanged || (e.dirDebounce.active && (!e.enabled || immediate || e.dirDebounce.due())) {
+			if err = e.syncDirectoryDeltaWithImmediate(remoteNext, immediate); err != nil {
 				return err
 			}
-		} else {
-			e.dirImmediate.Store(false)
 		}
 	} else {
 		e.resetDirDebounce()
@@ -616,7 +635,9 @@ func (e *MeshEngine) refresh() error {
 func (e *MeshEngine) resetDirDebounce() {
 	e.dirDebounce.reset()
 	e.dirPending = nil
-	e.dirImmediate.Store(false)
+	if e.dirBuild.pending {
+		e.dirBuild.deferBuild(&e.dirDebounce)
+	}
 }
 
 func (e *MeshEngine) sendDirectoryDeltaTo(peers map[string]meshEnginePeer, upsert []SessionDirectoryEntry, remove []string) error {
@@ -633,12 +654,16 @@ func (e *MeshEngine) sendDirectoryDelta(upsert []SessionDirectoryEntry, remove [
 }
 
 func (e *MeshEngine) syncDirectoryDelta(remoteNext []SessionDirectoryEntry) error {
+	return e.syncDirectoryDeltaWithImmediate(remoteNext, e.dirImmediate.Swap(false))
+}
+
+func (e *MeshEngine) syncDirectoryDeltaWithImmediate(remoteNext []SessionDirectoryEntry, immediate bool) error {
+	defer e.dirBuild.rearmPending(&e.dirDebounce)
 	if !e.enabled {
 		e.resetDirDebounce()
 		e.directory = remoteNext
 		return nil
 	}
-	immediate := e.dirImmediate.Swap(false)
 	up, remove := diffMeshDirectories(e.directory, remoteNext)
 	if len(up) == 0 && len(remove) == 0 {
 		e.resetDirDebounce()
@@ -681,7 +706,7 @@ func (e *MeshEngine) failed() {
 	e.backoff = nextRelayBackoff(e.backoff, e.bridge.opts.RetryMax)
 }
 func (e *MeshEngine) disconnect() {
-	e.resetDirDebounce()
+	e.stopDirectoryTimers()
 	if e.socketCancel != nil {
 		e.socketCancel()
 		e.socketCancel = nil

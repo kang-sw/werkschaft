@@ -104,22 +104,22 @@ func TestLineCaptureAccounting(t *testing.T) {
 		q.add(ref(4))
 		q.keepLine(scan, 100)
 	}
-	if q.kept != 8 || len(q.refs) != 2 {
-		t.Fatalf("kept=%d refs=%d", q.kept, len(q.refs))
+	if q.kept != 8 || q.count != 2 {
+		t.Fatalf("kept=%d refs=%d", q.kept, q.count)
 	}
 	scan[0] = 'x' // the scan buffer is reused after the visit
-	if got := string(q.refs[0].line); got != "abcd" {
+	if got := string(q.at(0).line); got != "abcd" {
 		t.Fatalf("line=%q", got)
 	}
 	r := ref(4)
 	r.scan = scan
 	q.add(r)
 	q.keepLine(scan, 3) // too long on its own
-	if q.kept != 4 || q.refs[0].line == nil || q.refs[1].line != nil || q.refs[1].scan != nil {
+	if q.kept != 4 || q.at(0).line == nil || q.at(1).line != nil || q.at(1).scan != nil {
 		t.Fatalf("kept=%d refs=%+v", q.kept, q.refs)
 	}
 	q.keepLine(scan, 7) // displaces the older line
-	if q.kept != 4 || q.refs[0].line != nil || string(q.refs[1].line) != "xbcd" {
+	if q.kept != 4 || q.at(0).line != nil || string(q.at(1).line) != "xbcd" {
 		t.Fatalf("kept=%d refs=%+v", q.kept, q.refs)
 	}
 	q.add(ref(4))
@@ -155,16 +155,16 @@ func TestLineCaptureReleasesDecodedLines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i, r := range q.refs {
+	for i, r := range q.list() {
 		if r.line == nil {
 			t.Fatalf("ref %d kept no line", i)
 		}
 	}
-	evs, err := s.decodeRefs(context.Background(), q.refs, nil, nil)
+	evs, err := s.decodeRefs(context.Background(), q.list(), nil, nil)
 	if err != nil || len(evs) == 0 {
 		t.Fatalf("events=%d err=%v", len(evs), err)
 	}
-	for i, r := range q.refs {
+	for i, r := range q.list() {
 		if r.line != nil || evs[i].ID != r.entry.ID {
 			t.Fatalf("ref %d event=%q want %q, line held=%t", i, evs[i].ID, r.entry.ID, r.line != nil)
 		}

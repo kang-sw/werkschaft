@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a388cd3d02f78b10
 sage-review-completeness-reviewed: a388cd3d02f78b10
 promoted: 2026-12-31
+completed: 2027-01-01
 ---
 
 # Eliminate Canary #135 Backend Allocation and Directory-Invalidation Churn (T0)
@@ -113,3 +114,33 @@ Implement all four T0 internal optimizations across `wsauditstore`, `wsdashboard
   - Routine nonstructural writes and task-count-only bursts coalesce provider builds before outbound debounce, while structural/stopped/binding/admission/count transitions retain current visibility/convergence contracts and immediate revision invalidation. Keep `TestBridgeDirectoryCacheRetriesInvalidationDuringBuild`, `TestBridgePublishDirectoryDoesNotDropConcurrentPendingTurn` and `TestBridgeDirectoryDebounceNoOpAndRevert`. Add provider-build-count tests for bursts of UpdatedAt-only/no-diff writes and task-count-only wakes with no pending turns, and a bound-mesh variant extending `TestMeshEngineRefreshSkipsProjectionAndDiffWhenDirectoryUnchanged` that covers ticker and wake refreshes. Include independently consumed structural signals, no-op/A-to-B-to-A suppression, sustained revision churn, bounded trailing refresh, fresh-demand/inbound-frame/new-peer behavior, fake-clock max-wait, shutdown/cancellation and lock-order coverage under targeted `-race`.
   - Narrow Index paths match existing output/filter oracles, including peer parent/sibling and cross-workspace Rig Studio rules, hidden/unlisted/stopped rows, clock aging, closure/ownership changes, membership/sort-key changes and caller-owned slices. Reuse `index_rows_cache_test.go` and `session_peers_test.go`.
   - Pre-marshal no-op tests exercise the mutation/baseline matrix in (10887), first put/changed patch/no-op, failed persistence and retry, holder-sequence rebase, deletion/recreation, every listed external baseline writer's update/invalidation and unknown-field preservation after reopen. Assert proof bookkeeping retains no extra full `Record`/JSON copy per session. Reuse `workflow_mode_record_test.go` and `unanswered_record_test.go` for stable body keys, legacy nested input, reserved/orphan-body handling, copy isolation and old-writer T0 round-trips; compare semantic JSON and durable state, not formatting.
+
+### Result (61b2bac698e3) - 2027-01-01
+
+- The audit window now reuses its circular backing storage and exposes oldest-first references to readers. Count and byte limits, unlimited mode, parked calls, line accounting and borrowed reader ownership are unchanged.
+- Insights publishes only newly known IDs and updates the count under the same lock at startup and drain boundaries. Full sync still performs its existing deduplication and index work. Overview uses identity iteration. Workspace peers use projected rows and retain cross-workspace Rig Studio and parent/sibling visibility.
+- Directory revisions advance immediately. Bridge and mesh consume independent structural signals and coalesce routine provider work with separate build and emission deadlines. A failed build can retry once. Sharing the exhausted revision prevents repeated cross-actor retries. The notification path projects one RAM row without enumerating task owners or descendants.
+- SQLite no-ops compare canonical plain fields against the current immutable baseline and recheck its identity under the existing lock. There is no second per-session record or JSON copy. Records with unknown fields, journal entries, unsupported encodings or changes still use the existing marshal and diff path. Tests exercised all ten baseline writers, including failures, replacement, deletion, restore and reopen. This remains T0.
+
+#### Measurements
+
+Apple M3 Max, darwin/arm64, Go 1.26.2, 16 logical CPUs. Identical benchmark files, normal priority, local non-exclusive locks, `-run '^$' -benchtime=2000x -benchmem -count=1`. Baseline `ab5f238a77f2fd653fcfa7b656bdf303a9d2c968` adds only the benchmarks to `761f3b4dd850272a253897ced2dfadbf8a882358`. Candidate `61b2bac698e3124ae939cc22ccb5cb5a22a9f6db`. Each cell shows baseline → candidate.
+
+| Fixture | B/op | Allocations/op |
+|---|---:|---:|
+| FIFO eviction, 128 refs at 256 bytes | 573 → 0 | 0 → 0 |
+| Empty drain, 16 known IDs | 1,032 → 48 | 5 → 1 |
+| Empty drain, 10,000 known IDs | 436,968 → 48 | 35 → 1 |
+| Workspace peers, 256 sessions and 95 peers | 714,834 → 601,029 | 1,164 → 1,169 |
+| Directory burst, 128 sessions and 16 task updates | 4,589,173 → 411,159 | 5,620 → 650 |
+| Unchanged SQLite record, 16 environment entries and two chat IDs (2,967 candidate bytes) | 24,013 → 5,649 | 165 → 37 |
+
+- The FIFO baseline's infrequent reallocations round down to zero allocations per operation. The peer iterator saved 113,805 bytes per call but used five more allocations.
+- Directory provider builds fell from 16 to 1.5 per burst. The deterministic tests recorded two bridge builds or one seeded mesh build for 32 routine notifications. Six structural changes required six shared builds in either actor order. During continuous invalidation, 32 alternating refreshes used four failed attempts followed by one shared successful build. The dashboard runner made 32 RAM peeks and zero demand lookups for 32 changes.
+
+#### Verification
+
+- Go 1.23.12 passed `TestCommonCodeHasNoHarnessNameBranch`, `TestConvRecStaticGuard`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `go vet ./...` for Darwin, Linux and Windows, and four separate targeted `GOMAXPROCS=2 go test -race -count=5` runs. All 695 top-level executions passed with zero skips and warnings (145 audit, 250 dashboard, 130 remote, 170 agent).
+- Non-race coverage of `wsauditstore`, `wsdashboard`, `wsinsights`, `wsremote` and `wsagent` on Go 1.26.2 passed after selective retry. The first run had 10,359 passing tests, 15 skips, 63 warning-bearing test log lines and one timeout in `TestCurlApprovalDrainLeavesOneDenial`. The isolated rerun passed the test and package. The earlier Go 1.23.12 run also had 63 warning-bearing log lines. Its two dashboard HUD file-operation failures passed in isolation with zero measured operations. Two outside-preview cases reproduced on the unchanged base because the fixture at `fs_outside_parity_test.go:164` follows 307 and the older router returns 301. Both passed on Go 1.26.2.
+- Native Windows acceptance remains deferred while the host is offline.
+- Full independent correctness, fit, test and performance review covered `761f3b4dd850272a253897ced2dfadbf8a882358..61b2bac698e3124ae939cc22ccb5cb5a22a9f6db`. No Critical or Important findings. Fit noted an unused private `syncDirectoryDelta` wrapper and the mesh-specific name of the shared `sameMeshDirectoryEntry` comparison.

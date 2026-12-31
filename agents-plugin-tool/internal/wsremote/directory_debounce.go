@@ -211,7 +211,7 @@ func (b *Bridge) flushBeforeOnlineSnapshot() {
 		drainedWake = true
 	default:
 	}
-	if b.dirDebounce.active || drainedWake || b.hasPendingTurns() {
+	if b.dirDebounce.active || b.dirBuild.pending || drainedWake || b.hasPendingTurns() {
 		b.publishDirectory()
 	}
 }
@@ -228,7 +228,7 @@ func (b *Bridge) flushPendingDirectoryOnShutdown(runCtx context.Context) {
 			drainWake = true
 		default:
 		}
-		if b.dirDebounce.active || drainWake {
+		if b.dirDebounce.active || b.dirBuild.pending || drainWake {
 			b.publishDirectory()
 		}
 		return nil
@@ -258,12 +258,16 @@ func (b *Bridge) resetDirDebounce() {
 	b.dirDebounce.reset()
 	b.dirPendingEntries = nil
 	b.dirPendingTurns = nil
+	if b.dirBuild.pending {
+		b.dirBuild.deferBuild(&b.dirDebounce)
+	}
 }
 
 func (b *Bridge) handleDirectoryWake() {
-	immediate := b.directoryImmediate.Swap(false)
-	structural := b.directoryStructural.Swap(false)
+	defer b.dirBuild.rearmPending(&b.dirDebounce)
+	rev, immediate, structural := b.takeDirectorySignals(false)
 	turns, hasStopped := b.snapshotPendingTurns()
+	coalescedTurns := b.dirBuild.pending && !structural && len(turns) > 0 && sameTurnMap(b.dirPendingTurns, turns)
 	if !immediate {
 		immediate = b.daemonRoomFanout() != b.room.advertised ||
 			b.attachmentCapable() != b.attachment.advertised ||
@@ -271,14 +275,32 @@ func (b *Bridge) handleDirectoryWake() {
 	}
 	// Coalesce wakes only after a real change has armed the timer. First
 	// wakes and turn reverts need the directory diff to detect no-ops.
-	if !immediate && !structural && b.dirDebounce.active && !b.dirDebounce.due() && len(turns) > 0 {
+	if !immediate && !structural && b.dirDebounce.active && !b.dirDebounce.due() && len(turns) > 0 &&
+		(!b.dirBuild.dirty(rev) || b.dirBuild.blocked()) {
 		turnsChanged := !sameTurnMap(b.dirPendingTurns, turns)
 		b.dirPendingTurns = turns
+		// Even unchanged pending turns can accompany a new task revision.
+		// Retain its build deadline before an emission-only early return.
+		if b.dirBuild.dirty(rev) {
+			b.dirBuild.deferBuild(&b.dirDebounce)
+		}
 		if !turnsChanged || !b.dirDebounce.schedule(b.opts.Now()) {
 			return
 		}
 	}
-	entries := b.ListSessions()
+	// A clean turn revert still needs an immediate diff so it can cancel the
+	// emission timer. Other routine revisions (including no-turn/task-only
+	// changes) share the same bounded provider gate.
+	turnRevert := len(b.dirPendingTurns) > 0 && len(turns) == 0
+	if !immediate && !structural && !turnRevert && !b.dirDebounce.due() &&
+		b.dirBuild.dirty(rev) && b.dirBuild.blocked() {
+		b.dirPendingTurns = turns
+		b.dirBuild.deferBuild(&b.dirDebounce)
+		return
+	}
+	snap := b.directorySnapshot()
+	b.dirBuild.observe(snap, &b.dirDebounce)
+	entries := snap.entries
 	if !immediate {
 		immediate = hasDirectoryLifecycleChange(b.lastDirectory, entries)
 	}
@@ -293,7 +315,10 @@ func (b *Bridge) handleDirectoryWake() {
 	}
 	if b.dirDebounce.active {
 		upPending, rmPending := DiffSessionDirectories(b.dirPendingEntries, entries)
-		if len(upPending) == 0 && len(rmPending) == 0 && sameTurnMap(b.dirPendingTurns, turns) {
+		if len(upPending) == 0 && len(rmPending) == 0 && sameTurnMap(b.dirPendingTurns, turns) || coalescedTurns {
+			// Catching up a deferred build is not a new turn notification.
+			// Carry its fresh projection without sliding emission a second time.
+			b.dirPendingEntries = entries
 			return
 		}
 	}

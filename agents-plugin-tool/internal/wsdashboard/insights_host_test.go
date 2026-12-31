@@ -75,6 +75,7 @@ func TestInsightsOwnObserverBackfillFlushRestartAndDeletion(t *testing.T) {
 	if commits.Load()-before != 1 {
 		t.Fatalf("backfill flush commits=%d", commits.Load()-before)
 	}
+	assertInsightsKnown(t, d.insights, child)
 	if c := insightsTotals(d); c.Inputs != 1 || c.Sessions != 1 || c.ExecFailures != 1 || c.ReviewNeedsFix != 0 {
 		t.Fatalf("pre-boundary=%+v", c)
 	}
@@ -100,6 +101,7 @@ func TestInsightsOwnObserverBackfillFlushRestartAndDeletion(t *testing.T) {
 	if commits.Load()-before != 1 || files.Load() != 0 {
 		t.Fatalf("steady ingest wrapper ops=%d WAL commits=%d", files.Load(), commits.Load()-before)
 	}
+	assertInsightsKnown(t, d.insights, child)
 	if c := insightsTotals(d); c.ReviewNeedsFix != 1 || c.ExecFailures != 1 {
 		t.Fatalf("crossed verdict/exec=%+v", c)
 	}
@@ -186,6 +188,7 @@ func TestInsightsEffectiveRetentionPrunesOnlyAggregateRows(t *testing.T) {
 			if err != nil || len(state.Buckets) != want || len(state.Tools) != want || len(state.Cursors) != 1 {
 				t.Fatalf("%dd rows=%+v err=%v", days, state, err)
 			}
+			assertInsightsKnown(t, d.insights, "agedout")
 		})
 	}
 }

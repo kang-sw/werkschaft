@@ -150,6 +150,7 @@ type Bridge struct {
 
 	// Event-loop-owned state, never accessed by cached views.
 	dirDebounce       directoryDebouncer
+	dirBuild          directoryBuildGate
 	dirPendingEntries []SessionDirectoryEntry
 	dirPendingTurns   map[string]string
 	shutdownSendCtx   context.Context
@@ -201,10 +202,12 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 		opts.AckTimeout = 30 * time.Second
 	}
 	dirTimerWake := make(chan struct{}, 1)
+	directoryWake := make(chan struct{}, 1)
 	b := &Bridge{opts: opts, local: NewLocalDirectTransport(), done: make(chan struct{}),
 		online: map[string]bool{}, turns: map[string]string{}, publishedTurns: map[string]string{}, pendingTurns: map[string]string{},
-		calls: make(chan bridgeCall), wake: make(chan struct{}, 1), directoryWake: make(chan struct{}, 1), localWake: make(chan struct{}, 1),
+		calls: make(chan bridgeCall), wake: make(chan struct{}, 1), directoryWake: directoryWake, localWake: make(chan struct{}, 1),
 		dirTimerWake: dirTimerWake, dirDebounce: newDirectoryDebouncer(opts, opts.DirectoryDebounceDelay, opts.DirectoryDebounceMax, dirTimerWake),
+		dirBuild: newDirectoryBuildGate(opts, opts.DirectoryDebounceDelay, directoryWake),
 		pushJobs: make(chan bridgePush, 64), pushResults: make(chan bridgePushResult, 64),
 		flights: map[string]bridgeFlight{}, retries: map[int64]bridgeRetry{}, localSent: map[int64]bool{}, pushed: map[int64]bool{}}
 	cf := opts.CFDeploy
@@ -311,6 +314,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.lastRemote = snap.remote
 	b.lastDirRev = snap.rev
 	b.lastDirValid = true
+	b.dirBuild.rev, b.dirBuild.valid = snap.rev, true
 	b.seedPublishedTurns(b.lastDirectory)
 	b.workers.Add(1)
 	go b.pushWorker()
@@ -352,6 +356,12 @@ func (b *Bridge) Close() error {
 		b.cancel()
 	}
 	b.mu.Unlock()
+	if !started {
+		b.stopDirectoryTimers()
+		if b.mesh != nil {
+			b.mesh.stopDirectoryTimers()
+		}
+	}
 	budget := b.opts.CloseTimeout
 	if budget <= 0 {
 		budget = 5 * time.Second
@@ -505,7 +515,7 @@ func bridgeWatermarkKey(c ServeConfig) string {
 
 func (b *Bridge) run() {
 	defer close(b.done)
-	defer b.dirDebounce.reset()
+	defer b.stopDirectoryTimers()
 	defer func() {
 		b.closeLegacyRemote()
 		if b.remote != nil {
@@ -624,6 +634,9 @@ func (b *Bridge) InitialLocalSnapshot() ([]byte, error) {
 }
 
 func (b *Bridge) publishDirectory() {
+	// Consume before reading, never in a reset after the provider runs.
+	b.takeDirectorySignals(false)
+	b.dirBuild.cancel()
 	b.resetDirDebounce()
 	b.publishRoomCapability()
 	b.publishAttachmentCapability()
@@ -632,6 +645,11 @@ func (b *Bridge) publishDirectory() {
 	// with b.turns/pendingTurns under b.mu).
 	_, turns := b.consumePendingDirectoryTurns()
 	snap := b.directorySnapshot()
+	if b.dirBuild.valid || snap.retryRev != 0 {
+		b.dirBuild.observe(snap, &b.dirDebounce)
+	} else {
+		b.dirBuild.rev, b.dirBuild.valid = snap.rev, true
+	}
 	if !b.lastDirValid || b.lastDirRev != snap.rev {
 		b.publishDelta(b.lastDirectory, snap.entries, false)
 		b.publishDelta(b.lastRemote, snap.remote, true)
