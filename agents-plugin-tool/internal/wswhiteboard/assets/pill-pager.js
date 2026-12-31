@@ -80,17 +80,23 @@
   function jumpLatest(ref, preview) {
     var dashboard = !preview && window.wbBoardJump;
     var gate = !preview && !dashboard && window.wbPill && window.wbPill.beforeNavigate;
-    var attempt = st.jump = { ref: ref, preview: preview }, entry;
-    function currentTopic() {
+    var attempt = st.jump = { ref: ref, preview: preview }, entry, topicID;
+    function currentTopic(resolving) {
       var rec = ref.deref();
       if (st.jump !== attempt || !rec || rec.stopped || !rec.bar.isConnected) return null;
       var topic = rec.topic;
       if (!topic.isConnected || preview !== topic.hasAttribute("data-overview-live")) return null;
-      return !entry || entry === latestEntry(topic) ? topic : null;
+      if (topicID !== undefined && topicID !== topic.getAttribute("data-topic")) return null;
+      return resolving || !entry || entry === latestEntry(topic) ? topic : null;
     }
     function cancel() { if (st.jump === attempt) st.jump = null; }
+    function resolveEntry() {
+      var topic = currentTopic(true), latest = topic && latestEntry(topic);
+      if (typeof latest === "string" && /^e[1-9][0-9]*$/.test(latest)) entry = latest;
+      return entry;
+    }
     function diagnose() {
-      var topic = currentTopic();
+      var topic = currentTopic(!!dashboard);
       if (!topic) return;
       cancel();
       try { console.warn("Latest message unavailable", topic.getAttribute("data-topic"), entry); } catch (_) {}
@@ -100,9 +106,10 @@
       if (entry || !topic) return;
       entry = latestEntry(topic);
       if (!entry) return;
+      topicID = topic.getAttribute("data-topic");
       // The dashboard owns admission, hydration and landing. Overview holds
       // that gate until it exits, so its live topic navigates locally.
-      if (dashboard) return window.wbBoardJump(entry, { onMiss: diagnose });
+      if (dashboard) return window.wbBoardJump(entry, { onMiss: diagnose, resolveEntry: resolveEntry });
       var history = window.wbHistory, unfold = window.WsCards && window.WsCards.unfoldTopic;
       var opts = gate ? { keep: true } : undefined;
       if (!history || !history.loadTarget) return diagnose();

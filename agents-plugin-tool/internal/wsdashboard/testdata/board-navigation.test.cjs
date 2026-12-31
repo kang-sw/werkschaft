@@ -500,6 +500,60 @@ function latestJump() {
   return { c, ctx, sec, bcol, events, pair, jump };
 }
 
+function latestFooterJump() {
+  const h = latestJump(), { c, sec, events } = h;
+  const pager = readAssetSource('wswhiteboard', 'pill-pager.js');
+  const rec = { topic: sec, bar: { isConnected: true }, stopped: false };
+  sec.setAttribute('data-latest-message-entry', 'e41');
+  c.st = {};
+  c.console = { warn: (...args) => events.push(args) };
+  c.window.wbBoardJump = c.boardJump;
+  vm.runInContext(['latestEntry', 'jumpLatest'].map(name => func(pager, name)).join(''), c);
+  return { ...h, rec, click: () => c.jumpLatest(new WeakRef(rec), false) };
+}
+
+for (const held of [false, true]) test('latest footer resolves after admission and freezes through history retry, held=' + held, async () => {
+  const { c, sec, events, click } = latestFooterJump();
+  const callbacks = [], load = Promise.withResolvers();
+  let holding = held, flushes = 0;
+  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
+  c.boardFlushViewed = options => {
+    if (options?.keep) return;
+    flushes++;
+    sec.setAttribute('data-latest-message-entry', 'e42');
+    events.push('apply');
+  };
+  c.lazyIn = () => true;
+  c.hydrateTarget = () => load.promise;
+  click();
+  if (held) {
+    assert.deepEqual(events, [], 'no lookup before admission');
+    holding = false;
+    callbacks.splice(0).forEach(fn => fn());
+  }
+  assert.deepEqual(events, ['apply', 'lookup:e42:false']);
+  assert.equal(flushes, 1, 'the pager does not double gate admission');
+  sec.setAttribute('data-latest-message-entry', 'e43');
+  sec.appendChild(makeEl('article', { id: 'e42' }));
+  load.resolve(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['apply', 'lookup:e42:false', 'lookup:e42:true', 'land:e42:true']);
+  assert.equal(flushes, 1, 'retry keeps the admitted snapshot');
+});
+
+for (const current of ['e42', 'e0', 'p42', null]) test('latest footer diagnoses its valid resolved target or initial fallback: ' + current, () => {
+  const { c, sec, events, click } = latestFooterJump();
+  c.boardFlushViewed = () => {
+    if (current === null) sec.isConnected = false;
+    else sec.setAttribute('data-latest-message-entry', current);
+  };
+  click();
+  const target = current === 'e42' ? 'e42' : 'e41';
+  assert.equal(events[0], 'lookup:' + target + ':false');
+  if (current !== null) assert.deepEqual(events[1], ['Latest message unavailable', sec.getAttribute('data-topic'), target]);
+  else assert.equal(events.length, 1, 'unmounted footer suppresses diagnostics');
+});
+
 test('boardJump reports a live terminal miss synchronously once without moving the reader', () => {
   const { jump, bcol, events } = latestJump();
   jump();

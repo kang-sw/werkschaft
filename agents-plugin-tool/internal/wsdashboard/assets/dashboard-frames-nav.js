@@ -48,6 +48,15 @@
         if (!gate(function () { boardJump(id, opts, attempt); }, { keep: attempt.gated, reconcileOrder: isTopic, cancel: function () { attempt.cancelled = true; } })) return true;
         attempt.gated = true;
       }
+      // Resolve a latest-entry destination only after admission applied pending
+      // bytes. Freeze even a fallback through every async/gate continuation.
+      if (!attempt.entryResolved) {
+        attempt.entryResolved = true;
+        var resolved = opts && typeof opts.resolveEntry === "function" && /^e[1-9][0-9]*$/.test(id) && opts.resolveEntry();
+        attempt.entry = typeof resolved === "string" && /^e[1-9][0-9]*$/.test(resolved) ? resolved : id;
+      }
+      id = attempt.entry;
+      if (!active()) return;
       if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
       // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
       var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
