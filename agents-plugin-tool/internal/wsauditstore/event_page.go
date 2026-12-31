@@ -289,7 +289,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 				if charged && !budget.allows() {
 					// A page that is already full is an ordinary one: its own
 					// first or last match continues it.
-					page.Incomplete = maxRecords <= 0 || len(all.refs) < maxRecords
+					page.Incomplete = maxRecords <= 0 || all.count < maxRecords
 					page.End = false
 					break
 				}
@@ -358,7 +358,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 					return true, nil
 				}
 				if ascending {
-					if (maxRecords > 0 && len(all.refs)+len(local.refs) >= maxRecords) || (q.MaxBytes > 0 && all.bytes+local.bytes+int64(e.size) > q.MaxBytes) {
+					if (maxRecords > 0 && all.count+local.count >= maxRecords) || (q.MaxBytes > 0 && all.bytes+local.bytes+int64(e.size) > q.MaxBytes) {
 						more = true
 						return false, nil
 					}
@@ -452,20 +452,14 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 				cursor = ""
 			}
 			if ascending {
-				for _, ref := range local.refs {
-					all.add(ref)
-				}
+				local.each(all.add)
 				page.End = page.End && !local.truncated
 			} else {
 				// Merge the older source before the already-selected newer suffix.
 				merged := selection()
 				merged.truncated, merged.cut = all.truncated || local.truncated, all.cut || local.cut
-				for _, ref := range local.list() {
-					merged.add(ref)
-				}
-				for _, ref := range all.list() {
-					merged.add(ref)
-				}
+				local.each(merged.add)
+				all.each(merged.add)
 				all.clear()
 				all = merged
 				page.End = !all.truncated && !all.cut
@@ -476,7 +470,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 
 				break
 			}
-			if !ascending && (all.truncated || (q.EventID != "" && len(all.refs) > 0)) {
+			if !ascending && (all.truncated || (q.EventID != "" && all.count > 0)) {
 
 				break
 			}
@@ -514,19 +508,20 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	page.Truncated = all.cut
 	// One owner per line, or decoding could not release the call's.
-	all.refs, all.call = all.list(), nil
-	evs, err := s.decodeRefs(ctx, all.refs, reuse.slot, stats)
+	all.useList(all.list())
+	refs := all.list()
+	evs, err := s.decodeRefs(ctx, refs, reuse.slot, stats)
 	if err != nil {
 		return EventPage{}, err
 	}
 	page.Events = evs
 	if q.WithContext {
-		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, stats, fence.gen)
+		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, refs, reuse, stats, fence.gen)
 	}
 	if err != nil {
 		return EventPage{}, err
 	}
-	for _, ref := range all.refs {
+	for _, ref := range refs {
 		page.Origins = append(page.Origins, ref.origin)
 	}
 	if err := s.memoReadCoverage(ctx, info, entries, fence, history, proofs, &page, cut, stats); err != nil {

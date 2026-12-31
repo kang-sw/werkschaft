@@ -157,7 +157,7 @@ func (s *Store) currentWindow(ctx context.Context, session string, lim WindowRea
 		if stable && err == nil {
 			unknown := historyCoverageUnknown(entries, w.history)
 			out = CompactionWindow{HistoryUnknown: unknown, Available: true, Cut: w.start != 0, Truncated: w.records.truncated, Lost: w.lost || (!unknown && w.gap)}
-			refs := w.records.refs
+			refs := w.records.list()
 			if w.compaction != nil {
 				refs = append(append([]recordRef(nil), refs...), *w.compaction)
 			}
@@ -253,9 +253,10 @@ func (w *windowRecords) loaded(r *ring, summaryOnly bool) error {
 		newest = append(newest, ref)
 		bytes += int64(e.size)
 	}
-	for i := len(newest) - 1; i >= 0; i-- {
-		w.records.refs = append(w.records.refs, newest[i])
+	for i, j := 0, len(newest)-1; i < j; i, j = i+1, j-1 {
+		newest[i], newest[j] = newest[j], newest[i]
 	}
+	w.records.useList(newest)
 	w.records.bytes = bytes
 	w.lost = r.windowLost
 	w.gap = windowGap(r.segs, w.start)
