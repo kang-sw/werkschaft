@@ -63,10 +63,37 @@ type insightsHost struct {
 	backfilled    map[string]bool
 	registrations map[string]Registration
 	known         map[string]bool
+	pendingKnown  []string
 	metaMu        sync.RWMutex
 	knownCount    int
 	knownSnapshot map[string]bool
 	lastSyncMs    int64
+}
+
+// rememberKnown is loop-owned after durable cursor seeding, just like known.
+// Each identity enters the publication queue only on its first observation.
+func (h *insightsHost) rememberKnown(id string) {
+	if h.known[id] {
+		return
+	}
+	h.known[id] = true
+	h.pendingKnown = append(h.pendingKnown, id)
+}
+
+// publishKnownLocked publishes only new identities at startup/drain boundaries.
+// Caller holds metaMu; the hydration roster remains owned by the insights loop.
+func (h *insightsHost) publishKnownLocked() {
+	if len(h.pendingKnown) > 0 {
+		if h.knownSnapshot == nil {
+			h.knownSnapshot = make(map[string]bool, len(h.pendingKnown))
+		}
+		for _, id := range h.pendingKnown {
+			h.knownSnapshot[id] = true
+		}
+		// In particular, do not retain a history-sized startup queue.
+		h.pendingKnown = nil
+	}
+	h.knownCount = len(h.knownSnapshot)
 }
 
 // Insights is the daemon-held aggregate. Queries are RAM-only copies. It is
@@ -95,8 +122,8 @@ func (d *Daemon) InsightsSync() InsightsSync {
 	// The index is an in-memory list, and includes newly registered sessions
 	// even before their first ring entry arrives.
 	if d.index != nil {
-		for _, session := range d.index.Sessions() {
-			if !h.knownSnapshot[session.ReplyID] {
+		for id := range d.index.sessionIdentities() {
+			if !h.knownSnapshot[id] {
 				s.SessionsKnown++
 			}
 		}
@@ -124,15 +151,18 @@ func (d *Daemon) openInsights() {
 		h.watermarks[wm.SessionID] = wm
 	}
 	h.resolveWorkspace = h.projects.resolve
+	for _, c := range state.Cursors {
+		h.rememberKnown(c.SessionID)
+	}
+	h.metaMu.Lock()
+	h.publishKnownLocked()
+	h.metaMu.Unlock()
 	d.insights = h
 	// Warm retained keys before the request handler can see them.
 	for _, b := range state.Buckets {
 		h.projects.resolve(b.Workspace)
 	}
 	go d.insightsProjectsLoop(h)
-	for _, c := range state.Cursors {
-		h.known[c.SessionID] = true
-	}
 	h.aggregate.Prune(wsinsights.PruneBefore(time.Now(), d.sessionRetention()))
 	h.unobserve = wslive.RegisterRingObserver(func(dir string, added []wslive.RingRecord, _ []string) {
 		if len(added) == 0 {
@@ -242,18 +272,14 @@ func (d *Daemon) insightsDrain(h *insightsHost) {
 			if !h.backfilled[v.id] {
 				continue
 			}
-			h.known[v.id] = true
+			h.rememberKnown(v.id)
 			session := d.insightsSession(h, v.id)
 			h.aggregate.Ingest(session, v.records)
 			rememberInsightsEvidence(h, session, v.records)
 		}
 	}
 	h.metaMu.Lock()
-	h.knownCount = len(h.known)
-	h.knownSnapshot = make(map[string]bool, len(h.known))
-	for id := range h.known {
-		h.knownSnapshot[id] = true
-	}
+	h.publishKnownLocked()
 	h.lastSyncMs = time.Now().UnixMilli()
 	h.metaMu.Unlock()
 }

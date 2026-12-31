@@ -128,7 +128,8 @@ func (d *Daemon) insightsBackfill(h *insightsHost, id string) {
 	c, _ := h.aggregate.Cursor(id)
 	wm, exists := h.watermarks[id]
 	if fpErr == nil && exists && wm.Fingerprint == preFP && wm.CursorName == c.Name && wm.CursorEntries == c.Entries && d.isInsightsWatermarkEligible(h, id) {
-		h.backfilled[id], h.known[id] = true, true
+		h.backfilled[id] = true
+		h.rememberKnown(id)
 		return
 	}
 	insightsFileOperation("ring-history-read")
@@ -138,7 +139,8 @@ func (d *Daemon) insightsBackfill(h *insightsHost, id string) {
 		d.logInsights("backfill %s: %v", id, err)
 		return
 	}
-	h.backfilled[id], h.known[id] = true, true
+	h.backfilled[id] = true
+	h.rememberKnown(id)
 	session := d.insightsSession(h, id)
 	h.aggregate.Ingest(session, records)
 	rememberFullInsightsEvidence(h, session, records)
@@ -173,9 +175,12 @@ func (d *Daemon) insightsStartupIDs(h *insightsHost) []string {
 	keys := make([]string, 0, len(ids))
 	for id := range ids {
 		keys = append(keys, id)
-		h.known[id] = true
+		h.rememberKnown(id)
 	}
 	sort.Strings(keys)
+	h.metaMu.Lock()
+	h.publishKnownLocked()
+	h.metaMu.Unlock()
 	return keys
 }
 
