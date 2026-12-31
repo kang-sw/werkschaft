@@ -672,7 +672,14 @@
       }
     },
     "270101-refactor-canary135-wb-snapshot-premarshal-alloc": {
-      "registered_at": "2026-12-31T20:43:01Z"
+      "registered_at": "2026-12-31T20:43:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-31T20:58:03Z"
+      }
     },
     "270101-refactor-canary135-wref-reference-summary-alloc": {
       "registered_at": "2026-12-31T20:57:35Z"
