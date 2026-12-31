@@ -15,9 +15,9 @@ type directoryBuildGate struct {
 	nextAt  time.Time
 	pending bool
 	stopFn  func()
-	// Structural signals produced by a failed build are already observed. A
-	// newer structural revision still bypasses the gate, but replaying the
-	// failed build's own wake must wait rather than spin on a churning provider.
+	// A failed actor observes structural retries through the shared cache
+	// watermark. An actor that has not failed still consumes its independent
+	// structural signal, even if the other actor exhausted its own attempts.
 	retryRev uint64
 }
 
@@ -58,6 +58,13 @@ func (g *directoryBuildGate) deferBuild(emission *directoryDebouncer) {
 	}
 }
 
+// rearmPending restores a borrowed build wake when emission slides or resets.
+func (g *directoryBuildGate) rearmPending(emission *directoryDebouncer) {
+	if g.pending {
+		g.deferBuild(emission)
+	}
+}
+
 func (g *directoryBuildGate) observe(snap bridgeDirectorySnapshot, emission *directoryDebouncer) {
 	changed := g.dirty(snap.rev) || snap.retryRev != 0
 	g.cancel()
@@ -78,10 +85,20 @@ func (b *Bridge) takeDirectorySignals(mesh bool) (rev uint64, immediate, structu
 	b.dirCache.mu.Lock()
 	defer b.dirCache.mu.Unlock()
 	rev = b.dirCache.rev
+	var retryRev uint64
 	if mesh {
-		return rev, b.mesh.dirImmediate.Swap(false), b.mesh.dirStructural.Swap(false)
+		immediate, structural = b.mesh.dirImmediate.Swap(false), b.mesh.dirStructural.Swap(false)
+		retryRev = b.mesh.dirBuild.retryRev
+	} else {
+		immediate, structural = b.directoryImmediate.Swap(false), b.directoryStructural.Swap(false)
+		retryRev = b.dirBuild.retryRev
 	}
-	return rev, b.directoryImmediate.Swap(false), b.directoryStructural.Swap(false)
+	// Suppress only already-exhausted structural work for a failed actor.
+	// New external revisions and lifecycle signals retain their bypass.
+	if retryRev != 0 && rev <= b.dirCache.exhaustedRev {
+		structural = false
+	}
+	return
 }
 
 func drainDirectoryWake(wake chan struct{}) {

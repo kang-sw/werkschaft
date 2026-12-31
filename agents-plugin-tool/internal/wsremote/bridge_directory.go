@@ -20,6 +20,9 @@ type bridgeDirectoryCache struct {
 	builtRev uint64
 	valid    bool
 	snap     bridgeDirectorySnapshot
+	// Failed actors share this watermark so their structural retry echoes
+	// cannot repeatedly bypass each other's independent build deadlines.
+	exhaustedRev uint64
 }
 
 func (b *Bridge) invalidateDirectory() {
@@ -154,6 +157,9 @@ func (b *Bridge) directorySnapshot() bridgeDirectorySnapshot {
 			return snap
 		}
 		snap.retryRev = b.dirCache.rev
+		if attempt == maxBuildAttempts-1 {
+			b.dirCache.exhaustedRev = snap.retryRev
+		}
 		b.dirCache.mu.Unlock()
 		if attempt == maxBuildAttempts-1 {
 			// Never cache a mismatched snapshot as current. Demand gets at most

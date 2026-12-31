@@ -541,8 +541,7 @@ func (e *MeshEngine) refreshWithDirectoryDemand(demand bool) error {
 		}
 	}
 	curRev, immediate, structural := e.bridge.takeDirectorySignals(true)
-	force := demand || immediate || !e.ready || !e.dirValid || peersChanged || enabled != e.enabled ||
-		(structural && curRev > e.dirBuild.retryRev)
+	force := demand || immediate || !e.ready || !e.dirValid || peersChanged || enabled != e.enabled || structural
 	e.enabled = enabled
 	dirChanged := !e.dirValid || e.dirRev != curRev
 	if dirChanged && !force && !e.dirDebounce.due() && e.dirBuild.blocked() {
@@ -659,6 +658,7 @@ func (e *MeshEngine) syncDirectoryDelta(remoteNext []SessionDirectoryEntry) erro
 }
 
 func (e *MeshEngine) syncDirectoryDeltaWithImmediate(remoteNext []SessionDirectoryEntry, immediate bool) error {
+	defer e.dirBuild.rearmPending(&e.dirDebounce)
 	if !e.enabled {
 		e.resetDirDebounce()
 		e.directory = remoteNext
