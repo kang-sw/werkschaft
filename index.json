@@ -665,7 +665,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T13:12:13Z"
+        "touched_at": "2026-12-31T13:12:50Z",
+        "impl": {
+          "branch": "impl/develop/relay-lingo-barn"
+        }
       }
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
