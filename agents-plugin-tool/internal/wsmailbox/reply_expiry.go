@@ -44,25 +44,14 @@ func (st *state) reapReply(now time.Time) {
 	if !st.replyExpiryMayBeDue(now) {
 		return
 	}
-	var (
-		reaped       []string
-		bound        time.Time
-		hasCandidate bool
-	)
+	var reaped []string
+	var scan replyExpiryScan
 	for id, entry := range st.Reply.Entries {
-		if len(st.Reply.Queues[id]) > 0 {
-			continue
-		}
-		expiry, malformed := replyEntryExpiry(entry)
-		if malformed || now.After(expiry) {
+		if scan.expired(entry, len(st.Reply.Queues[id]), now) {
 			reaped = append(reaped, id)
-			continue
-		}
-		if !hasCandidate || expiry.Before(bound) {
-			bound, hasCandidate = expiry, true
 		}
 	}
-	st.replyExpiryBound = bound // zero when no candidate remains
+	st.replyExpiryBound = scan.bound // zero when no candidate remains
 	st.replyExpiryValid = true
 	if len(reaped) == 0 {
 		return
@@ -73,6 +62,98 @@ func (st *state) reapReply(now time.Time) {
 	}
 	st.Reply.Entries = entries
 	st.revs.bumpReplyReap(reaped)
+}
+
+// replyExpiryScan shares the reap predicate and conservative bound between
+// the in-memory reaper and transaction staging, without cloning Contacts.
+type replyExpiryScan struct {
+	bound        time.Time
+	hasCandidate bool
+}
+
+func (scan *replyExpiryScan) expired(entry ReplyEntry, queueLen int, now time.Time) bool {
+	if queueLen > 0 {
+		return false
+	}
+	expiry, malformed := replyEntryExpiry(entry)
+	if malformed || now.After(expiry) {
+		return true
+	}
+	if !scan.hasCandidate || expiry.Before(scan.bound) {
+		scan.bound, scan.hasCandidate = expiry, true
+	}
+	return false
+}
+
+// stageReplyExpiry scans only when the existing bound (or a bound already
+// scanned by this Tx) may be due. Direct entry checks remain independent of
+// this gate, since a staged claim can empty a previously protected queue.
+func (tx *Tx) stageReplyExpiry(now time.Time) {
+	bound := &tx.in.st
+	if tx.replyExpiryStaged {
+		bound = &state{replyExpiryValid: true, replyExpiryBound: tx.replyExpiryBound}
+	}
+	if !bound.replyExpiryMayBeDue(now) {
+		return
+	}
+	queues := tx.replyQueueView()
+	tx.replyExpiryQueues = nil
+	var scan replyExpiryScan
+	visit := func(id string, entry ReplyEntry) {
+		if len(queues[id]) > 0 && len(tx.in.st.Reply.Queues[id]) == 0 {
+			tx.replyExpiryQueues = append(tx.replyExpiryQueues, id)
+		}
+		if scan.expired(entry, len(queues[id]), now) {
+			tx.setReplyEntry(id, nil)
+		}
+	}
+	if tx.reply != nil {
+		for id, entry := range tx.reply.Entries {
+			visit(id, entry)
+		}
+	} else {
+		for id := range tx.in.st.Reply.Entries {
+			if entry, ok := tx.replyEntry(id); ok {
+				visit(id, entry)
+			}
+		}
+		for id, entry := range tx.replyEntries {
+			if _, committed := tx.in.st.Reply.Entries[id]; !committed && entry != nil {
+				visit(id, *entry)
+			}
+		}
+	}
+	tx.replyExpiryBound = scan.bound
+	tx.replyExpiryStaged = true
+}
+
+// installReplyExpiry runs only after a successful callback and append (or a
+// successful no-record transaction), before apply folds in final deltas and
+// rotation may compute a fresher bound. Fold even unchanged staged keys:
+// an entry or queue may have temporarily hidden a candidate during the scan
+// and then returned to its committed value, producing no delta to lower it.
+func (tx *Tx) installReplyExpiry() {
+	if !tx.replyExpiryStaged {
+		return
+	}
+	st := &tx.in.st
+	st.replyExpiryBound, st.replyExpiryValid = tx.replyExpiryBound, !tx.replyExpiryInvalid
+	queues := tx.replyQueueView()
+	if tx.reply != nil {
+		// diffFullReply already folded every generic entry during its diff.
+		return
+	}
+	lower := func(id string) {
+		if entry, ok := tx.replyEntry(id); ok {
+			st.lowerReplyExpiryEntry(entry, len(queues[id]))
+		}
+	}
+	for id := range tx.replyEntries {
+		lower(id)
+	}
+	for _, id := range tx.replyExpiryQueues {
+		lower(id)
+	}
 }
 
 // replyExpiryMayBeDue reports whether a scan could find an expired
@@ -105,7 +186,13 @@ func (st *state) lowerReplyExpiryForDelta(d *replyDelta) {
 // a recomputing scan at the next reap.
 func (st *state) lowerReplyExpiry(id string) {
 	entry, ok := st.Reply.Entries[id]
-	if !ok || len(st.Reply.Queues[id]) > 0 || !st.replyExpiryValid {
+	if ok {
+		st.lowerReplyExpiryEntry(entry, len(st.Reply.Queues[id]))
+	}
+}
+
+func (st *state) lowerReplyExpiryEntry(entry ReplyEntry, queueLen int) {
+	if queueLen > 0 || !st.replyExpiryValid {
 		return
 	}
 	expiry, malformed := replyEntryExpiry(entry)
