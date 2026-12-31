@@ -2,6 +2,15 @@ package wsagent
 
 import "github.com/kang-sw/devenv/internal/wsinbox"
 
+// RouterBoardIndexProvider supplies the classifier with an immutable JSON
+// summary of open topics for this Lead's reply ID (at most 15 topics and
+// 4096 bytes). Return "" for empty or nonresident boards. Lookup must not
+// open a board, wait for board admission, or extend residency. The publisher
+// scrubs credentials and the consumer also masks its own session key.
+type RouterBoardIndexProvider interface {
+	RouterBoardIndex(leadReplyID string) string
+}
+
 // BoardRouter shares the whiteboard.execute reservation with page admission.
 // The runner pins the Lead until settlement. No store or runner lock crosses
 // the model turn.

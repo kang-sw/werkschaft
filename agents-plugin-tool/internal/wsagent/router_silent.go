@@ -52,6 +52,16 @@ var routerExploreTools = []string{
 	RouterEscalateTool,
 }
 
+// IsRouterLeadReadTool limits implicit owner targeting to these three reads.
+// Transcript tools keep their own explicit target and ownership checks.
+func IsRouterLeadReadTool(name string) bool {
+	switch name {
+	case "whiteboard.query", "agenda.list", "agent.list":
+		return true
+	}
+	return false
+}
+
 // IsRouterExploreTool uses the same canonical names as the launch profile.
 func IsRouterExploreTool(name string) bool {
 	return slices.Contains(routerExploreTools, name)
