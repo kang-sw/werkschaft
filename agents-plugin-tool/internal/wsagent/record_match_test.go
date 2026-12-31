@@ -290,6 +290,10 @@ func TestRecordMatchReflectFallbacks(t *testing.T) {
 			}
 		})
 	}
+	ambiguous := reflect.StructOf([]reflect.StructField{
+		{Name: "A", Type: reflect.TypeOf(""), Tag: `json:"same"`},
+		{Name: "B", Type: reflect.TypeOf(""), Tag: `json:"same"`},
+	})
 	for _, value := range []any{
 		struct{ ParentRef }{},
 		struct {
@@ -301,10 +305,7 @@ func TestRecordMatchReflectFallbacks(t *testing.T) {
 		struct {
 			A string `json:"a-b"`
 		}{},
-		struct {
-			A string `json:"same"`
-			B string `json:"same"`
-		}{},
+		reflect.Zero(ambiguous).Interface(),
 	} {
 		if got := recordJSONFields(reflect.TypeOf(value)); got != nil {
 			t.Errorf("unsupported field layout %T remained eligible", value)
