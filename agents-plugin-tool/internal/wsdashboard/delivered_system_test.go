@@ -191,6 +191,86 @@ func TestDeliveredSystemProjection(t *testing.T) {
 		}
 	})
 
+	t.Run("legacy opaque bodies keep envelope text", func(t *testing.T) {
+		cron := (wsinbox.Entry{Cron: &wsinbox.Cron{ID: "c1", Name: "schedule", At: "2026-12-31T12:34:00+09:00"}, Parts: []string{"prompt"}}).Text()
+		exec := (wsinbox.Entry{EventID: "exec:exec_opaque:exit", SentAt: testNow.UnixMilli(), Parts: []string{"[ws exec] exec_opaque exited with code 0 after 1s.\nno output.\nRead more with exec.tail (exec_id exec_opaque)."}}).Text()
+		for name, body := range map[string]string{"cron": cron, "exec": exec, "multiple": cron + "\n" + exec + "\n" + cron} {
+			body = "\n" + body + "\n"
+			ref, err := wsinbox.TextRefBlock(1, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := wsinbox.TextFileBlock(1, "notes.txt", "/fixture/notes.txt", []byte(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			selection, err := wsinbox.SelectionBlock(wsinbox.Selection{Mentions: []wsinbox.Mention{{Topic: "plan", Text: body}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			capture, err := wsinbox.CaptureBlock(wsinbox.Capture{Card: "image", Path: "/fixture/image.png", Rect: wsinbox.CaptureRect{Width: 20, Height: 10}, Raster: "image-removed", Note: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for kind, opaque := range map[string]string{
+				"textref": ref, "textfile": file, "selection": selection, "capture": capture,
+				"command":             wsinbox.FormatUserCommand(wsinbox.UserCommand{Cmd: "echo okay", Prompt: body}),
+				"malformed":           "<textref broken>" + strings.TrimSuffix(body, "\n"),
+				"malformed selection": "<wb:selection broken>" + strings.TrimSuffix(body, "\n"),
+				"malformed capture":   "<ws:capture broken>" + strings.TrimSuffix(body, "\n"),
+				"malformed command":   "<ws:ucmd broken>" + strings.TrimSuffix(body, "\n"),
+			} {
+				t.Run(name+"/"+kind, func(t *testing.T) {
+					for _, wrapped := range []bool{false, true} {
+						raw := opaque
+						if wrapped {
+							raw = deliveredUserEnvelope(raw)
+						}
+						projected := projectUserBlocks(raw)
+						if len(projected) != 1 || projected[0].text != opaque || projected[0].exec != nil || len(projected[0].systems) != 0 {
+							t.Fatalf("wrapped=%v opaque body split/classified: %+v", wrapped, projected)
+						}
+						entries := []ConvEntry{{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: raw}, Key: "opaque"}}
+						splitUserEntries(entries, "", "")
+						entry := entries[0]
+						if entry.Key != "opaque" || len(entry.UserBlocks) != 0 || entry.ExecNotice != nil || len(entry.DeliveredSystems) != 0 || countUserEntries(entries) != 1 || !reflect.DeepEqual(userBlockTexts(raw), []string{opaque}) {
+							t.Fatalf("wrapped=%v opaque copy/bubble mismatch: %+v copy=%#v", wrapped, entry, userBlockTexts(raw))
+						}
+						if kind == "textref" && (len(entry.TextRefs) != 1 || entry.TextRefs[0].Body != body) {
+							t.Fatalf("wrapped=%v attachment chip lost producer bytes: %+v", wrapped, entry.TextRefs)
+						}
+						doc := parseHTMLDoc(t, renderDeliveredStampEntry(t, assets, "en", entry))
+						if len(deliveredStampNodes(doc, "bub")) != 1 || len(deliveredStampNodes(doc, "delivered-system")) != 0 {
+							t.Fatal("opaque body became a system row")
+						}
+					}
+				})
+			}
+		}
+		ref, err := wsinbox.TextRefBlock(1, "\n"+cron+"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range []string{"", deliveredUserEnvelope("user words")} {
+			raw := strings.Join([]string{cron, ref, cron}, "\n\n")
+			wantCopy := []string{ref}
+			if user != "" {
+				raw += "\n\n" + user
+				wantCopy = append(wantCopy, "user words")
+			}
+			entries := []ConvEntry{{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: raw}, Key: "ordered"}}
+			splitUserEntries(entries, "", "")
+			blocks := entries[0].UserBlocks
+			if len(blocks) != 2+len(wantCopy) || !blocks[0].SystemOnly || !blocks[2].SystemOnly || (user == "" && len(blocks[1].TextRefs) != 1) || !reflect.DeepEqual(userBlockTexts(raw), wantCopy) {
+				t.Fatalf("top-level order/copy changed: %+v copy=%#v", blocks, userBlockTexts(raw))
+			}
+			out := renderDeliveredStampEntry(t, assets, "en", entries[0])
+			if strings.Count(out, `data-entry="ordered"`) != 1 || len(deliveredStampNodes(parseHTMLDoc(t, out), "delivered-system")) != 2 {
+				t.Fatalf("stream root/system rows lost: %s", out)
+			}
+		}
+	})
+
 	t.Run("strict negatives and malformed tails", func(t *testing.T) {
 		cron, alarm, quota, answer, grant := fixtures[0].text, fixtures[1].text, fixtures[2].text, fixtures[4].text, fixtures[6].text
 		negatives := map[string]string{
@@ -223,6 +303,9 @@ func TestDeliveredSystemProjection(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				if rest, rows := projectDeliveredSystems(raw); rest != raw || len(rows) != 0 {
 					t.Fatalf("near-match consumed text: %q %+v", rest, rows)
+				}
+				if projected := projectUserBlocks(raw); len(projected) != 1 || projected[0].text != raw || len(projected[0].systems) != 0 || projected[0].exec != nil {
+					t.Fatalf("near-match gained an outer projection: %+v", projected)
 				}
 				if name == "cron prefix" || name == "cron trailing prose" || name == "quota CRLF" {
 					if copy := userBlockTexts(raw); !reflect.DeepEqual(copy, []string{raw}) {

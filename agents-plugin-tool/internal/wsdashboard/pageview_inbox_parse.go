@@ -217,6 +217,7 @@ func projectUserBlocks(text string) []userBlockProjection {
 	if !ok {
 		return []userBlockProjection{{text: text}}
 	}
+	blocks = rejoinOpaqueUserBlocks(text, blocks)
 	enveloped := hasUserEnvelope(blocks)
 	out := make([]userBlockProjection, 0, len(blocks))
 	project := func(b wsinbox.UserMessage) userBlockProjection {
@@ -254,6 +255,117 @@ func projectUserBlocks(text string) []userBlockProjection {
 	// Otherwise preserve the original plain/legacy exec fallback byte-for-byte.
 	if !enveloped && !hasSystems {
 		return []userBlockProjection{project(wsinbox.UserMessage{Text: text})}
+	}
+	return out
+}
+
+// The inbox scanner recognizes cron/exec before length-framed attachments.
+// Rejoin only boundaries inside opaque content, using original byte spans so
+// both rendering and copying retain the same chips and top-level order.
+func rejoinOpaqueUserBlocks(text string, blocks []wsinbox.UserMessage) []wsinbox.UserMessage {
+	if len(blocks) < 2 {
+		return blocks
+	}
+	tags := []string{"<textref", "<textfile", "<binfile", "<wb:selection", "<ws:capture", "<ws:ucmd"}
+	trusted := make([]bool, len(blocks))
+	needed := false
+	for i, b := range blocks {
+		trusted[i] = b.At != "" || strings.HasPrefix(b.Text, "<ws:cron") || strings.HasPrefix(b.Text, "<ws:exec")
+		if !trusted[i] {
+			for _, tag := range tags {
+				needed = needed || strings.Contains(b.Text, tag)
+			}
+		}
+	}
+	if !needed {
+		return blocks
+	}
+	starts, ends := make([]int, len(blocks)), make([]int, len(blocks))
+	pos := 0
+	for i, b := range blocks {
+		if b.At != "" {
+			// User bodies can be unescaped; their raw closing delimiter cannot
+			// occur in the body and is the scanner's authoritative boundary.
+			end := strings.Index(text[pos:], "</ws:user>")
+			if end < 0 {
+				return blocks
+			}
+			ends[i] = pos + end + len("</ws:user>")
+		} else {
+			start := strings.Index(text[pos:], b.Text)
+			if start < 0 {
+				return blocks
+			}
+			starts[i] = pos + start
+			ends[i] = starts[i] + len(b.Text)
+		}
+		pos = ends[i]
+	}
+
+	// Each existing opaque parser runs once, never once per scanner fragment.
+	opaque := map[int]int{}
+	pos = 0
+	for _, p := range wsinbox.ParseTextBlocks(text) {
+		if p.TextRef != nil || p.TextFile != nil || p.BinFile != nil {
+			opaque[pos] = pos + len(p.Text)
+		}
+		pos += len(p.Text)
+	}
+	pos = 0
+	for _, p := range wsinbox.ParseSelections(text) {
+		if p.Selection != nil {
+			opaque[pos] = pos + len(p.Text)
+		}
+		pos += len(p.Text)
+	}
+	pos = 0
+	for _, p := range wsinbox.ParseCaptures(text) {
+		if p.Capture != nil {
+			opaque[pos] = pos + len(p.Text)
+		}
+		pos += len(p.Text)
+	}
+	pos = 0
+	for _, p := range wsinbox.ParseUserCommands(text) {
+		if p.Command != nil {
+			opaque[pos] = pos + len(p.Text)
+		}
+		pos += len(p.Text)
+	}
+
+	out := make([]wsinbox.UserMessage, 0, len(blocks))
+	for i := 0; i < len(blocks); i++ {
+		b, first := blocks[i], i
+		if !trusted[i] {
+			for pos = starts[i]; pos < ends[i]; {
+				start := pos
+				found := false
+				for start < ends[i] {
+					for _, tag := range tags {
+						found = found || strings.HasPrefix(text[start:ends[i]], tag)
+					}
+					if found {
+						break
+					}
+					start++
+				}
+				if !found {
+					break
+				}
+				end, ok := opaque[start]
+				if !ok { // A failed envelope has no trustworthy end.
+					end = len(text)
+				}
+				for i+1 < len(blocks) && ends[i] < end {
+					i++
+				}
+				pos = end
+			}
+			if i != first {
+				b = wsinbox.UserMessage{Text: text[starts[first]:ends[i]]}
+			}
+		}
+		out = append(out, b)
 	}
 	return out
 }
