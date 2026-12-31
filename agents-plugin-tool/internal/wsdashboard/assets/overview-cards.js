@@ -145,7 +145,16 @@
     if (typeof window.wbAgo === "function") window.wbAgo(card);
     if (target.textContent === previousText && target.textContent !== ago.text) target.textContent = ago.text;
   }
-  function sourcePresence(srcNode, isTopic) {
+  // The topic's own header stamp only: an embedded topic keeps its controls.
+  function readStamp(srcNode, isTopic) {
+    var button = isTopic && !(srcNode.classList && srcNode.classList.contains("closed")) ?
+      srcNode.querySelector(":scope > .tophead > .tbar > .wb-tbar-actions > .wb-topic-rubber-stamp") : null;
+    return {
+      committed: button ? button.getAttribute("data-stamp-committed") : null,
+      pending: button ? button.getAttribute("data-stamp-pending") : null
+    };
+  }
+  function sourcePresence(srcNode, isTopic, rubber) {
     var stamp = (srcNode.getAttribute("data-th") || "") +
       (srcNode.hasAttribute("data-wb-stub") ? "|s" : "") +
       (srcNode.hasAttribute("data-wb-offwindow") ? "|o" : "");
@@ -154,6 +163,8 @@
       if (head.querySelector(".trecap")) stamp += "|r";
       if (srcNode.querySelector(".wb-history .wb-entry")) stamp += "|h";
       if (srcNode.querySelector(".tbody")) stamp += "|b";
+      if (rubber.committed) stamp += "|sc:" + rubber.committed;
+      if (rubber.pending) stamp += "|sp:" + rubber.pending;
     } else {
       if (srcNode.querySelector(".bc-sub") || srcNode.querySelector(".bc-folded")) stamp += "|r";
       if (srcNode.querySelector(".tbody") || srcNode.querySelector(".bc-body")) stamp += "|b";
@@ -457,9 +468,10 @@
   }
   function readCardData(srcNode, key, ks, full) {
     var isTopic = srcNode.hasAttribute("data-topic");
+    var rubber = readStamp(srcNode, isTopic);
     var data = {
       key: key, ks: ks, isTopic: isTopic, topic: key && key.topic !== undefined ? key.topic : null,
-      stamp: sourcePresence(srcNode, isTopic),
+      stamp: sourcePresence(srcNode, isTopic, rubber), rubber: rubber,
       state: isTopic ? (srcNode.getAttribute("data-state") || (srcNode.classList && srcNode.classList.contains("closed") ? "closed" : "")) : "",
       closed: !!(isTopic && srcNode.classList && srcNode.classList.contains("closed")),
       quiet: !!(isTopic && srcNode.classList && srcNode.classList.contains("quiet")),
@@ -527,6 +539,49 @@
       map.delete(selector);
     });
   }
+  // Read-only mirror of the board's rubber stamp. It has no handler of its
+  // own, so a click on it reaches the card and jumps to the topic.
+  function syncStamp(card, rubber) {
+    var committed = rubber.committed, pending = rubber.pending;
+    var mirror = [["data-stamp-committed", committed], ["data-stamp-pending", pending]];
+    function write(el) {
+      mirror.forEach(function (pair) {
+        if (pair[1]) setAttrIfChanged(el, pair[0], pair[1]);
+        else if (el.hasAttribute(pair[0])) el.removeAttribute(pair[0]);
+      });
+    }
+    write(card);
+    var badge = card._stampBadge;
+    if (committed !== "on" && !pending) {
+      if (badge) { badge.parentNode.removeChild(badge); card._stampBadge = null; }
+      return;
+    }
+    if (!badge) {
+      badge = doc.createElement("span");
+      badge.className = "d-ov-stamp";
+      badge.setAttribute("role", "img");
+      var ns = "http://www.w3.org/2000/svg", svg = doc.createElementNS(ns, "svg");
+      svg.setAttribute("class", "i");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("aria-hidden", "true");
+      ["#i-stamp", "#i-stamp-pad"].forEach(function (href, i) {
+        var use = doc.createElementNS(ns, "use");
+        if (i === 0) use.setAttribute("class", "wb-stamp-body");
+        use.setAttribute("href", href);
+        svg.appendChild(use);
+      });
+      badge.appendChild(svg);
+      card._head.appendChild(badge);
+      card._stampBadge = badge;
+    }
+    write(badge);
+    var label = !pending ? tLabel("js.wb.stamp.active", "Auto-approval") :
+      pending === "staged-on" ? tLabel("js.wb.stamp.on", "Auto-approval ON") :
+      pending === "staged-off" ? tLabel("js.wb.stamp.off", "Return to manual") :
+      tLabel("js.wb.stamp.held", "Approval change queued");
+    setAttrIfChanged(badge, "title", label);
+    setAttrIfChanged(badge, "aria-label", label);
+  }
   function writeContext(card, context) {
     var prev = card._contextTexts || [], same = prev.length === context.length;
     for (var s = 0; same && s < context.length; s++) if (prev[s] !== context[s]) same = false;
@@ -578,6 +633,7 @@
     }
     writeAgo(card, data.ago);
     populateChips(card._badges, data.chips || []);
+    syncStamp(card, data.rubber);
   }
   function createCardEl(data) {
     var card = doc.createElement("div");
@@ -599,6 +655,7 @@
     var contextList = doc.createElement("div"); contextList.className = "d-ov-context-list";
     contextSlot.appendChild(contextList);
     card.appendChild(head); card.appendChild(recap); card.appendChild(contextSlot);
+    card._head = head; card._stampBadge = null;
     card._iconUse = use; card._dot = dot; card._title = title; card._ago = ago; card._badges = badges; card._recap = recap;
     card._contextSlot = contextSlot; card._contextList = contextList;
     syncCardData(card, data, { force: true });

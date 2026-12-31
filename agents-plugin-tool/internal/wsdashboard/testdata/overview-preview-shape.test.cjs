@@ -670,7 +670,7 @@ test('dashboard-overview.css and dashboard-board.css obey stacking, zero-folding
   assert.doesNotMatch(overviewCSS, /\.overview-preview-stage[^}]*\.tname\s*\{[^}]*opacity\s*:/);
   assert.match(overviewCSS, /\.r-board\s+\.overview-placeholder\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px var\(--wb-primary\)/);
   assert.match(overviewCSS, /\.d-ov-closed-sep\s*\{[^}]*height:\s*1px;[^}]*background:\s*var\(--wb-line\);/, 'closed boundary separator uses the canonical --wb-line hairline');
-  assert.doesNotMatch(overviewCSS, /dashed/, 'placeholder must not use dashed border');
+  assert.doesNotMatch(overviewCSS, /\.overview-placeholder[^{}]*\{[^}]*dashed/, 'placeholder must not use dashed border');
 });
 
 test('folded topic placeholder keeps <section> selector match and overlay card retains accessible name', () => {
