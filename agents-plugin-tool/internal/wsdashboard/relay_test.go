@@ -16,7 +16,7 @@ import (
 // is handled only inside the listener that has already matched its source to
 // one of the page's own body frames, the fetch takes only a URL relayHref
 // allows, and relayHref allows only a URL on that frame's own data-relay list
-// that is this session's image route for an image file name. The relayHref
+// that is a supported attachment or this session's image route. The relayHref
 // cases execute under node when it is installed.
 func TestTopicBodyImageRelayStaysNarrow(t *testing.T) {
 	if testing.Short() {
@@ -38,21 +38,8 @@ func TestTopicBodyImageRelayStaysNarrow(t *testing.T) {
 	if !strings.Contains(listener, `m.wbDoc === "img"`) || !strings.Contains(listener, "relayImage(f, m)") {
 		t.Fatalf("the image relay is not inside the docFrame-gated listener:\n%s", listener)
 	}
-	relay := regexp.MustCompile(`function relayImage\(f, m\) \{\n[\s\S]*?\n  \}\n`).FindString(js)
-	for _, want := range []string{
-		`relayHref(f.getAttribute("data-relay") || "", m.href)`,
-		`if (!href || typeof id !== "number"`,
-		`fetch(href, { credentials: "same-origin"`,
-		`/^image\/[a-z0-9.+-]+$/.test(type)`,
-		`postDoc(f, { wbDoc: "img", id: id, blob: b })`,
-	} {
-		if !strings.Contains(relay, want) {
-			t.Errorf("relayImage lacks %q:\n%s", want, relay)
-		}
-	}
-	if strings.Count(relay, "fetch(") != 1 {
-		t.Errorf("relayImage fetches other than the one allowed URL:\n%s", relay)
-	}
+	// testdata/image-relay.test.cjs exercises the listener through fetch and
+	// postMessage, including independent authorization, redirects and MIME.
 
 	fn := regexp.MustCompile(`function relayHref\(list, href\) \{\n[\s\S]*?\n  \}\n`).FindString(js)
 	if fn == "" {
@@ -63,12 +50,16 @@ func TestTopicBodyImageRelayStaysNarrow(t *testing.T) {
 		t.Skip("node not installed; relayHref cases not executed")
 	}
 	const ok = "/s/rid1/image?path=%2Ftmp%2Fshot.png"
+	const attachment = "/s/rid1/attachment/0123456789abcdef-1.png"
 	cases := []struct {
 		List string `json:"list"`
 		Href string `json:"href"`
 		Want bool   `json:"want"`
 	}{
 		{ok, ok, true},
+		{attachment, attachment, true},
+		{ok, attachment, false},
+		{attachment + ".html", attachment + ".html", false},
 		{"/s/rid1/image?path=%2Fa.png " + ok, ok, true},
 		{"/s/rid1/image?path=%2Ftmp%2Fshot+1.svg", "/s/rid1/image?path=%2Ftmp%2Fshot+1.svg", true},
 		{"", ok, false},       // not on the frame's list

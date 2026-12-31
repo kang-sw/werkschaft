@@ -96,6 +96,8 @@
     // or even after location.replace. Leave that navigation with the frame.
     if (active && active.frameFallback && active.rid === target) return Promise.resolve(false);
     ++swapGen;
+    swapSession.relayPaused = true;
+    if (swapSession.cancelImages) swapSession.cancelImages();
     swapSession.active = { shellFallback: target };
     if (active && active.controller) active.controller.abort();
     return prepareCancelLeave();
@@ -108,6 +110,9 @@
     // A queued swap message can arrive after the shell took over its load.
     if (previous && previous.shellFallback && (!m.rid || previous.shellFallback === m.rid)) return;
     var gen = ++swapGen;
+    // Draft writes still own the outgoing rid and epoch until resetSession.
+    swapSession.relayPaused = true;
+    if (swapSession.cancelImages) swapSession.cancelImages();
     var attempt = swapSession.active = { rid: m.rid };
     if (previous && previous.controller) previous.controller.abort();
     var fetchTok = null;
@@ -186,6 +191,7 @@
         if (completed === false || gen !== swapGen || !live()) return;
         swapReset = false;
         swapping = false;
+        swapSession.relayPaused = false;
         shPost("swapped", { ok: true, rid: m.rid });
         // Let boot geometry settle before revealing/mounting topic frames.
         sessionAfterPaint(function postSwapShown() {
