@@ -662,7 +662,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T01:17:56Z"
+        "touched_at": "2026-12-31T01:20:18Z",
+        "impl": {
+          "branch": "impl/develop/deck-pork-twine"
+        }
       }
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
