@@ -55,7 +55,7 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 	if d.index == nil {
 		return rows, nil
 	}
-	sessions := d.index.Sessions()
+	sessions := d.index.sessionRows()
 	repos := map[string]railRepo{}
 	if d.rail != nil {
 		d.rail.mu.Lock()
@@ -74,10 +74,10 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 		branch    string
 		companion string
 	}
-	inputs := make([]peerInput, 0, len(sessions))
+	inputs := make([]peerInput, 0, d.index.membershipCount())
 	caller := -1
 	now := d.index.opts.Now()
-	for _, session := range sessions {
+	for session := range sessions {
 		if d.isMiniSession(session.ReplyID) {
 			continue
 		}

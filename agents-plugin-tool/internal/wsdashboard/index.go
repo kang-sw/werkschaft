@@ -1316,6 +1316,21 @@ func (x *Index) orderedRows() []*indexRow {
 	return x.sortedRows
 }
 
+// sessionIdentities captures immutable order handles without projecting liveness
+// or closure state. Sort-key changes leave captured identities unchanged, and
+// yields run without x.mu held.
+func (x *Index) sessionIdentities() iter.Seq2[string, string] {
+	rows := x.orderedRows()
+	return func(yield func(string, string) bool) {
+		for _, row := range rows {
+			s := row.current.Load()
+			if !yield(s.ReplyID, s.Project) {
+				return
+			}
+		}
+	}
+}
+
 // sessionRows captures order once, then loads each current row without x.mu.
 // A concurrent mutation can leave this call with a stale row or omit an inserted
 // row. Sort-key changes publish a new handle, so captured rows remain ordered;
