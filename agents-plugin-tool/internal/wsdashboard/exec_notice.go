@@ -29,6 +29,8 @@ type ExecNoticeView struct {
 	Output        string
 	NoOutput      bool
 	Failed        bool
+	// Context retains the call_user alert framing in the expanded disclosure.
+	Context string
 }
 
 const (

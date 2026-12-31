@@ -7,19 +7,21 @@ const {pathToFileURL} = require('node:url');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const ko = require('../../wsi18n/tables/ko.json');
-const origin = process.argv[2];
+const [origin, layoutOrigin] = process.argv.slice(2);
 const session = origin + '/s/stampbrowser';
+const layoutSession = layoutOrigin + '/s/stampbrowser';
 const topic = 'topic-scenery';
 const title = '고정 패널 시너리 팝업 시 검정 화면 버그';
 const section = 'section.topic[data-topic="' + topic + '"]';
 const toggle = section + ' .wb-topic-rubber-stamp';
+const stagedSelector = '#composer > .cbadges > .sbwrap > #rsbadges > .rs-cap';
 const artifacts = process.env.WS_STAMP_ARTIFACTS;
 const reference = artifacts && process.env.WS_STAMP_REFERENCE;
 const gpu = process.env.MESA_D3D12_DEFAULT_ADAPTER_NAME === 'NVIDIA';
 const label = key => ko['js.wb.stamp.' + key];
 
 async function fixture(page, action) {
-  const response = await page.request.post(origin + '/fixture/' + action);
+  const response = await page.request.post(new URL('/fixture/' + action, page.url()).href);
   assert.ok(response.ok(), action + ' ' + await response.text());
   const data = await response.json();
   if (data.board) {
@@ -124,7 +126,7 @@ async function pose(page, on, pending = '') {
     capsules: 0, accent: on, ring: held ? 'dotted' : pending ? 'dashed' : 'none',
     angle: (pending ? pending.endsWith('-on') : on) ? 0 : -18, glow: on && !pending,
   });
-  const staged = page.locator('#cchips .rs-cap');
+  const staged = page.locator(stagedSelector);
   const queued = page.locator('#r-convlive .held .rs-cap');
   assert.equal(await staged.count(), Number(!!pending && !held));
   assert.equal(await queued.count(), Number(held));
@@ -139,11 +141,16 @@ async function pose(page, on, pending = '') {
   if (held) assert.equal(await cap.getAttribute('data-stamp-incarnation'), await page.locator('html').getAttribute('data-board-incarnation'));
 }
 
-async function openSession(page, theme) {
-  const ready = page.waitForEvent('websocket', socket => socket.url().includes('/stampbrowser/events'))
+async function loadSession(page, url, theme, mode = '') {
+  const events = url.replace(/^http/, 'ws') + '/events';
+  const ready = page.waitForEvent('websocket', socket => socket.url().startsWith(events))
     .then(socket => socket.waitForEvent('framereceived'));
-  await Promise.all([ready, page.goto(session + '?theme=' + theme)]);
+  await Promise.all([ready, page.goto(url + '?theme=' + theme + '&mode=' + mode)]);
   await page.locator('#grid:not([inert])').waitFor();
+}
+
+async function openSession(page, theme) {
+  await loadSession(page, session, theme);
   if (!await page.locator('#bcol').isVisible()) await page.locator('[data-cv-right="board"]').click();
   await page.locator(toggle + ':not([hidden])').waitFor({state: 'attached'});
   await reveal(page);
@@ -153,6 +160,124 @@ async function openSession(page, theme) {
   const closed = page.locator('section.topic.closed[data-topic="done"]');
   assert.equal(await closed.count(), 1);
   assert.equal(await closed.locator('.wb-topic-rubber-stamp').count(), 0);
+}
+
+// The compact session hides the board, so activate the same header buttons
+// programmatically. Dismiss through real pointer input, including after scrolling.
+async function badgeLayouts(page) {
+  const renamed = 'Renamed composer layout with a very long title for narrow screens';
+  const header = name => page.locator('section.topic[data-topic="' + name + '"] .wb-topic-rubber-stamp');
+  const remove = name => page.locator(stagedSelector + ' [data-remove-action="' + name + '"]');
+  const stage = name => header(name).evaluate(b => b.click());
+  const draft = topics => page.waitForFunction(topics => {
+    const d = JSON.parse(localStorage.getItem('ws.dashboard.draft.stampbrowser'));
+    const actions = d?.stagedActions || [];
+    return actions.length === topics.length && actions.every((a, i) => a.topic === topics[i] && a.on);
+  }, topics);
+  const jobs = Array.from({length: 8}, (_, i) => ({
+    id: 'exec_layout_' + i, command: 'test-layout ' + i, tool: 'exec.shell', state: 'running',
+    origin: 'user', started_at: Date.now() - 10000 - i,
+  }));
+  await page.route(layoutSession + '/exec/changes*', route => route.fulfill({json: {
+    cursor: 'layout', reset: true, upserts: jobs, removed: [], can_control: true,
+    self_running: jobs.length, total_running: jobs.length, descendant_running: 0, total_finished: 0,
+  }}));
+
+  for (const compact of [false, true]) {
+    const mode = compact ? 'compact-badges' : 'badges';
+    await page.setViewportSize({width: 1800, height: 1100});
+    await loadSession(page, layoutSession, 'dark', mode);
+    await page.locator(compact ? '#composer.ccomp-real .cc-real-ring' : '#composer .sb-ctx').waitFor();
+    await page.locator(toggle + ':not([hidden])').waitFor({state: 'attached'});
+    await page.evaluate(() => document.fonts.ready);
+    // Idle agent and background badges normally stay mounted. Isolate the
+    // stamps so another visible sibling cannot mask a missing visibility rule.
+    const isolate = () => page.evaluate(() => {
+      for (const el of document.querySelectorAll('.cbadges > .sbwrap > :not(#rsbadges):not(.xgroup)')) el.hidden = true;
+    });
+    await isolate();
+    const row = page.locator('#composer > .cbadges');
+    assert.equal(await row.isVisible(), false, mode);
+    const layout = () => page.evaluate(() => ['#convo', '#composer', '#composer .crow', '#composer .sb-ctx'].map(s => {
+      const r = document.querySelector(s).getBoundingClientRect();
+      return [r.y, r.height];
+    }));
+    const empty = await layout();
+    await stage('layout');
+    await remove('layout').waitFor();
+    assert.equal(await row.isVisible(), true, mode);
+    assert.deepEqual(await layout(), empty, 'stamp alone moved chat or input in ' + mode);
+    assert.equal(await page.locator('#cchips[hidden]:empty').count(), 1);
+    if (compact) {
+      const areas = await page.locator('#composer').evaluate(c => getComputedStyle(c).gridTemplateAreas);
+      assert.match(areas, /row row/);
+      assert.doesNotMatch(areas, /chips/);
+    }
+
+    const retained = await remove('layout').elementHandle();
+    if (!compact) {
+      await remove('layout').focus();
+      await fixture(page, 'rename');
+      await page.waitForFunction(renamed => {
+        const d = JSON.parse(localStorage.getItem('ws.dashboard.draft.stampbrowser'));
+        return d?.stagedActions?.[0]?.title === renamed;
+      }, renamed);
+      assert.ok(await retained.evaluate(b => b === document.activeElement), 'board rename lost dismiss focus');
+    }
+    assert.equal(await remove('layout').getAttribute('aria-label'), label('unstage') + ' · ' + renamed);
+    await stage(topic);
+    await stage('overflow');
+    await draft(['layout', topic, 'overflow']);
+    await fixture(page, 'busy');
+    await page.locator('#ibadge').waitFor();
+    await isolate();
+    await page.setViewportSize({width: 400, height: 900});
+    if (!compact && !await row.isVisible()) await page.locator('#conv-sys-group [data-tab-id="main"]').click();
+    await page.locator('#ibadge').waitFor();
+    const narrow = await layout();
+    await fixture(page, 'execjobs');
+    await page.locator('.xgroup:not(.fresh) :is(.xmore,.xagg):visible').waitFor();
+    const g = await row.evaluate(row => {
+      const box = el => el.getBoundingClientRect();
+      const stamps = row.querySelector('#rsbadges'), first = stamps.firstElementChild;
+      const name = first.querySelector('.rs-cap-topic'), stop = row.querySelector('#ibadge');
+      const s = box(stop), x = box(row.querySelector('.xgroup')), r = box(stamps);
+      const chat = document.querySelector('#convo'), live = chat.querySelector('.clive');
+      const center = rect => rect.top + rect.height / 2;
+      return {
+        position: getComputedStyle(row).position,
+        wrap: [stamps.parentElement, stamps].map(el => getComputedStyle(el).flexWrap),
+        oneRow: [s, x, ...Array.from(stamps.children, box)].every(b => Math.abs(center(b) - center(r)) <= 1),
+        // The existing seam floats over the empty bottom padding of .clive.
+        clear: r.top >= box(chat).bottom - parseFloat(getComputedStyle(live).paddingBottom) &&
+          r.bottom <= box(document.querySelector('#composer .sb-ctx')).top,
+        stop: !stop.disabled && s.width > 0 && s.left >= 0 &&
+          stop.contains(document.elementFromPoint(s.left + s.width / 2, center(s))),
+        fit: s.right <= x.left && x.width > 0 && x.right <= r.left && r.right <= innerWidth &&
+          r.width > 0 && stamps.scrollWidth > stamps.clientWidth,
+        sizes: Array.from(stamps.querySelectorAll('[data-remove-action]'), b => [box(b).width, box(b).height]),
+        clipped: name.clientWidth > 0 && name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === 'ellipsis',
+        text: name.textContent, title: name.title,
+      };
+    });
+    assert.deepEqual(g, {
+      position: 'absolute', wrap: ['nowrap', 'nowrap'], oneRow: true, clear: true, stop: true, fit: true,
+      sizes: [[16, 16], [16, 16], [16, 16]], clipped: true, text: renamed, title: renamed,
+    }, mode + ' narrow ' + JSON.stringify(g));
+    assert.deepEqual(await layout(), narrow, 'exec folding moved chat or input');
+    await remove(topic).click();
+    await draft(['layout', 'overflow']);
+    assert.equal(await header(topic).getAttribute('data-stamp-pending'), null);
+    for (const name of ['layout', 'overflow']) assert.equal(await header(name).getAttribute('data-stamp-pending'), 'staged-on');
+    assert.ok(await retained.evaluate(b => b.isConnected), 'unrelated dismissal replaced a keyed button');
+    await retained.dispose();
+    await remove('overflow').click();
+    await remove('layout').click();
+    await draft([]);
+    assert.equal(await page.locator('#rsbadges[hidden]:empty').count(), 1);
+    assert.deepEqual(await layout(), narrow, 'dismiss moved chat or input');
+    await fixture(page, 'idle');
+  }
 }
 
 async function exercise(page, theme, capture, touch) {
@@ -256,7 +381,7 @@ async function exercise(page, theme, capture, touch) {
   await pose(page, false);
   await check(false);
   await click(true);
-  await page.locator('#cchips [data-remove-action]').click();
+  await page.locator(stagedSelector + ' [data-remove-action]').click();
   await pose(page, false);
   await check(false);
   await click(true);
@@ -352,7 +477,7 @@ async function comparison(context, page, theme) {
     await reveal(page);
     let row = '<tr><th>' + state + '</th>';
     row += await crop(page.locator(section + ' .tbar'),
-      (held || staged) && page.locator(held ? '#r-convlive .held .rs-cap' : '#cchips .rs-cap'));
+      (held || staged) && page.locator(held ? '#r-convlive .held .rs-cap' : stagedSelector));
     if (mock) {
       const card = mock.locator('[data-topic-card="' + topic + '"]');
       if (staged) await card.locator('[data-toggle-stamp]').click();
@@ -387,7 +512,8 @@ async function comparison(context, page, theme) {
       applyDefaultTimeouts(context);
       await context.route('**/*', route => {
         const url = route.request().url();
-        return url.startsWith(origin + '/') || (reference && url.startsWith('file:')) ? route.continue() : route.abort();
+        const local = url.startsWith(origin + '/') || url.startsWith(layoutOrigin + '/');
+        return local || (reference && url.startsWith('file:')) ? route.continue() : route.abort();
       });
       page = await context.newPage();
       page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
@@ -420,6 +546,7 @@ async function comparison(context, page, theme) {
       }
       await openSession(page, theme);
       await exercise(page, theme, touch ? null : await comparison(context, page, theme), touch);
+      if (theme === 'dark' && !touch) await badgeLayouts(page);
       assert.deepEqual(errors, []);
       await context.close();
     }
@@ -429,6 +556,7 @@ async function comparison(context, page, theme) {
         mode: document.documentElement.dataset.mode,
         buttons: [...document.querySelectorAll('.wb-topic-rubber-stamp')].map(b => b.outerHTML),
         chips: document.querySelector('#cchips')?.innerText,
+        badges: document.querySelector('.cbadges')?.innerText,
         live: document.querySelector('#r-convlive')?.innerText,
         notices: window.stampNotices,
       })));

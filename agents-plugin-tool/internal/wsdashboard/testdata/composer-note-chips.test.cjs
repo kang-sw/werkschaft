@@ -96,8 +96,10 @@ function testStampComposer() {
   const field = new El('textarea'), chips = new El(), live = new El(), notices = [], held = [];
   const document = Object.assign(new El(), doc, { activeElement: null,
     removeEventListener(k, f) { if (this.listeners[k] === f) delete this.listeners[k]; } });
-  const nodes = { ctext: field, cchips: chips, composer: new El(), 'topic-61': section };
-  field.isConnected = chips.isConnected = true;
+  const stamps = new El(), drafts = [];
+  const nodes = { ctext: field, cchips: chips, rsbadges: stamps, composer: new El(), 'topic-61': section };
+  field.isConnected = chips.isConnected = stamps.isConnected = true;
+  chips.hidden = stamps.hidden = true;
   root.setAttribute('data-rid', 'r');
   root.setAttribute('data-board-incarnation', '');
   section.setAttribute('data-topic', 'a');
@@ -130,7 +132,8 @@ function testStampComposer() {
     q: (s, el) => s === '.held .rs-cap' ? held : el.querySelectorAll(s),
     region: name => name === 'convlive' ? live : { querySelector: () => marker },
     boardQ: () => { scans++; return [button]; }, inBoard: el => el === button,
-    boardAfterApply: [], outbox: [], hideComposer: false, cimgs: null, queueDraft() {}
+    boardAfterApply: [], outbox: [], hideComposer: false, cimgs: null,
+    queueDraft() { drafts.push(Array.from(host.stagedActions, a => ({ ...a }))); }
   });
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-session-scope.js') +
     func('boardApplied') + func('outboxSync') + composer + func('topicNoteEntries'), host);
@@ -148,20 +151,68 @@ function testStampComposer() {
   assert.deepEqual(Array.from(valid, a => a.on), [false]);
   click();
   assert.equal(pending(), 'staged-on');
-  assert.equal(chips.hidden, false, 'a staged action alone opens the strip');
+  assert.equal(chips.hidden, true, 'staging alone reserves no chips row');
+  assert.equal(chips.children.length, 0);
+  assert.equal(stamps.hidden, false);
   assert.equal(button.getAttribute('data-stamp-committed'), 'off');
-  assert.equal(chips.querySelector('.rs-cap-topic').textContent, label.textContent);
-  assert.equal(chips.querySelector('[data-remove-action]').getAttribute('data-remove-action'), 'a');
+  const staged = stamps.firstChild, name = staged.querySelector('.rs-cap-topic');
+  const remove = staged.querySelector('[data-remove-action]');
+  assert.equal(name.textContent, label.textContent);
+  assert.equal(name.title, label.textContent);
+  assert.equal(remove.getAttribute('data-remove-action'), 'a');
   const before = scans;
   host.renderChips(); host.outboxSync();
   assert.equal(scans, before);
   button = header('off');
+  const oldTitle = label.textContent;
+  label.textContent = 'Renamed <topic> & details';
+  document.activeElement = remove;
   host.boardApplied();
   assert.equal(pending(), 'staged-on');
+  assert.equal(stamps.firstChild, staged);
+  assert.equal(staged.querySelector('[data-remove-action]'), remove);
+  assert.equal(document.activeElement, remove);
+  assert.equal(name.textContent, label.textContent);
+  assert.equal(name.title, label.textContent);
+  assert.equal(remove.getAttribute('aria-label'), 'js.wb.stamp.unstage · ' + label.textContent);
+  assert.deepEqual(drafts.at(-1), [{ ...action, title: label.textContent }]);
+  const queued = drafts.length;
+  host.boardApplied();
+  assert.equal(drafts.length, queued, 'unchanged board does not queue another draft');
+
+  // A second restored action and a focused ordinary chip survive toggling a.
+  host.stagedActions = host.validStagedActions([...host.stagedActions, { ...action, topic: 'b' }]);
+  host.closeRequests.push({ topic: 'other', reason: 'retained' });
+  host.renderChips();
+  assert.equal(stamps.firstChild, staged);
+  const other = stamps.children[1], reason = chips.querySelector('[data-close-reason]');
+  assert.equal(other.getAttribute('data-stamp-topic'), 'b');
+  assert.equal(chips.hidden, false);
+  document.activeElement = reason;
+  reason.setSelectionRange(1, 4);
   click();
   assert.equal(pending(), null);
-  assert.equal(chips.children.length, 0);
-  assert.equal(chips.hidden, true, 'unstaging the only action closes the strip');
+  assert.equal(stamps.firstChild, other);
+  assert.equal(stamps.children.length, 1);
+  assert.equal(stamps.hidden, false);
+  assert.deepEqual(drafts.at(-1).map(a => a.topic), ['b']);
+  click();
+  assert.equal(stamps.firstChild, other);
+  assert.equal(stamps.children.length, 2);
+  assert.equal(chips.querySelector('[data-close-reason]'), reason);
+  assert.equal(document.activeElement, reason);
+  assert.deepEqual([reason.selectionStart, reason.selectionEnd], [1, 4]);
+  click();
+  host.removeStagedAction('b');
+  assert.deepEqual(drafts.at(-1), []);
+  assert.equal(stamps.children.length, 0);
+  assert.equal(stamps.hidden, true);
+  assert.equal(chips.hidden, false);
+  document.activeElement = null;
+  host.closeRequests.length = 0;
+  host.renderChips();
+  assert.equal(chips.hidden, true);
+  label.textContent = oldTitle;
   function readOnly() {
     assert.equal(button.hidden, false);
     assert.equal(button.disabled, true);
@@ -173,6 +224,12 @@ function testStampComposer() {
   document.listeners['wb-topic-rubber-stamp-sync']();
   assert.equal(button.title, 'js.wb.stamp.disable');
   assert.equal(button.disabled, false);
+  stamps.isConnected = false;
+  host.boardApplied();
+  click({ on: false });
+  assert.equal(host.stagedActions.length, 0);
+  readOnly();
+  stamps.isConnected = true;
   field.isConnected = false;
   host.boardApplied();
   readOnly();
@@ -204,7 +261,12 @@ function testStampComposer() {
   assert.deepEqual(notices.slice(2), ['A <topic> · js.wb.stamp.superseded\nA <topic> · js.wb.stamp.failed',
     'A <topic> · js.wb.stamp.retry']);
   click({ on: false });
+  assert.equal(stamps.children.length, 1);
   host.sessionDispose();
+  assert.equal(stamps.hidden, true);
+  assert.equal(stamps.children.length, 0);
+  assert.equal(host.stagedCaps.size, 0);
+  assert.equal(document.listeners['wb-topic-rubber-stamp-sync'], undefined);
   assert.equal(closed, 4);
   assert.equal(host.stagedActions.length, 0);
   readOnly();

@@ -46,9 +46,13 @@ func TestBoardRubberStampBrowser(t *testing.T) {
 	}
 	wstestutil.RequirePlaywright(t)
 	server := serveStampBrowser(t)
+	// Extra topics can place the touch toolbar under the board dial.
+	layoutServer := serveStampBrowser(t,
+		`<wb:topic name="layout" label="Composer layout"><wb:log>Layout</wb:log></wb:topic>`,
+		`<wb:topic name="overflow" label="Another long pending action that needs to scroll"><wb:log>Overflow</wb:log></wb:topic>`)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/board-rubber-stamp.browser.cjs", server.URL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/board-rubber-stamp.browser.cjs", server.URL, layoutServer.URL).CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {
 		t.Fatal(err)
@@ -122,8 +126,12 @@ func (f *stampBrowser) render(mode string) (sessionPageData, error) {
 		HasBoard: true, Seq: st.Seq, Board: wb.Board, Panels: wb.Panels, Lang: "ko", Theme: f.theme, BoardIncarnation: st.LoadedAt,
 		Conversation:         ConversationView{Lang: "ko", Phase: f.phase, Held: heldViewsWithSteer(held, "", stampRID, false)},
 		StagedActionFailures: f.failures}
+	if mode == "badges" || mode == "compact-badges" {
+		v.Hosted = true
+		v.Band.Context = &ContextBar{Known: true, Percent: 25, Fill: 25, FillWidth: "25.0", Tokens: "250 / 1K", Denom: 1000, UsedTokens: 250}
+	}
 	regions, err := renderSessionRegions(v, nil)
-	return sessionPageData{SessionView: v, regions: regions, Compact: mode == "compact", HideComposer: mode == "compact"}, err
+	return sessionPageData{SessionView: v, regions: regions, Compact: mode == "compact" || mode == "compact-badges", HideComposer: mode == "compact"}, err
 }
 
 func (f *stampBrowser) stream(c *websocket.Conn) {
@@ -266,6 +274,16 @@ func (f *stampBrowser) post(r *http.Request) (any, error) {
 			return nil, fmt.Errorf("commit fault requested %v, got %v", f.failCommit, applyErr)
 		}
 		f.failures = append(f.failures, failures...)
+	case "/fixture/rename":
+		_, problems, applied, err := f.board.Apply(`<wb:topic name="layout" label="Renamed composer layout with a very long title for narrow screens"/>`, wswhiteboard.Env{Now: time.Now()}, nil)
+		if err != nil || !applied || len(problems) != 0 {
+			return nil, fmt.Errorf("rename layout: %v %v", problems, err)
+		}
+	case "/fixture/execjobs":
+		if f.conn == nil {
+			return nil, errors.New("no session stream")
+		}
+		return struct{}{}, websocket.JSON.Send(f.conn, map[string]any{"event": "execjobs", "data": map[string]int{"rev": 1}})
 	case "/fixture/busy":
 		f.phase = "thinking"
 	case "/fixture/idle":

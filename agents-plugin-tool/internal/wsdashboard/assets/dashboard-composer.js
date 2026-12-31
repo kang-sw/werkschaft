@@ -4,7 +4,7 @@
   // answer chip per board item. Clicking an option, ok/no, or an
   // acknowledgement on a card attaches (or replaces) that item's chip; the
   // chips live here, so a chip outlives its card leaving the board.
-  var ctext = $("ctext"), cchips = $("cchips");
+  var ctext = $("ctext"), cchips = $("cchips"), rsbadges = $("rsbadges");
   if (ctext && window.WsCapsules && !(typeof hideComposer !== "undefined" && hideComposer)) window.WsCapsules.attach(ctext);
   var chips = {}, chipOrder = [];
   // bmentions are the board mentions the composer holds, in the order added
@@ -15,7 +15,7 @@
   var bselections = [];
   // Board actions belong to this composer's frozen board incarnation. The
   // empty string is a valid never-loaded board. A missing token is not.
-  var stagedActions = [], heldStamps = new Map(), stampRegistered = false;
+  var stagedActions = [], stagedCaps = new Map(), heldStamps = new Map(), stampRegistered = false;
   function stampTopicTitle(topic, fallback) {
     var section = $(wbTopicTarget(topic));
     var label = section && section.querySelector(":scope > .tophead > .tbar .tname");
@@ -43,7 +43,9 @@
     var icon = gIcon(action.on ? "stamp-spark" : "stamp-unplug");
     icon.setAttribute("viewBox", "0 0 26 16");
     badge.appendChild(icon);
-    badge.appendChild(doc.createTextNode(action.on ? wsT("js.wb.stamp.on") : wsT("js.wb.stamp.off")));
+    var state = action.on ? wsT("js.wb.stamp.on") : wsT("js.wb.stamp.off");
+    badge.appendChild(doc.createTextNode(state));
+    if (editable) badge.title = state;
     cap.appendChild(badge);
     title.className = "rs-cap-topic";
     title.textContent = title.title = action.title || action.topic;
@@ -60,9 +62,37 @@
     } else cap.setAttribute("data-stamp-incarnation", boardIncarnation);
     return cap;
   }
+  function updateStagedTitle(cap, label) {
+    var title = cap.querySelector(".rs-cap-topic");
+    if (title.title === label) return;
+    title.textContent = title.title = label;
+    var remove = cap.querySelector("[data-remove-action]");
+    remove.setAttribute("aria-label", remove.title + " · " + label);
+  }
+  function renderStagedActions() {
+    // Remove stale keys first so dismissing a neighbour never moves a focused button.
+    var next = new Map();
+    stagedActions.forEach(function (a) {
+      var cap = stagedCaps.get(a.topic);
+      if (!cap || cap.getAttribute("data-stamp-on") !== String(a.on)) cap = stagedActionChip(a, true);
+      else updateStagedTitle(cap, a.title);
+      next.set(a.topic, cap);
+    });
+    stagedCaps.forEach(function (cap, topic) {
+      if (next.get(topic) !== cap) rsbadges.removeChild(cap);
+    });
+    var index = 0;
+    next.forEach(function (cap) {
+      var current = rsbadges.children[index++];
+      if (!current) rsbadges.appendChild(cap);
+      else if (current !== cap) rsbadges.insertBefore(cap, current);
+    });
+    stagedCaps = next;
+    if (rsbadges.hidden !== !next.size) rsbadges.hidden = !next.size;
+  }
   function stampComposerCurrent() {
     if (!stampRegistered || !rid || rid !== root.getAttribute("data-rid") || hideComposer ||
-        !ctext.isConnected || !cchips.isConnected || typeof boardIncarnation !== "string" ||
+        !ctext.isConnected || !cchips.isConnected || !rsbadges.isConnected || typeof boardIncarnation !== "string" ||
         boardIncarnation !== root.getAttribute("data-board-incarnation")) return false;
     // JSON shell patches can replace the history marker without replacing the root.
     var board = region("board"), marker = board && board.querySelector("template[data-history-images]");
@@ -98,7 +128,7 @@
   }
   function removeStagedAction(topic) {
     stagedActions = stagedActions.filter(function (a) { return a.topic !== topic; });
-    renderChips();
+    renderChips.staged();
     queueDraft();
   }
   function stageStamp(event) {
@@ -113,7 +143,7 @@
     var action = validStagedActions([{ kind: "topic_rubber_stamp", topic: v.topic, title: v.title, on: v.on }])[0];
     if (!action) return;
     stagedActions = stagedActions.concat(action);
-    renderChips();
+    renderChips.staged();
     queueDraft();
   }
   var stampNotices = new Set(), stampFailuresSeen = new Set();
@@ -159,7 +189,18 @@
     if (readStampLive()) syncStampButtons();
   }
   function syncStampBoard() {
-    // Held bubbles may have arrived before the topic titles did.
+    // A board update can rename a staged topic or supply a previously missing title.
+    if (stagedActions.length && stampComposerCurrent()) {
+      var changed = false;
+      stagedActions.forEach(function (a) {
+        var label = stampTopicTitle(a.topic, a.title);
+        if (label === a.title) return;
+        a.title = label;
+        updateStagedTitle(stagedCaps.get(a.topic), label);
+        changed = true;
+      });
+      if (changed) queueDraft();
+    }
     if (heldStamps.size) readStampLive();
     syncStampButtons();
   }
@@ -170,23 +211,28 @@
     sessionOn(doc, "wb-topic-rubber-stamp-sync", syncStampBoard);
     boardApplied.syncStamps = syncStampBoard;
     outboxSync.syncStamps = syncStampLive;
-    var rendered = stagedActions;
+    var rendered;
     renderChips.staged = function () {
-      stagedActions.forEach(function (a) { cchips.appendChild(stagedActionChip(a, true)); });
-      if (rendered !== stagedActions) { rendered = stagedActions; syncStampButtons(); }
+      if (rendered === stagedActions) return;
+      renderStagedActions();
+      rendered = stagedActions;
+      syncStampButtons();
     };
     readStampLive();
-    syncStampButtons();
+    renderChips.staged();
     sessionScoped(function () {
       stampRegistered = false;
       boardApplied.syncStamps = outboxSync.syncStamps = renderChips.staged = null;
       stagedActions = [];
+      stagedCaps.clear();
+      rsbadges.textContent = "";
+      rsbadges.hidden = true;
       heldStamps.clear();
       stampNotices.forEach(function (notice) { notice.close(); });
       syncStampButtons();
     });
   }
-  if (ctext && cchips && $("composer") && !hideComposer) {
+  if (ctext && cchips && rsbadges && $("composer") && !hideComposer) {
     onSessionBoot(registerStampComposer);
     registerStampComposer();
   }

@@ -83,7 +83,10 @@
           }
         }
         var cb = ((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges")), ib = $("ibadge"), sib = 0, cnt = 0;
-        [$("bgbadge"), $("monbadge"), $("sbadge"), $("hbadge"), $("cronbadge"), $("ucmdbadge")].forEach(function (x) { if (x && !x.hidden) { sib += Math.max(x.offsetWidth, x.scrollWidth); cnt++; } });
+        [$("bgbadge"), $("monbadge"), $("sbadge"), $("hbadge"), $("cronbadge"), $("ucmdbadge"), $("scbadge")].forEach(function (x) { if (x && !x.hidden) { sib += Math.max(x.offsetWidth, x.scrollWidth); cnt++; } });
+        // Only the viewport of the stamp scroller competes with exec pills.
+        var stamps = $("rsbadges");
+        if (stamps && !stamps.hidden) { sib += stamps.offsetWidth; cnt++; }
         var avail = (cb ? cb.clientWidth : composer.clientWidth) - (ib ? ib.offsetWidth + 8 : 0) - sib - cnt * XH_GAP;
         var narrow = composer.clientWidth <= XH_NARROW_PX;
         var mw = quiet ? 0 : (xhMoreW || 0), aggW = xhAggW || 0, compactW = xhCompactW || 0;

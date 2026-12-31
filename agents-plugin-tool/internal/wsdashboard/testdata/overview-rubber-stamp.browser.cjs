@@ -176,7 +176,12 @@ async function shot(page, name) {
     pendingBadge(state, 'off', 'staged-on');
     assert.equal(state.background, off.background, 'staged ON keeps the plain card');
 
-    await stage(page);
+    // Overview intercepts outside clicks. Dismiss from the live composer and reopen.
+    await page.evaluate(() => window.WsOverview.toggle());
+    await page.waitForFunction(() => !window.WsOverview.active());
+    await page.locator('#rsbadges [data-remove-action="' + topic + '"]').click();
+    assert.equal(await page.locator(source).getAttribute('data-stamp-pending'), null);
+    await open(page);
     unmarked(await read(page, 'off', null), off.background, 'unstaged');
 
     await fixture(page, 'busy');
@@ -206,7 +211,7 @@ async function shot(page, name) {
     await page.locator(card(topic) + ' .d-ov-stamp').click();
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
     await page.waitForFunction(name => document.querySelector('section.topic[data-current]')?.dataset.topic === name, topic);
-    assert.equal(await page.locator('#cchips .rs-cap').count(), 0, 'badge click staged a change');
+    assert.equal(await page.locator('#rsbadges > .rs-cap').count(), 0, 'badge click staged a change');
     assert.equal(await page.locator(source).getAttribute('data-stamp-pending'), null);
     await open(page);
 
