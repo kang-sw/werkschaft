@@ -78,10 +78,19 @@
 .qm-cap { left: -1px; top: 12px; width: 1px; height: 4px; background: var(--wb-muted-fg); }
 .qm-burn.under, .qm-cap.under { background: var(--wb-ok); }
 .qm-burn.over, .qm-cap.over { background: var(--wb-fail); }
+/* 8-segment ticks: shell-tone cutouts painted over the fill and hatch, clipped
+   to the track, so the markers and burn strip outside it stay clear. Columns sit
+   on the k*12.5% boundaries: whole px at 56px and at 1x compact, the exact
+   4.5px steps at compact 2x. --t is the 12.5% tick, --mid the 50% one. */
+.qm-track::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: var(--qm-w); pointer-events: none; --cut: var(--d-shell-bg, var(--wb-card)); --t: color-mix(in srgb, var(--cut) 60%, transparent); --mid: color-mix(in srgb, var(--cut) 90%, transparent); background-image: linear-gradient(90deg, transparent 0 7px, var(--t) 7px 8px, transparent 8px 14px, var(--t) 14px 15px, transparent 15px 21px, var(--t) 21px 22px, transparent 22px 28px, var(--mid) 28px 29px, transparent 29px 35px, var(--t) 35px 36px, transparent 36px 42px, var(--t) 42px 43px, transparent 43px 49px, var(--t) 49px 50px, transparent 50px); }
 .shell-bottom.bu-compact .usage-toggle .qm { width: var(--qm-w-compact); }
 .shell-bottom.bu-compact .usage-toggle .qm-fill { width: var(--wc); }
 .shell-bottom.bu-compact .usage-toggle .qm-hatch, .shell-bottom.bu-compact .usage-toggle .qm-burn { left: var(--xc); width: var(--wc); }
 .shell-bottom.bu-compact .usage-toggle .qm > svg { left: var(--xc); }
+.shell-bottom.bu-compact .usage-toggle .qm-track::after { width: var(--qm-w-compact); --t: color-mix(in srgb, var(--cut) 48%, transparent); --mid: color-mix(in srgb, var(--cut) 80%, transparent); background-image: linear-gradient(90deg, transparent 0 5px, var(--t) 5px 6px, transparent 6px 9px, var(--t) 9px 10px, transparent 10px 14px, var(--t) 14px 15px, transparent 15px 18px, var(--mid) 18px 19px, transparent 19px 23px, var(--t) 23px 24px, transparent 24px 27px, var(--t) 27px 28px, transparent 28px 32px, var(--t) 32px 33px, transparent 33px); }
+@media (min-resolution: 2dppx) {
+  .shell-bottom.bu-compact .usage-toggle .qm-track::after { background-image: linear-gradient(90deg, transparent 0 4.5px, var(--t) 4.5px 5.5px, transparent 5.5px 9px, var(--t) 9px 10px, transparent 10px 13.5px, var(--t) 13.5px 14.5px, transparent 14.5px 18px, var(--mid) 18px 19px, transparent 19px 22.5px, var(--t) 22.5px 23.5px, transparent 23.5px 27px, var(--t) 27px 28px, transparent 28px 31.5px, var(--t) 31.5px 32.5px, transparent 32.5px); }
+}
 /* The percentage that stands in for the meter in the .bu-percent stage. Until
    then it is out of the flow but keeps its width for rail.js botWatch, and so
    does the meter once the number has taken its place. Under .bu both stay
