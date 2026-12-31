@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 7e9d50e7c3c7cd91
 sage-review-completeness-reviewed: 7e9d50e7c3c7cd91
 promoted: 2026-12-31
+completed: 2027-01-01
 ---
 
 # Inline Composer Rubber-Stamp Pills and Special Rendering for Delivered System Messages
@@ -165,6 +166,13 @@ Read-only source audits identified two user-visible dashboard UI and rendering g
   - `agents-plugin-tool/internal/wsdashboard/exec_hud_browser_test.go`, `exec_hud_changes_browser_test.go`, `hud_exec_badges_browser_test.go`
   - Assertions: no `#cchips` standalone row in full or compact mode when only rubber-stamp is staged; `.cbadges` visible with rubber-stamp alone; `×` dismiss works inside `.sbwrap`; narrow viewport keeps `.cbadges` single-row without overlapping chat/context bar and keeps `#ibadge` visible; multi-staged topics coexist with exec HUD folding; board title rename updates already-staged pill title; delivered rubber-stamp renders localized borderless tonal capsule (newly delivered and historical text) without falsely claiming commit and while preserving adjacent user text.
 
+### Result (21743b84cb) - 2027-01-01
+
+- Staged rubber stamps now share the composer status strip in full and compact views. The keyed subgroup refreshes titles and draft state, supports selective dismissal, and reserves space for the stop control and folding exec HUD. Ordinary attachments keep their chip row.
+- Delivered requests use localized state labels and preserve adjacent prose, truncated lines, stream keys and copy indices. The labels describe a request without asserting that the board committed it.
+- Board, Overview, compact composer, layout and exec HUD browser checks passed. The extra layout topics use a separate fixture so they cannot change the original touch target. The focused composer and HUD Node checks passed (17 tests). Delivered/history assertions passed in English and Korean across both themes.
+- Strict T0 against `v0.57.1` (`60208b08d968`). Existing held actions and retained message text supply the view. No persisted fields were added to `RingEntry` or unsteered `Entry`. The unchanged field-set and divergent-union tests passed. Old writers have no new provenance field to discard.
+
 ### Phase 2: Special Rendering for Cron, Alarm-Check, SystemNotice Leaks, and `call_user` Wake Detail
 
 Sequentially builds on Phase 1's per-block display-only parser/view helpers and borderless tonal capsule rendering, with unchanged persisted field sets under (10879).
@@ -207,3 +215,12 @@ Sequentially builds on Phase 1's per-block display-only parser/view helpers and 
   - `agents-plugin-tool/internal/wsdashboard/alert_history_browser_test.go`
   - `agents-plugin-tool/internal/wsdashboard/rail_ack_browser_test.go`
   - Browser assertions verifying `<ws:cron>`, `<ws:alarm-check>`, quota auto-resume, answer-check nudge, capability grant notice (newly delivered and historical text), and `[ws call_user]` wake exec-detail disclosure render as borderless tonal system rows clearly distinct from `.msg.user .bub`.
+
+### Result (c987855622) - 2027-01-01
+
+- Added localized cron, alarm-check, quota, answer-check and capability-grant rows. Trusted `call_user` command completions use the existing exec disclosure for inline, file and background results. Unknown or mismatched wakes retain the original diagnostics. All 11 catalogs have matching keys.
+- Display parsing uses the retained text and existing wake metadata. Exact copies of generated prose can look like system rows but confer no authority. No producer bytes, runtime `SystemNotice`, host-failure `Notice`, persistence or compatibility-ledger entries changed.
+- Independent review found two boundary errors. Quoted cron and exec messages now stay inside length-framed attachments. A malformed legacy prefix stops at the next decoded user message, preserving its timestamp, bubble and Copy text. The alert fixtures now create fresh objects to avoid copying a mutex. Fresh reviewers checked the final repairs.
+- At `c987855622`, all 281 selected Go tests passed, including 106 dashboard tests under race detection. Dashboard and locale vet checks produced no diagnostics. All 42 locale tests, frontend verification, asset and daemon builds, frontend and CSS contracts, harness guard, Windows static checks and both wait ratchets passed. The six optional browser cases skipped by the default Node run passed separately in a serial 40-test run. Zero warnings and no new ratchet rows.
+- All 14 headless browser tests passed at `4e64d229ba`. Only `delivered_alert_test.go` changed afterward. The delivered-message browser test passed again on the final fixture across all eight combinations of delivery mode, language and theme.
+- The local build was verified without reloading the live daemon. Home Main owns the authorized reload after merge.
