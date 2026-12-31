@@ -90,6 +90,11 @@ func TestPrepareSlimmingFallbackActions(t *testing.T) {
 		{"read the latest commit and list worktrees", "git-inspection", []string{"git.log", "worktree.list"}, false},
 		{"inspect git status; do not commit or merge", "git-inspection", []string{"git.status"}, false},
 		{"query notes", "", []string{"note.query"}, false},
+		{"get worktree status", "git-inspection", []string{"git.status", "worktree.list"}, false},
+		{"restore agenda after compact", "session-continuity", []string{"agenda.list"}, false},
+		{"inspect compact rules", "session-continuity", []string{"agenda.list"}, false},
+		{"read agenda then inspect compact rules", "session-continuity", []string{"agenda.list"}, false},
+		{"read agenda; never compact", "session-continuity", []string{"agenda.list"}, false},
 		{"restore agenda after compaction", "session-continuity", []string{"agenda.list"}, false},
 		{"read agenda; do not compact", "session-continuity", []string{"agenda.list"}, false},
 		{"write source files", "file-editing", []string{"fs.write", "fs.edit"}, true},
@@ -98,8 +103,14 @@ func TestPrepareSlimmingFallbackActions(t *testing.T) {
 		{"commit the changes", "git-and-worktree", []string{"git.commit"}, true},
 		{"acquire a worktree", "git-and-worktree", []string{"worktree.acquire"}, true},
 		{"save the agenda", "session-save", []string{"agenda.set"}, true},
+		{"compact", "session-compaction", []string{"compact"}, true},
+		{"read agenda then compact", "session-compaction", []string{"compact"}, true},
+		{"inspect compact rules then compact", "session-compaction", []string{"compact"}, true},
+		{"do not edit files; compact the current context", "session-compaction", []string{"compact"}, true},
 		{"compact the current context", "session-compaction", []string{"compact"}, true},
 		{"write durable notes", "note-writing", []string{"note.write"}, true},
+		{"write source files and durable notes", "file-editing", []string{"fs.write", "note.write"}, true},
+		{"get worktree status then acquire a worktree", "git-and-worktree", []string{"git.status", "worktree.acquire"}, true},
 	}
 	readTools := []string{"fs.read", "fs.grep", "fs.glob", "fs.list", "doc", "fs.pipe",
 		"exec.list", "exec.tail", "git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "worktree.list",
@@ -128,6 +139,9 @@ func TestPrepareSlimmingFallbackActions(t *testing.T) {
 					t.Errorf("selected tools=%v, want eligible %s", tools, name)
 				}
 			}
+			if tc.intent == "write durable notes" && slices.Contains(out.StepBundleIDs, "file-editing") {
+				t.Error("note writing selected file-editing without file intent")
+			}
 			if !tc.write {
 				for _, id := range out.StepBundleIDs {
 					if slices.Contains(mutationBundles, id) {
@@ -154,6 +168,51 @@ func TestPrepareSlimmingFallbackActions(t *testing.T) {
 				t.Fatalf("prohibition selected %+v", out)
 			}
 		})
+	}
+}
+
+func TestPrepareSlimmingCompactCanonicalRequests(t *testing.T) {
+	p := prepareTestPalette(0, 0)
+	p.setTool("compact", "signature")
+	p.setTool("git.status", "signature")
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"compact", true},
+		{"compact the current context", true},
+		{"read agenda then compact", true},
+		{"call `compact`", true},
+		{"do not compact; compact", true},
+		{"read agenda; do not compact", false},
+		{"inspect compact rules", false},
+		{"restore agenda after compact", false},
+		{"compact is not allowed", false},
+		{"Compact", false},
+		{"do not compact; Compact", false},
+		{"inspect compact; compact-more", false},
+		{"compact_extra", false},
+		{"compact-more", false},
+		{"ws/compact", false},
+		{"écompact", false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			for _, inStep := range []bool{false, true} {
+				intent, step := tc.text, ""
+				if inStep {
+					intent, step = "read agenda", tc.text
+				}
+				out := deterministicPrepareSelection(intent, step, p, prepareKeywordMatch{})
+				if got := slices.Contains(out.UnlockTools, "compact"); got != tc.want {
+					t.Errorf("step=%t: canonical compact=%t, want %t", inStep, got, tc.want)
+				}
+			}
+		})
+	}
+	delete(p.Tools, "compact")
+	out := deterministicPrepareSelection("compact and git.status", "", p, prepareKeywordMatch{})
+	if slices.Contains(out.UnlockTools, "compact") || !slices.Contains(out.UnlockTools, "git.status") {
+		t.Fatalf("canonical selection lost eligibility or co-occurring tool: %+v", out)
 	}
 }
 

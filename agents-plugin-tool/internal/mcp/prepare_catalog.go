@@ -248,13 +248,13 @@ func prepareKeywordRules() []PrepareKeywordRule {
 		{ID: "hint-files", Keywords: []string{"file", "files", "directory", "directories", "grep", "glob"}, Phrases: []string{"read source", "search source", "edit source", "tool documentation"}, StepBundleIDs: []string{"file-access"}},
 		{ID: "hint-execution", Keywords: []string{"execute", "shell", "command", "commands", "build", "tests", "job", "jobs"}, StepBundleIDs: []string{"command-inspection"}},
 		{ID: "hint-action-execution", Keywords: []string{"execute", "run", "build", "test", "stop", "terminate"}, Phrases: []string{"shell", "command", "commands", "build", "test", "tests", "job", "jobs", "package", "suite"}, StepBundleIDs: []string{"command-execution", "command-run"}},
-		{ID: "hint-action-files", Keywords: []string{"edit", "editing", "write", "writing", "modify", "modifying", "rewrite", "rewriting", "overwrite", "overwriting"}, StepBundleIDs: []string{"file-editing"}},
+		{ID: "hint-action-files", Keywords: []string{"edit", "editing", "write", "writing", "modify", "modifying", "rewrite", "rewriting", "overwrite", "overwriting"}, Phrases: []string{"file", "files", "source", "code", "directory", "directories", "path", "paths"}, StepBundleIDs: []string{"file-editing"}},
 		{ID: "hint-ticket", Keywords: []string{"ticket", "tickets", "epic", "backlog"}, Phrases: []string{"open decision", "decision queue"}, StepBundleIDs: []string{"ticket-authoring", "ticket-handling"}},
 		{ID: "hint-run", Keywords: []string{"implement", "implementing", "implementation"}, Phrases: []string{"run ticket", "run the ticket", "ticket execution", "ready ticket", "route facts"}, StepBundleIDs: []string{"ticket-execution", "ticket-implementation", "assignment-implementation"}},
 		{ID: "hint-delegate", Keywords: []string{"delegate", "delegating", "delegation", "subagent", "subagents", "spawn", "worker", "workers", "helper", "tier"}, StepBundleIDs: []string{"delegation"}},
 		{ID: "hint-git", Keywords: []string{"git", "commit", "commits", "committing", "merge", "merging", "worktree", "worktrees", "checkout", "branch", "branches"}, StepBundleIDs: []string{"git-inspection"}},
 		{ID: "hint-action-git", Keywords: []string{"commit", "committing", "merge", "merging", "checkout"}, StepBundleIDs: []string{"git-and-worktree"}},
-		{ID: "hint-action-worktree", Keywords: []string{"acquire", "release", "create", "open", "get", "switch"}, Phrases: []string{"worktree", "worktrees", "checkout", "checkouts", "branch"}, StepBundleIDs: []string{"git-and-worktree"}},
+		{ID: "hint-action-worktree", Keywords: []string{"acquire", "release", "create", "open", "switch"}, Phrases: []string{"worktree", "worktrees", "checkout", "checkouts", "branch"}, StepBundleIDs: []string{"git-and-worktree"}},
 		{ID: "hint-review", Keywords: []string{"review", "reviewing", "reviewer", "reviewers", "findings", "sweep"}, StepBundleIDs: []string{"code-review", "review-dispatch", "review-handling", "review-partition"}},
 		{ID: "hint-release", Keywords: []string{"release", "releasing", "ship", "shipping", "publish"}, StepBundleIDs: []string{"release", "release-handling"}},
 		{ID: "hint-continuity", Keywords: []string{"compact", "compaction", "restore", "resume", "agenda", "handoff"}, StepBundleIDs: []string{"session-continuity"}},
@@ -375,8 +375,9 @@ func matchPrepareKeywordRules(intent, step string, palette *PreparePalette) prep
 // prepareWord is one lowercased word. clause marks a word that follows a
 // comma, colon, dash, bracket, or line break.
 type prepareWord struct {
-	text   string
-	clause bool
+	text      string
+	canonical string // original case and token, before hyphen splitting
+	clause    bool
 }
 
 var prepareTextCleaner = strings.NewReplacer(
@@ -396,7 +397,7 @@ func prepareSentences(text string) [][]prepareWord {
 		}
 		words, clause = nil, false
 	}
-	for _, field := range strings.Fields(prepareTextCleaner.Replace(strings.ToLower(text))) {
+	for _, field := range strings.Fields(prepareTextCleaner.Replace(text)) {
 		core := strings.TrimRight(field, ".,;:!?'")
 		tail := field[len(core):]
 		core = strings.TrimLeft(core, "'")
@@ -406,12 +407,13 @@ func prepareSentences(text string) [][]prepareWord {
 		}
 		for _, piece := range pieces {
 			if piece != "" {
-				words = append(words, prepareWord{text: piece, clause: clause})
+				words = append(words, prepareWord{text: strings.ToLower(piece), canonical: core, clause: clause})
 				clause = false
 			}
 		}
 		numbered := core != "" && strings.Trim(core, "0123456789") == ""
-		abbreviated := core == "e.g" || core == "i.e" || core == "etc" || core == "vs"
+		lowerCore := strings.ToLower(core)
+		abbreviated := lowerCore == "e.g" || lowerCore == "i.e" || lowerCore == "etc" || lowerCore == "vs"
 		switch {
 		case strings.ContainsAny(tail, ";!?") || strings.Contains(tail, ".") && !numbered && !abbreviated:
 			end()
@@ -443,6 +445,12 @@ func prepareMentions(sentences [][]prepareWord, rule PrepareKeywordRule) bool {
 // Action hints require an asserted verb; bare objects such as "latest commit"
 // or "command results" suggest only inspection. Other hints remain broad.
 func prepareHintMatches(sentences [][]prepareWord, rule PrepareKeywordRule) bool {
+	return prepareHintMatchesCanonical(sentences, rule, "")
+}
+
+// canonical restricts the asserted action to an exact case-sensitive tool token.
+// Empty canonical keeps ordinary keyword matching case-insensitive.
+func prepareHintMatchesCanonical(sentences [][]prepareWord, rule PrepareKeywordRule, canonical string) bool {
 	if !strings.HasPrefix(rule.ID, "hint-action-") {
 		return prepareMentions(sentences, rule)
 	}
@@ -453,13 +461,16 @@ func prepareHintMatches(sentences [][]prepareWord, rule PrepareKeywordRule) bool
 		context := slices.Clone(words)
 		for i := range context {
 			switch context[i].text {
-			case "read", "list", "show", "query", "summarize", "summarise", "view", "look":
+			case "read", "list", "show", "query", "summarize", "summarise", "view", "look", "after", "before":
 				context[i].text = "inspect"
 			case "then":
 				context[i].text = "and"
 			}
 		}
 		for i := range words {
+			if canonical != "" && words[i].canonical != canonical {
+				continue
+			}
 			for _, verb := range rule.Keywords {
 				if n := prepareTermAt(words, i, verb); n > 0 &&
 					!prepareNotAsserted(context[:i], rule.Keywords) && !prepareNegatedAfter(words[i+n:]) {

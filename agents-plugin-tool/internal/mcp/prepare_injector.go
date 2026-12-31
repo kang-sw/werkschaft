@@ -128,9 +128,8 @@ func (l *PrepareLedger) toolQueue(in prepareInjection) []prepareQueued {
 	if in.deterministic() && len(requested) > PrepareFallbackMaxTools {
 		// Explicit requests beyond this turn's cap remain deferred. Hints alone
 		// retain the legacy conservative subset; fit still caps actual unlocks.
-		text := in.Intent + "\n" + in.Step
 		requested = slices.Concat(requested[:PrepareFallbackMaxTools], filterPrepareIDs(requested[PrepareFallbackMaxTools:], func(name string) bool {
-			return namesPrepareTool(text, name)
+			return namesPrepareTool(in.Intent, name) || namesPrepareTool(in.Step, name)
 		}))
 	}
 	names := filterPrepareIDs(slices.Concat(l.PendingTools, requested), undelivered)
@@ -431,6 +430,16 @@ func namesPrepareTool(text, name string) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/#\\", r)
 	}) {
 		if strings.TrimRight(token, ".") == name {
+			// Unlike dotted tool names, compact is also an ordinary verb.
+			// Use the catalog's action matcher so a mention cannot bypass it.
+			if name == "compact" {
+				for _, rule := range prepareKeywordRules() {
+					if rule.ID == "hint-action-compact" {
+						return prepareHintMatchesCanonical(prepareSentences(text), rule, name)
+					}
+				}
+				return false
+			}
 			return true
 		}
 	}
@@ -457,10 +466,9 @@ func deterministicPrepareSelection(intent, step string, palette *PreparePalette,
 	hinted := len(out.RuleIDs)+len(out.StepBundleIDs)+len(out.UnlockTools) > 0
 	// Exact canonical names take priority over hinted tools under the fallback
 	// cap, including when the surrounding prose also matches a keyword rule.
-	text := intent + "\n" + step
 	named := filterPrepareIDs(palette.ToolOrder, func(name string) bool {
 		_, eligible := palette.Tools[name]
-		return eligible && namesPrepareTool(text, name)
+		return eligible && (namesPrepareTool(intent, name) || namesPrepareTool(step, name))
 	})
 	out.UnlockTools = filterPrepareIDs(slices.Concat(named, out.UnlockTools), func(string) bool { return true })
 	if hinted {

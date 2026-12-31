@@ -414,8 +414,17 @@ func TestPrepareKeywordRules(t *testing.T) {
 		}
 	}
 	notes := matchPrepareKeywordRules("write a note", "", lead)
-	if !slices.Equal(notes.RuleIDs, []string{"notes-and-agenda"}) || !slices.Equal(notes.UnlockTools, []string{"note.query", "note.write"}) {
+	if !slices.Equal(notes.RuleIDs, []string{"notes-and-agenda"}) ||
+		!slices.Equal(notes.StepBundleIDs, []string{"note-writing"}) ||
+		!slices.Equal(notes.UnlockTools, []string{"note.query"}) {
 		t.Errorf("note hints = %+v", notes)
+	}
+	noteTools := slices.Clone(notes.UnlockTools)
+	for _, id := range notes.StepBundleIDs {
+		noteTools = append(noteTools, lead.Bundles[id].UnlockTools...)
+	}
+	if !slices.Contains(noteTools, "note.write") {
+		t.Errorf("expanded note hints omit note.write: %v", noteTools)
 	}
 	if got := matchPrepareKeywordRules("write a note about the ticket", "", vanillaWorker); len(got.RuleIDs)+len(got.StepBundleIDs) != 0 || slices.Contains(got.UnlockTools, "note.write") {
 		t.Errorf("vanilla worker hints leave its palette: %+v", got)
