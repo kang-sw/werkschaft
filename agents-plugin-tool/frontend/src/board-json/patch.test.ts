@@ -1085,7 +1085,7 @@ function retainedDraftFixture() {
     doc, framed: false, deferred: null, boardDragHeld: null, boardFailed: null,
     virtualDropCollapsed: noop, virtualPrune: noop, anchorRelayout: noop, vpBindSec: noop,
     math: noop, mermaid: noop, restoreOpen: noop, fmtTimes: noop, sweepOutImgs: noop, mountFrames: noop,
-    WsCards: { toolbar: () => null, docked: () => [], weave: (board: Node[]) => ({ board }), settle: noop },
+    WsCards: { syncTopicCounts: noop, toolbar: () => null, docked: () => [], weave: (board: Node[]) => ({ board }), settle: noop },
     virtualFindTopic: () => null, editing: () => false,
     onSessionReset: (fn: () => void) => reset.push(fn),
     wsT: (key: string) => key, pageHidden: () => false, boardBoxes: () => [doc.body],

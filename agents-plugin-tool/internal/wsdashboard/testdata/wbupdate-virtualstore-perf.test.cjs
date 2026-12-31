@@ -992,6 +992,7 @@ test('board JSON negotiation falls back for a cached module missing either proje
 
 test('JSON retries require outstanding work and zero-mutation applies skip global reconciliation', () => {
   const listeners = {}, calls = {}, section = {
+    classList: { contains: () => false },
     getAttribute: name => name === 'data-topic' ? 'alpha' : 'th',
     hasAttribute: () => false,
     closest: sel => sel === 'section.topic[data-topic]' ? section : null,

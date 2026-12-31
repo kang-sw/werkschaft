@@ -119,10 +119,12 @@
     if (closed) return stateFilter !== "closed";
     return stateFilter === "closed" || stateFilter !== state;
   }
-  function countTopics() {
-    var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("filter");
-    try {
-    if (!stateUI || !galEl) return;
+  // Inline patches already own a scroll transaction. They publish counts
+  // without changing which topics are visible or refitting the toolbar.
+  function syncTopicCounts() {
+    if (stateUI && galEl) updateTopicCounts(false);
+  }
+  function updateTopicCounts(applyFilter) {
     var totals = {}, seen = new Set();
     filterValues.forEach(function (v) { totals[v] = 0; });
     // Gallery-mounted topics (pinned or conversation-docked) stay exempt from
@@ -133,7 +135,7 @@
       var onBoard = box === board;
       Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (n) {
         var closed = n.classList.contains("closed"), state = n.getAttribute("data-state"), name = n.getAttribute("data-topic"), asks = n.getAttribute("data-open-asks") === "true", tickets = n.getAttribute("data-open-tickets") === "true";
-        filtered(n, onBoard && !n.hasAttribute("data-wb-delay-fold") && topicHidden(closed, state, asks, tickets));
+        if (applyFilter) filtered(n, onBoard && !n.hasAttribute("data-wb-delay-fold") && topicHidden(closed, state, asks, tickets));
         if (seen.has(name)) return;
         seen.add(name);
         totals.all++;
@@ -148,6 +150,7 @@
     // Count identities rather than paths; pinning changes placement, not membership.
     cards.forEach(function (c) {
       totals.cards++;
+      if (!applyFilter) return;
       var isDocked = c.pinned > 0 || !!c.convo;
       filtered(c.el, !isDocked && stateFilter !== "all" && stateFilter !== "open" && stateFilter !== "cards");
     });
@@ -156,7 +159,7 @@
       var remaining = Math.max(0, +more.getAttribute("data-closed-more") || 0);
       totals.closed += remaining; totals.all += remaining;
     }
-    Array.prototype.forEach.call(board.querySelectorAll(".closed-more"), function (n) { filtered(n, stateFilter !== "all" && stateFilter !== "closed"); });
+    if (applyFilter) Array.prototype.forEach.call(board.querySelectorAll(".closed-more"), function (n) { filtered(n, stateFilter !== "all" && stateFilter !== "closed"); });
     stateUI.totals = totals;
     var toolbarChanged = false;
     stateUI.radios.forEach(function (b) {
@@ -189,11 +192,18 @@
       trigger.setAttribute("aria-label", wsT("js.board.filter.label") + ": " + stateUI.labels[i] + " " + trigCount);
       if (stateUI.inline.hidden) toolbarChanged = true;
     }
-    var sig = toolbarContentSig();
-    if (!toolbarChanged && toolbarFit.width > 0 && toolbarFit.contentSig === sig) placeStatePop();
-    else fitToolbar(false);
-    if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
-    syncHoldAll();
+    return toolbarChanged;
+  }
+  function countTopics() {
+    var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("filter");
+    try {
+      if (!stateUI || !galEl) return;
+      var toolbarChanged = updateTopicCounts(true);
+      var sig = toolbarContentSig();
+      if (!toolbarChanged && toolbarFit.width > 0 && toolbarFit.contentSig === sig) placeStatePop();
+      else fitToolbar(false);
+      if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
+      syncHoldAll();
     } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("filter", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
   function topicName(n) {

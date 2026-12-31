@@ -97,6 +97,14 @@
     });
     return displayed;
   }
+  // A protected leaf may defer part of a projection. Compare only the
+  // membership that the toolbar can actually read from the live section.
+  function boardJsonFilterKey(section) {
+    return (section.classList.contains("closed") ? "c" : "o") +
+      (section.getAttribute("data-open-asks") === "true" ? "a" : "-") +
+      (section.getAttribute("data-open-tickets") === "true" ? "t" : "-") +
+      (section.getAttribute("data-state") || "");
+  }
   function boardJsonPrepare(hash, input, still, blocked, reconcileOrder) {
     if (!boardJsonActive || !input?.boardJson) return null;
     if (input !== boardJsonInput) {
@@ -184,6 +192,7 @@
       if (marker) root.setAttribute("data-board-incarnation", incarnation);
       var forced = input.forced;
       input.forced = false;
+      var countsChanged = false, virtualItemsChanged = false;
       var anyHistoryChanged = false, anyItemsChanged = false;
       boardLatest = { hash: hash, html: input };
       boardImmediate = Object.create(null);
@@ -274,6 +283,7 @@
           // The placeholder still proves its unchanged canonical bytes. Leave
           // its detached history and frame lifecycle with the virtual store.
           if (section.getAttribute("data-th") === input.hashes[name]) { boardSeen["t:" + name] = input.hashes[name]; return; }
+          var virtualKey = boardJsonFilterKey(section);
           var prior = previous?.projections?.[name];
           var inc = prior && boardJsonCtrl.virtualHeader(section, prior);
           var head = section.querySelector(":scope > .tophead");
@@ -281,9 +291,15 @@
             boardJsonHold(name, section);
             boardJsonStats.deferred++; return;
           }
-          if ((inc && virtualStashUpdate(section, inc, true)) ||
-              (anchorSized.bounded && !virtualIsNearNode(section) &&
-                virtualStashUpdate(section, frag(boardJsonCtrl.assembleTopic(name)).firstElementChild))) {
+          var stashed = inc && virtualStashUpdate(section, inc, true);
+          if (!stashed && anchorSized.bounded && !virtualIsNearNode(section)) {
+            // Even an unchanged ask is a new node after a full stash.
+            var hadItems = virtualHasAskItem(section);
+            stashed = virtualStashUpdate(section, frag(boardJsonCtrl.assembleTopic(name)).firstElementChild);
+            if (stashed && (hadItems || virtualHasAskItem(section))) virtualItemsChanged = true;
+          }
+          if (stashed) {
+            if (virtualKey !== boardJsonFilterKey(section)) countsChanged = true;
             boardSeen["t:" + name] = input.hashes[name];
             boardJsonStats.patched++; boardJsonStats.mutations++;
             if (previewSection) previewTouched = true;
@@ -295,6 +311,7 @@
           if (!boardBodyCache.has(name) && !rec?.children && !rec?.stashed && !section.querySelector(".wb-asks")) {
             var html = boardJsonCtrl.assembleTopic(name), full = frag(html).firstElementChild;
             if (virtualStashUpdate(section, full, true)) {
+              if (virtualKey !== boardJsonFilterKey(section)) countsChanged = true;
               virtualInstallStub(name, full, { html: html, revision: input.hashes[name] });
               section.removeAttribute("data-wb-stub");
             }
@@ -304,13 +321,16 @@
             else boardJsonHold(name, section);
             return;
           }
+          if (virtualHasAskItem(section)) virtualItemsChanged = true;
         }
         if ((!forced || mounting) && boardJsonCtrl.adopt(section)) {
           boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return;
         }
         var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
         var historyChanged = boardJsonModule.historyOrderChanged(before, after);
+        var keyBefore = boardJsonFilterKey(section);
         var result = boardJsonCtrl.patchTopic(section, name);
+        if (keyBefore !== boardJsonFilterKey(section)) countsChanged = true;
         boardJsonCount(result);
         mutations += result.mutations;
         insertedTotal += result.inserted.length;
@@ -381,12 +401,19 @@
       if (insertedTotal || removed || reconcileDirty || shellChanged || framePending) {
         indexFrames();
       }
-      if (mutations || reconcileDirty || shellChanged || framePending) {
-        if (window.wbForm && (shellChanged || removed || added.length || reconcileDirty || anyItemsChanged)) window.wbForm();
-        bindCapsuleNotes(); applySent(true); syncChips();
+      var rebind = shellChanged || removed || added.length || reconcileDirty || anyItemsChanged;
+      if (mutations || rebind || virtualItemsChanged || framePending) {
+        bindCapsuleNotes();
+        // wbForm already rescans the pills. Virtual stashes bound their own
+        // controls, so only refresh the item cache after sent marks settle.
+        applySent(true);
+        if (rebind && window.wbForm) window.wbForm();
+        else if (virtualItemsChanged || rebind) window.wbPill?.refresh?.();
+        syncChips();
         if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
         boardJsonReconcileDirty = false;
       }
+      if (countsChanged || removed || added.length || shellChanged || reconcileDirty) window.WsCards.syncTopicCounts();
       boardJsonFramePending = Object.create(null);
       if (shellChanged || removed || reconcileDirty || anyHistoryChanged || anyItemsChanged || insertedTotal) window.wbPill?.update?.();
       window.wbHistory?.retryEntries?.();

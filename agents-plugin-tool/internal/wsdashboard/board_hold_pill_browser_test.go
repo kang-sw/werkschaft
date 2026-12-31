@@ -24,6 +24,8 @@ import (
 
 func TestBoardHoldPillBrowser(t *testing.T) { runBoardPillBrowser(t, "pill") }
 
+func TestBoardInlineBadgeSync(t *testing.T) { runBoardPillBrowser(t, "badges") }
+
 func TestBoardLiveOrderBrowser(t *testing.T) { runBoardPillBrowser(t, "order") }
 
 func TestBoardLiveEditorsBrowser(t *testing.T) { runBoardPillBrowser(t, "editors") }
@@ -56,6 +58,7 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 	var topics boardTopicState
 	var projection boardJSONState
 	var removed map[string]bool
+	var held []int
 	keyed := scenario != "pill"
 	module, data := boardJSONAsset()
 	if keyed && len(data) == 0 {
@@ -73,6 +76,7 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 		topics = boardTopicState{}
 		projection = boardJSONState{}
 		removed = make(map[string]bool)
+		held = nil
 		for i := count; i > 0; i-- {
 			command := fmt.Sprintf(`<wb:topic name="T%02d"><wb:log>Stable reading context for topic %02d.</wb:log><wb:log>Keep the visible review notes in place.</wb:log></wb:topic>`, i, i)
 			if i == 4 {
@@ -90,10 +94,17 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 			fmt.Sscanf(st.Topics[i].Name, "T%d", &number)
 			st.Topics[i].Changed = 1000 - number
 		}
+		if scenario == "badges" {
+			for _, item := range st.Items {
+				if item.Topic == "T01" {
+					held = append(held, item.ID)
+				}
+			}
+		}
 		return nil
 	}
 	build := func() wswhiteboard.View {
-		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "holdpill"})
+		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "holdpill", Held: held})
 		view.Lang = "ko"
 		// Model a topic leaving the served window without deleting its history.
 		view.Topics = slices.DeleteFunc(view.Topics, func(v wswhiteboard.TopicView) bool { return removed[v.Name] })
@@ -145,7 +156,9 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 			conn = nil
 		}
 		count := 25
-		if keyed || r.URL.Query().Has("document") {
+		if scenario == "badges" {
+			count = 21
+		} else if keyed || r.URL.Query().Has("document") {
 			count = 10
 		}
 		if err := reset(count); err != nil {
@@ -207,6 +220,31 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 			return
 		case "remove":
 			removed[name] = true
+		case "ask":
+			if err := apply(fmt.Sprintf(`<wb:topic name="%s"><wb:add class="policy"><wb:title>Inline choice %d</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`, name, st.Seq)); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+		case "answer", "hold", "unhold":
+			i := slices.IndexFunc(st.Items, func(item wswhiteboard.Item) bool {
+				return item.Topic == name && item.Status == wswhiteboard.StatusOpen
+			})
+			if i < 0 {
+				http.Error(w, "missing open ask", 400)
+				return
+			}
+			id := st.Items[i].ID
+			switch query.Get("op") {
+			case "hold":
+				held = append(held, id)
+			case "unhold":
+				held = slices.DeleteFunc(held, func(n int) bool { return n == id })
+			case "answer":
+				if err := apply(fmt.Sprintf(`<wb:answer id="%d" value="a">first choice</wb:answer>`, id)); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+			}
 		case "label":
 			// Change a visible surface without changing the height of a topic.
 			st.Seq++
