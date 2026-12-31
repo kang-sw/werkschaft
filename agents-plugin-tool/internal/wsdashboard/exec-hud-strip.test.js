@@ -122,6 +122,9 @@ function harness(opts = {}) {
   const doc = makeDoc(), clock = { now: T0 }, timers = [], toasts = [], opened = [], posts = [], resets = [];
   const composer = doc.createElement('div'), wrap = doc.createElement('span');
   wrap.className = 'sbwrap';
+  const stamps = wrap.appendChild(doc.createElement('span'));
+  stamps.id = 'rsbadges';
+  stamps.hidden = true;
   composer.appendChild(wrap);
   doc.body.appendChild(composer);
   composer.clientWidth = opts.width || 2000;
@@ -163,7 +166,7 @@ function harness(opts = {}) {
     requestAnimationFrame: (fn) => win.requestAnimationFrame(fn),
     cancelAnimationFrame: (id) => win.cancelAnimationFrame(id),
     wsT: (k, ...a) => [k, ...a].join(' '),
-    $: () => null,
+    $: id => id === stamps.id ? stamps : null,
     q: (sel, root) => (root ? root.querySelectorAll(sel) : []),
     animationRingSvg() {}, animationPhaseDelay() {}, ANIMATION_PERIOD_MS: { xring: 1000 },
     setInterval(f) { timers.push({ f, kind: 'interval' }); return timers.length; },
@@ -453,6 +456,36 @@ test('exec HUD strip: twelve chips at most, measured folding, and clocks that ti
   assert.equal(n.ctx.xhShown.length, 4);
   assert.ok(n.ctx.xhMore.textContent.startsWith('+16'));
   assert.equal(n.clickMore(), n.ctx.xoModel.foldedJobs(4, 1)[0].id);
+});
+
+test('exec HUD strip: a stamp resize charges only the visible viewport and one gap', () => {
+  const h = harness({ width: 500 }), { ctx } = h;
+  const stamps = ctx.$('rsbadges');
+  Object.defineProperties(stamps, {
+    offsetWidth: { get: () => stamps.clientWidth },
+    scrollWidth: { value: 1200 },
+  });
+  stamps.clientWidth = 0;
+  h.list(Array.from({ length: 8 }, (_, i) => running(i)), [], true);
+  const ro = h.roInstances[0];
+  assert.ok(ro.observed.includes(stamps));
+  assert.equal(ctx.xhShown.length, 4);
+  function resize(width) {
+    stamps.hidden = width === 0;
+    stamps.clientWidth = width;
+    ro.cb([{ target: stamps, borderBoxSize: [{ inlineSize: width, blockSize: width ? 24 : 0 }] }]);
+    h.flushFrames();
+  }
+  // Three 100px slots, three 6px gaps and +N (40px) need 358px.
+  resize(136);
+  assert.equal(ctx.xhShown.length, 3);
+  assert.ok(ctx.xhMore.textContent.startsWith('+5'));
+  resize(137);
+  assert.equal(ctx.xhShown.length, 2);
+  assert.ok(ctx.xhMore.textContent.startsWith('+6'));
+  resize(0);
+  assert.equal(ctx.xhShown.length, 4);
+  assert.deepEqual(Array.from(h.win.wsLayoutScheduler.violations), []);
 });
 
 // --- stops in flight across a refusal ---------------------------------------------
