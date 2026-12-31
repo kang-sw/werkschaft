@@ -28,9 +28,11 @@ type entryCache struct {
 	mu       sync.Mutex
 	sessions map[string]*sessionEntries
 	// builds counts cache misses (a test seam).
-	builds          int
-	streaming       map[string]*streamingReplyMemo
-	streamingBuilds atomic.Int64
+	builds            int
+	streaming         map[string]*streamingReplyMemo
+	streamingOrder    []string // most recently acquired first; protected by mu
+	streamingKeyBytes int
+	streamingBuilds   atomic.Int64
 }
 
 type sessionEntries struct {
@@ -187,10 +189,8 @@ func (c *entryCache) drop(replyID string) {
 	}
 	c.mu.Lock()
 	delete(c.sessions, replyID)
-	m := c.streaming[replyID]
-	delete(c.streaming, replyID)
+	c.forgetStreamingLocked(replyID)
 	c.mu.Unlock()
-	m.retire()
 }
 
 // size reports how many entries a session has cached (a test seam).
