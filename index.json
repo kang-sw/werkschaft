@@ -656,7 +656,14 @@
       "registered_at": "2026-12-30T08:29:39Z"
     },
     "261231-feat-wb-rubber-stamp-inline-and-sysmsg-render": {
-      "registered_at": "2026-12-31T13:05:02Z"
+      "registered_at": "2026-12-31T13:05:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-31T13:34:02Z"
+      }
     },
     "261231-feat-wb-topic-always-footer-latest-jump": {
       "registered_at": "2026-12-31T12:42:38Z",
