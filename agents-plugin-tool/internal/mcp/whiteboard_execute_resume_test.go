@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,6 +41,40 @@ func (h executeAttachedHolder) Status(string) (wsholder.AttachInfo, error) {
 	return wsholder.AttachInfo{FirstSeq: 1, NextSeq: 3}, nil
 }
 
+// Observe destructive and replay calls separately from the transport-only Detach.
+type executeForeignHolder struct {
+	executeAttachedHolder
+	executeLeadBackend
+	stopped, replayed atomic.Bool
+}
+
+func (h *executeForeignHolder) Stop(string) error {
+	h.stopped.Store(true)
+	return nil
+}
+
+func (h *executeForeignHolder) Start(ctx context.Context, spec wsagent.StartSpec) (wsagent.Process, error) {
+	p, err := h.executeLeadBackend.Start(ctx, spec)
+	if err != nil {
+		return p, err
+	}
+	return executeForeignProcess{executeHeldLead: p.(executeHeldLead), holder: h}, nil
+}
+
+type executeForeignProcess struct {
+	executeHeldLead
+	holder *executeForeignHolder
+}
+
+func (p executeForeignProcess) Close() error {
+	p.holder.stopped.Store(true)
+	return p.executeHeldLead.Close()
+}
+
+func (p executeForeignProcess) ReplayUntil(uint64, uint64) {
+	p.holder.replayed.Store(true)
+}
+
 func TestWhiteboardExecuteInputReattach(t *testing.T) {
 	testExecuteActiveInput(t, false)
 }
@@ -58,12 +93,42 @@ func TestWhiteboardExecuteInputReattachRejectsStaleTurn(t *testing.T) {
 				return f.row(t, lead).BoardSidecarActive != nil, "waiting for acceptance"
 			})
 			h := executeAttachedHolder{lead: lead, status: make(chan struct{})}
+			var foreign *executeForeignHolder
 			if kind == "different lead" {
 				h.lead = "unrelated"
+				foreign = &executeForeignHolder{executeAttachedHolder: h, executeLeadBackend: executeLeadBackend{f.backend}}
+				f.opts.Backends = maps.Clone(f.opts.Backends)
+				reg := f.opts.Backends[wsagent.BackendClaude]
+				reg.Backend = foreign
+				f.opts.Backends[wsagent.BackendClaude] = reg
 			}
 			f.opts.Holders = h
+			if foreign != nil {
+				f.opts.Holders = foreign
+			}
 			f.restart(t)
 			p := receiveMCPResearch(t, "reattached lead", f.backend.started).proc
+			if foreign != nil {
+				wstestutil.Wait(t, "foreign holder rejected and old turn settled", func() (bool, string) {
+					row := f.row(t, lead)
+					return row.HolderID == "" && !row.TurnOpen && row.BoardSidecarActive == nil,
+						fmt.Sprintf("holder=%q open=%v stamp=%+v", row.HolderID, row.TurnOpen, row.BoardSidecarActive)
+				})
+				// Settlement follows Detach; this runner call also observes the cleared active inputs.
+				ids, warning, resident := f.host.BoardSidecarInputs(f.key)
+				if !resident || len(ids) != 0 || warning != nil {
+					t.Fatalf("foreign holder retained stale deliveries: ids=%v resident=%v warning=%v", ids, resident, warning)
+				}
+				select {
+				case <-h.status:
+					t.Fatal("foreign holder Status called before rejection")
+				default:
+				}
+				if foreign.replayed.Load() || foreign.stopped.Load() {
+					t.Fatalf("foreign holder replayed=%v stopped=%v", foreign.replayed.Load(), foreign.stopped.Load())
+				}
+				return
+			}
 			wstestutil.WaitSignal(t, "inventory checked", h.status)
 			p.events <- wsagent.Event{TurnStart: true, Replay: true, Seq: 1}
 			if kind != "different lead" {
