@@ -69,7 +69,9 @@ function createBoardViewportModel(o) {
     targetTopForIndex: (i, opt) => {
       if (i < 0 || i >= N()) return 0;
       opt = opt || {}; var y = cardY(i), h = m.heights[i], line = m.railInset + m.viewPad, u = vpMx(0, m.viewH - line - 6);
-      return clampScroll(vpN(opt.jumpOffset) ? y - opt.jumpOffset : (opt.alignTop || h >= u ? y - line : y - line - vpMx(0, (u - h) / 2)));
+      if (vpN(opt.jumpOffset)) return clampScroll(y - opt.jumpOffset);
+      if (opt.alignBottom === true && !opt.alignTop) return clampScroll(y + h - (vpN(opt.bandBottom) ? opt.bandBottom : m.viewH - 6));
+      return clampScroll(opt.alignTop || h >= u ? y - line : y - line - vpMx(0, (u - h) / 2));
     }
   });
   return m;

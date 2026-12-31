@@ -24,12 +24,15 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
   // ancestor and its card to re-find it; each at its offset inside the card.
   // The reading band in client coordinates (c: #bcol's rect), below the
   // toolbar and rail inset, above the reply reserve.
-  function anchorBand(col, c) {
-    return { top: c.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(), bot: Math.min(c.bottom - anchorBotReserve(), window.innerHeight || Infinity) };
+  function anchorBand(col, c, landing) {
+    // A bottom landing already includes its in-flow footer in the card height.
+    // Remove the source dock before clipping to the visible window.
+    var reserve = anchorBotReserve() - (landing ? anchorSized.dock || 0 : 0);
+    return { top: c.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(), bot: Math.min(c.bottom - reserve, window.innerHeight || Infinity) };
   }
   // Client coordinates of the actual reading surface. In document flow
   // #bcol moves with the page, while the toolbar and reply stick to it.
-  function boardReadingBand(scroller) {
+  function boardReadingBand(scroller, landing) {
     var main = scroller === (doc.scrollingElement || doc.documentElement);
     var box = main ? $("bcol") : scroller, r = box.getBoundingClientRect();
     var x = r.left + (box.clientLeft || 0), y = r.top + (box.clientTop || 0);
@@ -39,9 +42,9 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       var bar = anchorToolbarFace(), reply = region("board").querySelector(":scope > .reply");
       if (bar && bar.getClientRects().length) top = Math.max(top, bar.getBoundingClientRect().bottom);
       if (reply && reply.getClientRects().length) bot = Math.min(bot, reply.getBoundingClientRect().top);
-      bot -= anchorSized.dock || 0;
+      if (!landing) bot -= anchorSized.dock || 0;
     } else if (box.id === "bcol") {
-      var band = anchorBand(box, r);
+      var band = anchorBand(box, r, landing);
       top = Math.max(top, band.top);
       bot = Math.min(bot, band.bot);
     }

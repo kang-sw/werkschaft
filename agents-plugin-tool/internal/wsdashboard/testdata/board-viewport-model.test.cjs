@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { world, makeEl } = require('./board-scroll-stability.test.cjs');
 const { readAssetSource: asset } = require('./asset-source.cjs');
 
 const read = name => asset('wsdashboard', name);
@@ -118,6 +119,238 @@ test('prefix-sum model computes exact coordinates, gaps, moreY, maxScroll, and n
   assert.equal(m.maxScroll(), Math.max(0, m.extent() - 800));
   assert.equal(m.clampScroll(-40), 0);
   assert.equal(m.clampScroll(99999), m.maxScroll());
+});
+
+test('only explicit bottom jumps use Y + H - B for both card sizes, after updates and before clamping', () => {
+  const c = loadModel(), m = c.createBoardViewportModel({ gap: 16 });
+  m.setLayout({ viewH: 800, railInset: 50, viewPad: 10, boardOriginY: 35, topPadding: 45, bottomPadding: 48 });
+  const keys = ['first', 'tall', 'short', 'last'];
+  m.setItems(keys, (_, i) => [100, 1200, 220, 660][i]);
+  const opts = { alignBottom: true, bandBottom: 720 };
+  const land = (i, extra) => m.targetTopForIndex(i, { ...opts, ...extra });
+  assert.equal(land(0), 0);
+  assert.equal(land(1), 196 + 1200 - 720);
+  assert.equal(land(2), 1412 + 220 - 720);
+  assert.ok(m.cardY(2) - land(2) >= 60);
+  assert.equal(land(3), m.maxScroll());
+  assert.equal(m.bottomPadding, 48);
+  assert.equal(land(1, { alignTop: true }), 196 - 60);
+  assert.equal(land(2, { alignTop: true, jumpOffset: 0 }), 1412);
+  assert.equal(land(2, { jumpOffset: -55 }), 1467);
+  assert.equal(m.targetTopForIndex(1), 196 - 60);
+  assert.equal(m.targetTopForIndex(2), 1412 - 60 - (734 - 220) / 2);
+  assert.equal(land(2, { alignBottom: 1 }), m.targetTopForIndex(2));
+  const frame = c.vpComputeFrame(m, frameInput({
+    jump: { key: 'short', ...opts }, nodes: keys, viewH: 800, inset: 50,
+    pending: new Map([['short', { height: 960, gen: 1 }]])
+  }));
+  assert.equal(frame.top, 1412 + 960 - 720);
+  assert.equal(frame.clearJump, true);
+});
+
+test('bottom selection uses the destination band in scrollport coordinates and leaves pager reserves alone', () => {
+  const w = world(12), { ctx: c, bcol, nodes } = w;
+  const vp = c.BoardViewport, m = vp.model();
+  c.innerHeight = 1000;
+  bcol.getBoundingClientRect = () => ({ top: 37, bottom: 837, left: 0, right: 800 });
+  w.board.getBoundingClientRect = () => ({ top: 37 - bcol.scrollTop });
+  vp.recordViewportSizes({ reply: 60, dock: 36 });
+  w.flushRaf();
+  assert.equal(c.boardReadingBand(bcol).bot, 837 - 80 - 36);
+  for (const card of nodes) {
+    const rect = card.getBoundingClientRect;
+    card.getBoundingClientRect = () => {
+      assert.notEqual(c.wsLayoutScheduler.phase(), 'write');
+      const r = rect();
+      return { ...r, top: r.top + 37, bottom: r.bottom + 37 };
+    };
+  }
+  bcol.scrollWrites.length = 0;
+  assert.ok(c.WsBoardAnchor.select(nodes[4], { alignBottom: true }));
+  const landing = m.cardBottom(4) - 720;
+  assert.equal(bcol.scrollTop, landing);
+  assert.equal(m.bottomPadding, 108);
+  assert.equal(c.anchorBotReserve(), 116);
+  vp.recordViewportSizes({ dock: 0 });
+  w.flushRaf();
+  assert.deepEqual(bcol.scrollWrites, [landing]);
+  assert.equal(c.anchorBotReserve(), 80);
+  vp.select('t:t4', { alignBottom: true, alignTop: true });
+  assert.equal(bcol.scrollTop, m.cardY(4));
+  vp.select(nodes[4], { alignBottom: true, jumpOffset: 111 });
+  assert.equal(bcol.scrollTop, m.cardY(4) - 111);
+  vp.select(nodes[4]);
+  assert.equal(bcol.scrollTop, m.targetTopForIndex(4));
+});
+
+test('late target observation lands once and hands the real center anchor back to the reader', () => {
+  const w = world(12), { ctx: c, bcol, nodes } = w;
+  const vp = c.BoardViewport, m = vp.model(), card = nodes[4];
+  const child = card.appendChild(makeEl('div', { attrs: { id: 'e20' }, offsetHeight: 100 }));
+  let rel = 940;
+  child.getBoundingClientRect = () => ({ top: card.getBoundingClientRect().top + rel, height: 100 });
+  c.doc.elementsFromPoint = () => [child];
+  assert.ok(c.BoardScroll.select('t:t4', { alignBottom: true }));
+  w.fireCardResize(card, 1400);
+  w.flushRaf();
+  const landed = m.cardY(4) + 1400 - 794;
+  assert.equal(bcol.scrollTop, landed);
+  assert.equal(vp.destination(), null);
+  w.fireCardResize(card, 1600);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, landed, 'growth below the center stays below it');
+  const token = vp.beginUpdate('board');
+  rel += 43;
+  card.offsetHeight += 140;
+  vp.commitUpdate(token);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, landed + 43, 'only the center node shift moves the reader');
+  assert.equal(w.timers.size, 0);
+});
+
+test('virtual stub awaits the real body and known lazy height without following later growth', () => {
+  const w = world(12), { ctx: c, nodes, bcol } = w;
+  const vp = c.BoardViewport, card = nodes[4];
+  c.virtualReconcile = () => {}; // Deliver the stub and body in separate transactions below.
+  card.setAttribute('data-wb-stub', '1');
+  card.setAttribute('data-wb-virtual', '1');
+  card.offsetHeight = 32;
+  w.fire('pointerdown', { pointerId: 1 });
+  w.fire('pointerup', { pointerId: 1 });
+  vp.select(card, { alignBottom: true });
+  w.fire('scroll'); // The navigation's own echo after a click.
+  w.flushRaf();
+  const top = bcol.scrollTop;
+  card.removeAttribute('data-wb-stub');
+  w.fireCardResize(card, 54);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, top);
+  const hydrate = vp.beginUpdate('stub-settle');
+  card.removeAttribute('data-wb-virtual');
+  c.virtualPostPending.add(card);
+  card.offsetHeight = 1090;
+  vp.commitUpdate(hydrate);
+  assert.equal(bcol.scrollTop, vp.model().cardY(4) + 1090 - 794);
+  c.virtualPostPending.delete(card);
+  const history = card.appendChild(makeEl('div', { cls: ['wb-history'], attrs: { 'data-loading': '1' } }));
+  card.offsetHeight += 40;
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, vp.model().cardY(4) + 1130 - 794);
+  history.removeAttribute('data-loading');
+  w.fireCardResize(card, 1480);
+  w.flushRaf();
+  const final = vp.model().cardY(4) + 1480 - 794;
+  assert.equal(bcol.scrollTop, final);
+  w.fireCardResize(card, 1700);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, final);
+  assert.equal(w.rafs.length, 0);
+});
+
+test('unfold remeasures in the next read pass and a pending image finishes once', () => {
+  const w = world(12), { ctx: c, bcol, nodes } = w;
+  const vp = c.BoardViewport, card = nodes[4];
+  const image = card.appendChild(makeEl('img', { attrs: { src: '/photo' } }));
+  image.complete = false;
+  c.wsWritePhase(() => vp.select(card, { alignBottom: true }));
+  c.wsLayoutScheduler.flush();
+  card.offsetHeight = 960;
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, vp.model().cardY(4) + 960 - 794);
+  image.complete = true;
+  w.fireCardResize(card, 1150);
+  w.flushRaf();
+  const top = vp.model().cardY(4) + 1150 - 794;
+  assert.equal(bcol.scrollTop, top);
+  w.fireCardResize(card, 1360);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, top);
+});
+
+for (const reason of ['wheel', 'native scroll', 'selection', 'jump', 'board', 'generation']) {
+  test('pending bottom correction yields to ' + reason, () => {
+    const w = world(12), { ctx: c, nodes, bcol, board } = w;
+    const vp = c.BoardViewport, card = nodes[4], gen = vp.generation();
+    vp.select(card, { alignBottom: true });
+    if (reason === 'wheel') w.fire('wheel', { deltaY: -1 });
+    if (reason === 'native scroll') { bcol.scrollTop -= 70; w.fire('scroll'); }
+    if (reason === 'selection') vp.select(nodes[2], { alignTop: true });
+    if (reason === 'jump') c.BoardScroll.jump(bcol.scrollTop);
+    if (reason === 'generation') {
+      vp.reset();
+      nodes.forEach(n => board.appendChild(n));
+      vp.bind(bcol);
+      vp.flush();
+      vp.recordCardSizes([{ target: card, contentRect: { height: 1590 } }], gen);
+    }
+    const top = bcol.scrollTop;
+    if (reason === 'board') {
+      const patch = vp.beginUpdate('board');
+      card.offsetHeight = 1200;
+      vp.commitUpdate(patch);
+    } else {
+      w.fireCardResize(card, 1200);
+    }
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, top);
+    assert.equal(vp.model().heights[4], 1200);
+  });
+}
+
+function flowWorld(main) {
+  const w = world(10), { ctx: c, nodes, bcol, board } = w;
+  c.BoardViewport.reset();
+  nodes.forEach(n => board.appendChild(n));
+  if (main) bcol.parentElement.className = 'dgrid board';
+  bcol.overflowY = 'visible';
+  bcol.scrollHeight = 3200;
+  c.BoardViewport.bind(bcol);
+  return w;
+}
+
+test('unbounded column uses live card bottom and native scroll extent even on the first frame', () => {
+  const w = flowWorld(false), { ctx: c, bcol, nodes } = w;
+  let height = 1200;
+  bcol.scrollTop = 100;
+  nodes[4].getBoundingClientRect = () => {
+    const top = 1100 - bcol.scrollTop;
+    return { top, height, bottom: top + height };
+  };
+  c.BoardViewport.select('t:t4', { alignBottom: true });
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, 1100 + 1200 - 794);
+  height = 2900;
+  c.BoardViewport.select(nodes[4], { alignBottom: true });
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, 2400);
+  c.BoardViewport.select(nodes[4], { alignBottom: true, jumpOffset: 75 });
+  assert.equal(bcol.scrollTop, 1025);
+});
+
+test('document board delegates exactly one jump and supplies the current client band above the reply', () => {
+  const w = flowWorld(true), { ctx: c, bcol, board, nodes } = w;
+  const calls = [], reply = makeEl('div');
+  let top = 730;
+  c.doc.scrollingElement = makeEl('html');
+  c.wbHistory.jump = (node, opts) => calls.push({ node, opts });
+  c.anchorSized.dock = 36;
+  board.querySelector = s => s === ':scope > .reply' ? reply : null;
+  reply.getClientRects = () => [1];
+  reply.getBoundingClientRect = () => ({ top });
+  bcol.scrollWrites.length = 0;
+  c.BoardViewport.select('t:t4', { alignBottom: true, smooth: true });
+  w.flushRaf();
+  assert.equal(calls.length, 1);
+  const { node, opts } = calls[0];
+  assert.equal(node, nodes[4]);
+  assert.equal(opts.scroller, c.doc.scrollingElement);
+  assert.equal(opts.alignBottom, true);
+  assert.equal(opts.behavior, 'instant');
+  assert.equal(opts.bandBottom(), 730);
+  top = 688;
+  assert.equal(opts.bandBottom(), 688);
+  assert.equal(c.boardReadingBand(opts.scroller).bot, 652);
+  assert.deepEqual(bcol.scrollWrites, []);
 });
 
 test('binary-search visibleRange, 1.5*viewH bandRange, and 0.5*viewH mountRange hysteresis', () => {

@@ -28,6 +28,7 @@ var heightCache = new Map(), storedKey = null, nodes = [], nodeByKey = new Map()
 var mountStart = 0, mountEnd = -1, mounted = new Set(), visStart = 0, visEnd = -1;
 // held: the center anchor, the one place every geometry change is measured against.
 var selected = null, reading = null, held = null, jump = null, dest = null, landedKey = null, glideTail = null;
+var bottomSettle = null;
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
 var frameQueued = false, batchTask = null, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
@@ -79,10 +80,43 @@ function cancelExtraKeeps() {
 const closeLeaked = () => { if (depth) { depth = 0; epoch++; remeasure = true; cancelExtraKeeps(); } };
 const navNow = () => { if (phase === READY) closeLeaked(); flushNow(); };
 const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
-const dropDest = () => { dest = null; if (typeof boardLandingEnd === "function") boardLandingEnd(); };
+const dropDest = () => { bottomSettle = dest = null; if (typeof boardLandingEnd === "function") boardLandingEnd(); };
 const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
 const freeBoard = () => !!(region("board") && isFree);
 const remount = () => { phase = MOUNTING; mode = READING; };
+
+// Recheck the mounted card once after navigation. A stub waits for its
+// body and a known load gets one final correction, driven by the existing
+// resize and hydration passes. Never hold the reading line while waiting.
+function settleBottom(bounded) {
+  var state = bottomSettle, key = state.key, card = nodeByKey.get(key);
+  if (!card || key !== selected || card.getAttribute("data-th") !== state.revision ||
+      vpHas(card, "data-wb-stub-failed") || vpHas(card, "data-max") || vpHas(card, "data-overview-placeholder")) {
+    bottomSettle = null;
+    return;
+  }
+  var size = pending.get(key);
+  if (!state.check && !size && !remeasure) return;
+  if (skipsMeasure(card, size?.height)) return;
+  // Stub installation can commit before decoration. Check its final DOM
+  // once, even if the first measured body has no loading markers yet.
+  if (state.check && !state.post && virtualPostPending.has(card)) {
+    state.post = true;
+    dirty |= GEOMETRY;
+  } else {
+    var loading = vpHas(card, "data-wb-pending-frame") ||
+      card.querySelector(".wb-history[data-loading], .history-gap[data-loading], .entry-body[data-loading]");
+    if (!loading) for (var img of card.querySelectorAll("img[src]")) if (!img.complete) { loading = true; break; }
+    if (!state.check && loading) return;
+    state.check = false;
+    if (!loading) bottomSettle = null;
+  }
+  if (bounded && !size) {
+    var height = vpElH(card);
+    if (height > 0) pending.set(key, { height, gen });
+  }
+  jump = { key, alignBottom: true, correction: true };
+}
 
 function describeTarget(n, card) {
   var selector = null;
@@ -274,6 +308,7 @@ function bind(el) {
   var same = el === col && !isDead(false);
   if (!same) {
     if (col) cancelFrame();
+    bottomSettle = null;
     unlisten(); col = el || null;
     if (!col) { phase = DETACHED; return null; }
     if (col.wbViewOwner?.off) { col.wbViewOwner.off(); delete col.wbViewOwner; }
