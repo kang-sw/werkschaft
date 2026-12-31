@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // routerAttachmentMax bounds the attachment metadata a prompt lists; the
@@ -117,12 +118,14 @@ func (c *conv) routerPrompt(lead Record, targets routerTargets, roster []routerA
 		Users              []string           `json:"recent_user_messages"`
 		Routes             []report           `json:"recent_routes"`
 		Roster             []routerAgent      `json:"roster"`
+		BoardIndex         json.RawMessage    `json:"board_index,omitempty"`
 		Board              bool               `json:"board,omitempty"`
 		Query              string             `json:"query"`
 		AttachmentCount    int                `json:"attachment_count,omitempty"`
 		Attachments        []routerAttachment `json:"attachments,omitempty"`
 	}{
 		Targets: make(map[string]string, len(targets)), Roster: roster, Board: query.Board, Query: scrub(query.Text),
+		BoardIndex:         c.routerBoardIndex(lead),
 		ExploreReadsImages: exploreImages, AttachmentCount: len(query.Attachments),
 	}
 	for name, target := range targets {
@@ -160,6 +163,51 @@ func (c *conv) routerPrompt(lead Record, targets routerTargets, roster []routerA
 	}
 	raw, _ := json.Marshal(data)
 	return string(raw), state
+}
+
+const routerBoardIndexMaxBytes = 4096
+
+// Consume only the resident publication, outside conv.mu. Decode before masking:
+// a key may contain JSON escapes, and keyless publishers cannot mask the Lead key.
+// Keep the publisher's allocation intact; reject invalid or oversized snapshots.
+func (c *conv) routerBoardIndex(lead Record) json.RawMessage {
+	provider := c.r.opts.RouterBoardIndex
+	if provider == nil {
+		return nil
+	}
+	raw := provider.RouterBoardIndex(lead.ReplyID)
+	if len(raw) == 0 || len(raw) > routerBoardIndexMaxBytes {
+		return nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var index map[string]any
+	if !json.Valid([]byte(raw)) || decoder.Decode(&index) != nil || index == nil {
+		return nil
+	}
+	var mask func(any) any
+	mask = func(value any) any {
+		switch v := value.(type) {
+		case string:
+			if lead.WSKey != "" {
+				return strings.ReplaceAll(v, lead.WSKey, wsredact.Mask)
+			}
+		case []any:
+			for i := range v {
+				v[i] = mask(v[i])
+			}
+		case map[string]any:
+			for key, item := range v {
+				v[key] = mask(item)
+			}
+		}
+		return value
+	}
+	masked, err := json.Marshal(mask(index))
+	if err != nil || len(masked) > routerBoardIndexMaxBytes {
+		return nil
+	}
+	return masked
 }
 
 // Preserve the complete answer verbatim. Citations are an additional index

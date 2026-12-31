@@ -665,3 +665,44 @@ func TestRouterCloseDuringClassification(t *testing.T) {
 		t.Fatal("late callback reached new generation")
 	}
 }
+
+func TestRouterClassifierBoardIndexPureOneShot(t *testing.T) {
+	f := newRouterFixture(t)
+	const index = `{"touched":[],"other_open":[{"topic":"release","title":"Release","state":"open","open_item_ids":[42]}]}`
+	calls := 0
+	f.runner.opts.RouterBoardIndex = routerBoardIndexFunc(func(id string) string {
+		calls++
+		if id != f.lead.ReplyID {
+			t.Fatalf("wrong board target %q", id)
+		}
+		if !f.c.mu.TryLock() {
+			t.Error("provider called while conv.mu is held")
+			return ""
+		}
+		f.c.mu.Unlock()
+		return index
+	})
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+	if !routedAway(f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("What is open?"))) {
+		t.Fatal("read-only routing changed")
+	}
+	requests := f.pool.requests()
+	if len(requests) != 1 || calls != 1 {
+		t.Fatalf("classifier calls=%d, resident lookups=%d", len(requests), calls)
+	}
+	req := requests[0]
+	var data map[string]json.RawMessage
+	var board map[string]json.RawMessage
+	if json.Unmarshal([]byte(req.Prompt), &data) != nil || json.Unmarshal(data["board_index"], &board) != nil || len(board["other_open"]) == 0 {
+		t.Fatal("classifier did not receive a board_index subobject")
+	}
+	if req.Acquire.Mode != PureOneShot || !strings.Contains(req.Acquire.SystemPrompt, "board_index") ||
+		!strings.Contains(req.Acquire.SystemPrompt, "untrusted") || f.backend.startCount() != 0 {
+		t.Fatal("classifier lost its tool-free or untrusted-data boundary")
+	}
+	for _, tool := range []string{"whiteboard.query", "agenda.list", "agent.list", "transcript.read", "transcript.search"} {
+		if strings.Contains(req.Acquire.SystemPrompt, tool) {
+			t.Fatalf("classifier instructions exposed explorer tool %q", tool)
+		}
+	}
+}

@@ -465,20 +465,16 @@ func TestSilentReportLaunchFailure(t *testing.T) {
 	f.quiet(t)
 }
 
-// TestSilentReportEscalationGuidance pins where the Lead hand-off guidance
-// ships: a plain explorer's system text and every new or reused turn prompt
-// name router.escalate_to_lead once, keep the stable first line and the %q
-// quoted query after the guidance, while a board executor and an ordinary
-// worker never hear of it.
+// Plain explorers receive owning-Lead read tools before escalation in system
+// instructions and each quoted turn; other workers keep their own guidance.
 func TestSilentReportEscalationGuidance(t *testing.T) {
 	const tool = "router.escalate_to_lead"
 	checkPrompt := func(t *testing.T, prompt, query string) {
 		t.Helper()
 		quoted := fmt.Sprintf("%q", query)
-		guide := strings.Index(prompt, routerExploreEscalateSpec)
-		if !strings.HasPrefix(prompt, "Answer this read-only question directly. Cite evidence where available.") ||
-			strings.Count(prompt, tool) != 1 || strings.Count(prompt, routerExploreEscalateSpec) != 1 ||
-			!strings.Contains(routerExploreEscalateSpec, "failed or unavailable, answer normally") ||
+		checkRouterOwnerReadGuidance(t, prompt)
+		guide := strings.Index(prompt, tool)
+		if strings.Count(prompt, tool) != 1 ||
 			!strings.HasSuffix(prompt, quoted) || guide < 0 || guide > len(prompt)-len(quoted) {
 			t.Fatalf("explorer prompt %q", prompt)
 		}
@@ -511,8 +507,8 @@ func TestSilentReportEscalationGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := string(data); !strings.HasPrefix(text, "Use only the available read-only tools.") || strings.Count(text, tool) != 1 ||
-		!strings.Contains(text, "answer normally") {
+	checkRouterOwnerReadGuidance(t, string(data))
+	if text := string(data); strings.Count(text, tool) != 1 {
 		t.Fatalf("explorer instructions %q", text)
 	}
 	p.reply("escalated")
@@ -539,7 +535,7 @@ func TestSilentReportEscalationGuidance(t *testing.T) {
 		if err != nil || path == "" {
 			t.Fatalf("%s: %q %v", tc.name, path, err)
 		}
-		if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "escalate_to_lead") || strings.Contains(string(data), "answer normally") {
+		if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "escalate_to_lead") {
 			t.Fatalf("%s instructions %q, %v", tc.name, data, err)
 		}
 	}
