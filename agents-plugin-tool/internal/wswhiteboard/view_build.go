@@ -187,6 +187,7 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 		block.Recap = doc.Recap
 		block.Head = cloneEntryPtr(f.Head)
 		block.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
+		block.LatestMessageEntry = f.Stream.LatestMessageEntry
 		block.counts = &streamCounts{f.Stream.Total, f.Stream.Lines, f.Stream.PanelVersions}
 		block.PanelRecaps, block.Stream, block.Older = streamViewFactsCached(tlCache, doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
 	}

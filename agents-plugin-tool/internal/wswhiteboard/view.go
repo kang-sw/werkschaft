@@ -180,6 +180,9 @@ type TopicView struct {
 	RecapStamp string
 	// LatestAgent remains log-only for latest-log arrival highlighting.
 	LatestAgent *Entry
+	// LatestMessageEntry is the canonical durable target for latest-message navigation.
+	// Empty means the topic has no renderable entry.
+	LatestMessageEntry string
 	// Head supplies the newest agent log or panel recap for every summary.
 	// Recap remains a read-only fallback for unconverted legacy views.
 	Head *Entry

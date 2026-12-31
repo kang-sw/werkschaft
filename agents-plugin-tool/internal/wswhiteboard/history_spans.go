@@ -82,6 +82,9 @@ func retargetTimeline(f timelineFacts, shells []timelineShell, entries []Entry, 
 		cutoff = folderNumber(entries[len(entries)-tail].ID, "e")
 	}
 	anchors := map[string]bool{}
+	if stream.LatestMessageEntry != "" {
+		anchors[stream.LatestMessageEntry] = true
+	}
 	if stream.LatestAgent != nil {
 		anchors[stream.LatestAgent.ID] = true
 	}
