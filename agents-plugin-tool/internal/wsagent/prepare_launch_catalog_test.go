@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestPrepareLaunchCatalogLeadFacts(t *testing.T) {
@@ -48,6 +50,9 @@ func TestPrepareLaunchCatalogLeadFacts(t *testing.T) {
 			if !reflect.DeepEqual(manual, projection) || manual.Conversation != id || manual.FileWrites == nil {
 				t.Fatalf("manual and projection did not share current launch facts: manual=%+v projection=%+v", manual, projection)
 			}
+			if scratch := manual.FileWrites.Scratch; !scratch.Enabled() || scratch != h.runner.scratchBinding(h.record(id)) {
+				t.Fatalf("launch manual lost daemon scratch binding: %+v", scratch)
+			}
 			want := ApprovalStrategyManual
 			if native {
 				want = ApprovalStrategyNativeAuto
@@ -87,7 +92,7 @@ func TestPrepareLaunchCatalogMidlifeManual(t *testing.T) {
 	c := h.runner.conv(id)
 	c.doT(t, func(failf func(string, ...any)) {
 		text := c.restoreInstructionsText()
-		if text != "bound midlife manual" || exposure.Conversation != id || exposure.FileWrites == nil || exposure.ApprovalStrategy != ApprovalStrategyNativeAuto {
+		if text != "bound midlife manual" || exposure.Conversation != id || exposure.FileWrites == nil || exposure.ApprovalStrategy != ApprovalStrategyNativeAuto || !exposure.FileWrites.Scratch.Enabled() {
 			failf("non-persistent prompt restore lost binding: %q %+v", text, exposure)
 		}
 		holder := c.record().MCPHolder
@@ -124,7 +129,7 @@ func TestPrepareLaunchCatalogRestoreBinding(t *testing.T) {
 	c := h.runner.conv(id)
 	c.doT(t, func(failf func(string, ...any)) {
 		exposure := c.restoreToolExposure()
-		if exposure.Conversation != id || exposure.FileWrites == nil || exposure.ApprovalStrategy != ApprovalStrategyNativeAuto {
+		if exposure.Conversation != id || exposure.FileWrites == nil || exposure.ApprovalStrategy != ApprovalStrategyNativeAuto || !exposure.FileWrites.Scratch.Enabled() {
 			failf("live restore facts missing: %+v", exposure)
 			return
 		}
@@ -151,14 +156,78 @@ func TestPrepareLaunchCatalogRestoreBinding(t *testing.T) {
 		c.setStatus(func() { c.rec.Lead = false; c.reattachedNativeAuto = true })
 		for _, marker := range []string{compactionRestoreMarker, restartRestoreMarker} {
 			text := c.renderPendingNote(marker + "carried")
-			if !worker || !strings.Contains(text, "worker restore") || got.Conversation != id || got.ApprovalStrategy != ApprovalStrategyNativeAuto {
+			if !worker || !strings.Contains(text, "worker restore") || got.Conversation != id || got.ApprovalStrategy != ApprovalStrategyNativeAuto || !reflect.DeepEqual(got.FileWrites, exposure.FileWrites) {
 				failf("worker restore callback lost binding: %q %+v", text, got)
 			}
 		}
+		// A current token without scratch must propagate that absence through
+		// both restore callbacks, rather than reconstructing it from a key.
+		h.runner.mu.Lock()
+		files := token.fileWrites
+		withoutScratch := *files
+		withoutScratch.Scratch = wsfs.ScratchBinding{}
+		token.fileWrites = &withoutScratch
+		h.runner.mu.Unlock()
+		for _, lead := range []bool{true, false} {
+			c.setStatus(func() { c.rec.Lead = lead })
+			for _, marker := range []string{compactionRestoreMarker, restartRestoreMarker} {
+				got = WorkerToolExposure{}
+				text := c.renderPendingNote(marker + "carried")
+				if worker == lead || text == "" || got.Conversation != id || got.FileWrites == nil || got.FileWrites.Scratch.Enabled() {
+					failf("restore invented a missing scratch binding: lead=%v %q %+v", lead, text, got)
+				}
+			}
+		}
+		h.runner.mu.Lock()
+		token.fileWrites = files
+		h.runner.mu.Unlock()
 		// A record naming a prior holder is not authority for this restore.
 		c.setStatus(func() { c.rec.MCPHolder = "previous-holder" })
 		if actual := c.restoreToolExposure(); actual.Conversation != "" {
 			failf("stale holder supplied restore facts: %+v", actual)
 		}
 	})
+}
+
+func TestPrepareNativeAutoScratchBeforeMCPMint(t *testing.T) {
+	root := Record{ReplyID: "root", Lead: true}
+	child := Record{ReplyID: "child", Parent: &ParentRef{Kind: ParentConversation, ReplyID: "root"}}
+	for _, tc := range []struct {
+		name string
+		rec  Record
+		want bool
+	}{
+		{"lead", root, true},
+		{"descendant", Record{ReplyID: "grandchild", Parent: &ParentRef{Kind: ParentConversation, ReplyID: "child"}}, true},
+		{"missing-ancestor", Record{ReplyID: "orphan", Parent: &ParentRef{Kind: ParentConversation, ReplyID: "missing"}}, false},
+		{"research", Record{ReplyID: "research", WebResearchOnly: true}, false},
+		{"studio", Record{ReplyID: "studio", CompanionRole: companionRoleRigStudio}, false},
+		{"invalid-id", Record{ReplyID: "../invalid"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Runner{opts: Options{Config: testConfig(t)}, closed: map[string]Record{"root": root, "child": child}}
+			cache, err := wsstate.CacheRoot(wsstate.Options{CacheHome: r.opts.Config.CacheHome})
+			if err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			r.opts.LeadNativeAutoAllowedToolsWithMode = func(_, _, _ string, rec Record, mode wsflowmode.ModeID, scratch wsfs.ScratchBinding) ([]string, error) {
+				called = true
+				if len(r.mcpTokens) != 0 || !reflect.DeepEqual(rec, tc.rec) || mode != wsflowmode.ModeWSFlow {
+					t.Error("projection lost pre-mint launch identity or mode")
+				}
+				if scratch.Enabled() != tc.want {
+					t.Fatalf("scratch=%+v, want enabled=%v", scratch, tc.want)
+				}
+				if tc.want && (scratch.CacheRoot != cache || scratch.RootReplyID != root.ReplyID || scratch.ReplyID != tc.rec.ReplyID) {
+					t.Fatalf("scratch did not follow recorded ancestry: %+v", scratch)
+				}
+				return []string{"mcp__ws__do"}, nil
+			}
+			allowed, err := r.leadNativeAutoAllowedTools(tc.rec, wsflowmode.ModeWSFlow)
+			if err != nil || !called || !reflect.DeepEqual(allowed, []string{"mcp__ws__do"}) {
+				t.Fatalf("projection callback: called=%v allowed=%v err=%v", called, allowed, err)
+			}
+		})
+	}
 }

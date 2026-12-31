@@ -199,7 +199,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			return renderWorkerToolCatalog(withConversation(render(backends[backend]), key), dir, key, allowedTools, permission, workerForwards)
 		},
 		LeadNativeAutoHostsReady: companion.nativeAutoHostsReady,
-		LeadNativeAutoAllowedToolsWithMode: func(backend, root, key string, rec wsagent.Record, mode wsflowmode.ModeID) ([]string, error) {
+		LeadNativeAutoAllowedToolsWithMode: func(backend, root, key string, rec wsagent.Record, mode wsflowmode.ModeID, scratch wsfs.ScratchBinding) ([]string, error) {
 			env, err := hostedRenderEnv(root)
 			if err != nil {
 				return nil, err
@@ -212,7 +212,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 				ComputerUseAccess:      rec.ComputerUseAccess, ExtChatAccess: rec.ExtChatAccess,
 				// The caller supplies the effective launch bit, including reattach.
 				ComputerUseRemoteAccess: rec.ComputerUseRemoteAccess,
-				FileWrites:              &wsfs.FileWriteSession{Root: rec.Root, Cwd: root, Authority: wsfs.AuthorityWorkdirWrite},
+				FileWrites:              &wsfs.FileWriteSession{Root: rec.Root, Cwd: root, Authority: wsfs.AuthorityWorkdirWrite, Scratch: scratch},
 			}
 			for _, kv := range env {
 				if name, value, ok := strings.Cut(kv, "="); ok {

@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 type workflowModeLeadKeys struct {
@@ -246,7 +247,7 @@ func TestWorkflowModeTurnOneVanillaCaptureAndSiblingIsolation(t *testing.T) {
 		mu.Unlock()
 		return "MANUAL[" + string(mode) + "]", nil
 	}
-	h.opts.LeadNativeAutoAllowedToolsWithMode = func(_, _, key string, _ Record, mode wsflowmode.ModeID) ([]string, error) {
+	h.opts.LeadNativeAutoAllowedToolsWithMode = func(_, _, key string, _ Record, mode wsflowmode.ModeID, _ wsfs.ScratchBinding) ([]string, error) {
 		mu.Lock()
 		nativeAutoModes[key] = mode
 		mu.Unlock()
@@ -312,10 +313,10 @@ func TestWorkflowModeTurnOneVanillaCaptureAndSiblingIsolation(t *testing.T) {
 
 	// Ensure native-auto tool hook also receives vanilla when configured.
 	vanAuto := h.lead(BackendClaude, LeadOptions{
-		WorkflowMode:      "vanilla",
-		PermissionLevel:   PermissionWorkdirWrite,
-		ApprovalStrategy:  ApprovalStrategyNativeAuto,
-		permissionUser:    true,
+		WorkflowMode:     "vanilla",
+		PermissionLevel:  PermissionWorkdirWrite,
+		ApprovalStrategy: ApprovalStrategyNativeAuto,
+		permissionUser:   true,
 	}).ID
 	vanAutoKey := h.record(vanAuto).WSKey
 	h.send(vanAuto, "auto")
