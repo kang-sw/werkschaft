@@ -707,7 +707,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T14:50:45Z"
+        "touched_at": "2026-12-31T14:51:17Z",
+        "impl": {
+          "branch": "impl/develop/treat-map-donut"
+        }
       }
     }
   }
