@@ -3238,6 +3238,8 @@
   "js.pill.answered": "응답",
   "js.pill.dock.dot": "질문 {0}/{1}",
   "js.pill.dock.jump": "열린 질문으로 이동",
+  "js.pill.dock.latest": "최신 메시지 보기",
+  "js.pill.dock.latest_jump": "최신 메시지로 이동",
   "js.pill.dock.progress": "{0}/{1} 응답",
   "js.pill.dock.title": "열린 질문 {0}건",
   "js.pill.down": "아래쪽에서 가장 가까운 미결 항목으로 스크롤",

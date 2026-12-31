@@ -3238,6 +3238,8 @@
   "js.pill.answered": "answered",
   "js.pill.dock.dot": "Question {0} of {1}",
   "js.pill.dock.jump": "Jump to open questions",
+  "js.pill.dock.latest": "View latest message",
+  "js.pill.dock.latest_jump": "Jump to latest message",
   "js.pill.dock.progress": "{0}/{1} answered",
   "js.pill.dock.title": "Open questions {0}",
   "js.pill.down": "scroll to the nearest open item below",

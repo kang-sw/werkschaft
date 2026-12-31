@@ -3238,6 +3238,8 @@
   "js.pill.answered": "отвечено",
   "js.pill.dock.dot": "Вопрос {0} из {1}",
   "js.pill.dock.jump": "Перейти к открытым вопросам",
+  "js.pill.dock.latest": "Показать последнее сообщение",
+  "js.pill.dock.latest_jump": "Перейти к последнему сообщению",
   "js.pill.dock.progress": "{0}/{1} отвечено",
   "js.pill.dock.title": "Открытые вопросы {0}",
   "js.pill.down": "прокрутить к ближайшему открытому элементу ниже",

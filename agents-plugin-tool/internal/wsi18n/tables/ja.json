@@ -3238,6 +3238,8 @@
   "js.pill.answered": "回答",
   "js.pill.dock.dot": "質問 {0}/{1}",
   "js.pill.dock.jump": "未回答の質問へ移動",
+  "js.pill.dock.latest": "最新のメッセージを見る",
+  "js.pill.dock.latest_jump": "最新のメッセージに移動",
   "js.pill.dock.progress": "{0}/{1} 回答済み",
   "js.pill.dock.title": "未回答の質問 {0}件",
   "js.pill.down": "下にある最も近い未完了項目へスクロール",

@@ -3238,6 +3238,8 @@
   "js.pill.answered": "已回复",
   "js.pill.dock.dot": "第 {0} 个问题，共 {1} 个",
   "js.pill.dock.jump": "跳转到待答问题",
+  "js.pill.dock.latest": "查看最新消息",
+  "js.pill.dock.latest_jump": "跳转到最新消息",
   "js.pill.dock.progress": "已答 {0}/{1}",
   "js.pill.dock.title": "待答问题 {0} 个",
   "js.pill.down": "滚动到下方最近的未完成项",
