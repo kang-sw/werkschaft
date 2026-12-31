@@ -262,26 +262,29 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 	if tail < 1 {
 		tail = DisplayTail
 	}
-	metadata := s
-	metadata.Topics = make([]TopicDoc, len(s.Topics))
-	for i, doc := range s.Topics {
-		doc.Entries = nil
-		metadata.Topics[i] = doc
-	}
-	// clone only non-entry metadata; selected entries below share immutable
-	// payload bytes with the resident generation.
-	metadata = *metadata.clone()
-	refs := NewReferenceLookup(&s)
-	for key, ref := range refs {
-		if ref.Kind == "e" {
-			delete(refs, key)
+	index := map[string]projectionEntryLocation{}
+	topics, metadata := selectDisplayTopics(s, tail, facts, index)
+	lookup := func(ids []string) map[string]EntryTarget {
+		out := make(map[string]EntryTarget, len(ids))
+		for _, id := range ids {
+			if at, ok := index[id]; ok {
+				out[id] = EntryTarget{at.topic, *at.entry}
+			}
 		}
+		return out
 	}
-	type location struct {
-		topic string
-		entry *Entry
-	}
-	index := map[string]location{}
+	return newDisplayProjection(metadata, topics, newNonEntryReferenceLookup(&s), lookup, nil, tail, FileImagePaths(&s))
+}
+
+type projectionEntryLocation struct {
+	topic string
+	entry *Entry
+}
+
+// Display rebuilds need only the selected topics. They maintain their own
+// references and point reads, so they can omit the entry index entirely.
+func selectDisplayTopics(s State, tail int, facts map[string]topicFacts, index map[string]projectionEntryLocation) ([]displayTopic, State) {
+	metadata := boardMetadata(&s)
 	var topics []displayTopic
 	for _, doc := range s.Topics {
 		src := facts[doc.Name]
@@ -290,7 +293,9 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 		ids := make([]int, 0, len(doc.Entries))
 		for i := range doc.Entries {
 			e := &doc.Entries[i]
-			index[e.ID] = location{doc.Name, e}
+			if index != nil {
+				index[e.ID] = projectionEntryLocation{doc.Name, e}
+			}
 			if renderableEntry(*e) {
 				lastRenderable = e.ID
 			}
@@ -350,16 +355,7 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 			topics = append(topics, displayTopic{Metadata: TopicDoc{Name: name}, Facts: cloneTopicFacts(f)})
 		}
 	}
-	lookup := func(ids []string) map[string]EntryTarget {
-		out := make(map[string]EntryTarget, len(ids))
-		for _, id := range ids {
-			if at, ok := index[id]; ok {
-				out[id] = EntryTarget{at.topic, *at.entry}
-			}
-		}
-		return out
-	}
-	return newDisplayProjection(metadata, topics, refs, lookup, nil, tail, FileImagePaths(&s))
+	return topics, metadata
 }
 
 // newDisplayProjection is the decomposable DB construction seam. Metadata has

@@ -362,7 +362,7 @@ func queryDiscovery(state *State, obj map[string]any, opts QueryOptions) (QueryR
 	if len(p.List) > 0 {
 		return QueryResult{}, p.List
 	}
-	r := QueryResult{Mode: "discovery", Last: f.last, MaxBytes: f.maxBytes, MaxBytesExplicit: f.maxBytesExplicit, maxBytesCeiling: opts.MaxBytesCeiling, references: NewReferenceLookup(state)}
+	r := QueryResult{Mode: "discovery", Last: f.last, MaxBytes: f.maxBytes, MaxBytesExplicit: f.maxBytesExplicit, maxBytesCeiling: opts.MaxBytesCeiling, references: newTextReferenceLookup(state)}
 	if f.entries != "" {
 		r.Mode = "stream"
 	}
