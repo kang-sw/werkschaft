@@ -704,7 +704,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T15:14:35Z"
+        "touched_at": "2026-12-31T15:15:12Z",
+        "impl": {
+          "branch": "impl/develop/move-deem-ditzy"
+        }
       }
     },
     "261231-refactor-canary135-render-wref-cache-and-region-split": {
