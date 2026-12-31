@@ -75,18 +75,28 @@ func BenchmarkRenderCacheEntryCacheKey(b *testing.B) {
 func BenchmarkRenderCacheStreamingReply(b *testing.B) {
 	page := renderCacheBenchmarkPage(b)
 	source := renderCacheBenchmarkSource()
-	want := pageReplyMarkdown("", "synthetic-session", page).streaming(source, "live:0")
+	cache := newEntryCache()
+	ctx := streamingReplyContext{cache: cache, lang: "en"}
+	want := pageReplyMarkdown("", "synthetic-session", page, ctx).streaming(source, "live:0")
 	if want == "" {
 		b.Fatal("empty streaming reply")
+	}
+	builds := cache.streamingBuildCount()
+	if builds != 1 {
+		b.Fatalf("warm streaming builds = %d, want 1", builds)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		// Construct the renderer on each view, as the live page path does.
-		render := pageReplyMarkdown("", "synthetic-session", page)
+		render := pageReplyMarkdown("", "synthetic-session", page, ctx)
 		if got := render.streaming(source, "live:0"); got != want {
 			b.Fatal("unchanged streaming reply differs")
 		}
+	}
+	b.StopTimer()
+	if cache.streamingBuildCount() != builds {
+		b.Fatal("unchanged streaming reply missed the warm memo")
 	}
 }
 
