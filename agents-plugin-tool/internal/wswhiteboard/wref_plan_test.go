@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -180,6 +181,79 @@ func TestWrefPlanImmutableConcurrentReads(t *testing.T) {
 	}
 }
 
+func TestWrefPlanConcurrentEviction(t *testing.T) {
+	const workers = 16
+	sources := make([]string, workers)
+	wants := make([]ReferenceText, workers)
+	lookup := NewReferenceLookup(wrefState())
+	for i := range sources {
+		sources[i] = fmt.Sprintf(`source %02d <ws:wref q="123"/> <ws:wref topic="plan">custom &amp; label</ws:wref>`, i)
+		wants[i] = prepareReferenceText(sources[i], lookup, nil)
+	}
+	p := buildReferencePlan(sources[0], nil)
+	cost := p.retainedBytes(sources[0])
+	for _, tc := range []struct {
+		name           string
+		entries, bytes int
+	}{
+		{"entries", 3, 16 * cost},
+		{"bytes", 16, 3*cost - 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newReferencePlanCache(tc.entries, tc.bytes, 1<<20)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range sources {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					wstestutil.WaitSignal(t, "start cold reference readers", start)
+					// Keep the returned plan while peers insert and evict other
+					// sources. Eviction must not change an outstanding result.
+					plan := c.get(sources[i])
+					tokens := append([]referencePlanToken(nil), plan.tokens...)
+					for j := 0; j < 8; j++ {
+						next := (i + j) % workers
+						got := c.get(sources[next]).resolve(lookup)
+						if !reflect.DeepEqual(got, wants[next]) || got.HTML(got.Source) != wants[next].HTML(wants[next].Source) || got.Key() != wants[next].Key() {
+							t.Error("concurrent cold resolution changed output")
+							return
+						}
+						got = plan.resolve(lookup)
+						if !reflect.DeepEqual(got, wants[i]) || got.HTML(got.Source) != wants[i].HTML(wants[i].Source) || got.Key() != wants[i].Key() {
+							t.Error("eviction changed an outstanding plan")
+							return
+						}
+						got.refs[0].Label = "private result"
+					}
+					if !reflect.DeepEqual(plan.tokens, tokens) {
+						t.Error("eviction or resolution mutated a retained plan")
+					}
+				}(i)
+			}
+			close(start)
+			done := make(chan struct{})
+			go func() { wg.Wait(); close(done) }()
+			wstestutil.WaitSignal(t, "cold reference readers joined", done)
+			s := c.stats()
+			if s.Entries == 0 || s.Bytes == 0 || s.Entries > tc.entries || s.Bytes > tc.bytes || s.Evictions == 0 || s.Skipped != 0 {
+				t.Fatalf("concurrent eviction bounds: %+v", s)
+			}
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			bytes := 0
+			for key, el := range c.entries {
+				entry := el.Value.(*referencePlanEntry)
+				bytes += entry.bytes
+				assertWrefPlanText(t, entry.plan.resolve(lookup), prepareReferenceText(key, lookup, nil))
+			}
+			if s.Entries != len(c.entries) || s.Entries != c.queue.Len() || s.Bytes != bytes {
+				t.Fatalf("accounting differs from retained entries: stats=%+v entries=%d bytes=%d", s, len(c.entries), bytes)
+			}
+		})
+	}
+}
+
 func TestWrefPlanDependencyKeyHits(t *testing.T) {
 	s := wrefState()
 	s.Topics[0].Entries = append(s.Topics[0].Entries, Entry{ID: "e13", Kind: EntryAgent,
@@ -191,7 +265,9 @@ func TestWrefPlanDependencyKeyHits(t *testing.T) {
 	if _, ok := p.references["e:e13"]; ok {
 		t.Fatal("historical target retained in base references")
 	}
-	source := t.Name() + "\n\n" + strings.Repeat("## Section\n\n**Text** &amp; `code`\n\n"+
+	// The public cache survives -count repetitions in this process. Give each
+	// invocation a cold source without clearing or replacing shared state.
+	source := filepath.Base(filepath.Dir(t.TempDir())) + "\n\n" + strings.Repeat("## Section\n\n**Text** &amp; `code`\n\n"+
 		`<div><ws:wref q="123"/> <ws:wref p="3"/> <ws:wref topic="plan"/> <ws:wref e="13"/></div>`+"\n\n", 32)
 	refs := p.ReferencesFor(source)
 	if got := refs["e:e13"].Summary; got != "Historical markup & © (123)" {
