@@ -261,6 +261,14 @@ func TestQuotaContinuationUIBrowser(t *testing.T) {
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
+async function quotaFrame(page) {
+  const iframe = await page.waitForSelector('iframe.sframe.on');
+  const frame = await iframe.contentFrame();
+  await frame.waitForLoadState('domcontentloaded');
+  await frame.locator('#qcbox').waitFor({ state: 'attached' });
+  return frame;
+}
+
 async function setState(targetFrame, payload) {
   const status = await targetFrame.evaluate(async (body) => {
     const res = await fetch('/agents/livesession/test-state', {
@@ -284,8 +292,8 @@ async function setState(targetFrame, payload) {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.goto(base + '/s/livesession', { waitUntil: 'networkidle' });
-    const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await page.goto(base + '/s/livesession', { waitUntil: 'domcontentloaded' });
+    const frame = await quotaFrame(page);
 
     // 1. The quota alert is visible in the live region while the lead is
     // running. Settlement alone should make manual scheduling available.
@@ -356,8 +364,8 @@ async function setState(targetFrame, payload) {
 
     // 7. Read-only / LAN viewer (can_control=false): scheduled status shown, ZERO buttons in DOM
     await setState(frame, { can_control: false, qc: { status: 'scheduled', resumeAt: resumeAt, attempts: 1, maxAttempts: 6 } });
-    await page.reload({ waitUntil: 'networkidle' });
-    const roFrame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const roFrame = await quotaFrame(page);
     await roFrame.waitForSelector('#qcbox .qccard[data-qc-mode="scheduled"]', { timeout: 10000 });
     assert.equal(await roFrame.locator('#qcbox button').count(), 0, 'LAN read-only must have ZERO buttons in #qcbox');
     assert.equal(await roFrame.locator('#qcbox .qccard time.t[data-f="dt"]').count(), 1, 'LAN read-only still shows static resume time');
