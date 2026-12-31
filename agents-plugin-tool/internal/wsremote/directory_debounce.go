@@ -211,7 +211,7 @@ func (b *Bridge) flushBeforeOnlineSnapshot() {
 		drainedWake = true
 	default:
 	}
-	if b.dirDebounce.active || drainedWake || b.hasPendingTurns() {
+	if b.dirDebounce.active || b.dirBuild.pending || drainedWake || b.hasPendingTurns() {
 		b.publishDirectory()
 	}
 }
@@ -228,7 +228,7 @@ func (b *Bridge) flushPendingDirectoryOnShutdown(runCtx context.Context) {
 			drainWake = true
 		default:
 		}
-		if b.dirDebounce.active || drainWake {
+		if b.dirDebounce.active || b.dirBuild.pending || drainWake {
 			b.publishDirectory()
 		}
 		return nil
@@ -258,11 +258,14 @@ func (b *Bridge) resetDirDebounce() {
 	b.dirDebounce.reset()
 	b.dirPendingEntries = nil
 	b.dirPendingTurns = nil
+	if b.dirBuild.pending {
+		b.dirBuild.deferBuild(&b.dirDebounce)
+	}
 }
 
 func (b *Bridge) handleDirectoryWake() {
-	immediate := b.directoryImmediate.Swap(false)
-	structural := b.directoryStructural.Swap(false)
+	rev, immediate, structural := b.takeDirectorySignals(false)
+	structural = structural && rev > b.dirBuild.retryRev
 	turns, hasStopped := b.snapshotPendingTurns()
 	if !immediate {
 		immediate = b.daemonRoomFanout() != b.room.advertised ||
@@ -278,7 +281,19 @@ func (b *Bridge) handleDirectoryWake() {
 			return
 		}
 	}
-	entries := b.ListSessions()
+	// A clean turn revert still needs an immediate diff so it can cancel the
+	// emission timer. Other routine revisions (including no-turn/task-only
+	// changes) share the same bounded provider gate.
+	turnRevert := len(b.dirPendingTurns) > 0 && len(turns) == 0
+	if !immediate && !structural && !turnRevert && !b.dirDebounce.due() &&
+		b.dirBuild.dirty(rev) && b.dirBuild.blocked() {
+		b.dirPendingTurns = turns
+		b.dirBuild.deferBuild(&b.dirDebounce)
+		return
+	}
+	snap := b.directorySnapshot()
+	b.dirBuild.observe(snap, &b.dirDebounce)
+	entries := snap.entries
 	if !immediate {
 		immediate = hasDirectoryLifecycleChange(b.lastDirectory, entries)
 	}

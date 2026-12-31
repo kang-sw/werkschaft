@@ -6,9 +6,10 @@ import (
 )
 
 type bridgeDirectorySnapshot struct {
-	rev     uint64
-	entries []SessionDirectoryEntry
-	remote  []SessionDirectoryEntry
+	rev      uint64
+	retryRev uint64
+	entries  []SessionDirectoryEntry
+	remote   []SessionDirectoryEntry
 }
 
 type bridgeDirectoryCache struct {
@@ -27,8 +28,13 @@ func (b *Bridge) invalidateDirectory() {
 }
 
 func (b *Bridge) NotifyDirectoryChanged() {
+	b.dirCache.mu.Lock()
+	b.dirCache.rev++
 	b.directoryStructural.Store(true)
-	b.invalidateDirectory()
+	if b.mesh != nil {
+		b.mesh.dirStructural.Store(true)
+	}
+	b.dirCache.mu.Unlock()
 	b.signalDirectory()
 }
 
@@ -104,7 +110,7 @@ func (b *Bridge) directorySnapshot() bridgeDirectorySnapshot {
 	b.dirCache.buildMu.Lock()
 	defer b.dirCache.buildMu.Unlock()
 
-	const maxBuildAttempts = 8
+	const maxBuildAttempts = 2
 	for attempt := 0; attempt < maxBuildAttempts; attempt++ {
 		b.dirCache.mu.RLock()
 		if b.dirCache.valid && b.dirCache.builtRev == b.dirCache.rev {
@@ -130,8 +136,12 @@ func (b *Bridge) directorySnapshot() bridgeDirectorySnapshot {
 			b.dirCache.mu.Unlock()
 			return snap
 		}
+		snap.retryRev = b.dirCache.rev
 		b.dirCache.mu.Unlock()
 		if attempt == maxBuildAttempts-1 {
+			// Never cache a mismatched snapshot as current. Demand gets at most
+			// one retry; the actors arrange a bounded trailing refresh.
+			b.signalDirectory()
 			return snap
 		}
 	}
