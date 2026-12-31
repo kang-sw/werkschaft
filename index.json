@@ -691,7 +691,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T21:11:26Z"
+        "touched_at": "2026-12-31T21:12:16Z",
+        "impl": {
+          "branch": "impl/develop/clump-cacti-dose"
+        }
       }
     },
     "270101-refactor-canary135-wsmailbox-clone-write-roots": {
