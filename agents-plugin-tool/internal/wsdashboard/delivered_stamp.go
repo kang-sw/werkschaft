@@ -134,11 +134,13 @@ func projectDeliveredStamps(text string) (string, []deliveredStamp) {
 			}
 		}
 		for _, selection := range wsinbox.ParseSelections(attachment.Text[:safeEnd]) {
-			if selection.Selection != nil || strings.Contains(selection.Text, "<wb:selection") {
+			if selection.Selection != nil {
 				opaque(selection.Text)
 				continue
 			}
-			for _, capture := range wsinbox.ParseCaptures(selection.Text) {
+			// ParseSelections coalesces malformed spans with preceding prose.
+			prose, _, _ := strings.Cut(selection.Text, "<wb:selection")
+			for _, capture := range wsinbox.ParseCaptures(prose) {
 				if capture.Capture != nil || capture.Opaque {
 					opaque(capture.Text)
 					continue
@@ -160,6 +162,7 @@ func projectDeliveredStamps(text string) (string, []deliveredStamp) {
 					opaque(command.Text[cut:])
 				}
 			}
+			opaque(selection.Text[len(prose):])
 		}
 		opaque(attachment.Text[safeEnd:])
 	}
