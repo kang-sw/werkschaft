@@ -22,6 +22,7 @@ func TestPrepareCorePromptWordBudgetAndAnchors(t *testing.T) {
 		t.Run(variant.name, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
 			key := f.hosted
+			bindPrepareTestCapabilities(t, s, key)
 			enableCatalogMode(t, s, key)
 			setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 			if variant.all {
@@ -118,8 +119,9 @@ func TestPrepareCorePromptPeersTrigger(t *testing.T) {
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			s, key := doTestServer(t)
+			bindPrepareTestCapabilities(t, s, key)
 			// doTestServer demands an empty allowlist; narrow it afterwards.
-			t.Setenv(envAllowedTools, variant.allowed)
+			t.Setenv(envAllowedTools, variant.allowed+",fs.read")
 			enableCatalogMode(t, s, key)
 			setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 			for _, args := range []map[string]any{
@@ -147,6 +149,7 @@ func TestPrepareCorePromptPeersTrigger(t *testing.T) {
 
 func TestPrepareCorePromptLanguageAndPersistedOverride(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	setPrepareConfig(t, s, key, wsconfig.ItemWorkflowLang, "Korean")
@@ -169,6 +172,7 @@ func TestPrepareCorePromptLanguageAndPersistedOverride(t *testing.T) {
 
 func TestPrepareCorePromptCanonicalReadAndPalette(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	root, err := s.resolveRsrcRoot("")
@@ -199,6 +203,7 @@ func TestPrepareCorePromptLegacyModes(t *testing.T) {
 	for _, mode := range []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, "degraded"} {
 		t.Run(mode, func(t *testing.T) {
 			s, key := doTestServer(t)
+			bindPrepareTestCapabilities(t, s, key)
 			enableCatalogMode(t, s, key)
 			configured := mode
 			if mode == "degraded" {
@@ -240,6 +245,7 @@ func TestPrepareCorePromptWorkspaceModes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		bindPrepareTestCapabilities(t, s, key)
 		if s.effectivePrepareMode(key) != PrepareModeEnforce {
 			t.Fatal("fixture did not activate enforce")
 		}
@@ -258,6 +264,7 @@ func TestPrepareCorePromptWorkspaceModes(t *testing.T) {
 	})
 	t.Run("fresh-git", func(t *testing.T) {
 		s, key := doTestServer(t)
+		bindPrepareTestCapabilities(t, s, key)
 		enableCatalogMode(t, s, key)
 		setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 		if s.effectivePrepareMode(freshBootstrapKey) != PrepareModeEnforce {

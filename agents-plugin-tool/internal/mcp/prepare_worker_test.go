@@ -31,6 +31,7 @@ func TestPrepareWorkerTriggerNativeRender(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, key := doTestServer(t)
+			bindPrepareTestCapabilities(t, s, key)
 			enableCatalogMode(t, s, key)
 			setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 			s.env = newProcEnv(append(s.environ(), envNamespace+"=custom", wsagent.EnvPermissionLevel+"=workdir-write"))
@@ -98,6 +99,8 @@ func TestPrepareWorkerTriggerNativeRender(t *testing.T) {
 
 func TestPrepareWorkerTriggerNativeLegacyAndBodies(t *testing.T) {
 	s, key := doTestServer(t)
+	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityFull}
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	s.recordReader = newTestRecordReader()
 	root, err := s.resolveRsrcRoot("")

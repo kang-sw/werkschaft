@@ -251,6 +251,7 @@ func TestPreparePaletteLeavesKeyUnprepared(t *testing.T) {
 			setPrepareMode(t, minted, key, PrepareModeShadow, wsconfig.ScopeGlobal)
 			s := NewServerWithOptions(ServerOptions{Root: minted.root, Version: "test", WorkflowMode: c.mode, Env: minted.environ()})
 			t.Cleanup(s.Close)
+			bindPrepareTestCapabilities(t, s, key)
 			row := func() string {
 				t.Helper()
 				var out string

@@ -67,6 +67,7 @@ func TestPrepareAdapterAndBootstrapDirectAudit(t *testing.T) {
 	} {
 		t.Run(tc.backend+"/"+tc.name, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, tc.backend, descriptorRegistrations())
+			bindPrepareTestCapabilities(t, s, f.hosted)
 			enableCatalogMode(t, s, f.hosted)
 			setPrepareMode(t, s, f.hosted, PrepareModeEnforce, wsconfig.ScopeGlobal)
 			if _, _, err := s.sessions.resetPrepareLedger(f.hosted, "", true); err != nil {
