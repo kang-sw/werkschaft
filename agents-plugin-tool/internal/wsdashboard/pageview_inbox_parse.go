@@ -208,6 +208,8 @@ type userBlockProjection struct {
 	exec         *ExecNoticeView
 	stamps       []deliveredStamp
 	stampsOnly   bool
+	systems      []deliveredSystem
+	systemOnly   bool
 }
 
 func projectUserBlocks(text string) []userBlockProjection {
@@ -216,11 +218,8 @@ func projectUserBlocks(text string) []userBlockProjection {
 		return []userBlockProjection{{text: text}}
 	}
 	enveloped := hasUserEnvelope(blocks)
-	if !enveloped {
-		blocks = []wsinbox.UserMessage{{Text: text}}
-	}
 	out := make([]userBlockProjection, 0, len(blocks))
-	for _, b := range blocks {
+	project := func(b wsinbox.UserMessage) userBlockProjection {
 		p := userBlockProjection{text: b.Text, at: b.At, parse: !enveloped || b.At != ""}
 		if ev, at, ok := parseExecNoticeWithAt(b.Text); ok {
 			p.exec = ev
@@ -231,10 +230,24 @@ func projectUserBlocks(text string) []userBlockProjection {
 			if p.parse {
 				p.voice, p.text = wsinbox.ParseVoiceInput(p.text)
 			}
+			p.text, p.systems = projectDeliveredSystems(p.text)
 			p.text, p.stamps = projectDeliveredStamps(p.text)
 			p.stampsOnly = len(p.stamps) > 0 && strings.TrimSpace(p.text) == ""
+			p.systemOnly = len(p.systems) > 0 && strings.TrimSpace(p.text) == ""
 		}
+		return p
+	}
+	hasSystems := false
+	for _, b := range blocks {
+		p := project(b)
+		hasSystems = hasSystems || len(p.systems) > 0
 		out = append(out, p)
+	}
+	// Cron/verbatim spans deliberately have no At. Retain their per-block
+	// projection when a valid system row exists, including mixed plain batches.
+	// Otherwise preserve the original plain/legacy exec fallback byte-for-byte.
+	if !enveloped && !hasSystems {
+		return []userBlockProjection{project(wsinbox.UserMessage{Text: text})}
 	}
 	return out
 }
@@ -247,25 +260,29 @@ func splitUserEntries(entries []ConvEntry, attachDir, replyID string) {
 			continue
 		}
 		var views []ConvEntry
-		hasStamps := false
-		for _, p := range projectUserBlocks(e.Text) {
+		hasRows := false
+		for blockIndex, p := range projectUserBlocks(e.Text) {
 			v := e
 			v.Key, v.Text, v.EnvelopeAt = "", p.text, p.at
 			v.UserBlocks = nil
 			v.ExecNotice, v.DeliveredStamps, v.StampsOnly = p.exec, p.stamps, p.stampsOnly
+			v.DeliveredSystems, v.SystemOnly = p.systems, p.systemOnly
+			for rowIndex := range v.DeliveredSystems {
+				v.DeliveredSystems[rowIndex].Key = e.Key + "-system-" + strconv.Itoa(blockIndex) + "-" + strconv.Itoa(rowIndex)
+			}
 			v.VoiceInput = p.voice
-			hasStamps = hasStamps || len(p.stamps) > 0
+			hasRows = hasRows || len(p.stamps) > 0 || len(p.systems) > 0
 			if p.at != "" {
 				if at, err := time.Parse("2006-01-02T15:04-07:00", p.at); err == nil {
 					v.At = at.UnixMilli()
 				}
 			}
-			if p.exec == nil && p.parse && !p.stampsOnly {
+			if p.exec == nil && p.parse && !p.stampsOnly && !p.systemOnly {
 				parseUserContentBody(&v, attachDir, replyID)
 			}
 			views = append(views, v)
 		}
-		if len(views) == 1 && !hasStamps {
+		if len(views) == 1 && !hasRows {
 			views[0].Key = e.Key
 			entries[i] = views[0]
 		} else if len(views) > 0 {
@@ -293,14 +310,14 @@ func countUserEntries(entries []ConvEntry) int {
 		}
 		if len(e.UserBlocks) > 0 {
 			for _, b := range e.UserBlocks {
-				if b.ExecNotice == nil && !b.StampsOnly {
+				if b.ExecNotice == nil && !b.StampsOnly && !b.SystemOnly {
 					n++
 					break
 				}
 			}
 			continue
 		}
-		if e.ExecNotice == nil && !e.StampsOnly {
+		if e.ExecNotice == nil && !e.StampsOnly && !e.SystemOnly {
 			n++
 		}
 	}
@@ -321,7 +338,7 @@ func hasUserEnvelope(blocks []wsinbox.UserMessage) bool {
 func userBlockTexts(text string) []string {
 	var out []string
 	for _, p := range projectUserBlocks(text) {
-		if p.exec == nil && !p.stampsOnly {
+		if p.exec == nil && !p.stampsOnly && !p.systemOnly {
 			out = append(out, p.text)
 		}
 	}

@@ -99,6 +99,9 @@ type ConvEntry struct {
 	// DeliveredStamps and StampsOnly are display-only projections of retained text.
 	DeliveredStamps []deliveredStamp
 	StampsOnly      bool
+	// DeliveredSystems is derived from complete producer text, with no runtime authority.
+	DeliveredSystems []deliveredSystem
+	SystemOnly       bool
 	// VoiceInput marks a user message that carried a leading <ws:voice-input .../> tag.
 	VoiceInput bool
 	// ReplySegments are the lead reply bubbles rendered on an entry-cache

@@ -42,6 +42,19 @@
 .delivered-stamps > .rs-cap { height: auto; min-height: 24px; border: 0; box-shadow: none; background: var(--wb-muted); }
 .delivered-stamps .rs-cap-badge { height: auto; min-height: 20px; flex-shrink: 1; flex-wrap: wrap; }
 .delivered-stamps .rs-cap-topic { white-space: nowrap; }
+.delivered-system { min-width: 0; max-width: 100%; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-muted-fg); font-size: 12px; box-shadow: none; }
+.delivered-system > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 24px; padding: 5px 10px; cursor: pointer; list-style: none; overflow-wrap: anywhere; }
+.delivered-system > summary::-webkit-details-marker { display: none; }
+.delivered-system > summary:hover { background: var(--wb-wash); border-radius: 8px; }
+.delivered-system > summary:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.delivered-system-title { font-weight: 600; }
+.delivered-system .t { font-size: 11px; font-variant-numeric: tabular-nums; }
+.delivered-system-chevron { display: inline-flex; margin-left: auto; }
+.delivered-system[open] .delivered-system-chevron { transform: rotate(90deg); }
+.delivered-system-details { padding: 0 10px 8px; color: var(--wb-fg); overflow-wrap: anywhere; }
+.delivered-system-details p { margin: 6px 0 0; white-space: pre-wrap; }
+.delivered-system-details pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.delivered-system-details section + section { margin-top: 12px; }
 .reply-batch { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .conv > .reply-batch { margin-block: 8px; }
 .reply-batch > .msg.fromlead { margin-block: 0; }
