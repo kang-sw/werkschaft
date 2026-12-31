@@ -144,6 +144,16 @@ Prevent outgoing or bursty `<ws:view>` / panel image relay fetches from starving
   2. Verify aborted old requests settle cleanly and incoming session's `/fragment` completes without waiting behind held old image requests.
   3. On an image-heavy incoming session with duplicate URLs across multiple mounted frames, assert concurrent in-flight `/image` fetches never exceed **3**, duplicate URLs coalesce to a single network fetch, stale-generation completions are ignored, and a surviving frame's cancelled request can retry.
 
+### Result (dff4ce25a5) - 2026-12-31
+
+The browser pauses image admission when the frame accepts a swap, before saving the outgoing draft. Three page-wide slots cover each fetch through body settlement. Outstanding URLs share work only within one generation and each frame must authorize the URL. Unmount removes subscribers, and visibility changes let connected frames retry. The frontend dump reports queue, drop, abort and active counts. The page allows at most 256 queued URLs and 512 subscribers. Each frame retains up to 512 completed numeric IDs. T0 preserves the document protocol and session epoch during draft writes.
+
+The isolated browser proxy forwards fixture credentials and holds successful PNG responses after eight bytes. A real rail click produced three aborted body reads, zero new outgoing requests after acceptance and HTTP 200 in the same document while the old gate remained closed. Seven incoming images decoded from six requests at a peak of three. The same frame retried after visibility resumed and ignored the stale completion.
+
+Review found that direct row and board frame removal bypassed explicit teardown. The frame cap now starts its existing observer on first mount and after swaps. This also enables its insertion scans and reclaim scheduling before the first swap. The browser reproduced the missed initial cleanup and now confirms that direct removal cancels two unshared requests while the panel decodes the shared response.
+
+All 60 focused Node tests and five targeted Go/browser checks passed. The two changed checks also passed ten runs under the race detector. The frontend build, tracked diff, package assets and frontend verification passed with three skips. The additional diagnostic `TestSessionSwapBrowser` failed at `session-swap.browser.cjs:335` with the same counts (105, 107, 107) on both a54477a175 and d8655e93e9. The lead confirmed that existing failure is tracked by `261227-research-browser-red-leftovers` and the allow-list remains unchanged. The four independent reviewers cleared the repair in round two.
+
 ---
 
 ### Phase 2: Server Switch Fast-Path — Cold Double-MISS Fix, Early Kind 409 Check, and On-Demand Topics Hydration
