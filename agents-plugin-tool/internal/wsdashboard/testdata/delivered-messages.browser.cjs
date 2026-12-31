@@ -38,6 +38,92 @@ async function inspectRow(page, key) {
   });
 }
 
+async function inspectSystems(page, key) {
+  return page.locator('[data-entry="' + key + '"]').evaluate(root => ({
+    users: [...root.querySelectorAll('.msg.user .bub')].map(n => n.textContent),
+    rows: [...root.querySelectorAll('details.delivered-system[data-system-kind]')].map(n => {
+      const style = getComputedStyle(n);
+      return {
+        kind: n.dataset.systemKind, title: n.querySelector('.delivered-system-title').textContent,
+        text: n.textContent, direct: n.parentElement === root && root.classList.contains('user-batch'),
+        inUser: !!n.closest('.msg.user'), open: n.open,
+        borders: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
+        shadow: style.boxShadow, background: style.backgroundColor,
+      };
+    }),
+  }));
+}
+
+async function checkProjection(page, key, want, labels, userBackground) {
+  const root = page.locator('[data-entry="' + key + '"]');
+  if (want.systems) {
+    const actual = await inspectSystems(page, key);
+    assert.deepEqual(actual.users, want.users, want.name + ': neighboring prose');
+    assert.equal(actual.rows.length, want.systems.length, want.name + ': system row count');
+    const copyResponse = await page.request.get(origin + '/s/self/entry?key=' + encodeURIComponent(key));
+    assert(copyResponse.ok());
+    const copy = await copyResponse.json();
+    assert.deepEqual(copy.blocks || [], want.users, want.name + ': Copy block indices');
+    for (let i = 0; i < want.systems.length; i++) {
+      const expected = want.systems[i], row = actual.rows[i];
+      assert.equal(row.kind, expected.Kind);
+      const labelKey = expected.Kind === 'grant' ? expected.BodyKey : 'entry.system.' + expected.Kind;
+      assert(row.title.startsWith(labels[labelKey]), 'localized summary: ' + want.name);
+      for (const value of [expected.ID, expected.Name, expected.At, expected.Items, expected.Body, expected.Note]) {
+        if (value) assert(row.text.includes(value), want.name + ': lost ' + value);
+      }
+      for (const alarm of expected.Alarms || []) {
+        for (const value of [alarm.ID, alarm.Condition, alarm.Reason, alarm.Evidence]) {
+          if (value) assert(row.text.includes(value), 'alarm lost ' + value);
+        }
+        assert(row.text.includes(labels['entry.system.alarm.' + (alarm.Urgency === 'alarm' ? 'urgent' : 'normal')]));
+      }
+      assert(row.direct && !row.inUser, 'system details must be direct batch children');
+      assert.deepEqual(row.borders, ['0px', '0px', '0px', '0px']);
+      assert.equal(row.shadow, 'none');
+      assert.notEqual(row.background, 'rgba(0, 0, 0, 0)', 'system row lost its tonal fill');
+      assert.notEqual(row.background, userBackground, 'system row looks like a user bubble');
+      assert.equal(row.open, false, 'system disclosure starts collapsed');
+      const details = root.locator(':scope > details.delivered-system').nth(i);
+      const body = details.locator(':scope > .delivered-system-details');
+      assert.equal(await body.isVisible(), false);
+      await details.locator(':scope > summary').click();
+      await body.waitFor({state: 'visible'});
+      assert.equal(await details.evaluate(n => n.open), true);
+      await details.locator(':scope > summary').press('Enter');
+      await body.waitFor({state: 'hidden'});
+      assert.equal(await details.evaluate(n => n.open), false);
+    }
+    assert.equal(await root.locator('details.exec-notice').count(), 0, 'user text gained trusted exec authority');
+  } else if (want.alert) {
+    const expected = want.alert;
+    const details = root.locator('xpath=self::details[contains(@class,"exec-notice")]');
+    assert.equal(await details.count(), 1, want.name + ': structured completion missing');
+    assert.equal(await details.getAttribute('data-exec-id'), expected.id);
+    assert.equal(await details.locator('.msg.user').count(), 0);
+    const body = details.locator(':scope > .row-details');
+    assert.equal(await body.isVisible(), false);
+    await details.locator(':scope > summary').click();
+    await body.waitFor({state: 'visible'});
+    assert.equal(await details.locator('.exec-details-cmd > code').textContent(), expected.command);
+    const pre = body.locator(':scope > pre.wake-body');
+    assert.equal(await pre.first().textContent(), expected.context, 'call_user context must remain in its own disclosure pre');
+    const text = await body.textContent();
+    assert(text.includes(expected.output), want.name + ': output lost');
+    assert(text.includes(expected.diagnostic), want.name + ': diagnostics lost');
+    if (expected.output) assert.equal(await pre.last().textContent(), expected.output);
+    await details.locator(':scope > summary').press('Enter');
+    await body.waitFor({state: 'hidden'});
+  } else if (want.fallback) {
+    assert.equal(await root.locator('details.exec-notice').count(), 0);
+    const body = root.locator(':scope > .row-details > pre.wake-body');
+    await root.locator(':scope > summary').click();
+    await body.waitFor({state: 'visible'});
+    assert.equal(await body.textContent(), want.fallback, 'mismatched wake lost raw diagnostics');
+  }
+  assert.equal(await root.locator('script').count(), 0, 'producer text became executable HTML');
+}
+
 (async () => {
   const browser = await chromium.launch({headless: true, args: ['--disable-background-networking', '--no-proxy-server']});
   try {
@@ -57,7 +143,11 @@ async function inspectRow(page, key) {
             const response = await page.request.get(origin + '/fixture/entries');
             assert(response.ok());
             const ring = await response.json();
-            assert.equal(ring.length, 8);
+            const expectedResponse = await page.request.get(origin + '/fixture/expected');
+            assert(expectedResponse.ok());
+            const expected = await expectedResponse.json();
+            assert.equal(ring.length, expected.length);
+            assert(ring.length > 8, 'Phase 2 fixture was not included');
             await page.goto(origin + '/s/self?mode=' + mode + '&lang=' + lang + '&theme=' + theme, {waitUntil: 'domcontentloaded'});
             await page.locator('#grid:not([inert])').waitFor();
             await page.locator('#r-entries ' + capsule).first().waitFor();
@@ -87,7 +177,11 @@ async function inspectRow(page, key) {
             const ordinary = page.locator('[data-entry="' + ring[7].Name + '"]');
             assert.equal(await ordinary.locator(capsule).count(), 0);
             assert.equal(await ordinary.locator('.bub').textContent(), 'ordinary neighboring user message');
-            assert.equal(await page.locator('#r-entries [data-entry]').count(), 8, 'one stream key per retained entry');
+            const userBackground = await ordinary.locator('.bub').evaluate(n => getComputedStyle(n).backgroundColor);
+            for (let i = 8; i < ring.length; i++) {
+              await checkProjection(page, ring[i].Name, expected[i], labels, userBackground);
+            }
+            assert.equal(await page.locator('#r-entries [data-entry]').count(), ring.length, 'one stream key per retained entry');
             assert.deepEqual(errors, [], 'page boot errors');
             console.log('delivered messages: ' + mode + '/' + lang + '/' + theme + ' passed');
           } finally {
