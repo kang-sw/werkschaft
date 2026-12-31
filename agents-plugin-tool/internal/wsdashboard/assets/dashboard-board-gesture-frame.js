@@ -64,10 +64,14 @@ function measureFrame() {
   }
   m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD + replyH,
     minBoardHeight: replyH ? viewH - layout.boardOriginY : 0, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
-  if (nextFree && isFree && !hidden && (reindex || remeasure)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
+  // A scheduled read may precede the first card RO delivery. Sample the
+  // newly mounted window once, then consume its normal size batches.
+  var checkMount = false, admission = bottomSettle?.sample && !fromRO;
+  if (admission) bottomSettle.sample = false;
+  if (nextFree && isFree && !hidden && (reindex || remeasure || admission)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
   if (bottomSettle) {
     if (hidden || (flags & SCROLLED)) bottomSettle = null;
-    else settleBottom(bounded);
+    else checkMount = settleBottom(bounded);
   }
   remeasure = false;
   var live = nextFree && isFree && !hidden, hold = held && !jump && !dest && live ? measureHeld() : null;
@@ -102,6 +106,13 @@ function measureFrame() {
     top: sampledTop, viewH, inset, pending, gen, heightCache, jump: flowJump ? null : jump, dest: !jump && dest && live ? dest : null, ended, hold: hold && { index: hold.index, cardY: held.cardY, shift: hold.shift },
     gesturing: mode === GESTURING, nextFree, isFree, mountStart, mountEnd, settled, nodes: list, mounted
   });
+  // Observer frames retain the old mount range. Their normal reconciliation
+  // pass sees newly visible siblings. Never queue work for a stalled mount.
+  if (checkMount) {
+    bottomSettle.reconcile = settled;
+    if (++bottomSettle.mounts >= BOTTOM_MOUNT_LIMIT ||
+        (!settled && !bottomMountPending(frame.visible, keyIndex(jump.key)))) bottomSettle = null;
+  }
   if (flowJump) Object.assign(frame, {
     top: flowTop ?? sampledTop, write: flowTop != null && Math.abs(flowTop - sampledTop) >= EPS,
     behavior: flowJump.smooth ? "smooth" : "instant", force: true, why: flowJump.why || "jump", clearJump: true, armJump: false
@@ -112,7 +123,7 @@ function measureFrame() {
     // A click may have just ended a gesture. Its own scroll echo must not
     // cancel the hydration that click requested.
     mode = READING;
-    bottomSettle = { key: jump.key, revision: nodeByKey.get(jump.key).getAttribute("data-th"), check: true };
+    bottomSettle = { key: jump.key, revision: nodeByKey.get(jump.key).getAttribute("data-th"), check: true, sample: bounded, mounts: 0 };
     dirty |= GEOMETRY;
   }
   if (frame.clearDest) dropDest();

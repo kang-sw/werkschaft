@@ -85,9 +85,22 @@ const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
 const freeBoard = () => !!(region("board") && isFree);
 const remount = () => { phase = MOUNTING; mode = READING; };
 
-// Recheck the mounted card once after navigation. A stub waits for its
-// body and a known load gets one final correction, driven by the existing
-// resize and hydration passes. Never hold the reading line while waiting.
+// A short card can put the reading line in a predecessor. Its placeholder
+// and first frame height both move the landing, even at constant target H.
+// Inspect only the new visible prefix, after vpComputeFrame applies sizes.
+const BOTTOM_MOUNT_LIMIT = 32; // Bound existing geometry passes even if a sibling never reports.
+function bottomMountPending(visible, index) {
+  for (var i = visible.start; i <= visible.end && i < index; i++) {
+    var n = nodes[i];
+    if (vpHas(n, "data-wb-stub-failed") || vpHas(n, "data-wb-residency-paused")) continue;
+    if (vpHas(n, "data-wb-pending-frame") || vpHas(n, "data-wb-stub") ||
+        vpHas(n, "data-wb-virtual") || virtualPostPending.has(n)) return true;
+  }
+  return false;
+}
+
+// One admission, driven by existing resize and hydration passes. A known
+// target load gets one final correction, then yields to the reading line.
 function settleBottom(bounded) {
   var state = bottomSettle, key = state.key, card = nodeByKey.get(key);
   if (!card || key !== selected || card.getAttribute("data-th") !== state.revision ||
@@ -95,8 +108,9 @@ function settleBottom(bounded) {
     bottomSettle = null;
     return;
   }
-  var size = pending.get(key);
+  var size = pending.get(key), checkMount = false;
   if (!state.check && !size && !remeasure) return;
+  if (state.mounts && !pending.size && !remeasure && !state.reconcile) return;
   if (skipsMeasure(card, size?.height)) return;
   // Stub installation can commit before decoration. Check its final DOM
   // once, even if the first measured body has no loading markers yet.
@@ -108,14 +122,16 @@ function settleBottom(bounded) {
       card.querySelector(".wb-history[data-loading], .history-gap[data-loading], .entry-body[data-loading]");
     if (!loading) for (var img of card.querySelectorAll("img[src]")) if (!img.complete) { loading = true; break; }
     if (!state.check && loading) return;
-    state.check = false;
-    if (!loading) bottomSettle = null;
+    if (loading) state.check = false;
+    else if (!bounded || !state.check) bottomSettle = null;
+    else checkMount = true;
   }
   if (bounded && !size) {
     var height = vpElH(card);
     if (height > 0) pending.set(key, { height, gen });
   }
   jump = { key, alignBottom: true, correction: true };
+  return checkMount;
 }
 
 function describeTarget(n, card) {

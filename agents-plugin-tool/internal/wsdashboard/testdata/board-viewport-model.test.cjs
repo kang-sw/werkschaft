@@ -183,6 +183,66 @@ test('bottom selection uses the destination band in scrollport coordinates and l
   assert.equal(bcol.scrollTop, m.targetTopForIndex(4));
 });
 
+test('the admission read measures newly mounted siblings before their first resize delivery', () => {
+  const w = world(20), { ctx: c, nodes, bcol } = w;
+  const vp = c.BoardViewport, m = vp.model(), before = nodes[16];
+  assert.equal(vp.mountedSet().has(before), false);
+  vp.select(nodes[17], { alignBottom: true });
+  assert.equal(vp.mountedSet().has(before), true);
+  vp.recordViewportSizes({ dock: 0 });
+  w.flushMicrotasks();
+  const top = bcol.scrollTop;
+  before.offsetHeight += 135;
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, top + 135);
+  assert.equal(bcol.scrollTop, m.cardBottom(17) - 794);
+  bcol.scrollWrites.length = 0;
+  w.fireCardResize(before, before.offsetHeight);
+  w.flushRaf();
+  assert.deepEqual(bcol.scrollWrites, []);
+});
+
+test('bottom admission follows visible sibling mounts through the last prefix change', () => {
+  const w = world(12), { ctx: c, nodes, bcol } = w;
+  const vp = c.BoardViewport, m = vp.model(), card = nodes[5], before = nodes[4], earlier = nodes[3];
+  card.offsetHeight = 260;
+  for (const n of [before, earlier]) n.setAttribute('data-wb-pending-frame', '1');
+  c.doc.elementsFromPoint = () => [before];
+  vp.select(card, { alignBottom: true });
+  w.fireCardResize(card, 260);
+  w.fireCardResize(before, 540);
+  w.flushRaf();
+  assert.equal(vp.windowInfo().visStart, 4);
+  assert.equal(bcol.scrollTop, m.cardBottom(5) - 794);
+  bcol.scrollWrites.length = 0;
+
+  // Replacing a frame placeholder shrinks its card before the frame
+  // supplies a height. The next predecessor then enters the visible band.
+  w.fireCardResize(before, 32);
+  w.flushMicrotasks();
+  assert.equal(bcol.scrollTop, m.cardBottom(5) - 794);
+  w.flushRaf();
+  assert.ok(vp.windowInfo().visStart <= 3);
+  before.removeAttribute('data-wb-pending-frame');
+  w.fireCardResize(before, 77);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, m.cardBottom(5) - 794);
+  const frames = vp.beginUpdate('frames');
+  earlier.removeAttribute('data-wb-pending-frame');
+  earlier.offsetHeight += 135;
+  vp.commitUpdate(frames);
+  w.flushRaf();
+  assert.equal(m.heights[5], 260);
+  assert.equal(bcol.scrollTop, m.cardBottom(5) - 794);
+  assert.equal(bcol.scrollWrites.length, 3);
+  const final = bcol.scrollTop;
+  w.fireCardResize(card, 440);
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, final, 'later growth belongs to the center anchor');
+  assert.equal(w.timers.size, 0);
+  assert.equal(w.rafs.length, 0);
+});
+
 test('late target observation lands once and hands the real center anchor back to the reader', () => {
   const w = world(12), { ctx: c, bcol, nodes } = w;
   const vp = c.BoardViewport, m = vp.model(), card = nodes[4];
