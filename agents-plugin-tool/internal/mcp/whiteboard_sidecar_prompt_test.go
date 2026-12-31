@@ -420,7 +420,7 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lead, err := fs.ReadFile(resources, "lead-workflow-manual/whiteboard-execute.md")
+	lead, err := (&Server{}).executeGuide(resources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,6 +512,13 @@ func TestWhiteboardTopicSplittingRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(p string) string {
+		if p == "lead-workflow-manual/whiteboard-execute.md" {
+			guide, err := (&Server{}).executeGuide(resources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return guide
+		}
 		b, err := fs.ReadFile(resources, p)
 		if err != nil {
 			t.Fatal(err)
@@ -555,6 +562,13 @@ func TestWhiteboardStateTicketHygieneRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(p string) string {
+		if p == "lead-workflow-manual/whiteboard-execute.md" {
+			guide, err := (&Server{}).executeGuide(resources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return guide
+		}
 		b, err := fs.ReadFile(resources, p)
 		if err != nil {
 			t.Fatal(err)

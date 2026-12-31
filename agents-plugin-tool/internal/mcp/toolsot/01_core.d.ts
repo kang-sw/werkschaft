@@ -49,7 +49,7 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Call directly before a task or step for rules, tool signatures and notes. Follow rules_verbatim, then execute via ws/do using schemas_verbatim in a separate call; [direct] tools require top-level calls. Re-call if truncated, deferred_rule_ids or deferred_tools is set. BLOCK/REDIRECT unlocks nothing; obey situational_note. Set force_redeliver when prior rules are missing.
+   * Call directly before a task or step for rules, signatures and notes. Responses <=4 KiB arrive inline. For a payload_path manifest, read every page before acting via ws/do ws.fs_read (workers may use direct ws/fs.read) with the literal absolute payload_path, format:"json" and max_bytes:4096. Read one page per call, passing exact next_offset as offset and next_byte_offset as byte_offset (missing values default to 0) until truncated is false. Never repeat prepare for paging. Follow rules_verbatim and notes, then use schemas_verbatim via ws/do in a separate call. [direct] tools require top-level calls. BLOCK/REDIRECT unlocks nothing. Obey situational_note. Set force_redeliver when prior rules are missing.
    * @returnsGo mcp.PrepareResponse
    * @tier 0
    * @brief Get the rules and tools for your next step.

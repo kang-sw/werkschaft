@@ -45,11 +45,15 @@ func (s *Server) prepareListingFor(key string, entry sessionEntry, found bool) (
 	if !state.enforce {
 		return prepareListingProjection{}, false
 	}
+	// A latched display projection cannot restore missing live capabilities.
+	snapshot := s.livePrepareEligibilitySnapshot(key, entry, found)
+	if s.prepareCapabilityDiagnostic(snapshot) != "" {
+		return prepareListingProjection{}, false
+	}
 	own := key == s.connectionSessionKey()
 	if own && state.connection != nil && state.connectionKey == key {
 		return *state.connection, true
 	}
-	snapshot := s.livePrepareEligibilitySnapshot(key, entry, found)
 	// Shared keyed renders may inspect an isolated helper after a lead. Its
 	// proven profile preserves the helper's preexisting narrow workflow.
 	if s.prepareExemptConnection(snapshot) || s.codeModeBypassConnection() || s.codeModeBypassEntry(snapshot.entry) {

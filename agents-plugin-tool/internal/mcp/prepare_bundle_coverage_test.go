@@ -39,6 +39,7 @@ func TestPreparePaletteBundleCoverage(t *testing.T) {
 					authority = wsfs.AuthorityReadOnly
 				}
 				s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: authority}
+				bindPrepareTestCapabilities(t, s, key)
 				s.conversation = "palette-coverage"
 				s.execCutover = wsagent.BackendClaude
 				s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }

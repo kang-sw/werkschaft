@@ -22,6 +22,7 @@ func TestPrepareCorePromptWordBudgetAndAnchors(t *testing.T) {
 		t.Run(variant.name, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
 			key := f.hosted
+			bindPrepareTestCapabilities(t, s, key)
 			enableCatalogMode(t, s, key)
 			setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 			if variant.all {
@@ -51,6 +52,11 @@ func TestPrepareCorePromptWordBudgetAndAnchors(t *testing.T) {
 				t.Fatalf("rendered body has %d words, want 500–800:\n%s", words, body)
 			} else {
 				t.Logf("rendered body: %d words", words)
+			}
+			for _, token := range []string{"ws.fs_read", "payload_path", `format:"json"`, "max_bytes:4096", "next_offset", "next_byte_offset", "byte_offset"} {
+				if !strings.Contains(body, token) {
+					t.Errorf("manifest read contract missing %q", token)
+				}
 			}
 			body, err = s.finishManualBody(body, key, s.root, false, skeptical, nil, true)
 			if err != nil {
@@ -118,8 +124,9 @@ func TestPrepareCorePromptPeersTrigger(t *testing.T) {
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			s, key := doTestServer(t)
+			bindPrepareTestCapabilities(t, s, key)
 			// doTestServer demands an empty allowlist; narrow it afterwards.
-			t.Setenv(envAllowedTools, variant.allowed)
+			t.Setenv(envAllowedTools, variant.allowed+",fs.read")
 			enableCatalogMode(t, s, key)
 			setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 			for _, args := range []map[string]any{
@@ -147,6 +154,7 @@ func TestPrepareCorePromptPeersTrigger(t *testing.T) {
 
 func TestPrepareCorePromptLanguageAndPersistedOverride(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	setPrepareConfig(t, s, key, wsconfig.ItemWorkflowLang, "Korean")
@@ -169,6 +177,7 @@ func TestPrepareCorePromptLanguageAndPersistedOverride(t *testing.T) {
 
 func TestPrepareCorePromptCanonicalReadAndPalette(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	root, err := s.resolveRsrcRoot("")
@@ -199,6 +208,7 @@ func TestPrepareCorePromptLegacyModes(t *testing.T) {
 	for _, mode := range []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, "degraded"} {
 		t.Run(mode, func(t *testing.T) {
 			s, key := doTestServer(t)
+			bindPrepareTestCapabilities(t, s, key)
 			enableCatalogMode(t, s, key)
 			configured := mode
 			if mode == "degraded" {
@@ -240,6 +250,7 @@ func TestPrepareCorePromptWorkspaceModes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		bindPrepareTestCapabilities(t, s, key)
 		if s.effectivePrepareMode(key) != PrepareModeEnforce {
 			t.Fatal("fixture did not activate enforce")
 		}
@@ -258,6 +269,7 @@ func TestPrepareCorePromptWorkspaceModes(t *testing.T) {
 	})
 	t.Run("fresh-git", func(t *testing.T) {
 		s, key := doTestServer(t)
+		bindPrepareTestCapabilities(t, s, key)
 		enableCatalogMode(t, s, key)
 		setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 		if s.effectivePrepareMode(freshBootstrapKey) != PrepareModeEnforce {
@@ -271,4 +283,26 @@ func TestPrepareCorePromptWorkspaceModes(t *testing.T) {
 			t.Fatal("fresh Git render did not select the core exactly once")
 		}
 	})
+}
+
+func TestPrepareCorePromptHybridToolContract(t *testing.T) {
+	tool, ok := generatedToolDefByName("prepare")
+	if !ok {
+		t.Fatal("prepare tool missing")
+	}
+	for _, token := range []string{"ws/do", "ws.fs_read", "ws/fs.read", "payload_path", `format:"json"`, "max_bytes:4096", "next_offset", "next_byte_offset", "byte_offset"} {
+		if !strings.Contains(tool["description"].(string), token) {
+			t.Errorf("prepare tool read contract missing %q", token)
+		}
+	}
+	schema := toolInputSchema("prepare")
+	properties := schema["properties"].(map[string]any)
+	if step, ok := properties["step"].(map[string]string); !ok || step["type"] != "string" {
+		t.Fatal("optional step input missing")
+	}
+	for _, required := range schema["required"].([]string) {
+		if required == "step" {
+			t.Fatal("step must remain optional")
+		}
+	}
 }

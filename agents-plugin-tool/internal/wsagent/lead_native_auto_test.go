@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -402,15 +403,16 @@ func TestNativeAutoRejoinUsesEffectiveLaunchProjection(t *testing.T) {
 	}
 	setWorkflowMode(t, h.opts.Config, wsconfig.ScopeGlobal, string(desiredMode))
 	type observed struct {
-		rec  Record
-		mode wsflowmode.ModeID
+		rec     Record
+		mode    wsflowmode.ModeID
+		scratch wsfs.ScratchBinding
 	}
 	seen := make(chan observed, 1)
-	h.opts.LeadNativeAutoAllowedToolsWithMode = func(b, root, key string, rec Record, mode wsflowmode.ModeID) ([]string, error) {
+	h.opts.LeadNativeAutoAllowedToolsWithMode = func(b, root, key string, rec Record, mode wsflowmode.ModeID, scratch wsfs.ScratchBinding) ([]string, error) {
 		if b != launch.Backend || root != launch.workDir() || key != launch.WSKey {
 			return nil, errors.New("incorrect resolver identity")
 		}
-		seen <- observed{rec, mode}
+		seen <- observed{rec, mode, scratch}
 		return slices.Clone(nativeAutoTestRules), nil
 	}
 	h.restart()
@@ -432,6 +434,9 @@ func TestNativeAutoRejoinUsesEffectiveLaunchProjection(t *testing.T) {
 	}
 	if got.rec.HolderID != holder || got.rec.HostPID != launch.HostPID || got.rec.ReplyID != id || got.rec.WSKey != launch.WSKey {
 		t.Error("projection lost holder/session identity")
+	}
+	if !got.scratch.Enabled() || got.scratch != h.runner.scratchBinding(launch) {
+		t.Fatalf("rejoin projection lost daemon scratch binding: %+v", got.scratch)
 	}
 	nativeAutoAssertExecPosture(t, h, id)
 }
@@ -476,7 +481,7 @@ func TestNativeAutoRejoinSnapshotPolicyInputs(t *testing.T) {
 			})
 			// Every effective input influences this fixture's actual launch allowlist.
 			// A stale cutover binding must instead normalize to false.
-			h.opts.LeadNativeAutoAllowedToolsWithMode = func(_, _, _ string, r Record, mode wsflowmode.ModeID) ([]string, error) {
+			h.opts.LeadNativeAutoAllowedToolsWithMode = func(_, _, _ string, r Record, mode wsflowmode.ModeID, _ wsfs.ScratchBinding) ([]string, error) {
 				same := r.DashboardControlAccess == launch.MCPDashboardControl && r.ConvHistoryAccess == launch.MCPConvHistoryAccess &&
 					slices.Equal(r.ExtChatAccess, launch.MCPExtChatAccess) && r.ComputerUseAccess == launch.MCPComputerUseAccess &&
 					r.ComputerUseRemoteAccess == launch.MCPComputerUseRemoteAccess && mode == appliedWorkflowMode(launch) &&

@@ -162,6 +162,19 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	// Effective-mode evaluation primes the connection's forwarding latch.
 	// Install all legacy facts first, including worker forwarding, before
 	// either launch strategy or optional exposure evaluates effective mode.
+	if exposure := render.PrepareExposure; exposure != nil {
+		// Scratch is trusted launch/restore capability in every mode. Keep
+		// legacy read/write/approval rendering until enforce is established.
+		binding := wsfs.FileWriteSession{}
+		if s.fileWrites != nil {
+			binding = *s.fileWrites
+		}
+		binding.Scratch = wsfs.ScratchBinding{}
+		if exposure.FileWrites != nil {
+			binding.Scratch = exposure.FileWrites.Scratch
+		}
+		s.fileWrites = &binding
+	}
 	if (render.ApprovalStrategy != "" || render.PrepareExposure != nil) && s.effectivePrepareMode(key) == PrepareModeEnforce {
 		s.approvalStrategy = func() string { return string(render.ApprovalStrategy) }
 		if exposure := render.PrepareExposure; exposure != nil {

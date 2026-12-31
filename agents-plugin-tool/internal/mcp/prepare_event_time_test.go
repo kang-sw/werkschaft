@@ -38,6 +38,7 @@ func TestPrepareEventTimeAndActiveNotesManualState(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				s, key := doTestServer(t)
+				bindPrepareTestCapabilities(t, s, key)
 				enableCatalogMode(t, s, key)
 				setPrepareMode(t, s, key, mode, wsconfig.ScopeGlobal)
 				if degraded {
@@ -97,6 +98,7 @@ func TestPrepareEventTimeSweepHint(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				s, key := doTestServer(t)
+				bindPrepareTestCapabilities(t, s, key)
 				enableCatalogMode(t, s, key)
 				setPrepareMode(t, s, key, mode, wsconfig.ScopeGlobal)
 				if degraded {
@@ -148,6 +150,7 @@ func TestPrepareEventTimeAndActiveNotesRestartRestore(t *testing.T) {
 					if worker {
 						key = f.child
 					}
+					bindPrepareTestCapabilities(t, s, key)
 					enableCatalogMode(t, s, key)
 					setPrepareMode(t, s, key, mode, wsconfig.ScopeGlobal)
 					if degraded {
@@ -158,7 +161,8 @@ func TestPrepareEventTimeAndActiveNotesRestartRestore(t *testing.T) {
 						t.Fatal(err)
 					}
 					before := mustPrepareLedger(t, s.sessions, key)
-					render := HostedRender{Harness: wsagent.BackendClaude, Records: f.records, Worker: worker}
+					render := HostedRender{Harness: wsagent.BackendClaude, Records: f.records, Worker: worker,
+						Conversation: s.conversation, FileWrites: s.fileWrites, NativeReadsRemoved: true}
 					bundle, err := RenderHostedRestoreBundle(s.environ(), s.root, render, key, string(wsagent.RestoreRestart), nil)
 					if err != nil {
 						t.Fatal(err)
@@ -197,7 +201,8 @@ func TestPrepareEventTimeAndActiveNotesGraceCutover(t *testing.T) {
 			seedPrepareEventNotes(t, r.s)
 			assertPrepareConfirmed(t, r.s.sessions, r.key, false, true)
 			if cause == "compaction" {
-				if _, err := RenderHostedRestoreBundle(r.s.environ(), r.s.root, HostedRender{Harness: wsagent.BackendClaude, CompactionRestoreToken: "fixture-cutover"}, r.key, cause, nil); err != nil {
+				if _, err := RenderHostedRestoreBundle(r.s.environ(), r.s.root, HostedRender{Harness: wsagent.BackendClaude, CompactionRestoreToken: "fixture-cutover",
+					Conversation: r.s.conversation, FileWrites: r.s.fileWrites, NativeReadsRemoved: true}, r.key, cause, nil); err != nil {
 					t.Fatal(err)
 				}
 			} else {

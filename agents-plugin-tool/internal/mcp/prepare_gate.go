@@ -60,7 +60,7 @@ func (s *Server) prepareGate(name string, args map[string]any, key string, entry
 		modeKey = s.connectionSessionKey()
 		modeEntry, modeFound = sessionEntry{}, false
 	}
-	// Reuse prepareListed's generation-aware memo. The off path adds no config,
+	// Reuse prepareConfiguredListed's generation-aware memo. The off path adds no config,
 	// profile, ledger or daemon read after the connection's first resolution.
 	s.codeCatalog.mu.RLock()
 	memo, cached := s.codeCatalog.prepareModes[strings.TrimSpace(modeKey)]
@@ -105,11 +105,30 @@ func (s *Server) prepareGate(name string, args map[string]any, key string, entry
 	if !found {
 		return fmt.Sprintf("prepare_identity_required: %s requires a known session_key; call workflow_manual or ferrule to obtain one, or supply your session_key.", name), ""
 	}
-	if prepareBaseline(name, snapshot.ck.TopLevelLead, snapshot.ck.ReadOnly) ||
-		name == "mailbox.send" && opts.doInner && s.prepareReportingExempt(snapshot) {
+	baseline := prepareBaseline(name, snapshot.ck.TopLevelLead, snapshot.ck.ReadOnly) ||
+		name == "mailbox.send" && opts.doInner && s.prepareReportingExempt(snapshot)
+	var ledger prepareGateLedger
+	ledgerLoaded := false
+	if name == "fs.read" && !opts.callInner && !baseline {
+		// Read U only to avoid filesystem probes for already admitted reads.
+		// Neither U nor a ledger error decides admission before the narrow
+		// exception; E and caller identity have already been checked above.
+		ledger = s.prepareLedgerForGate(key, opts)
+		ledgerLoaded = true
+		if (ledger.err != nil || !slices.Contains(ledger.unlocked, name)) &&
+			s.prepareSpillReadPath(opts.splitGuardArguments(args)["path"]) {
+			if opts.prepareReadExempt != nil {
+				*opts.prepareReadExempt = true
+			}
+			return "", ""
+		}
+	}
+	if baseline {
 		return "", ""
 	}
-	ledger := s.prepareLedgerForGate(key, opts)
+	if !ledgerLoaded {
+		ledger = s.prepareLedgerForGate(key, opts)
+	}
 	if ledger.err != nil {
 		// Do not include the underlying decoder error: it can contain a key or
 		// raw stored data, and cannot be repaired by unlocking this tool.
@@ -120,6 +139,9 @@ func (s *Server) prepareGate(name string, args map[string]any, key string, entry
 	}
 	if mode == PrepareModeWarn || !ledger.confirmed {
 		return "", fmt.Sprintf("prepare_warning: %s has not been prepared; call %s/prepare with an intent before using this tool.", name, s.runtimeNamespace())
+	}
+	if name == "fs.read" && !opts.callInner {
+		return "prepare_locked: " + s.prepareSpillReadAdvice(), ""
 	}
 	return fmt.Sprintf("prepare_locked: %s is locked; call %s/prepare with an intent to unlock it first.", name, s.runtimeNamespace()), ""
 }

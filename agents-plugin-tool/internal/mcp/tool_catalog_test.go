@@ -398,6 +398,11 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		f.server.userCommands = func() UserCommandHost { return commands }
 		f.server.descriptorResolved = true
 		f.server.descriptor = connectionDescriptor{callFallback: true}
+		enableCatalogMode(t, f.server, f.key)
+		bindPrepareTestScratch(t, f.server, f.key)
+		if entry, found := f.server.lookupSession(f.key); !found || f.server.fsReadDirectForRole(entry) || !f.server.fsReadInnerForRole(entry) {
+			t.Fatal("hosted lead must admit fs.read through ws/do only")
+		}
 		fullLead := f.server.callDiscoveryTools(f.key, sessionEntry{scope: roleLead, root: f.root}, true)
 
 		for _, tc := range []struct {
@@ -468,7 +473,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
 		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
 		board, _, _ = strings.Cut(board, "\n  }")
-		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; info?: string[]; report?: string; board_index?: Record<string, unknown> };"
+		const signature = "function execute(args: { intents: Record<string, string>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; info?: string[]; report?: string; board_index?: Record<string, unknown> };"
 		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
 			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
 		}
@@ -1002,6 +1007,13 @@ func TestWhiteboardExecutorCatalog(t *testing.T) {
 		}
 		if detail.Name != whiteboardExecuteTool {
 			continue
+		}
+		schema := tool["inputSchema"].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		intents := properties["intents"].(map[string]any)
+		additional := catalogSchemaMap(intents["additionalProperties"])
+		if intents["type"] != "object" || additional["type"] != "string" {
+			t.Fatalf("execute intents must map keys to strings: %v", intents)
 		}
 		wire, surface, err := maxToolSchemaDefinitionSize(tool)
 		if err != nil || wire > toolSchemaByteCap || detail.Tier != ToolTierCore || len(detail.Brief) > 80 {

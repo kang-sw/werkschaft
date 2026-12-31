@@ -52,8 +52,8 @@ func TestPrepareCoreRemovedRulesReachable(t *testing.T) {
 			t.Fatalf("canonical palette lost rule %s", id)
 		}
 	}
-	// Each removed part/chunk is requested separately so budget truncation
-	// cannot hide a missing rule. Every part must match the independently
+	// Each removed part is requested separately to exercise inline and spill
+	// delivery. Every part must match the independently
 	// finished canonical manual and the actual wire response. Untransformed
 	// procedures must additionally match the raw canonical playbook.read.
 	checked := 0
@@ -69,11 +69,7 @@ func TestPrepareCoreRemovedRulesReachable(t *testing.T) {
 		if !strings.Contains(finished, part.Text) {
 			t.Fatalf("palette part %s is not verbatim in the finished canonical manual", id)
 		}
-		parent := part.ParentID
-		if parent == "" {
-			parent = id
-		}
-		if !finalizedParts[parent] && !strings.Contains(canonical, part.Text) {
+		if !finalizedParts[id] && !strings.Contains(canonical, part.Text) {
 			t.Fatalf("palette part %s is not verbatim in the canonical read", id)
 		}
 		reply, err := json.Marshal(PrepareSelectorOutput{IntentStatus: PrepareIntentAllow, RuleIDs: []string{id}, StepBundleIDs: []string{}, UnlockTools: []string{}})

@@ -16,12 +16,13 @@ func TestPrepareCorePromptAllEligibleVariants(t *testing.T) {
 			t.Run(fmt.Sprintf("sidecar=%t/cards-only=%t", sidecar, cardsOnly), func(t *testing.T) {
 				s, f := hostedBackendConnection(t, wsagent.BackendClaude, wsagent.BuiltinBackendRegistrations())
 				key := f.hosted
+				bindPrepareTestCapabilities(t, s, key)
 				// Trusted discovery names this open hosted lead. No forged key or
 				// unbound conversation can make the command family eligible.
 				host := &userCommandTestHost{leads: map[string]bool{s.conversation: true}}
 				s.userCommandsDiscovery = func() UserCommandHost { return host }
 				s.userCommands = func() UserCommandHost { return host }
-				allowed := "do,prepare,workflow_manual,workflow_state,session.register_user_command"
+				allowed := "do,prepare,fs.read,workflow_manual,workflow_state,session.register_user_command"
 				if !cardsOnly {
 					allowed += ",session.request_hire,session.roster"
 				}

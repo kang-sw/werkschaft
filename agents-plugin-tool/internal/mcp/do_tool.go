@@ -504,6 +504,9 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			// still refuse here; unknown shapes defer to the runtime guard
 			// on actual values.
 			guardArgs := doSplitBaseGuardArgs(canonical, static, site)
+			// The prepare spill-read exception uses this same typed path view:
+			// only LiteralProps proves a final path after spreads/computed keys.
+			// Never infer a dynamic path from doRequest's serialized {} sentinel.
 			// Policy/unknown refusals first, without schema guidance: those
 			// texts carry their own specific direction. A split-base
 			// refusal is likewise schema-free: it surfaces distinctly via
@@ -648,7 +651,8 @@ func formatDoFSReadResult(result *wsdo.Result, trace bool, limits wsdo.Limits, s
 // doSplitBaseGuardArgs builds the typed guard-only argument view for one
 // static site: a clone of the true partial static shape, plus a doUnknown
 // sentinel for each guard-relevant key a dynamic shape cannot prove
-// omitted. It is carried in-process (dispatchOptions.splitGuardArgs) and
+// omitted. The prepare spill-read exception uses the same typed path proof.
+// It is carried in-process (dispatchOptions.splitGuardArgs) and
 // never serialized into the preflight request, so doUnknown survives as a
 // Go value instead of decoding back from JSON as an empty object. A
 // shape whose omission is proven (complete object literal or no argument)

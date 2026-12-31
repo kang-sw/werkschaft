@@ -76,6 +76,6 @@ func (store *sessionStore) confirmPrepareClaim(key string, payload []byte, polic
 		evaluator.workflowModeSpec = source.workflowMode()
 	}
 	snapshot := evaluator.livePrepareEligibilitySnapshot(key, pending.entry, true)
-	mode, _ := evaluator.effectivePrepareModeFor(snapshot, configured)
+	mode, _ := evaluator.preparePolicyModeFor(snapshot, configured)
 	return mode == PrepareModeEnforce, nil
 }

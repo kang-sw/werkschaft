@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 func TestPrepareCatalogPartIDsMatchRenderedParts(t *testing.T) {
-	t.Parallel()
 	var palettes []*PreparePalette
 	registry := map[string]bool{}
 	for _, c := range prepareSessions() {
@@ -24,6 +24,20 @@ func TestPrepareCatalogPartIDsMatchRenderedParts(t *testing.T) {
 		s, key := c.open(t)
 		palettes = append(palettes, mustPreparePalette(t, s, key))
 		maps.Copy(registry, discoveryToolNames(readOnlyTools()))
+	}
+	// Sidecar rules belong to real hosted leads, outside the raw-board matrix.
+	for _, mode := range []wsflowmode.ModeID{wsflowmode.ModeWSFlow, wsflowmode.ModeVanilla} {
+		s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+		s.workflowModeSpec, _ = wsflowmode.Get(mode)
+		s.workflowModePending = false
+		rec, ok := f.records.RecordByReplyID(s.conversation)
+		if !ok {
+			t.Fatal("missing hosted lead record")
+		}
+		rec.BoardSidecarEnabled = true
+		f.records.Set(rec)
+		setPrepareConfig(t, s, f.hosted, wsconfig.ItemWorkflowWhiteboardEnabled, "on")
+		palettes = append(palettes, mustPreparePalette(t, s, f.hosted))
 	}
 	checkRule := func(owner, id string) {
 		if !slices.ContainsFunc(palettes, func(p *PreparePalette) bool { return p.hasRule(id) }) {
@@ -237,6 +251,7 @@ func TestPreparePaletteLeavesKeyUnprepared(t *testing.T) {
 			setPrepareMode(t, minted, key, PrepareModeShadow, wsconfig.ScopeGlobal)
 			s := NewServerWithOptions(ServerOptions{Root: minted.root, Version: "test", WorkflowMode: c.mode, Env: minted.environ()})
 			t.Cleanup(s.Close)
+			bindPrepareTestCapabilities(t, s, key)
 			row := func() string {
 				t.Helper()
 				var out string
@@ -400,8 +415,17 @@ func TestPrepareKeywordRules(t *testing.T) {
 		}
 	}
 	notes := matchPrepareKeywordRules("write a note", "", lead)
-	if !slices.Equal(notes.RuleIDs, []string{"notes-and-agenda"}) || !slices.Equal(notes.UnlockTools, []string{"note.query", "note.write"}) {
+	if !slices.Equal(notes.RuleIDs, []string{"notes-and-agenda"}) ||
+		!slices.Equal(notes.StepBundleIDs, []string{"note-writing"}) ||
+		!slices.Equal(notes.UnlockTools, []string{"note.query"}) {
 		t.Errorf("note hints = %+v", notes)
+	}
+	noteTools := slices.Clone(notes.UnlockTools)
+	for _, id := range notes.StepBundleIDs {
+		noteTools = append(noteTools, lead.Bundles[id].UnlockTools...)
+	}
+	if !slices.Contains(noteTools, "note.write") {
+		t.Errorf("expanded note hints omit note.write: %v", noteTools)
 	}
 	if got := matchPrepareKeywordRules("write a note about the ticket", "", vanillaWorker); len(got.RuleIDs)+len(got.StepBundleIDs) != 0 || slices.Contains(got.UnlockTools, "note.write") {
 		t.Errorf("vanilla worker hints leave its palette: %+v", got)

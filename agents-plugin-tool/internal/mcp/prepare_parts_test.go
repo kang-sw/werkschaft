@@ -1,12 +1,10 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
@@ -79,17 +77,8 @@ func mustPreparePalette(t *testing.T, s *Server, key string) *PreparePalette {
 	return p
 }
 
-// partText is the full text of a part or of a chunked parent.
-func (p *PreparePalette) partText(id string) string {
-	if part, ok := p.Parts[id]; ok {
-		return part.Text
-	}
-	var b strings.Builder
-	for _, chunk := range p.ParentChunks[id] {
-		b.WriteString(p.Parts[chunk].Text)
-	}
-	return b.String()
-}
+// partText is the full text of one rendered part.
+func (p *PreparePalette) partText(id string) string { return p.Parts[id].Text }
 
 func stripPreparePartMarkers(body string) string {
 	var b strings.Builder
@@ -163,13 +152,10 @@ func TestPrepareCollectorKeepsManualBytes(t *testing.T) {
 	}
 }
 
-// manualTexts maps each workflow manual part or chunked parent to its text.
+// manualTexts maps each workflow manual part to its text.
 func (p *PreparePalette) manualTexts() map[string]string {
 	out := map[string]string{}
 	for _, id := range p.PartOrder {
-		if parent := p.Parts[id].ParentID; parent != "" {
-			id = parent
-		}
 		if !strings.Contains(id, "#") {
 			out[id] = p.partText(id)
 		}
@@ -188,10 +174,6 @@ func TestPreparePlaybookSectionsAreVerbatim(t *testing.T) {
 		rest, sections := body, 0
 		var last string
 		for _, id := range p.PartOrder {
-			part := p.Parts[id]
-			if part.ParentID != "" {
-				id = part.ParentID
-			}
 			if !strings.HasPrefix(id, name+"#") || id == last {
 				continue
 			}
@@ -226,60 +208,22 @@ func TestPrepareSplitPlaybookSections(t *testing.T) {
 	}
 }
 
-func TestPrepareChunksConcatenateByteForByte(t *testing.T) {
+func TestPreparePartsRetainWholeText(t *testing.T) {
 	t.Parallel()
-	const limit = PreparePartChunkByteCap
-	cases := map[string]string{
-		"short":      "one line",
-		"exact":      strings.Repeat("x", limit),
-		"paragraphs": strings.Repeat(strings.Repeat("word ", 180)+"\n\n", 20),
-		"list":       "intro\n" + strings.Repeat("- "+strings.Repeat("item ", 120)+"\n  more\n", 30),
-		"lines":      strings.Repeat(strings.Repeat("y", 700)+"\n", 40),
-		"long line":  strings.Repeat("한글🙂a", 3000),
-		"early gap":  "a\n\n" + strings.Repeat("z", 3*limit),
+	text := strings.Repeat("한글🙂a", 3000) + "\n````\nlast\n"
+	p := prepareTestPalette(0, 0)
+	p.addPart("big", text)
+	p.addPart("big", "ignored duplicate")
+	if len(p.Parts) != 1 || !p.hasRule("big") || p.hasRule("big.1") || p.partText("big") != text {
+		t.Fatal("whole part changed or split")
 	}
-	for name, text := range cases {
-		chunks := chunkPrepareText(text, limit)
-		if got := strings.Join(chunks, ""); got != text {
-			t.Errorf("%s: chunks do not reproduce the text", name)
-		}
-		for i, chunk := range chunks {
-			if len(chunk) == 0 || len(chunk) > limit || !utf8.ValidString(chunk) {
-				t.Errorf("%s: chunk %d has %d bytes, valid UTF-8 = %t", name, i+1, len(chunk), utf8.ValidString(chunk))
-			}
-		}
-		if (len(text) <= limit) != (len(chunks) == 1) {
-			t.Errorf("%s: %d bytes in %d chunks", name, len(text), len(chunks))
-		}
-	}
-	for _, chunk := range chunkPrepareText(cases["paragraphs"], limit)[:3] {
-		if !strings.HasSuffix(chunk, "\n\n") {
-			t.Error("a paragraph chunk ends inside a paragraph")
-		}
-	}
-	for _, chunk := range chunkPrepareText(cases["list"], limit)[1:] {
-		if !strings.HasPrefix(chunk, "- ") {
-			t.Error("a list chunk starts inside an item")
-		}
-	}
-
-	p := &PreparePalette{Parts: map[string]PreparePart{}, ParentChunks: map[string][]string{}}
-	p.addPart("big", cases["long line"])
-	p.addPart("big", "a second part under the same ID")
-	if p.partText("big") != cases["long line"] {
-		t.Error("palette chunks do not reproduce the part")
-	}
-	if _, ok := p.Parts["big"]; ok || !p.hasRule("big") || !p.hasRule("big.1") || p.hasRule("big.99") {
-		t.Error("a chunked part must resolve by parent and chunk ID only")
-	}
-	for i, id := range p.ParentChunks["big"] {
-		if part := p.Parts[id]; id != fmt.Sprintf("big.%d", i+1) || part.ParentID != "big" || part.Hash != prepareContentHash(part.Text) || part.ByteLen != len(part.Text) {
-			t.Errorf("chunk %d = %s %+v", i+1, id, part)
-		}
+	part := p.Parts["big"]
+	if part.Hash != prepareContentHash(text) || part.ByteLen != len(text) {
+		t.Fatal("part metadata changed")
 	}
 }
 
-func TestPrepareAllRenderedPartsFitBudget(t *testing.T) {
+func TestPrepareAllRenderedPartsDeliverVerbatim(t *testing.T) {
 	t.Parallel()
 	for _, c := range prepareSessions() {
 		t.Run(c.String(), func(t *testing.T) {
@@ -291,23 +235,16 @@ func TestPrepareAllRenderedPartsFitBudget(t *testing.T) {
 			}
 			for _, id := range p.PartOrder {
 				part := p.Parts[id]
-				if part.ByteLen != len(part.Text) || part.ByteLen > PreparePartChunkByteCap || strings.TrimSpace(part.Text) == "" {
+				if part.ByteLen != len(part.Text) || strings.TrimSpace(part.Text) == "" {
 					t.Errorf("%s: ByteLen %d, text %d bytes", id, part.ByteLen, len(part.Text))
 				}
 				if strings.Contains(part.Text, "\x00") || strings.Contains(part.Text, key) {
 					t.Errorf("%s carries a part marker or the session key", id)
 				}
-				reply, err := json.Marshal(PrepareResponse{IntentStatus: PrepareIntentAllow, RulesVerbatim: []PrepareRuleVerbatim{{ID: id, Text: part.Text}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(reply) > PrepareResponseByteCap {
-					t.Errorf("%s: a reply with this part alone is %d bytes", id, len(reply))
-				}
-			}
-			for parent, chunks := range p.ParentChunks {
-				if len(chunks) < 2 {
-					t.Errorf("%s has %d chunks", parent, len(chunks))
+				ledger := newPrepareLedger(0, "")
+				resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: prepareAllow([]string{id}, nil)})
+				if len(resp.RulesVerbatim) != 1 || resp.RulesVerbatim[0].ID != id || resp.RulesVerbatim[0].Text != part.Text {
+					t.Fatalf("%s was not delivered verbatim", id)
 				}
 			}
 		})

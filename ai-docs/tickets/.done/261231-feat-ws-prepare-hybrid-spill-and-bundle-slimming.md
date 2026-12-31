@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: b81d70d318ca450e
 sage-review-completeness-reviewed: b81d70d318ca450e
 promoted: 2026-12-31
+completed: 2027-01-01
 ---
 
 # ws/prepare Hybrid 4 KiB File Spill, Bundle Slimming, and whiteboard.execute Schema Cleanup
@@ -136,6 +137,13 @@ Both contradiction-candidates are explicitly superseded by `(10865)` under the O
 - Confirm `agents-plugin-wsflow/rsrc/manifest.json` hashes and `prepare_core_prompt_test.go` / `prepare_core_reachability_test.go` pass, and read-only intents no longer pull write/mutation/compact tools.
 - Verify sidecar and raw-board bundle coverage after filtering, distinct split-part IDs in the prepare palette, preservation of full/off-mode concatenated guidance, and the updated topic-splitting/ready-parking assertions (`go test ./internal/mcp -run '^(TestWhiteboardSidecar.*|TestWhiteboardTopicSplittingRules|TestWhiteboardStateTicketHygieneRules|TestPrepareCatalog.*|TestPreparePalette.*)$'`).
 
+### Result (29c00a7e2f) - 2026-12-31
+
+- Split inspection, mutation, note, agenda and compaction bundles. The selector sees eligible rule IDs and tools per bundle. Fallback distinguishes assertions from inspection and negation, including the ordinary verb `compact`.
+- Preserved the full ordered whiteboard guide with three independently rendered wsflow parts. Filtered raw and sidecar bundles retain their eligible tools. The generated `whiteboard.execute.intents` schema documents existing string-only values (T0). The `fs.pipe` baseline is unchanged.
+- Ran `go generate ./internal/mcp`, the Phase 1 MCP selectors including the catalog, TypeScript, sidecar and prepare checks, and the full toolgen and wsdoc package tests. The integrated run passed 699 top-level tests with zero warnings. One wsdoc fallback test skipped because the installed Git supports sparse-checkout check-rules (`tickets_scope_test.go:383`). The independent `TestFSPipeSurfaceLiveMatrix` also passed. The extended package timeout accommodated background execution. Asset verification, legacy guide byte comparison, `go vet ./internal/mcp` and diff checks passed.
+- Full independent review of `c3573090f1..29c00a7e2f` found no Critical or Important issues. Fit noted minor maintenance concerns about the action hint ID prefix, its documentation and the compact rule lookup.
+
 ### Phase 2: Hybrid 4 KiB Scratch-File Spill, Narrow Enforce Read Exemption, and Capability Gating
 
 **Goal:** Deliver `<=4 KiB` `ws/prepare` responses inline and dump `>4 KiB` responses uncapped as a single atomic multiline Markdown scratch file with a compact T0 inline manifest, preserving Top-level Lead two-tool surface, delivery-ledger atomicity, and strict underlying `fs.read` + scratch capability gating.
@@ -179,3 +187,11 @@ Both contradiction-candidates are explicitly superseded by `(10865)` under the O
 - Hosted launch/restore/native-auto callback gate: `go test ./cmd/ws-mcp -run '^TestPrepareLaunchCatalog.*$'`; extend this coverage for valid vs absent scratch bindings, pre-exposure ordering, and legacy render parity. Include the same capable/unavailable matrix across inventory/catalog/`ws/do` admission.
 - Worker/prompt/harness guards: `go test ./internal/wsagent -run '^(TestPrepareWorkerLegacyByteParity|TestPrepareWorkerTrigger.*|TestCommonCodeHasNoHarnessNameBranch)$'` (plus `prepare_core_prompt_test.go` / `prepare_core_reachability_test.go` equivalents).
 - Explicit tests covering: preservation of required empty arrays and generated return shape on spill; selector history retaining actually delivered rule IDs after spill and recording none on persistence failure; distinct missing-capability diagnostics and literal-vs-dynamic read preflight instructions; exact payload reconstruction through direct `format: "json"` line/byte continuation, including verbatim lines over 512 bytes; `<=4 KiB` inline 1-turn path; `>4 KiB` single-shot full dump with 0 deferred/truncated items; Top-level Lead reading own `scratch/<id>/prepare/*.md` via `ws/do` `ws.fs_read` under `enforce` while Lead `tools/list` still omits `ws/fs.read`; read-only worker reading own `prepare/*.md` without extra grants; rejection of traversal/symlink/foreign-scratch/non-prepare paths in preflight and runtime; spill write failure leaving ledger uncommitted; standalone/no-scratch sessions gating `ws/prepare` off (`effectivePrepareMode` → `off`, omitted from `tools/list`, clear diagnostic refusal on direct call) whenever underlying `fs.read` or daemon scratch binding is absent.
+
+### Result (8b2fc28e65) - 2027-01-01
+
+- Complete encoded replies through 4,096 bytes stay inline. Larger replies publish one Markdown file through the shared scratch writer before the ledger commits. The manifest preserves required arrays, and successful selector history keeps the delivered IDs. The independent role limits on notes and rationale remain. The reply size no longer clips rules or drops selected content.
+- Hosted discovery, rendering, restore, native-auto launch and dispatch require eligible reads and verified daemon scratch. The Lead retains its two-tool surface. A literal own-session prepare path works through `ws/do` after eligibility checks and is rechecked at runtime. Worker reads use lossless JSON continuation. Row 160 records T0 compatibility with `v0.57.1`, optional `step`, unchanged `prepare_state` storage and the default `off` mode.
+- `go generate ./internal/mcp` left a clean tree. Package assets, diff checks and `go vet ./internal/mcp ./internal/wsagent ./cmd/ws-mcp` passed. Both phases' integrated MCP selectors, full toolgen/wsfs/wsdoc tests, hosted callbacks, worker parity, harness, testwait and Windows guards passed 832 top-level tests. Two environment checks skipped because the Unix group fixture requires root and this Git supports sparse-checkout check-rules. No ratchet rows changed. The targeted `go test -race ./internal/mcp -run '^(TestPrepare.*|TestDoSpill.*)$'` passed all 196 tests. Zero warnings across final checks.
+- Tests cover 4,095/4,096/4,097 encoded bytes, full Markdown and Unicode pagination, actual history and rollback, denial of foreign, dynamic, linked and noncanonical paths, and unchanged `fs.pipe` admission. The scripted and no-selector V2 runs each covered 32 turns with zero distortions, early unlocks or leaks.
+- Independent full review of `c3573090f1..8b2fc28e65` covered both phases and Row 160. All four large reviewers recorded clean receipts. Fit noted three minor items involving the visibility memo test helper, a stale temporary-file prefix in an unhosted test, and the repeated prepare directory name. The shared writer removes temporary files only after failure.

@@ -12,19 +12,15 @@ import (
 // Core ws/prepare constants governing response budgets, client cap headroom,
 // deterministic fallback bounds, and Phase 2 read-time memory limits.
 const (
-	// PrepareResponseByteCap caps the total JSON-encoded ws/prepare reply body
-	// safely below ~10 KB host MCP tool-result truncation.
-	PrepareResponseByteCap = 8192
-	// PreparePartChunkByteCap caps any single rendered rule part or chunk so it
-	// always fits inside PrepareResponseByteCap with room for the envelope and
-	// schemas.
-	PreparePartChunkByteCap = 5120
+	// PrepareResponseByteCap is the inline JSON threshold. Larger full responses
+	// are persisted as one Markdown payload rather than clipped or deferred.
+	PrepareResponseByteCap = 4096
 	// PrepareClientCapHeadroom reserves budget for deterministic-exhausted
 	// fallback synthesis, ledger persistence, JSON serialization, and transport
 	// overhead before a backend's hard client MCP tool-call cutoff.
 	PrepareClientCapHeadroom = 10 * time.Second
 	// PrepareFallbackMaxTools bounds the conservative tool subset unlocked in
-	// deterministic ALLOW fallback mode.
+	// deterministic ALLOW fallback hints; explicit canonical requests are unbounded.
 	PrepareFallbackMaxTools = 8
 
 	// Phase 2 read-time memory caps (matching wsnote ambient bounds & wsrationale ceiling).
@@ -113,14 +109,12 @@ func (l *PrepareLedger) ensureInitialized() {
 	}
 }
 
-// ClearDelivered clears delivery dedup and pending queues for force_redeliver
+// ClearDelivered clears delivery dedup for force_redeliver
 // without bumping Epoch, clearing UnlockedTools, or resetting runner history.
 func (l *PrepareLedger) ClearDelivered() {
 	l.DeliveredSections = map[string]string{}
 	l.DeliveredSchemas = map[string]string{}
 	l.DeliveredNotes = map[string]string{}
-	l.PendingRuleIDs = nil
-	l.PendingTools = nil
 }
 
 // Clone returns a deep copy safe for independent mutation.
@@ -172,7 +166,7 @@ type PrepareSelectorOutput struct {
 	SituationalNote  string                  `json:"situational_note"`
 }
 
-// PrepareRuleVerbatim is one post-pipeline rendered verbatim rule part or chunk.
+// PrepareRuleVerbatim is one post-pipeline rendered verbatim rule part.
 type PrepareRuleVerbatim struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
@@ -213,15 +207,18 @@ type PrepareResponse struct {
 	Rationale           []PrepareRationaleItem  `json:"rationale,omitempty"`
 	Epoch               int64                   `json:"epoch"`
 	FallbackMode        string                  `json:"fallback_mode,omitempty"`
+	PayloadPath         string                  `json:"payload_path,omitempty"`
+	PayloadBytes        int                     `json:"payload_bytes,omitempty"`
+	PayloadLines        int                     `json:"payload_lines,omitempty"`
+	PayloadSections     []string                `json:"payload_sections,omitempty"`
 }
 
-// PreparePart is one addressable post-pipeline rendered manual/playbook part or chunk.
+// PreparePart is one addressable post-pipeline rendered manual/playbook part.
 type PreparePart struct {
-	ID       string
-	ParentID string
-	Text     string
-	Hash     string
-	ByteLen  int
+	ID      string
+	Text    string
+	Hash    string
+	ByteLen int
 }
 
 // PrepareToolEntry is one mode-authorized tool and its verbatim TS declaration.
@@ -261,6 +258,7 @@ type PrepareKeywordRule struct {
 	RuleIDs       []string
 	StepBundleIDs []string
 	UnlockTools   []string
+	Action        bool
 	Block         bool
 	BlockReason   string
 }
@@ -268,17 +266,16 @@ type PrepareKeywordRule struct {
 // PreparePalette is the calling session's dynamically scoped universe of
 // selectable rule parts, step bundles, tools, and authorized visible notes.
 type PreparePalette struct {
-	Mode         string
-	IsLead       bool
-	Authority    string
-	Parts        map[string]PreparePart
-	PartOrder    []string
-	ParentChunks map[string][]string
-	Bundles      map[string]PrepareStepBundle
-	BundleOrder  []string
-	Tools        map[string]PrepareToolEntry
-	ToolOrder    []string
-	Notes        []PrepareNoteIndexEntry
+	Mode        string
+	IsLead      bool
+	Authority   string
+	Parts       map[string]PreparePart
+	PartOrder   []string
+	Bundles     map[string]PrepareStepBundle
+	BundleOrder []string
+	Tools       map[string]PrepareToolEntry
+	ToolOrder   []string
+	Notes       []PrepareNoteIndexEntry
 }
 
 // PrepareAttemptRequest carries one Selector attempt into PrepareAttemptExecutor.

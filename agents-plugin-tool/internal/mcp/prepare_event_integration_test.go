@@ -9,6 +9,7 @@ import (
 
 func TestPrepareEventTimeAndActiveNotesCodeModeStateIdentity(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	enableCatalogMode(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeEnforce, wsconfig.ScopeGlobal)
 	seedPrepareEventNotes(t, s)
@@ -53,6 +54,7 @@ func TestPrepareEventTimeAndActiveNotesCodeModeStateIdentity(t *testing.T) {
 
 func TestPrepareEventTimeAndActiveNotesWarnCapable(t *testing.T) {
 	s, key := doTestServer(t)
+	bindPrepareTestCapabilities(t, s, key)
 	s.env = newProcEnv(append(s.environ(), envAllowedTools+"=do,prepare,workflow_manual,workflow_state,fs.read"))
 	enableCatalogMode(t, s, key)
 	seedPrepareEventNotes(t, s)

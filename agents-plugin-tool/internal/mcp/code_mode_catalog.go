@@ -144,9 +144,14 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		trackerSupport: s.codeCatalog.support[key],
 	}
 	s.codeCatalog.mu.RUnlock()
-	auth.prepare = s.prepareListed(key)
+	auth.prepare = s.prepareConfiguredListed(key)
 	auth.webResearch = s.webResearchListed.Load()
-	return s.codeModeCapabilityKeysFor(key, entry, auth)
+	ck, sk := s.codeModeCapabilityKeysFor(key, entry, auth)
+	if auth.prepare && s.prepareCapabilityDiagnostic(s.prepareEligibilitySnapshotFor(key, entry, found, ck, sk)) != "" {
+		ck.PrepareEnabled, sk.PrepareEnabled = false, false
+		sk.AuthorityKey = stableCodeModeKey(ck)
+	}
+	return ck, sk
 }
 
 // codeModeAuthority is the recovered authority a capability snapshot projects.

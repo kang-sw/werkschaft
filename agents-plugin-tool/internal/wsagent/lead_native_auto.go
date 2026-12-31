@@ -54,7 +54,7 @@ func leadNativeAutoAttestation(holderID string, allowed []string) string {
 // unavailable resolution fails closed without substituting desired policy.
 func (r *Runner) leadNativeAutoAllowedTools(rec Record, mode wsflowmode.ModeID) ([]string, error) {
 	if resolve := r.opts.LeadNativeAutoAllowedToolsWithMode; resolve != nil {
-		return resolve(rec.Backend, rec.workDir(), rec.WSKey, rec, mode)
+		return resolve(rec.Backend, rec.workDir(), rec.WSKey, rec, mode, r.scratchBinding(rec))
 	}
 	if resolve := r.opts.LeadNativeAutoAllowedTools; resolve != nil {
 		return resolve(rec.Backend, rec.workDir(), rec.WSKey, rec)

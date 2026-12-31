@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -25,7 +27,7 @@ import (
 // whose declarations are toolBytes long.
 func prepareTestPalette(tools, toolBytes int, rules ...[2]string) *PreparePalette {
 	p := &PreparePalette{
-		Parts: map[string]PreparePart{}, ParentChunks: map[string][]string{},
+		Parts:   map[string]PreparePart{},
 		Bundles: map[string]PrepareStepBundle{}, Tools: map[string]PrepareToolEntry{},
 	}
 	for _, rule := range rules {
@@ -62,27 +64,37 @@ func injectPrepare(t *testing.T, ledger *PrepareLedger, in prepareInjection) Pre
 	if err != nil {
 		t.Fatal(err)
 	}
+	scratch := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "testroot", ReplyID: "testworker"}
+	resp, err = spillPrepareResponse(resp, scratch, "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
 	checkPrepareResponse(t, resp)
-	return resp
+	return readPrepareTestPayload(t, resp)
 }
 
 func checkPrepareResponse(t *testing.T, resp PrepareResponse) {
 	t.Helper()
 	data := mustMarshalJSON(t, resp)
-	if len(data) > PrepareResponseByteCap {
-		t.Fatalf("reply is %d bytes, over the %d cap", len(data), PrepareResponseByteCap)
+	if resp.PayloadPath == "" && len(data) > PrepareResponseByteCap {
+		t.Fatalf("oversized inline response: %d bytes", len(data))
 	}
-	if !strings.Contains(data, `"notes":[`) {
-		t.Fatalf("notes is not an array: %s", data)
+	for _, field := range []string{"rules_verbatim", "schemas_verbatim", "notes"} {
+		if !strings.Contains(data, `"`+field+`":[`) {
+			t.Fatalf("%s is not an array: %s", field, data)
+		}
+	}
+	if resp.PayloadPath != "" && (len(resp.RulesVerbatim)+len(resp.SchemasVerbatim)+len(resp.Notes)+len(resp.Rationale) != 0) {
+		t.Fatal("manifest contains bulk payload")
 	}
 	var schemas []string
 	for _, schema := range resp.SchemasVerbatim {
 		schemas = append(schemas, schema.Tool)
 	}
-	if !slices.Equal(schemas, resp.UnlockedTools) {
+	if resp.PayloadPath == "" && !slices.Equal(schemas, resp.UnlockedTools) {
 		t.Fatalf("schemas %q do not pair with unlocked tools %q", schemas, resp.UnlockedTools)
 	}
-	if resp.Truncated != (len(resp.DeferredRuleIDs)+len(resp.DeferredTools) > 0) {
+	if resp.Truncated || len(resp.DeferredRuleIDs)+len(resp.DeferredTools) > 0 {
 		t.Fatalf("truncated = %t with deferred %q %q", resp.Truncated, resp.DeferredRuleIDs, resp.DeferredTools)
 	}
 	if resp.IntentStatus != PrepareIntentAllow && len(resp.UnlockedTools) > 0 {
@@ -105,58 +117,24 @@ func expectPrepareIDs(t *testing.T, what string, got []string, want ...string) {
 	}
 }
 
-func TestPrepareBudgetDrainsDeferredAcrossTurns(t *testing.T) {
+func TestPrepareBudgetSingleDelivery(t *testing.T) {
 	t.Parallel()
-	paragraph := strings.Repeat("governing rule text ", 100)
-	big := strings.Repeat(paragraph+"\n\n", 7)
+	big := strings.Repeat("governing rule text ", 700)
 	p := prepareTestPalette(30, 600, [2]string{"big", big}, [2]string{"small", "short rule"})
-	chunks := p.ParentChunks["big"]
-	if len(chunks) < 3 {
-		t.Fatalf("precondition: big has chunks %q", chunks)
-	}
 	ledger := newPrepareLedger(4, "")
-	first := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: prepareAllow([]string{"big", "small"}, p.ToolOrder)})
-	if ids := prepareRuleIDs(first); len(ids) == 0 || ids[0] != "big.1" {
-		t.Fatalf("large signatures crowded out the rules: %q", ids)
+	in := prepareInjection{Palette: p, Selection: prepareAllow([]string{"big", "small"}, p.ToolOrder)}
+	first := injectPrepare(t, &ledger, in)
+	expectPrepareIDs(t, "rules", prepareRuleIDs(first), "big", "small")
+	expectPrepareIDs(t, "tools", first.UnlockedTools, p.ToolOrder...)
+	if first.PayloadPath == "" || first.RulesVerbatim[0].Text != big || first.Epoch != 4 || len(ledger.PendingRuleIDs)+len(ledger.PendingTools) != 0 {
+		t.Fatalf("delivery mismatch: %+v ledger %+v", first, ledger)
 	}
-	if len(first.UnlockedTools) == 0 || len(first.DeferredTools) == 0 || len(first.DeferredRuleIDs) == 0 || !first.Truncated || first.Epoch != 4 {
-		t.Fatalf("unlocked %q, deferred %q %q, truncated %t, epoch %d", first.UnlockedTools, first.DeferredTools, first.DeferredRuleIDs, first.Truncated, first.Epoch)
+	if len(ledger.DeliveredSections) != 2 || len(ledger.DeliveredSchemas) != 30 {
+		t.Fatal("full delivery missing from ledger")
 	}
-	expectPrepareIDs(t, "pending tools", ledger.PendingTools, first.DeferredTools...)
-	expectPrepareIDs(t, "pending rules", ledger.PendingRuleIDs, first.DeferredRuleIDs...)
-	expectPrepareIDs(t, "unlocked", ledger.UnlockedTools, first.UnlockedTools...)
-	if len(ledger.DeliveredSections) != len(first.RulesVerbatim) || len(ledger.DeliveredSchemas) != len(first.SchemasVerbatim) {
-		t.Fatalf("ledger marks more than was sent: %+v", ledger)
-	}
-
-	text := map[string]string{}
-	rules, tools := prepareRuleIDs(first), slices.Clone(first.UnlockedTools)
-	collect := func(resp PrepareResponse) {
-		for _, rule := range resp.RulesVerbatim {
-			text[rule.ID] = rule.Text
-		}
-	}
-	collect(first)
-	for turn := 0; len(ledger.PendingRuleIDs)+len(ledger.PendingTools) > 0; turn++ {
-		if turn > 20 {
-			t.Fatalf("deferred items never drain: %q %q", ledger.PendingRuleIDs, ledger.PendingTools)
-		}
-		resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: prepareAllow(nil, nil)})
-		if len(resp.RulesVerbatim)+len(resp.SchemasVerbatim) == 0 {
-			t.Fatal("a turn delivered nothing while items were deferred")
-		}
-		collect(resp)
-		rules, tools = append(rules, prepareRuleIDs(resp)...), append(tools, resp.UnlockedTools...)
-	}
-	slices.Sort(tools)
-	expectPrepareIDs(t, "all tools", tools, p.ToolOrder...)
-	expectPrepareIDs(t, "chunk order", slices.DeleteFunc(slices.Clone(rules), func(id string) bool { return id == "small" }), chunks...)
-	var joined strings.Builder
-	for _, chunk := range chunks {
-		joined.WriteString(text[chunk])
-	}
-	if joined.String() != big || text["small"] != "short rule" {
-		t.Fatal("delivered chunks do not add up to the rule")
+	second := injectPrepare(t, &ledger, in)
+	if second.PayloadPath != "" || len(second.RulesVerbatim)+len(second.SchemasVerbatim) != 0 {
+		t.Fatalf("repeated delivery: %+v", second)
 	}
 }
 
@@ -173,12 +151,12 @@ func TestPrepareDeferredOrderAndPaletteRecheck(t *testing.T) {
 		{"longer token is another ID", "read r3x and pre-r2", "", "r1"},
 	} {
 		ledger := newPrepareLedger(0, "")
-		ledger.PendingRuleIDs = []string{"r1", "gone", "r2", "r3"}
+		ledger.PendingRuleIDs = []string{"r1.2", "gone", "r2", "r3"}
 		resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: prepareAllow([]string{"r4"}, nil), Intent: tc.intent, Step: tc.step})
-		if ids := prepareRuleIDs(resp); !slices.Equal(ids, []string{tc.want}) {
+		if ids := prepareRuleIDs(resp); len(ids) != 4 || ids[0] != tc.want {
 			t.Errorf("%s: rules = %q, want %q", tc.name, ids, tc.want)
 		}
-		if slices.Contains(ledger.PendingRuleIDs, "gone") || !slices.Contains(ledger.PendingRuleIDs, "r4") {
+		if !slices.Equal(ledger.PendingRuleIDs, []string{"gone"}) {
 			t.Errorf("%s: pending = %q", tc.name, ledger.PendingRuleIDs)
 		}
 	}
@@ -187,7 +165,7 @@ func TestPrepareDeferredOrderAndPaletteRecheck(t *testing.T) {
 	ledger.PendingTools = []string{"dropped", "t01"}
 	resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: prepareAllow(nil, []string{"t00"})})
 	expectPrepareIDs(t, "unlocked", resp.UnlockedTools, "t01", "t00")
-	expectPrepareIDs(t, "pending tools", ledger.PendingTools)
+	expectPrepareIDs(t, "pending tools", ledger.PendingTools, "dropped")
 }
 
 func TestPrepareDeferredToolsSurviveBlockAndRedirect(t *testing.T) {
@@ -241,53 +219,40 @@ func TestPrepareForceRedeliverAndDedup(t *testing.T) {
 	ledger.DeliveredNotes["repo:n"] = "h"
 	in.ForceRedeliver, in.Selection = true, prepareAllow([]string{"r1"}, []string{"t00"})
 	resp = injectPrepare(t, &ledger, in)
-	expectPrepareIDs(t, "forced rules", prepareRuleIDs(resp), "r1")
-	expectPrepareIDs(t, "forced tools", resp.UnlockedTools, "t00")
+	expectPrepareIDs(t, "forced rules", prepareRuleIDs(resp), "r2", "r1")
+	expectPrepareIDs(t, "forced tools", resp.UnlockedTools, "t01", "t00")
 	expectPrepareIDs(t, "kept unlocks", ledger.UnlockedTools, "t00", "t01")
-	if ledger.Epoch != 7 || len(ledger.DeliveredNotes)+len(ledger.PendingRuleIDs)+len(ledger.PendingTools) != 0 || len(ledger.DeliveredSections) != 1 {
+	if ledger.Epoch != 7 || len(ledger.DeliveredNotes)+len(ledger.PendingRuleIDs)+len(ledger.PendingTools) != 0 || len(ledger.DeliveredSections) != 2 {
 		t.Fatalf("ledger = %+v", ledger)
 	}
 }
 
-// A reply stays under the cap when escaping, long lists, or long model text
-// would push it over, and a part too large for any reply is not queued forever.
+// Delivery preserves escaping, long model text, and complete active-tool lists.
 func TestPrepareBudgetExtremes(t *testing.T) {
 	t.Parallel()
-	escaped := strings.Repeat("<é", PreparePartChunkByteCap/3)
+	escaped := strings.Repeat("<é한🙂`", 1800)
 	p := prepareTestPalette(400, 40, [2]string{"escaped", escaped})
-	ledger := newPrepareLedger(0, "")
-	resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: prepareAllow([]string{"escaped"}, nil)})
-	if len(resp.RulesVerbatim) != 1 || !strings.HasPrefix(escaped, resp.RulesVerbatim[0].Text) || !utf8.ValidString(resp.RulesVerbatim[0].Text) || len(resp.RulesVerbatim[0].Text) < 1000 {
-		t.Fatalf("cut rule = %+v", resp.RulesVerbatim)
-	}
-	if !strings.Contains(resp.SituationalNote, "escaped") || strings.Contains(resp.SituationalNote, "active_unlocked_tools") || len(ledger.PendingRuleIDs) != 0 {
-		t.Fatalf("note %q, pending %q", resp.SituationalNote, ledger.PendingRuleIDs)
-	}
-
 	var rules []string
 	for i := range 300 {
 		id := fmt.Sprintf("rule-with-a-long-identifier-%03d", i)
 		p.addPart(id, "text")
 		rules = append(rules, id)
 	}
-	ledger = newPrepareLedger(0, "")
+	ledger := newPrepareLedger(0, "")
 	ledger.UnlockedTools = slices.Clone(p.ToolOrder)
 	selection := prepareAllow(append([]string{"escaped"}, rules...), p.ToolOrder)
 	selection.SituationalNote = strings.Repeat("\x01<", 4000)
 	selection.FlowOverview = strings.Repeat("\"", 4000)
-	resp = injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: selection, Diagnostics: []string{"kept diagnostic"}})
-	if len(resp.RulesVerbatim) == 0 || !strings.Contains(resp.SituationalNote, "kept diagnostic") {
-		t.Fatalf("rules %q, note %q", prepareRuleIDs(resp), resp.SituationalNote)
+	resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: selection, Diagnostics: []string{"kept diagnostic"}})
+	if resp.PayloadPath == "" || resp.RulesVerbatim[0].Text != escaped || resp.FlowOverview != selection.FlowOverview || !strings.HasPrefix(resp.SituationalNote, selection.SituationalNote+"\nkept diagnostic") {
+		t.Fatal("full content changed during delivery")
 	}
-	if n := len(resp.ActiveUnlockedTools); n == 0 || n >= 400 || !strings.Contains(resp.SituationalNote, fmt.Sprintf("active_unlocked_tools lists %d of 400 ", n)) {
-		t.Fatalf("%d active tools, note %q", n, resp.SituationalNote)
-	}
-	if got := len(ledger.PendingRuleIDs) + len(ledger.DeliveredSections); got != 301 {
-		t.Fatalf("%d of 301 rules are accounted for", got)
+	if len(resp.ActiveUnlockedTools) != 400 || len(ledger.DeliveredSections) != 301 || len(ledger.PendingRuleIDs)+len(ledger.PendingTools) != 0 {
+		t.Fatalf("incomplete response: %d active tools, %d delivered rules", len(resp.ActiveUnlockedTools), len(ledger.DeliveredSections))
 	}
 }
 
-func TestPrepareInjectorClipsByEncodedSize(t *testing.T) {
+func TestPrepareInjectorBoundsSelectorTextByEncodedSize(t *testing.T) {
 	t.Parallel()
 	text := "a\"\\\n\t<>&é한😀\u2028\x01z"
 	for limit := range 60 {
@@ -301,14 +266,16 @@ func TestPrepareInjectorClipsByEncodedSize(t *testing.T) {
 	}
 }
 
-// Every real signature leaves room for a full rule chunk to follow later.
-func TestPrepareBudgetFitsEveryRealTool(t *testing.T) {
+// Each real signature is delivered verbatim, using a file whenever needed.
+func TestPrepareBudgetDeliversEveryRealTool(t *testing.T) {
 	t.Parallel()
 	s, key := prepareSession{mode: wsflowmode.ModeWSFlow, extras: true}.open(t)
 	p := mustPreparePalette(t, s, key)
 	for name, tool := range p.Tools {
-		if size := len(mustMarshalJSON(t, tool.DTS)); size > PrepareResponseByteCap/2 {
-			t.Errorf("signature of %s takes %d bytes", name, size)
+		ledger := newPrepareLedger(0, "")
+		resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: prepareAllow(nil, []string{name})})
+		if len(resp.SchemasVerbatim) != 1 || resp.SchemasVerbatim[0].DTS != tool.DTS {
+			t.Fatalf("signature changed: %s", name)
 		}
 	}
 }
@@ -541,11 +508,45 @@ type prepareRig struct {
 func newPrepareRig(t *testing.T) *prepareRig {
 	t.Helper()
 	s, key := prepareSession{mode: wsflowmode.ModeWSFlow}.open(t)
+	bindPrepareTestCapabilities(t, s, key)
 	r := &prepareRig{s: s, key: key, clock: newPrepareFakeClock(), records: newTestRecordReader()}
 	s.recordReader, s.prepareClock = r.records, r.clock
 	setPrepareSlots(t, s.sessionConfigOptions(key))
 	setPrepareMode(t, s, key, PrepareModeShadow, wsconfig.ScopeGlobal)
 	return r
+}
+
+// bindPrepareTestScratch models the daemon's binding from recorded ancestry.
+// Tests for unavailable capabilities deliberately do not call this helper.
+func bindPrepareTestScratch(t *testing.T, s *Server, key string) {
+	t.Helper()
+	root := key
+	for {
+		entry, found := s.lookupSession(root)
+		if !found {
+			t.Fatalf("scratch ancestor %q is missing", root)
+		}
+		if entry.parent == "" {
+			break
+		}
+		root = entry.parent
+	}
+	if s.fileWrites == nil {
+		s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
+	}
+	s.fileWrites.Scratch = wsfs.ScratchBinding{
+		CacheRoot:   wstestutil.CanonicalTempDir(t),
+		RootReplyID: wsmailbox.ReplyID(root), ReplyID: wsmailbox.ReplyID(key),
+	}
+}
+
+func bindPrepareTestCapabilities(t *testing.T, s *Server, key string) {
+	t.Helper()
+	bindPrepareTestScratch(t, s, key)
+	if s.conversation == "" {
+		s.conversation = wsmailbox.ReplyID(key)
+	}
+	s.nativeReadsRemoved = true
 }
 
 func (r *prepareRig) setCaller(backend, model string) {
@@ -588,11 +589,8 @@ func (r *prepareRig) parse(t *testing.T, resp response) PrepareResponse {
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		t.Fatalf("reply is not JSON: %v\n%s", err, text)
 	}
-	if len(text) > PrepareResponseByteCap {
-		t.Fatalf("reply is %d bytes", len(text))
-	}
 	checkPrepareResponse(t, out)
-	return out
+	return readPrepareTestPayload(t, out)
 }
 
 func (r *prepareRig) call(t *testing.T, args map[string]any) PrepareResponse {
@@ -835,14 +833,14 @@ func TestPrepareFallbackDeterministic(t *testing.T) {
 	}
 }
 
-func TestPrepareFallbackCapsPendingTools(t *testing.T) {
+func TestPrepareFallbackDeliversLegacyPendingWithBoundedHints(t *testing.T) {
 	t.Parallel()
 	p := prepareTestPalette(20, 20)
 	ledger := newPrepareLedger(0, "")
 	ledger.PendingTools = slices.Clone(p.ToolOrder[:5])
 	resp := injectPrepare(t, &ledger, prepareInjection{Palette: p, FallbackMode: PrepareFallbackNoPool, Selection: prepareAllow(nil, p.ToolOrder[5:])})
-	expectPrepareIDs(t, "unlocked", resp.UnlockedTools, p.ToolOrder[:PrepareFallbackMaxTools]...)
-	expectPrepareIDs(t, "deferred", resp.DeferredTools, p.ToolOrder[PrepareFallbackMaxTools:5+PrepareFallbackMaxTools]...)
+	expectPrepareIDs(t, "unlocked", resp.UnlockedTools, p.ToolOrder[:5+PrepareFallbackMaxTools]...)
+	expectPrepareIDs(t, "deferred", resp.DeferredTools)
 }
 
 // Asking again moves on to the tools the cap left out.
@@ -927,7 +925,7 @@ func TestPrepareClampAloneKeepsSelectorAnswer(t *testing.T) {
 	r.selector(func(context.Context, int, PrepareAttemptRequest) (string, error) { return "", errors.New("down") })
 	got = r.call(t, map[string]any{"intent": "Modify .done/foo.md"})
 	lines = strings.Split(got.SituationalNote, "\n")
-	if got.IntentStatus != PrepareIntentBlock || len(lines) != 2 || !strings.Contains(lines[0], ".done") || !strings.Contains(lines[1], "590s") {
+	if got.IntentStatus != PrepareIntentBlock || len(lines) < 2 || !strings.Contains(lines[0], ".done") || !strings.Contains(lines[1], "590s") {
 		t.Fatalf("BLOCK note order = %q", lines)
 	}
 }
@@ -1356,6 +1354,7 @@ func TestPrepareRunnerSharedAcrossServers(t *testing.T) {
 func TestPrepareVisibilityMemoIsBounded(t *testing.T) {
 	t.Parallel()
 	s, key := prepareSession{mode: wsflowmode.ModeWSFlow}.open(t)
+	bindPrepareTestCapabilities(t, s, key)
 	setPrepareMode(t, s, key, PrepareModeShadow, wsconfig.ScopeGlobal)
 	s.codeCatalog.mu.Lock()
 	s.codeCatalog.prepareModes = map[string]prepareModeMemo{}
@@ -1371,4 +1370,77 @@ func TestPrepareVisibilityMemoIsBounded(t *testing.T) {
 			t.Fatalf("memo holds %d entries", n)
 		}
 	}
+}
+
+// readPrepareTestPayload reads the real spill and reconstructs its content for
+// existing verbatim/dedup assertions. It parses fences independently of the
+// renderer and checks metadata against the actual persisted bytes.
+func readPrepareTestPayload(t *testing.T, resp PrepareResponse) PrepareResponse {
+	t.Helper()
+	if resp.PayloadPath == "" {
+		return resp
+	}
+	data, err := os.ReadFile(resp.PayloadPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != resp.PayloadBytes || strings.Count(string(data), "\n") != resp.PayloadLines || !utf8.Valid(data) {
+		t.Fatal("manifest does not describe the persisted UTF-8 payload")
+	}
+	var sections []string
+	text := string(data)
+	for text != "" {
+		line, rest, _ := strings.Cut(text, "\n")
+		text = rest
+		if strings.HasPrefix(line, "## ") {
+			sections = append(sections, strings.TrimPrefix(line, "## "))
+		}
+		if !strings.HasPrefix(line, "### ") {
+			continue
+		}
+		kind, identity, ok := strings.Cut(strings.TrimPrefix(line, "### "), ": ")
+		if !ok || !strings.HasPrefix(text, "\n") {
+			t.Fatalf("malformed payload heading: %q", line)
+		}
+		fence, body, ok := strings.Cut(text[1:], "\n")
+		if !ok || len(fence) < 3 || strings.Trim(fence, "`") != "" {
+			t.Fatal("invalid payload fence")
+		}
+		content, after, ok := strings.Cut(body, "\n"+fence+"\n")
+		if !ok {
+			t.Fatal("unclosed payload fence")
+		}
+		text = after
+		var id string
+		if kind != "Note" {
+			if err := json.Unmarshal([]byte(identity), &id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch kind {
+		case "Rule":
+			resp.RulesVerbatim = append(resp.RulesVerbatim, PrepareRuleVerbatim{ID: id, Text: content})
+		case "Schema":
+			resp.SchemasVerbatim = append(resp.SchemasVerbatim, PrepareSchemaVerbatim{Tool: id, DTS: content})
+		case "Note":
+			var id []string
+			if err := json.Unmarshal([]byte(identity), &id); err != nil || len(id) != 2 {
+				t.Fatalf("invalid note identity: %s", identity)
+			}
+			resp.Notes = append(resp.Notes, PrepareNoteItem{Layer: id[0], Key: id[1], Value: content})
+		case "Rationale":
+			resp.Rationale = append(resp.Rationale, PrepareRationaleItem{Commit: id, Summary: content})
+		default:
+			t.Fatalf("unknown payload item: %s", kind)
+		}
+	}
+	if !slices.Equal(sections, resp.PayloadSections) {
+		t.Fatalf("sections %v, want %v", sections, resp.PayloadSections)
+	}
+	schemas := []string{}
+	for _, schema := range resp.SchemasVerbatim {
+		schemas = append(schemas, schema.Tool)
+	}
+	expectPrepareIDs(t, "persisted schemas", schemas, resp.UnlockedTools...)
+	return resp
 }

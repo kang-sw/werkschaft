@@ -42,6 +42,7 @@ func prepareWireNames(t *testing.T, s *Server) map[string]bool {
 // directions, without a reconnect.
 func TestPrepareVisibilityFollowsMode(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	bindPrepareTestCapabilities(t, s, f.hosted)
 	key := f.hosted
 	check := func(stage string, want bool) (codeCatalogKey, codeSurfaceKey) {
 		t.Helper()
@@ -148,6 +149,7 @@ func TestPrepareModeOffersAllFourModes(t *testing.T) {
 	}
 
 	s, _, lead := newParallelManifestServer(t)
+	bindPrepareTestCapabilities(t, s, lead)
 	list := keyedCall(t, s, 954000, lead, "config.list", map[string]any{"format": "json"})
 	if out := toolText(t, list); toolIsError(t, list) || !strings.Contains(out, wsconfig.ItemPrepareMode) || !strings.Contains(out, wsconfig.ItemPrepareTimeoutSec) || !strings.Contains(out, PrepareModeWarn+`"`) || !strings.Contains(out, PrepareModeEnforce+`"`) {
 		t.Fatalf("config.list does not offer the prepare settings as expected:\n%s", out)

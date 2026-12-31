@@ -78,7 +78,7 @@ func TestPrepareFallbackSelectorOnlyNamesAcrossFailureModes(t *testing.T) {
 	}
 }
 
-func TestPrepareFallbackExplicitNamesRespectBudgetAndStatus(t *testing.T) {
+func TestPrepareFallbackExplicitNamesSingleDeliveryAndStatus(t *testing.T) {
 	t.Parallel()
 	p := prepareTestPalette(PrepareFallbackMaxTools+2, 20)
 	p.setTool("memo.edit", strings.Repeat("d", PrepareResponseByteCap))
@@ -87,15 +87,11 @@ func TestPrepareFallbackExplicitNamesRespectBudgetAndStatus(t *testing.T) {
 	ledger := newPrepareLedger(0, "")
 	in := prepareInjection{Palette: p, Selection: selection, Intent: intent, FallbackMode: PrepareFallbackNoPool}
 	first := injectPrepare(t, &ledger, in)
-	if len(first.UnlockedTools) != PrepareFallbackMaxTools || !first.Truncated || !slices.Contains(first.DeferredTools, "memo.edit") {
-		t.Fatalf("explicit requests lost cap or deferral: %+v", first)
+	expectPrepareIDs(t, "explicit tools", first.UnlockedTools, p.ToolOrder...)
+	if first.PayloadPath == "" || first.Truncated || len(first.DeferredTools) != 0 || !slices.Contains(ledger.UnlockedTools, "memo.edit") {
+		t.Fatal("explicit signature was not delivered in one call")
 	}
-	if slices.Contains(ledger.UnlockedTools, "memo.edit") {
-		t.Fatal("tool unlocked before its signature fit the byte budget")
-	}
-	second := injectPrepare(t, &ledger, in)
-	expectPrepareIDs(t, "second turn", second.UnlockedTools, "t08", "t09")
-	expectPrepareIDs(t, "oversized signature stays deferred", second.DeferredTools, "memo.edit")
+	expectPrepareIDs(t, "dedup", injectPrepare(t, &ledger, in).UnlockedTools)
 
 	for _, status := range []string{PrepareIntentBlock, PrepareIntentRedirect} {
 		blocked := newPrepareLedger(0, "")

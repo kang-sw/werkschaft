@@ -83,6 +83,7 @@ func matrixRole(t *testing.T, role string, workflow wsflowmode.ModeID, mode stri
 	s.conversation, s.execCutover, s.nativeReadsRemoved = wsmailbox.ReplyID(key), wsagent.BackendClaude, true
 	s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
 	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: authority}
+	bindPrepareTestScratch(t, s, key)
 	s.approvalStrategy = func() string {
 		if native {
 			return string(wsagent.ApprovalStrategyNativeAuto)
@@ -313,9 +314,9 @@ func matrixCapabilityDegradation(t *testing.T) {
 			s, key, _ := matrixRole(t, "Lead", wsflowmode.ModeWSFlow, PrepareModeEnforce, false)
 			switch capability {
 			case "missing-do", "bypass":
-				s.env = newProcEnv(append(s.environ(), envAllowedTools+"=prepare,git.status"))
+				s.env = newProcEnv(append(s.environ(), envAllowedTools+"=prepare,fs.read,git.status"))
 			case "missing-prepare":
-				s.env = newProcEnv(append(s.environ(), envAllowedTools+"=do,git.status"))
+				s.env = newProcEnv(append(s.environ(), envAllowedTools+"=do,fs.read,git.status"))
 			case "code-off":
 				setPrepareConfig(t, s, key, wsconfig.ItemMCPCodeMode+".all", "off")
 			}
@@ -392,7 +393,7 @@ func matrixCompanionPosture(t *testing.T) {
 				if inner["runtime.read"] == phone {
 					t.Fatalf("phone=%v runtime inner=%v", phone, inner["runtime.read"])
 				}
-				if mode, _ := s.effectivePrepareModeFor(snapshot, configured); mode != PrepareModeShadow {
+				if mode, _ := s.effectivePrepareModeFor(snapshot, configured); mode != PrepareModeOff {
 					t.Fatalf("companion mode=%s", mode)
 				}
 			}
@@ -410,7 +411,7 @@ func matrixSilentHelpers(t *testing.T) {
 			}
 			entry, found := s.lookupSession(key)
 			snapshot := s.livePrepareEligibilitySnapshot(key, entry, found)
-			if mode, diagnostic := s.effectivePrepareModeFor(snapshot, PrepareModeEnforce); mode != PrepareModeShadow || diagnostic == "" {
+			if mode, diagnostic := s.effectivePrepareModeFor(snapshot, PrepareModeEnforce); mode != PrepareModeOff || !strings.Contains(diagnostic, "fs.read") {
 				t.Fatalf("trusted helper mode=%s diagnostic=%q", mode, diagnostic)
 			}
 			if _, narrowed := s.prepareListingFor(key, entry, found); narrowed {

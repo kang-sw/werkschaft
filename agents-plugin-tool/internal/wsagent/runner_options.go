@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -146,10 +147,10 @@ type Options struct {
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
 	// LeadNativeAutoAllowedToolsWithMode is LeadNativeAutoAllowedTools
-	// plus the launch's captured workflow-mode target, so a native-auto
-	// allowlist renders for the pinned mode instead of resolving again.
+	// plus the captured workflow mode and daemon-owned scratch binding. The
+	// binding resolves from recorded ancestry even before the MCP token exists.
 	// When set it takes precedence; nil keeps the legacy callback.
-	LeadNativeAutoAllowedToolsWithMode func(backend, root, wsKey string, rec Record, mode wsflowmode.ModeID) ([]string, error)
+	LeadNativeAutoAllowedToolsWithMode func(backend, root, wsKey string, rec Record, mode wsflowmode.ModeID, scratch wsfs.ScratchBinding) ([]string, error)
 	// LeadNativeAutoHostsReady closes after the launch resolver's exec,
 	// user-command and cron hosts have settled, including unavailable hosts.
 	// Rejoined leads stay manual until then. Nil means already settled.

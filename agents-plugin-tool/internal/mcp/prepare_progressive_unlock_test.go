@@ -41,6 +41,7 @@ func TestPrepareProgressiveUnlockFileIdentity(t *testing.T) {
 				Approve: func(context.Context, FileWriteCall) error { approvals++; return nil },
 				Record:  func(context.Context, FileWriteCall) error { records++; return nil },
 			}
+			bindPrepareTestScratch(t, r.s, r.key)
 			mustWrite(t, r.s.root, "seed", "old")
 			for _, name := range []string{"fs.write", "fs.edit"} {
 				args := map[string]any{"path": "new", "content": "blocked"}

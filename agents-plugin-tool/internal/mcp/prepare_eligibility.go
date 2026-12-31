@@ -62,6 +62,36 @@ func (s *Server) directPrepareEligibilitySnapshot(snapshot prepareEligibilitySna
 	return snapshot
 }
 
+// prepareCapabilityDiagnostic checks the payload's read route and scratch
+// binding, independently of direct discovery, baseline B, and unlocked U.
+// Capability-key construction calls this on its existing snapshot; never
+// resolve effective mode here (that would rebuild those keys recursively).
+func (s *Server) prepareCapabilityDiagnostic(snapshot prepareEligibilitySnapshot) string {
+	// A direct discovery snapshot may have hidden hosted inner-only reads.
+	snapshot.ck.FSRead = s.fsReadInnerForRole(snapshot.entry)
+	read := s.sessionToolEligibility(snapshot, "fs.read").Eligible
+	if read && !s.fsReadDirectForRole(snapshot.entry) {
+		read = s.codeModeEnabledForKey(snapshot.key) && s.resolveCodeMode(snapshot.key) &&
+			!s.codeModeBypassConnection() && !s.codeModeBypassEntry(snapshot.entry) &&
+			s.sessionToolEligibility(snapshot, "do").Eligible
+	}
+	scratch := s.fileWrites != nil && s.fileWrites.Scratch.Enabled() && s.fileWrites.Scratch.SessionDir() != ""
+	missing := ""
+	if !read {
+		missing = "underlying fs.read capability"
+	}
+	if !scratch {
+		if missing != "" {
+			missing += " and "
+		}
+		missing += "daemon scratch binding"
+	}
+	if missing == "" {
+		return ""
+	}
+	return "prepare_unavailable: missing " + missing + "; use a hosted session with these capabilities."
+}
+
 // prepareEligibilitySnapshotFor reuses the catalog's live keys without taking
 // codeCatalog.mu: catalog misses already hold that lock when projecting tools.
 func (s *Server) prepareEligibilitySnapshotFor(key string, entry sessionEntry, found bool, ck codeCatalogKey, sk codeSurfaceKey) prepareEligibilitySnapshot {
@@ -103,6 +133,17 @@ func (s *Server) sessionToolEligibility(snapshot prepareEligibilitySnapshot, can
 // Adapter-only tools remain outside model discovery E. Direct adapter calls
 // share every authority/feature check below, bypassing only that hiding rule.
 func (s *Server) sessionToolEligibilityForDispatch(snapshot prepareEligibilitySnapshot, canonicalName string, adapter bool) ToolEligibility {
+	eligibility := s.sessionToolPolicyEligibilityForDispatch(snapshot, canonicalName, adapter)
+	if eligibility.Eligible && s.canonicalInnerToolName(canonicalName) == prepareTool && s.prepareCapabilityDiagnostic(snapshot) != "" {
+		return ToolEligibility{Reason: "prepare_unavailable"}
+	}
+	return eligibility
+}
+
+// Pending claims resolve enforce intent before their daemon binding exists.
+// Only confirmation policy bypasses the live prepare capability check above;
+// every discovery and dispatch caller uses sessionToolEligibility instead.
+func (s *Server) sessionToolPolicyEligibilityForDispatch(snapshot prepareEligibilitySnapshot, canonicalName string, adapter bool) ToolEligibility {
 	name := s.canonicalInnerToolName(canonicalName)
 	ck, sk, entry := snapshot.ck, snapshot.sk, snapshot.entry
 	if name == wsagent.FSPipeTool && !ck.FSPipe {

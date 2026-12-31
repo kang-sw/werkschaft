@@ -3,7 +3,6 @@ package mcp
 import (
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -77,7 +76,7 @@ func injectPartAtSectionEnd(body, heading, block string) string {
 	return injectAtSectionEnd(body, heading, unmarked)
 }
 
-// preparePartText is one rendered part before chunking.
+// preparePartText is one whole rendered part.
 type preparePartText struct{ id, text string }
 
 // splitCollectedParts splits a collected body at its markers. Text ahead of
@@ -153,70 +152,37 @@ func prepareSlug(heading string) string {
 	return strings.Join(words, "-")
 }
 
-// chunkPrepareText splits text into ordered pieces of at most limit bytes
-// whose concatenation is text. Each cut prefers a paragraph break, then a
-// list item, then any line, as long as the piece stays at least half full;
-// otherwise it takes the last line break, or a rune boundary in an overlong
-// line.
-func chunkPrepareText(text string, limit int) []string {
-	var chunks []string
-	for len(text) > limit {
-		cut := prepareChunkCut(text, limit)
-		chunks = append(chunks, text[:cut])
-		text = text[cut:]
-	}
-	return append(chunks, text)
-}
-
-func prepareChunkCut(text string, limit int) int {
-	window := text[:limit]
-	if i := strings.LastIndex(window, "\n\n"); i >= 0 && i+2 >= limit/2 {
-		return i + 2
-	}
-	if i := max(strings.LastIndex(window, "\n- "), strings.LastIndex(window, "\n* ")); i+1 >= limit/2 {
-		return i + 1
-	}
-	if i := strings.LastIndexByte(window, '\n'); i > 0 {
-		return i + 1
-	}
-	for cut := limit; cut > limit-utf8.UTFMax && cut > 0; cut-- {
-		if utf8.RuneStart(text[cut]) {
-			return cut
-		}
-	}
-	return limit
-}
-
-// addPart stores one rendered part, chunked when it exceeds
-// PreparePartChunkByteCap. The first part under an ID wins.
+// addPart stores one whole rendered part. The first part under an ID wins.
 func (p *PreparePalette) addPart(id, text string) {
 	if p.hasRule(id) {
 		return
 	}
-	store := func(id, parent, text string) {
-		p.Parts[id] = PreparePart{ID: id, ParentID: parent, Text: text, Hash: prepareContentHash(text), ByteLen: len(text)}
-		p.PartOrder = append(p.PartOrder, id)
-	}
-	chunks := chunkPrepareText(text, PreparePartChunkByteCap)
-	if len(chunks) == 1 {
-		store(id, "", text)
-		return
-	}
-	for i, chunk := range chunks {
-		chunkID := id + "." + strconv.Itoa(i+1)
-		store(chunkID, id, chunk)
-		p.ParentChunks[id] = append(p.ParentChunks[id], chunkID)
-	}
+	p.Parts[id] = PreparePart{ID: id, Text: text, Hash: prepareContentHash(text), ByteLen: len(text)}
+	p.PartOrder = append(p.PartOrder, id)
 }
 
-// hasRule reports whether id names a rendered part, a chunk, or the parent of
-// chunks in this palette.
 func (p *PreparePalette) hasRule(id string) bool {
 	if p == nil {
 		return false
 	}
-	if _, ok := p.Parts[id]; ok {
-		return true
+	_, ok := p.Parts[id]
+	return ok
+}
+
+// currentPrepareRuleID resolves a legacy .N pending chunk to its whole current
+// part. It never synthesizes a rule outside the current eligible palette.
+func (p *PreparePalette) currentPrepareRuleID(id string) string {
+	if p.hasRule(id) {
+		return id
 	}
-	return len(p.ParentChunks[id]) > 0
+	// Part IDs may themselves contain periods; only the final numeric suffix is legacy.
+	at := strings.LastIndexByte(id, '.')
+	if at < 0 {
+		return id
+	}
+	parent, suffix := id[:at], id[at+1:]
+	if n, err := strconv.Atoi(suffix); err == nil && n > 0 && p.hasRule(parent) {
+		return parent
+	}
+	return id
 }

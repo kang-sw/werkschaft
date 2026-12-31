@@ -51,13 +51,12 @@ func (s *Server) buildPreparePalette(sessionKey string) (*PreparePalette, error)
 		return nil, fmt.Errorf("prepare: %w", errSessionNotFound)
 	}
 	p := &PreparePalette{
-		Mode:         string(s.workflowMode().ID),
-		IsLead:       entry.isTopLevelLead(),
-		Authority:    s.prepareAuthority(),
-		Parts:        map[string]PreparePart{},
-		ParentChunks: map[string][]string{},
-		Bundles:      map[string]PrepareStepBundle{},
-		Tools:        map[string]PrepareToolEntry{},
+		Mode:      string(s.workflowMode().ID),
+		IsLead:    entry.isTopLevelLead(),
+		Authority: s.prepareAuthority(),
+		Parts:     map[string]PreparePart{},
+		Bundles:   map[string]PrepareStepBundle{},
+		Tools:     map[string]PrepareToolEntry{},
 	}
 	snapshot := s.livePrepareEligibilitySnapshot(key, entry, true)
 	// Inspection resolves configuration without retaining a prepare-mode memo.

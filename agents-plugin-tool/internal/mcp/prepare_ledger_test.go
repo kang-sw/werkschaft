@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -341,7 +342,8 @@ func TestPrepareLedgerStore(t *testing.T) {
 	// force_redeliver drops delivery state only.
 	forced, err := store.updatePrepareLedger(key, func(l *PrepareLedger) error { l.ClearDelivered(); return nil })
 	if err != nil || forced.Epoch != filled.Epoch || len(forced.UnlockedTools) != 1 ||
-		len(forced.DeliveredSections)+len(forced.DeliveredSchemas)+len(forced.DeliveredNotes)+len(forced.PendingRuleIDs)+len(forced.PendingTools) != 0 {
+		len(forced.DeliveredSections)+len(forced.DeliveredSchemas)+len(forced.DeliveredNotes) != 0 ||
+		!slices.Equal(forced.PendingRuleIDs, filled.PendingRuleIDs) || !slices.Equal(forced.PendingTools, filled.PendingTools) {
 		t.Fatalf("ClearDelivered = %+v, %v", forced, err)
 	}
 

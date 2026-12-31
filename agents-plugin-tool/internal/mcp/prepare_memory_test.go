@@ -453,7 +453,7 @@ func prepareRationaleItems(n, size int) []PrepareRationaleItem {
 	return items
 }
 
-func TestPrepareMemoryYieldsToRulesAndTools(t *testing.T) {
+func TestPrepareMemoryDeliveredAlongsideRulesAndTools(t *testing.T) {
 	t.Parallel()
 	text := strings.Repeat("r", 3300)
 	p := prepareTestPalette(1, 600, [2]string{"r1", text}, [2]string{"r2", text})
@@ -467,19 +467,20 @@ func TestPrepareMemoryYieldsToRulesAndTools(t *testing.T) {
 	resp := injectPrepare(t, &ledger, in)
 	expectPrepareIDs(t, "rules", prepareRuleIDs(resp), "r1", "r2")
 	expectPrepareIDs(t, "tools", resp.UnlockedTools, "t00")
-	if len(resp.Notes)+len(resp.Rationale)+len(ledger.DeliveredNotes) != 0 {
-		t.Fatalf("notes %q, rationale %+v, ledger %v", prepareSentNoteIDs(resp), resp.Rationale, ledger.DeliveredNotes)
+	expectPrepareIDs(t, "notes", prepareSentNoteIDs(resp), "repo:n0", "repo:n1", "repo:n2")
+	if len(resp.Rationale) != 1 || len(ledger.DeliveredNotes) != 3 || resp.PayloadPath == "" {
+		t.Fatal("memory was dropped for reply space")
 	}
 
-	// With the rules delivered, notes go first and rationale gets the rest.
+	// Deduped notes leave room within the independent rationale cap.
 	in.Rationale = prepareRationaleItems(10, 500)
 	resp = injectPrepare(t, &ledger, in)
-	expectPrepareIDs(t, "notes", prepareSentNoteIDs(resp), "repo:n0", "repo:n1", "repo:n2")
+	expectPrepareIDs(t, "notes dedup", prepareSentNoteIDs(resp))
 	if n := len(resp.Rationale); n == 0 || n == 10 {
 		t.Fatalf("rationale has %d items", n)
 	}
-	if room := PrepareResponseByteCap - len(mustMarshalJSON(t, resp)); room > 600 {
-		t.Fatalf("%d bytes left unused", room)
+	if size := len(mustMarshalJSON(t, resp.Rationale)); size > PrepareRationaleByteCap {
+		t.Fatal("rationale exceeded its independent cap")
 	}
 }
 
@@ -574,7 +575,7 @@ func TestPrepareRationaleRunsOnlyWhenAsked(t *testing.T) {
 			r.setCaller("claude", "claude-self")
 			r.selector(prepareReplies(tc.reply))
 			got := r.call(t, map[string]any{"intent": "why did past commits decide the design rationale?"})
-			if got.FallbackMode != tc.fallback || got.Rationale != nil || strings.Contains(got.SituationalNote, "Rationale") {
+			if got.FallbackMode != tc.fallback || got.Rationale != nil {
 				t.Fatalf("resp = %+v", got)
 			}
 		})

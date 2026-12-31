@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 const prepareTool = "prepare"
@@ -23,7 +24,7 @@ type prepareModeMemo struct {
 }
 
 // prepareMode resolves prepare.mode for sessionKey and remembers it for
-// prepareListed. An empty key means the connection's own session, as in
+// prepareConfiguredListed. An empty key means the connection's own session, as in
 // tools/list. An unreadable or unknown value is off, so a config error never
 // exposes the tool.
 func (s *Server) prepareMode(sessionKey string) string {
@@ -66,29 +67,39 @@ func (s *Server) resolvePrepareMode(sessionKey string) string {
 }
 
 func (s *Server) prepareEnabled(sessionKey string) bool {
-	return s.prepareMode(sessionKey) != PrepareModeOff
+	return s.effectivePrepareMode(sessionKey) != PrepareModeOff
 }
 
-// prepareListed answers prepareEnabled from memory for catalog projection,
-// which runs on every response. It resolves only on a first read or after a
-// config write in this daemon; admission paths refresh it otherwise.
 func (s *Server) prepareListed(sessionKey string) bool {
+	return s.prepareEnabled(sessionKey)
+}
+
+// prepareConfiguredListed answers the stored switch from memory for catalog projection,
+// which runs on every response. It resolves only on a first read or after a
+// config write in this daemon. Capability keys apply live admission afterwards.
+func (s *Server) prepareConfiguredListed(sessionKey string) bool {
 	s.codeCatalog.mu.RLock()
 	memo, ok := s.codeCatalog.prepareModes[strings.TrimSpace(sessionKey)]
 	s.codeCatalog.mu.RUnlock()
 	if ok && memo.generation == webResearchConfigGeneration.Load() {
 		return memo.mode != PrepareModeOff
 	}
-	return s.prepareEnabled(sessionKey)
+	return s.prepareMode(sessionKey) != PrepareModeOff
 }
 
-// prepareDisabledRefusal is the off-mode refusal for a prepare call, or "".
+// prepareDisabledRefusal refuses configured-off and unavailable prepare calls
+// before dispatch side effects, preserving distinct diagnostics for each.
 func (s *Server) prepareDisabledRefusal(args map[string]any) string {
 	key, _ := args["session_key"].(string)
-	if s.prepareEnabled(key) {
-		return ""
+	configured := s.prepareMode(key)
+	if configured == PrepareModeOff {
+		return s.prepareDisabledText()
 	}
-	return s.prepareDisabledText()
+	if strings.TrimSpace(key) == "" {
+		key = s.connectionSessionKey()
+	}
+	entry, found := s.lookupSession(key)
+	return s.prepareCapabilityDiagnostic(s.livePrepareEligibilitySnapshot(key, entry, found))
 }
 
 func (s *Server) prepareDisabledText() string {
@@ -103,10 +114,10 @@ func (s *Server) handlePrepare(ctx context.Context, id json.RawMessage, args map
 		return strings.TrimSpace(value)
 	}
 	key := text("session_key")
-	mode := s.prepareMode(key)
-	if mode == PrepareModeOff {
-		return toolErrorTextResponse(id, s.prepareDisabledText())
+	if refusal := s.prepareDisabledRefusal(args); refusal != "" {
+		return toolErrorTextResponse(id, refusal)
 	}
+	mode := s.prepareMode(key)
 	call := prepareCall{key: key, intent: text("intent"), step: text("step")}
 	if call.intent == "" {
 		return toolErrorTextResponse(id, "prepare: intent is required")
@@ -209,18 +220,33 @@ func (s *Server) runPrepare(ctx context.Context, call prepareCall) (PrepareRespo
 		call.diagnostics = append(call.diagnostics, notices...)
 	}
 
+	// Resolve the immutable daemon binding before entering the database lock;
+	// the callback must never look up sessions or acquire the session store.
+	var scratch wsfs.ScratchBinding
+	if s.fileWrites != nil {
+		scratch = s.fileWrites.Scratch
+	}
+	namespace := s.runtimeNamespace()
 	var resp PrepareResponse
+	var deliveredRuleIDs []string
 	if _, err := s.sessions.updatePrepareLedger(call.key, func(ledger *PrepareLedger) (err error) {
 		resp, err = injectPrepareResponse(ledger, prepareInjection{
 			Palette: palette, Selection: selected, Rationale: rationale, FallbackMode: fallback,
 			Intent: call.intent, Step: call.step, ForceRedeliver: call.force, Diagnostics: call.diagnostics,
 		})
+		if err != nil {
+			return err
+		}
+		for _, rule := range resp.RulesVerbatim {
+			deliveredRuleIDs = append(deliveredRuleIDs, rule.ID)
+		}
+		resp, err = spillPrepareResponse(resp, scratch, namespace)
 		return err
 	}); err != nil {
 		return PrepareResponse{}, fmt.Errorf("prepare: %w", err)
 	}
 	if turn != nil {
-		turn.record(resp.Epoch, prepareHistoryEntry(call, selected, resp))
+		turn.record(resp.Epoch, prepareHistoryEntry(call, selected, resp, deliveredRuleIDs))
 	}
 	return resp, nil
 }
@@ -230,14 +256,10 @@ func (s *Server) prepareHasSelector() bool {
 }
 
 // prepareHistoryEntry is what later Selector runs learn about a turn.
-func prepareHistoryEntry(call prepareCall, selected PrepareSelectorOutput, resp PrepareResponse) string {
+func prepareHistoryEntry(call prepareCall, selected PrepareSelectorOutput, resp PrepareResponse, rules []string) string {
 	step := call.step
 	if step == "" {
 		step = selected.CurrentStep
-	}
-	var rules []string
-	for _, rule := range resp.RulesVerbatim {
-		rules = append(rules, rule.ID)
 	}
 	line := func(text string) string {
 		return clipPrepareEncoded(strings.Join(strings.Fields(text), " "), prepareHistoryTurnMaxByte/4)

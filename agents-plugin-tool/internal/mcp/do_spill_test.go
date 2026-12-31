@@ -16,7 +16,191 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func doSpillScratchBinding(t *testing.T) wsfs.ScratchBinding {
+	t.Helper()
+	scratch := wsfs.ScratchBinding{CacheRoot: wstestutil.CanonicalTempDir(t), RootReplyID: "sharedspillwriter", ReplyID: "own"}
+	wsstate.ForgetScratchOccupancy(scratch.RootReplyID)
+	t.Cleanup(func() { wsstate.ForgetScratchOccupancy(scratch.RootReplyID) })
+	return scratch
+}
+
+func TestDoSpillScratchWriterPublishesAndCountsOnce(t *testing.T) {
+	scratch := doSpillScratchBinding(t)
+	var total int64
+	for _, subdir := range []string{doSpillDirName, "prepare"} {
+		content := []byte("# payload\nverbatim\x00bytes\n")
+		path, err := writeScratchSpill(scratch, subdir, "payload.md", content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path != filepath.Join(scratch.SessionDir(), subdir, "payload.md") {
+			t.Fatalf("unexpected path %q", path)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, content) {
+			t.Fatalf("payload = %q, %v", got, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Fatalf("file mode = %v", info.Mode())
+		}
+		for dir := filepath.Dir(path); dir != scratch.CacheRoot; dir = filepath.Dir(dir) {
+			info, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+				t.Fatalf("directory mode = %v", info.Mode())
+			}
+		}
+		total += int64(len(content))
+		if n, ok := wsstate.ScratchOccupancy(scratch.RootReplyID); !ok || n != total {
+			t.Fatalf("occupancy = %d, %v; want %d", n, ok, total)
+		}
+		// A failed second publication must preserve bytes and accounting and
+		// remove the unpublished temporary file.
+		if path, err := writeScratchSpill(scratch, subdir, "payload.md", []byte("replacement")); err == nil || path != "" {
+			t.Fatalf("collision = %q, %v", path, err)
+		}
+		got, err = os.ReadFile(filepath.Join(scratch.SessionDir(), subdir, "payload.md"))
+		if err != nil || !bytes.Equal(got, content) {
+			t.Fatalf("collision changed payload = %q, %v", got, err)
+		}
+		if n, _ := wsstate.ScratchOccupancy(scratch.RootReplyID); n != total {
+			t.Fatalf("collision changed occupancy = %d; want %d", n, total)
+		}
+		entries, err := os.ReadDir(filepath.Join(scratch.SessionDir(), subdir))
+		if err != nil || len(entries) != 1 || entries[0].Name() != "payload.md" {
+			t.Fatalf("publication artifacts = %v, %v", entries, err)
+		}
+	}
+}
+
+func TestDoSpillScratchWriterRejectsInvalidPaths(t *testing.T) {
+	for _, value := range []string{"", ".", "..", "../escape", "nested/file", "/absolute", `nested\file`, `C:\escape`, "file:stream", "nul\x00"} {
+		for _, field := range []string{"subdir", "name"} {
+			t.Run(field+"/"+fmt.Sprintf("%q", value), func(t *testing.T) {
+				scratch := doSpillScratchBinding(t)
+				subdir, name := "prepare", "payload.md"
+				if field == "subdir" {
+					subdir = value
+				} else {
+					name = value
+				}
+				if path, err := writeScratchSpill(scratch, subdir, name, []byte("payload")); err == nil || path != "" {
+					t.Fatalf("invalid path accepted = %q, %v", path, err)
+				}
+				entries, err := os.ReadDir(scratch.CacheRoot)
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("invalid path created artifacts = %v, %v", entries, err)
+				}
+				if n, ok := wsstate.ScratchOccupancy(scratch.RootReplyID); ok || n != 0 {
+					t.Fatalf("invalid path changed occupancy = %d, %v", n, ok)
+				}
+			})
+		}
+	}
+	for _, field := range []string{"cache", "root", "reply"} {
+		t.Run("binding/"+field, func(t *testing.T) {
+			scratch := doSpillScratchBinding(t)
+			switch field {
+			case "cache":
+				scratch.CacheRoot = "relative"
+			case "root":
+				scratch.RootReplyID = "../escape"
+			case "reply":
+				scratch.ReplyID = ""
+			}
+			if path, err := writeScratchSpill(scratch, "prepare", "payload.md", nil); err == nil || path != "" {
+				t.Fatalf("invalid binding accepted = %q, %v", path, err)
+			}
+		})
+	}
+}
+
+func TestDoSpillScratchWriterRejectsOccupiedLeaf(t *testing.T) {
+	for _, kind := range []string{"directory", "link", "dangling-link"} {
+		t.Run(kind, func(t *testing.T) {
+			scratch := doSpillScratchBinding(t)
+			dir := filepath.Join(scratch.SessionDir(), "prepare")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(dir, "payload.md")
+			if kind == "directory" {
+				if err := os.Mkdir(target, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				outside := filepath.Join(scratch.CacheRoot, "outside")
+				if kind == "link" {
+					if err := os.WriteFile(outside, []byte("untouched"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(outside, target); err != nil {
+					t.Skip("symlink unavailable:", err)
+				}
+			}
+			before, err := os.Lstat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if path, err := writeScratchSpill(scratch, "prepare", "payload.md", []byte("payload")); err == nil || path != "" {
+				t.Fatalf("occupied leaf accepted = %q, %v", path, err)
+			}
+			after, err := os.Lstat(target)
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatalf("occupied leaf replaced: %v", err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("collision leaked temporary file: %v, %v", entries, err)
+			}
+			if n, ok := wsstate.ScratchOccupancy(scratch.RootReplyID); ok || n != 0 {
+				t.Fatalf("collision changed occupancy = %d, %v", n, ok)
+			}
+		})
+	}
+}
+
+func TestDoSpillScratchWriterRejectsBoundaryComponents(t *testing.T) {
+	for _, depth := range []int{0, 1, 2} {
+		for _, kind := range []string{"file", "link"} {
+			t.Run(fmt.Sprintf("%d/%s", depth, kind), func(t *testing.T) {
+				scratch := doSpillScratchBinding(t)
+				components := []string{wsstate.ScratchRootDir(scratch.CacheRoot), scratch.SessionDir(), filepath.Join(scratch.SessionDir(), "prepare")}
+				boundary := components[depth]
+				if err := os.MkdirAll(filepath.Dir(boundary), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				outside := wstestutil.CanonicalTempDir(t)
+				if kind == "file" {
+					if err := os.WriteFile(boundary, []byte("blocked"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.Symlink(outside, boundary); err != nil {
+					t.Skip("symlink unavailable:", err)
+				}
+				if path, err := writeScratchSpill(scratch, "prepare", "payload.md", []byte("payload")); err == nil || path != "" {
+					t.Fatalf("unsafe boundary accepted = %q, %v", path, err)
+				}
+				if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+					t.Fatalf("write escaped boundary: %v, %v", entries, err)
+				}
+				if n, ok := wsstate.ScratchOccupancy(scratch.RootReplyID); ok || n != 0 {
+					t.Fatalf("boundary failure changed occupancy = %d, %v", n, ok)
+				}
+			})
+		}
+	}
+}
 
 var doSpillNudge = regexp.MustCompile(`^return value \((\d+) bytes, (\d+) lines\) written to (\S+); filter or slice in JS before returning, delegate the path to a subagent, or inspect selectively with fs\.grep/paged fs\.read \(avoid full-reading large raw dumps\)$`)
 
