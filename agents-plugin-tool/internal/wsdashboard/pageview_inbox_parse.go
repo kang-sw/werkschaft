@@ -353,8 +353,13 @@ func rejoinOpaqueUserBlocks(text string, blocks []wsinbox.UserMessage) []wsinbox
 					break
 				}
 				end, ok := opaque[start]
-				if !ok { // A failed envelope has no trustworthy end.
-					end = len(text)
+				if !ok {
+					// A failed envelope has no trustworthy end. Keep its legacy
+					// tail opaque only until the next decoded user boundary.
+					for i+1 < len(blocks) && blocks[i+1].At == "" {
+						i++
+					}
+					break
 				}
 				for i+1 < len(blocks) && ends[i] < end {
 					i++

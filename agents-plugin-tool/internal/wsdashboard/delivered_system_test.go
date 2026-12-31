@@ -271,6 +271,83 @@ func TestDeliveredSystemProjection(t *testing.T) {
 		}
 	})
 
+	t.Run("legacy malformed prefixes keep decoded user boundaries", func(t *testing.T) {
+		user, ok := wsinbox.ParseUserMessages(deliveredUserEnvelope("second message"))
+		if !ok || len(user) != 1 || user[0].At == "" {
+			t.Fatalf("fixture must contain a decoded user timestamp: %+v", user)
+		}
+		cron := fixtures[0].text
+		exec := (wsinbox.Entry{EventID: "exec:exec_opaque:exit", SentAt: testNow.UnixMilli(), Parts: []string{"[ws exec] exec_opaque exited with code 0 after 1s.\nno output.\nRead more with exec.tail (exec_id exec_opaque)."}}).Text()
+		for name, prefix := range map[string]string{
+			"ordinary near-match": "Discuss <textreference> syntax.",
+			"textref":             "<textref broken>", "textfile": "<textfile broken>", "binfile": "<binfile broken>",
+			"selection": "<wb:selection broken>", "capture": "<ws:capture broken>", "command": "<ws:ucmd broken>",
+		} {
+			for innerName, inner := range map[string]string{
+				"plain": "", "cron": "\n" + cron, "exec": "\n" + exec, "multiple": "\n" + cron + "\n" + exec + "\n" + cron + "\ntail",
+			} {
+				for _, multipleUsers := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/%s/multiple=%v", name, innerName, multipleUsers), func(t *testing.T) {
+						legacy := prefix + inner
+						// The ordinary near-match/plain case is the exact R2 reproduction.
+						raw := legacy + "\n\n" + deliveredUserEnvelope("second message")
+						wantCopy := []string{legacy, "second message"}
+						if multipleUsers {
+							voice := "spoken </ws:user> & <literal>"
+							raw += "\n\n" + deliveredUserEnvelope(wsinbox.VoiceInputTag+"\n"+voice)
+							wantCopy = append(wantCopy, voice)
+						}
+						entries := []ConvEntry{{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: raw}, Key: "boundaries"}}
+						before := entries[0].RingEntry
+						splitUserEntries(entries, "", "")
+						blocks := entries[0].UserBlocks
+						if !reflect.DeepEqual(entries[0].RingEntry, before) || len(blocks) != len(wantCopy) || countUserEntries(entries) != 1 {
+							t.Fatalf("retained entry or bubble boundaries changed: %+v", entries[0])
+						}
+						if copy := userBlockTexts(raw); !reflect.DeepEqual(copy, wantCopy) {
+							t.Fatalf("copy indices/texts changed: %#v want=%#v", copy, wantCopy)
+						}
+						for i, block := range blocks {
+							wantAt := ""
+							if i > 0 {
+								wantAt = user[0].At
+							}
+							if block.Text != wantCopy[i] || block.EnvelopeAt != wantAt || block.VoiceInput != (i == 2) ||
+								block.ExecNotice != nil || len(block.DeliveredSystems) != 0 || len(block.DeliveredStamps) != 0 {
+								t.Fatalf("block %d lost decoded content or gained an inner projection: %+v", i, block)
+							}
+							if i > 0 && block.At != testNow.UnixMilli() {
+								t.Fatalf("block %d lost user timestamp: %+v", i, block)
+							}
+						}
+						out := renderDeliveredStampEntry(t, assets, "en", entries[0])
+						doc := parseHTMLDoc(t, out)
+						root := findByClass(doc, "user-batch")
+						bubbles := deliveredStampNodes(root, "bub")
+						if len(bubbles) != len(wantCopy) || strings.Count(out, `data-entry="boundaries"`) != 1 ||
+							strings.Count(out, `data-act="copy"`) != len(wantCopy) || len(deliveredStampNodes(doc, "delivered-system")) != 0 {
+							t.Fatalf("rendered root, rows or Copy boundaries changed: %s", out)
+						}
+						for i, bubble := range bubbles {
+							if bubble.Parent.Parent != root || deliveredStampText(bubble) != wantCopy[i] {
+								t.Fatalf("bubble %d differs from its Copy text: %s", i, out)
+							}
+							if i > 0 {
+								clock := findByTag(bubble.Parent, "time")
+								if clock == nil {
+									t.Fatalf("bubble %d lost user clock: %s", i, out)
+								}
+								if at, _ := htmlAttr(clock, "datetime"); at != blocks[i].EnvelopeAt {
+									t.Fatalf("bubble %d clock differs from decoded timestamp: %s", i, out)
+								}
+							}
+						}
+					})
+				}
+			}
+		}
+	})
+
 	t.Run("strict negatives and malformed tails", func(t *testing.T) {
 		cron, alarm, quota, answer, grant := fixtures[0].text, fixtures[1].text, fixtures[2].text, fixtures[4].text, fixtures[6].text
 		negatives := map[string]string{
