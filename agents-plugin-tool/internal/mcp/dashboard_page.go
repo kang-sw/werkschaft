@@ -157,6 +157,9 @@ type boardMemo struct {
 	topicRenders map[string]int
 	// beforeStore is an opt-in test boundary, installed before rendering.
 	beforeStore func()
+	// afterDependentReads runs after classic rendering, before validating its
+	// watch set or constructing the memo entry (an opt-in test boundary).
+	afterDependentReads func()
 }
 
 type boardMemoEntry struct {
@@ -247,18 +250,47 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 			return prev.board, true
 		}
 	}
-	shared := boardMemoSharedBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
-	if had {
-		shared += boardWatchStamp(prev.board.externalWatch)
-	}
+	sharedBase := boardMemoSharedBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
 	topics := map[string]boardTopicMemo{}
 	images := prev.board.imagePaths
 	if !had || prev.board.imageRevision != record.boardRevision {
 		images = servedImagePaths(record)
 	}
+	// Projected metadata omits active waiting-on ticket declarations. Stamp
+	// both possible served dependency sets before BuildView resolves a ticket
+	// or reads an image; never complete an incomplete stamp after those reads.
+	candidates := boardWatchCandidates(record.Root, images)
+	for i := range candidates {
+		if had && slices.Equal(candidates[i].paths, prev.board.watch) {
+			candidates[i].stamp = stamp
+		} else {
+			candidates[i].stamp = boardWatchStamp(candidates[i].paths)
+		}
+	}
+	var discovered boardWatchCandidate
+	var discoveredOK bool
+	var shared string
 	board, ok := src.renderBoardTopicsWithMailFor(snap, key, record, replyID, lang, images, pre, func(out *boardRender) wswhiteboard.TopicReuse {
+		// BuildView has now declared the ticket directories, if needed. Topic
+		// rendering may repeat paths, but must not introduce another dependency.
+		discovered, discoveredOK = matchingBoardWatch(candidates, out.externalWatch)
+		if discoveredOK {
+			shared = sharedBase + discovered.stamp
+		}
+		checked := len(out.externalWatch)
 		return func(id, revision string, render func() (wswhiteboard.TopicUnit, error)) (wswhiteboard.TopicUnit, error) {
-			if old, found := prev.topics[id]; found && prev.shared == shared && old.revision == revision {
+			// A newly rendered topic may expose a path discovery missed. Stop
+			// reusing old units for subsequent topics as soon as that occurs.
+			if discoveredOK {
+				for _, path := range out.externalWatch[checked:] {
+					if _, found := slices.BinarySearch(discovered.paths, path); !found {
+						discoveredOK = false
+						break
+					}
+				}
+				checked = len(out.externalWatch)
+			}
+			if old, found := prev.topics[id]; found && prev.stampOK && discoveredOK && prev.shared == shared && old.revision == revision {
 				topics[id] = old
 				out.watch = append(out.watch, old.watch...)
 				out.externalWatch = append(out.externalWatch, old.watch...)
@@ -280,11 +312,18 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 	if !ok {
 		return board, false
 	}
-	// The stamp was taken before this render, over the previous render's
-	// watch list, so a file changed during the render still misses next
-	// time; it is this render's stamp only when the list did not change.
-	// A first render has none, and the next read renders once more.
-	entry := boardMemoEntry{base: base, board: board, stamp: stamp, stampOK: had && slices.Equal(prev.board.watch, board.watch), shared: shared, topics: topics}
+	if m.afterDependentReads != nil {
+		m.afterDependentReads()
+	}
+	board.watch = canonicalBoardWatch(board.watch)
+	board.externalWatch = canonicalBoardWatch(board.externalWatch)
+	stampOK := discoveredOK && slices.Equal(discovered.paths, board.watch) && slices.Equal(discovered.paths, board.externalWatch)
+	if !stampOK {
+		// An unexpected dependency invalidates topic reuse too: an incomplete
+		// shared stamp must never bless stale units on a subsequent render.
+		shared, topics = "", nil
+	}
+	entry := boardMemoEntry{base: base, board: board, stamp: discovered.stamp, stampOK: stampOK, shared: shared, topics: topics}
 	if m.beforeStore != nil {
 		m.beforeStore()
 	}
