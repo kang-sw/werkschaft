@@ -47,10 +47,11 @@ func boardTopicsETag(pr pageRender, names []string) (int, string) {
 	for _, name := range names {
 		want[name] = true
 	}
-	if pr.board != nil {
-		for _, name := range pr.board.order {
+	board, _ := pr.boardTopics(context.Background(), nil)
+	if board != nil {
+		for _, name := range board.order {
 			if want[name] {
-				fmt.Fprintf(h, "%d:%s%d:%s", len(name), name, len(pr.board.topics[name].Hash), pr.board.topics[name].Hash)
+				fmt.Fprintf(h, "%d:%s%d:%s", len(name), name, len(board.topics[name].Hash), board.topics[name].Hash)
 			}
 		}
 	}

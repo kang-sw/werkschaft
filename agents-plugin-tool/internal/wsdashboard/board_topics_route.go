@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -44,6 +45,11 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 	page := d.cache.acquire(src.key, timing)
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
+	var err error
+	pr.board, err = pr.boardTopics(r.Context(), timing)
+	if err != nil {
+		return
+	}
 	started := timing.Start()
 	pr = d.boardTopicsHistory(pr, replyID, lang, theme, names)
 	status, etag := boardTopicsETag(pr, names)
@@ -89,14 +95,15 @@ func boardTopicsAnswer(pr pageRender, names []string) (int, []byte) {
 	out := struct {
 		Topics []topic `json:"topics"`
 	}{Topics: []topic{}}
-	if pr.board != nil {
+	board, _ := pr.boardTopics(context.Background(), nil)
+	if board != nil {
 		want := make(map[string]bool, len(names))
 		for _, name := range names {
 			want[name] = true
 		}
-		for _, key := range pr.board.order {
+		for _, key := range board.order {
 			if want[key] {
-				t := pr.board.topics[key]
+				t := board.topics[key]
 				out.Topics = append(out.Topics, topic{Name: key, Hash: t.Hash, HTML: t.HTML})
 			}
 		}

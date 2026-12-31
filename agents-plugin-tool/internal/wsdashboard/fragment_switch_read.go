@@ -113,29 +113,9 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 				return pr
 			}
 			pr.regions = regions
-			started := timing.Start()
-			defer timing.End("split", started, "")
-			pr.tree = splitTreeRows(string(regions[regionTree].HTML))
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
-			pr.entries = splitEntryRows(string(regions[regionEntries].HTML))
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
-			pr.panels = splitPanelRows(string(regions[regionPanels].HTML))
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
 			pr.boardJSON = view.BoardProjection
 			pr.board = board
-			if pr.board == nil && pr.boardJSON == nil {
-				pr.board = splitBoardTopics(string(regions[regionBoard].HTML))
-			}
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
-			return pr
+			return pr.withSessionSplits(pageRender{})
 		},
 		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStampContext(ctx, replyID, in) },
 	}

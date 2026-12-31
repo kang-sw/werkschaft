@@ -578,6 +578,12 @@ func (d *Daemon) serveFramedPage(w http.ResponseWriter, r *http.Request, replyID
 		err = pr.assetErr
 	}
 	if pr.regions != nil {
+		var splitErr error
+		pr, splitErr = pr.windowSplits(r.Context(), requestTiming(r))
+		if splitErr != nil {
+			http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 		var html string
 		if html, err = renderSessionPageDataFor(snap, page); err == nil {

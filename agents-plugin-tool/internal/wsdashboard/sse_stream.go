@@ -409,7 +409,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			regions := only.apply(pr.regions)
-			board := pr.board
+			var board *boardTopics
 			topicState := topics
 			jsonSent := false
 			if boardJSON != nil {
@@ -433,14 +433,34 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 					// A connection that already accepted legacy fallback stays legacy.
 					regions = maps.Clone(regions)
 					regions[regionBoard] = boardJSONLegacyRegion(pr.boardJSON, src.key.theme)
-					board = splitBoardTopics(string(regions[regionBoard].content()))
+					if topicState != nil {
+						board = splitBoardTopics(string(regions[regionBoard].content()))
+					}
 				}
 			}
+			if topicState != nil && board == nil && pr.boardJSON == nil {
+				var err error
+				board, err = pr.boardTopics(r.Context(), nil)
+				if err != nil {
+					return false
+				}
+			}
+			rows := make([]rowRegion, 0, len(rowStates))
+			for _, state := range rowStates {
+				if state == nil {
+					continue
+				}
+				if _, selected := regions[state.name]; !selected {
+					continue
+				}
+				next, err := pr.keyedRows(r.Context(), state.name, nil)
+				if err != nil {
+					return false
+				}
+				rows = append(rows, rowRegion{state: state, next: next})
+			}
 			sent := false
-			sent, ok := d.sendRegions(sink, regions, held, topicState, board, []rowRegion{
-				{state: rail, next: pr.rail}, {state: tree, next: pr.tree},
-				{state: entries, next: pr.entries}, {state: panels, next: pr.panels},
-			})
+			sent, ok := d.sendRegions(sink, regions, held, topicState, board, rows)
 			if !ok {
 				return false
 			}

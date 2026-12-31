@@ -500,17 +500,9 @@ func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, asse
 				return pr
 			}
 			pr.regions = regions
-			started := timing.Start()
-			pr.tree = splitTreeRows(string(regions[regionTree].HTML))
-			pr.entries = splitEntryRows(string(regions[regionEntries].HTML))
-			pr.panels = splitPanelRows(string(regions[regionPanels].HTML))
 			pr.boardJSON = view.BoardProjection
 			pr.board = board
-			if pr.board == nil && pr.boardJSON == nil {
-				pr.board = splitBoardTopics(string(regions[regionBoard].HTML))
-			}
-			timing.End("split", started, "")
-			return pr
+			return pr.withSessionSplits(pageRender{})
 		},
 		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStamp(replyID, in) },
 	}

@@ -65,7 +65,9 @@ func TestPanelRowsRenderedSharedParity(t *testing.T) {
 		src := f.d.sessionPageSource("livesession", lang, "")
 		a, b := f.d.cache.acquire(src.key), f.d.cache.acquire(src.key)
 		first, _ := f.d.cache.get(a, src, false)
+		first.panels, _ = first.keyedRows(src.requestContext(), regionPanels, nil)
 		second, _ := f.d.cache.get(b, src, false)
+		second.panels, _ = second.keyedRows(src.requestContext(), regionPanels, nil)
 		if first.panels == nil || first.panels != second.panels || !reflect.DeepEqual(first.panels.order, []string{"p-todo", "p-agenda", "p-tickets", "p-mailbox"}) {
 			t.Fatalf("%s: decomposition missing or not shared", lang)
 		}
@@ -81,6 +83,7 @@ func TestPanelRowsRenderedSharedParity(t *testing.T) {
 		}
 		panelRowsPublish(t, f, "changed-"+lang, "initial")
 		next, _ := f.d.cache.get(a, src, false)
+		next.panels, _ = next.keyedRows(src.requestContext(), regionPanels, nil)
 		after, _ := json.Marshal([]any{first.panels.order, first.panels.shell, first.panels.rows})
 		if string(before) != string(after) || next.panels == first.panels || panelRowsRebuild(first.panels) != string(r.HTML) {
 			t.Fatalf("%s: held decomposition mutated", lang)
