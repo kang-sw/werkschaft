@@ -137,13 +137,13 @@ func boardNavigationKey(e ConvEntry) string {
 	for _, chip := range append(e.AnswerChips(), e.MentionChips()...) {
 		b.WriteString("\x00" + chip.Target + "\x00" + chip.TopicTarget)
 	}
-	b.WriteString(wswhiteboard.PrepareReferenceText(e.Text, e.referenceLookup(e.Text)).Key())
+	b.WriteString(e.referenceDependencyKey(e.Text))
 	for _, effect := range e.WhiteboardChanges() {
 		if effect.Kind == "log" || effect.Kind == "panel" {
 			source := e.effectReferenceSource(effect)
 			// Include provenance even if its item is currently missing.
 			b.WriteString("\x00system:" + strconv.FormatBool(source != effect.After))
-			b.WriteString(wswhiteboard.PrepareReferenceText(source, e.referenceLookup(source)).Key())
+			b.WriteString(e.referenceDependencyKey(source))
 		}
 	}
 	for _, block := range e.UserBlocks {

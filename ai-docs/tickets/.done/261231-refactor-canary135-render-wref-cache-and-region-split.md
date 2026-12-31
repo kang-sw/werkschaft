@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 288140074639ddf5
 sage-review-completeness-reviewed: 288140074639ddf5
 promoted: 2026-12-31
+completed: 2027-01-01
 ---
 
 # Eliminate Canary #135 Pre-Lookup wref Reparsing and Region Re-Tokenization Churn (T0)
@@ -129,3 +130,29 @@ Implement both T0 internal rendering optimizations across `wswhiteboard` and `ws
   - Lazy split artifacts are immutable and shared, compute once under concurrent consumers, and work with no active stream subscriber, fragment first-paint/windowing, a later subscriber, and board/topics; computed-unparseable nil still triggers the existing fallback. Exercise both split producers and the framed-page path, including a canceled request followed by a successful consumer; cancellation must not poison a shared artifact.
   - Direct keyed construction and tokenizer fallback reconstruct byte-identical HTML/hash input. Append, window shift, reorder and shell changes preserve existing SSE/WebSocket payloads for both legacy and `rowdelta=2` clients, including first-full/resume and failed-send baseline rules.
   - Unchanged regions perform zero `entry_rows` re-tokenization; streaming-reply rendering skips reparsing identical text while updating immediately on text/salt/context changes, preserving escaped HTML for streaming and `sanitizeReply` for finished HTML replies.
+
+### Result (df677fb67e) - 2027-01-01
+
+Implemented the T0 render optimizations in Go. Public default-parser reference plans cache unresolved tokens for up to 512 sources and 8 MiB, bypassing sources over 256 KiB. Protected segments and alternate parsers remain isolated. Dependency keys resolve current target metadata without rendering summaries. Display callers still resolve full summaries.
+
+Each publication shares immutable splits on demand across streams, fragments, framed pages and board topics. Matching region hashes and HTML reuse the previous split. A canceled request cannot publish a failed split. Validated entry fragments and an exact shell build keyed rows directly, with assembled HTML tokenization as the fallback. The entry cache has a 16 MiB per-session ceiling and the row plan has an 8 MiB ceiling. The legacy and `rowdelta=2` event selection and send baselines are unchanged.
+
+Unchanged streaming replies reuse escaped HTML under the exact render inputs. Finished HTML replies still pass through `sanitizeReply`. Full review found that leaving a session mid-reply could keep its memo alive after offscreen completion. Commits `5ffb974dae` and `df677fb67e` bound the owner to eight recent sessions, 8 KiB of combined session IDs and per-session limits of 32 entries and 2 MiB. Eviction retires captured memos before replacement, including during an in-flight build.
+
+Full correctness, fit, test and performance review covered `0856725637..791ce95a8b`. Four fresh reviewers checked the repair through `df677fb67e` and closed PERF-001. The two advisory follow-ups concern sharing marker formatting in `wref.go` and adding historical key cases where lexical and Markdown boundaries differ.
+
+#### Verification
+
+- Deterministic counters confirmed zero repeated Markdown and raw-tag parsing on warm dependency-key hits, no additional streaming renders for identical inputs, and a single shared split for unchanged entries. Tests also checked invalidation, rendered bytes, cancellation recovery and legacy and `rowdelta=2` delivery.
+- The ordinary suites passed 1,235 whiteboard tests with six skips and 4,920 dashboard tests with seven skips. Dashboard historical conversation compatibility passed against `aabd332e8`. The first dashboard run exposed stale eager fixture reads and reached its 15-minute timeout. After correcting the fixtures, startup and wake passed both in isolation and in the full suite with a 45-minute budget.
+- Targeted race runs with `GOMAXPROCS=2` and `-count=5` passed all 30 whiteboard and 160 dashboard cases. The dashboard-only review repair left whiteboard inputs unchanged. `TestCommonCodeHasNoHarnessNameBranch`, `TestConvRecStaticGuard`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards` and `go vet ./...` for Darwin, Linux and Windows passed. No warnings.
+- The separate opt-in whiteboard historical writes still fail with the archived binary. Its command parser expects `recap`. Commit `4b9a6e11d5` changed the fixtures to `title` in `wref_compat_test.go:89` and `ws_view_storage_test.go:29`. Both files match the branch base and remain for separate triage.
+
+Median benchmark results compare the baseline harness at `0be23d3471` via a Go overlay with `df677fb67e` on the same Darwin arm64 machine. Both ran at normal priority under a non-exclusive lock with `-benchmem -benchtime=300ms -count=3`.
+
+| BenchmarkRenderCache suffix | ns/op before → after | B/op before → after | allocs/op before → after |
+|---|---:|---:|---:|
+| DependencyKey | 471,662 → 61,770 | 961,909 → 63,038 | 3,056 → 978 |
+| EntryCacheKey | 546,195 → 52,272 | 995,057 → 65,687 | 3,734 → 988 |
+| StreamingReply | 1,557,771 → 48,589 | 2,270,412 → 51,793 | 12,868 → 990 |
+| WarmEntryRegionsAndSplit | 910,883 → 230,811 | 1,072,465 → 659,230 | 7,444 → 1,517 |

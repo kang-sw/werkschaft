@@ -192,6 +192,14 @@ func renderSessionRegionsWithBoardFor(snap *wsdevassets.Snapshot, view SessionVi
 }
 
 func renderSessionRegionsWithAssets(a *dashboardAssets, view SessionView, cache *entryCache, timing *ServerTiming) (regionSet, *boardTopics, error) {
+	regions, board, _, err := renderSessionRegionsWithEntryPlan(a, view, cache, timing)
+	return regions, board, err
+}
+
+// renderSessionRegionsWithEntryPlan also supplies a bounded immutable plan for
+// lazy entries splitting. It leaves all region bytes and hashing on the existing
+// template path; unknown or unsafe output still uses splitEntryRows.
+func renderSessionRegionsWithEntryPlan(a *dashboardAssets, view SessionView, cache *entryCache, timing *ServerTiming) (regionSet, *boardTopics, *entryRowPlan, error) {
 	setupStart := timing.Start()
 	tmpl := a.templateFor(view.Lang)
 	regions := regionSet{regionMode: newRegion(view.Mode())}
@@ -209,13 +217,14 @@ func renderSessionRegionsWithAssets(a *dashboardAssets, view SessionView, cache 
 		}
 		view.Conversation.Held = held
 	}
-	err := renderEntries(a, cache, view.ReplyID, &view.Conversation)
+	fragments, err := renderEntryFragments(a, cache, view.ReplyID, &view.Conversation)
 	timing.End("conv", convStart, "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	var board *boardTopics
+	var plan *entryRowPlan
 	for _, name := range sessionRegions(view.Mode()) {
 		if name == regionBoard && view.BoardProjection != nil {
 			continue
@@ -233,22 +242,35 @@ func renderSessionRegionsWithAssets(a *dashboardAssets, view SessionView, cache 
 		var buf bytes.Buffer
 		if err := tmpl.ExecuteTemplate(&buf, "r-"+name, view); err != nil {
 			timing.End(metric, started, "")
-			return nil, nil, fmt.Errorf("dashboard region %s: %w", name, err)
+			return nil, nil, nil, fmt.Errorf("dashboard region %s: %w", name, err)
 		}
 		regions[name] = newRegion(buf.String())
+		if name == regionEntries {
+			plan = newEntryRowPlan(tmpl, view, fragments)
+		}
 		timing.End(metric, started, "")
 	}
-	return regions, board, nil
+	return regions, board, plan, nil
 }
 
 // renderEntries sets each entry's Rendered element from cache, rendering it
 // (a lead reply's markdown, then the entry template) only on a miss.
 func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *ConversationView) error {
+	_, err := renderEntryFragments(a, cache, replyID, cv)
+	return err
+}
+
+func renderEntryFragments(a *dashboardAssets, cache *entryCache, replyID string, cv *ConversationView) ([]*entryRowFragment, error) {
 	if len(cv.Entries) > 0 {
 		entries := make([]ConvEntry, len(cv.Entries))
 		copy(entries, cv.Entries)
 		cv.Entries = entries
 	}
+	var fragments []*entryRowFragment
+	if len(cv.Entries) <= entryRowPlanCap {
+		fragments = make([]*entryRowFragment, 0, len(cv.Entries))
+	}
+	charge := 0
 	for i := range cv.Entries {
 		e := cv.Entries[i]
 		e.Lang = cv.Lang
@@ -262,7 +284,7 @@ func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *Co
 			}
 			e.UserBlocks = blocks
 		}
-		html, err := cache.renderFor(a.generation, replyID, e, func() (template.HTML, error) {
+		fragment, err := cache.renderFragmentFor(a.generation, replyID, e, func() (template.HTML, error) {
 			if e.Kind == wslive.RingReply && cv.markdown != nil {
 				segments := wswhiteboard.SplitReplySegments(e.Text)
 				e.ReplySegments = make([]template.HTML, 0, len(segments))
@@ -281,11 +303,19 @@ func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *Co
 			return template.HTML(buf.String()), nil
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		cv.Entries[i].Rendered = html
+		cv.Entries[i].Rendered = fragment.html
+		if fragments != nil {
+			charge += fragment.byteCharge(e.Key)
+			if charge > entryRowPlanBytes {
+				fragments = nil
+			} else {
+				fragments = append(fragments, fragment)
+			}
+		}
 	}
-	return nil
+	return fragments, nil
 }
 
 // renderedEntries joins rendered entries into one fragment.

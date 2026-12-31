@@ -78,17 +78,18 @@ type pageRender struct {
 	regions regionSet
 	// assetErr retains template/build failures separately from transient reads.
 	assetErr error
-	// board is the topic decomposition of regions[board], computed once in
-	// the shared session render, never per connection.
+	// splits holds the session publication's shared lazy decompositions.
+	splits *sessionSplits
+	// board is an already structured decomposition (BoardUnits or a fixture).
 	board     *boardTopics
 	boardJSON *wswhiteboard.BoardProjection
 	// rail is the row decomposition, shared across rail subscribers.
 	rail *keyedRows
-	// tree separates nested agent/peer row inputs once per shared render.
+	// Explicit keyed decompositions remain usable by constructed fixtures.
 	tree *keyedRows
-	// entries holds complete rendered conversation rows, outside their title bar.
+	// entries is an optional precomputed conversation decomposition.
 	entries *keyedRows
-	// panels holds native panel cards independently of their nested disclosures.
+	// panels is an optional precomputed panel decomposition.
 	panels *keyedRows
 	// ok is false once the page is gone. err instead denotes a transient
 	// read failure: retain the last good render and retry on a refresh tick.

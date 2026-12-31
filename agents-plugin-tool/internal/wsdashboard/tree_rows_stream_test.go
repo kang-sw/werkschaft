@@ -70,7 +70,9 @@ func TestTreeRowsRenderedSharedParity(t *testing.T) {
 		src := f.d.sessionPageSource("livesession", lang, "")
 		a, b := f.d.cache.acquire(src.key), f.d.cache.acquire(src.key)
 		first, _ := f.d.cache.get(a, src, false)
+		first.tree, _ = first.keyedRows(src.requestContext(), regionTree, nil)
 		second, _ := f.d.cache.get(b, src, false)
+		second.tree, _ = second.keyedRows(src.requestContext(), regionTree, nil)
 		f.d.cache.release(src.key, a)
 		f.d.cache.release(src.key, b)
 		if first.tree == nil || len(first.tree.order) < 4 || first.tree != second.tree {

@@ -211,7 +211,7 @@ func (c *pageCache) refreshPage(p *sharedPage, src pageSource, refresh bool, pre
 	r := src.render(previous)
 	src.timing.End("render", started, "refresh")
 	completed := c.now()
-	r = lastGood(prev, r)
+	r = lastGood(prev, r).withSessionSplits(prev.r)
 	next := publishedPage{rendered: true, r: r, at: at, completed: completed, stamp: stamp, full: !live || refresh}
 	if live {
 		next.stamp, next.stampOK = prev.stamp, prev.stampOK && r.err == nil && r.inputs.equal(prev.r.inputs) && (r.regions != nil || !r.ok)
@@ -345,6 +345,7 @@ func (c *pageCache) switchFlight(p *sharedPage, src pageSource, allowReuse bool,
 	if r.err != nil || !r.ok || (src.requestCtx != nil && r.regions == nil) {
 		return r
 	}
+	r = r.withSessionSplits(prev.r)
 	completed := c.now()
 	next := prev
 	if !reused {

@@ -164,8 +164,10 @@ func TestEntryRowsShellInvariantToContent(t *testing.T) {
 	page := f.d.cache.acquire(src.key)
 	defer f.d.cache.release(src.key, page)
 	first, _ := f.d.cache.get(page, src, false)
+	first.entries, _ = first.keyedRows(src.requestContext(), regionEntries, nil)
 	entryRowsSetBodies(t, f, map[string]string{"hist-1.json": "different contents", "hist-gone.json": "now available"})
 	next, _ := f.d.cache.get(page, src, false)
+	next.entries, _ = next.keyedRows(src.requestContext(), regionEntries, nil)
 	if first.entries == nil || next.entries == nil || first.regions[regionEntries].Hash == next.regions[regionEntries].Hash {
 		t.Fatal("fixture did not change entries")
 	}

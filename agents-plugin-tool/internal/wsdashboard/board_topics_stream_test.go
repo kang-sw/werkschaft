@@ -144,6 +144,8 @@ func TestBoardTopicsStreams(t *testing.T) {
 	defer f.d.cache.release(src.key, b)
 	ra, _ := f.d.cache.get(a, src, false)
 	rb, _ := f.d.cache.get(b, src, false)
+	ra.board, _ = ra.boardTopics(src.requestContext(), nil)
+	rb.board, _ = rb.boardTopics(src.requestContext(), nil)
 	if ra.board == nil || ra.board != rb.board {
 		t.Fatal("connections did not share topic decomposition identity")
 	}

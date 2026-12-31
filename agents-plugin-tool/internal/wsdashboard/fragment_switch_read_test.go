@@ -260,6 +260,10 @@ func TestSwitchReadEnvelopeParity(t *testing.T) {
 			if status != 0 || pr.assetErr != nil {
 				t.Fatalf("page status=%d error=%v", status, pr.assetErr)
 			}
+			pr, err := pr.windowSplits(r.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, ""), pr.view)
 			// Include the capability-dependent slots and terminal skeleton explicitly.
 			page.Hosted, page.CanEditSettings, page.WhiteboardCapable = true, true, true

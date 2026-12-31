@@ -41,7 +41,9 @@ func TestEntryRowsRenderedSharedParity(t *testing.T) {
 		src := f.d.sessionPageSource("livesession", lang, "")
 		a, b := f.d.cache.acquire(src.key), f.d.cache.acquire(src.key)
 		first, firstAt := f.d.cache.get(a, src, false)
+		first.entries, _ = first.keyedRows(src.requestContext(), regionEntries, nil)
 		second, secondAt := f.d.cache.get(b, src, false)
+		second.entries, _ = second.keyedRows(src.requestContext(), regionEntries, nil)
 		if first.entries == nil {
 			t.Fatalf("%s: decomposition missing", lang)
 		}
@@ -67,6 +69,7 @@ func TestEntryRowsRenderedSharedParity(t *testing.T) {
 		}
 		entryRowsSetBodies(t, f, bodies)
 		next, _ := f.d.cache.get(a, src, false)
+		next.entries, _ = next.keyedRows(src.requestContext(), regionEntries, nil)
 		after, _ := json.Marshal(first.entries.rows)
 		if string(before) != string(after) || next.entries == first.entries || entryRowsRebuild(first.entries) != string(r.HTML) {
 			t.Fatalf("%s: later render mutated held decomposition", lang)

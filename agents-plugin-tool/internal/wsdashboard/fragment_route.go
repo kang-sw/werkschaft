@@ -94,6 +94,11 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
+	pr, err := pr.windowSplits(r.Context(), timing)
+	if err != nil {
+		fragmentCancelled(w, r)
+		return
+	}
 	started := timing.Start()
 	page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 	timing.End("window", started, "")

@@ -233,6 +233,10 @@ func sharedRender(t *testing.T, f *pageFixture, id string) pageRender {
 	if pr.err != nil || !pr.ok || pr.regions == nil {
 		t.Fatalf("shared render of %s: ok %v err %v", id, pr.ok, pr.err)
 	}
+	pr, err := pr.windowSplits(r.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return pr
 }
 

@@ -25,7 +25,7 @@ func (p *pageData) projectionContext() string {
 func (b *projectionBuilder) dependencyKey(p *pageData, kind string, data any, sources []string) string {
 	refs := make([]string, 0, len(sources))
 	for _, src := range sources {
-		refs = append(refs, PrepareReferenceText(src, p.References).Key())
+		refs = append(refs, referenceDependencyKey(src, p.References))
 	}
 	return projectionHash(struct {
 		Context, Kind string

@@ -44,6 +44,8 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 				snap = wsdevassets.Current()
 			}
 			pages := pages.forFragmentRead(replyID)
+			pages.streamingReplies.generation = snap.Gen
+			pages.streamingReplies.theme = theme
 			view, inputs, reads, ok, err := pages.readSessionWithContext(ctx, replyID, nil, true, true)
 			if err != nil || !ok {
 				return pageRender{deps: []string{replyID}, err: err}
@@ -91,6 +93,7 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 			}
 			var regions regionSet
 			var board *boardTopics
+			var entryPlan *entryRowPlan
 			if err := ctx.Err(); err != nil {
 				return pageRender{err: err}
 			}
@@ -99,7 +102,7 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 				if err := ctx.Err(); err != nil {
 					return pageRender{err: err}
 				}
-				regions, board, err = renderSessionRegionsWithAssets(a, view, cache, timing)
+				regions, board, entryPlan, err = renderSessionRegionsWithEntryPlan(a, view, cache, timing)
 			}
 			if err := ctx.Err(); err != nil {
 				return pageRender{err: err}
@@ -111,29 +114,9 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 				return pr
 			}
 			pr.regions = regions
-			started := timing.Start()
-			defer timing.End("split", started, "")
-			pr.tree = splitTreeRows(string(regions[regionTree].HTML))
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
-			pr.entries = splitEntryRows(string(regions[regionEntries].HTML))
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
-			pr.panels = splitPanelRows(string(regions[regionPanels].HTML))
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
 			pr.boardJSON = view.BoardProjection
 			pr.board = board
-			if pr.board == nil && pr.boardJSON == nil {
-				pr.board = splitBoardTopics(string(regions[regionBoard].HTML))
-			}
-			if err := ctx.Err(); err != nil {
-				return pageRender{err: err}
-			}
-			return pr
+			return pr.withEntrySplit(entryPlan.build)
 		},
 		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStampContext(ctx, replyID, in) },
 	}

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"maps"
 
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -9,7 +10,11 @@ import (
 // boardTopicsHistory extends only this request's immutable render. Warm names
 // stay entirely in RAM; cold reads/rendering are bounded to missing names.
 func (d *Daemon) boardTopicsHistory(pr pageRender, replyID, lang, theme string, names []string) pageRender {
-	if !pr.ok || pr.regions == nil || pr.board == nil {
+	if !pr.ok || pr.regions == nil {
+		return pr
+	}
+	pr.board, _ = pr.boardTopics(context.Background(), nil)
+	if pr.board == nil {
 		return pr
 	}
 	missing := []string{}
