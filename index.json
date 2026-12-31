@@ -659,7 +659,14 @@
       "registered_at": "2026-12-30T15:40:22Z"
     },
     "270101-feat-wb-topic-nav-bottom-anchor": {
-      "registered_at": "2026-12-31T15:17:56Z"
+      "registered_at": "2026-12-31T15:17:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-31T20:49:03Z"
+      }
     },
     "270101-refactor-canary135-wb-snapshot-premarshal-alloc": {
       "registered_at": "2026-12-31T20:43:01Z"
