@@ -662,7 +662,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T09:45:34Z"
+        "touched_at": "2026-12-31T09:46:06Z",
+        "impl": {
+          "branch": "impl/develop/sulk-fable-ashen"
+        }
       }
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
