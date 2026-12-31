@@ -251,7 +251,7 @@ func TestRevisionJSONFieldCoverage(t *testing.T) {
 		}{}, "Context Kind Data References"},
 	}
 	anonymous := map[string]string{
-		"topic":   "Name Anchor Quiet Closed Asks Acks Tickets Ready State Diagnostic",
+		"topic":   "Name Anchor LatestMessageEntry Quiet Closed Asks Acks Tickets Ready State Diagnostic",
 		"history": "Name Total Versions Panels Lines",
 		"treply":  "Name Label",
 		"doc":     "Name At Class Doc Recap Fold RecapFold Summary Head RecapAt RecapStamp RecapClock RecapMs",
