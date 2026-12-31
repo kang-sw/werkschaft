@@ -11,7 +11,8 @@ import (
 // and model history stay in the shell, outside the keyed history container.
 // Hash every byte of each rendered row: mail availability, peer presentation
 // and wake associations can change without a new ring entry or revision.
-// Unfamiliar markup, shell changes or a different window/order use full regions.
+// Unfamiliar markup returns nil; keyedRowState selects transport, including
+// rowdelta=2 shell, membership and order changes.
 func splitEntryRows(raw string) *keyedRows {
 	out := &keyedRows{order: []string{}, rows: map[string]keyedRow{}}
 	z := html.NewTokenizer(strings.NewReader(raw))

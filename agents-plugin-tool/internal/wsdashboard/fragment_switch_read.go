@@ -93,6 +93,7 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 			}
 			var regions regionSet
 			var board *boardTopics
+			var entryPlan *entryRowPlan
 			if err := ctx.Err(); err != nil {
 				return pageRender{err: err}
 			}
@@ -101,7 +102,7 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 				if err := ctx.Err(); err != nil {
 					return pageRender{err: err}
 				}
-				regions, board, err = renderSessionRegionsWithAssets(a, view, cache, timing)
+				regions, board, entryPlan, err = renderSessionRegionsWithEntryPlan(a, view, cache, timing)
 			}
 			if err := ctx.Err(); err != nil {
 				return pageRender{err: err}
@@ -115,7 +116,7 @@ func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdeva
 			pr.regions = regions
 			pr.boardJSON = view.BoardProjection
 			pr.board = board
-			return pr.withSessionSplits(pageRender{})
+			return pr.withEntrySplit(entryPlan.build)
 		},
 		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStampContext(ctx, replyID, in) },
 	}

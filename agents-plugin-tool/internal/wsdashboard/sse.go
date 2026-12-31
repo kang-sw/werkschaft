@@ -490,8 +490,9 @@ func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, asse
 			}
 			var regions regionSet
 			var board *boardTopics
+			var entryPlan *entryRowPlan
 			if err == nil {
-				regions, board, err = renderSessionRegionsWithAssets(a, view, pages.entryCacheFor(replyID, d.entries), timing)
+				regions, board, entryPlan, err = renderSessionRegionsWithEntryPlan(a, view, pages.entryCacheFor(replyID, d.entries), timing)
 			}
 			if err != nil {
 				recordLiveBuildError(snap, err)
@@ -502,7 +503,7 @@ func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, asse
 			pr.regions = regions
 			pr.boardJSON = view.BoardProjection
 			pr.board = board
-			return pr.withSessionSplits(pageRender{})
+			return pr.withEntrySplit(entryPlan.build)
 		},
 		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStamp(replyID, in) },
 	}

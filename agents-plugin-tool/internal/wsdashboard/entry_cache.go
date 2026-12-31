@@ -16,6 +16,10 @@ import (
 // is evicted.
 const entryCacheCap = 5 * wslive.RingCap
 
+// Count both cache keys and rendered bytes; oversized entries still render but
+// never enter the LRU.
+const entryCacheBytes = 16 << 20
+
 // entryCache holds each conversation entry's rendered HTML, per session, so
 // markdown and the entry template run once per entry instead of once per
 // region render: a ring entry file never changes once written. The daemon
@@ -32,11 +36,13 @@ type entryCache struct {
 type sessionEntries struct {
 	order *list.List // of *cachedEntry, most recently used first
 	byKey map[string]*list.Element
+	bytes int
 }
 
 type cachedEntry struct {
-	key  string
-	html template.HTML
+	key      string
+	fragment *entryRowFragment
+	bytes    int
 }
 
 func newEntryCache() *entryCache { return &entryCache{sessions: map[string]*sessionEntries{}} }
@@ -111,17 +117,31 @@ func (c *entryCache) render(replyID string, e ConvEntry, build func() (template.
 // renderFor partitions the bounded LRU by captured asset generation. An old
 // in-flight render can only populate its own generation, never a newer slot.
 func (c *entryCache) renderFor(generation uint64, replyID string, e ConvEntry, build func() (template.HTML, error)) (template.HTML, error) {
+	fragment, err := c.renderFragmentFor(generation, replyID, e, build)
+	if err != nil {
+		return "", err
+	}
+	return fragment.html, nil
+}
+
+// renderFragmentFor keeps validation beside the immutable cached HTML so lazy
+// row construction validates an unchanged fragment only once, across renders.
+func (c *entryCache) renderFragmentFor(generation uint64, replyID string, e ConvEntry, build func() (template.HTML, error)) (*entryRowFragment, error) {
 	if c == nil {
-		return build()
+		html, err := build()
+		if err != nil {
+			return nil, err
+		}
+		return &entryRowFragment{html: html}, nil
 	}
 	key := strconv.FormatUint(generation, 10) + "\x00" + entryCacheKey(e)
 	c.mu.Lock()
 	if s := c.sessions[replyID]; s != nil {
 		if el, ok := s.byKey[key]; ok {
 			s.order.MoveToFront(el)
-			html := el.Value.(*cachedEntry).html
+			fragment := el.Value.(*cachedEntry).fragment
 			c.mu.Unlock()
-			return html, nil
+			return fragment, nil
 		}
 	}
 	c.builds++
@@ -129,7 +149,13 @@ func (c *entryCache) renderFor(generation uint64, replyID string, e ConvEntry, b
 
 	html, err := build()
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	fragment := &entryRowFragment{html: html}
+	// Include fixed metadata and the decoded row key (at most the HTML size).
+	bytes := fragment.byteCharge(key)
+	if bytes > entryCacheBytes {
+		return fragment, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -140,15 +166,18 @@ func (c *entryCache) renderFor(generation uint64, replyID string, e ConvEntry, b
 	}
 	if el, ok := s.byKey[key]; ok {
 		s.order.MoveToFront(el)
-		return html, nil
+		return el.Value.(*cachedEntry).fragment, nil
 	}
-	s.byKey[key] = s.order.PushFront(&cachedEntry{key: key, html: html})
-	for s.order.Len() > entryCacheCap {
+	s.byKey[key] = s.order.PushFront(&cachedEntry{key: key, fragment: fragment, bytes: bytes})
+	s.bytes += bytes
+	for s.order.Len() > entryCacheCap || s.bytes > entryCacheBytes {
 		oldest := s.order.Back()
 		s.order.Remove(oldest)
-		delete(s.byKey, oldest.Value.(*cachedEntry).key)
+		entry := oldest.Value.(*cachedEntry)
+		delete(s.byKey, entry.key)
+		s.bytes -= entry.bytes
 	}
-	return html, nil
+	return fragment, nil
 }
 
 // drop forgets a session's cached entries.
