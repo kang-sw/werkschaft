@@ -10,13 +10,14 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 84a06d3b41daf821
 sage-review-completeness-reviewed: 84a06d3b41daf821
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Narrow `dashboard-frame-cap` MutationObserver Reclaim Scheduling for M29 Suite Repair
 
 ## Background
 
-During the M29 immediate watermark sweep over `develop` range `34e889f381c946b20bc082418642ecadff42ea6b..198c46d5c357207e26c774c8feda47cd8ddb058c` (graded findings artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/c14f8bc4-01-findings.md`), `code-review-integration:large` passed clean (`7614c439-01-findings.md`, 0C/0I/0M) and 16 of 17 declared full-suite steps passed. The sole blocking failure is Critical `M29-SUITE-001`: unlisted `TestDigitalMotionBrowser` in `browser wsdashboard 2/4` failed both its initial execution (`21.24s`) and its single permitted labelled retry (`21.66s`) on the dark-theme 10-second active callback classification audit (`digital-motion.browser.cjs:631`, `:655`, `:868`; `digital_motion_browser_test.go:120`), reporting **20 executions of `requestAnimationFrame(frameCapReclaim)` scheduled from `frameCapSchedule` via `MutationObserver`.
+During the M29 immediate watermark sweep over `develop` range `34e889f381c946b20bc082418642ecadff42ea6b..198c46d5c357207e26c774c8feda47cd8ddb058c` (graded findings artifact `c14f8bc4-01-findings.md`), `code-review-integration:large` passed clean (`7614c439-01-findings.md`, 0C/0I/0M) and 16 of 17 declared full-suite steps passed. The sole blocking failure is Critical `M29-SUITE-001`: unlisted `TestDigitalMotionBrowser` in `browser wsdashboard 2/4` failed both its initial execution (`21.24s`) and its single permitted labelled retry (`21.66s`) on the dark-theme 10-second active callback classification audit (`digital-motion.browser.cjs:631`, `:655`, `:868`; `digital_motion_browser_test.go:120`), reporting **20 executions of `requestAnimationFrame(frameCapReclaim)` scheduled from `frameCapSchedule` via `MutationObserver`.
 
 Root-cause diagnosis traced the regression to a latent overbroad observer predicate newly exposed on initial page loads by RTM #57:
 - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-frame-cap.js:317-336` attaches a single `MutationObserver` on `doc.body` with `childList: true, subtree: true` and `attributeFilter: ['data-docked', 'data-active', 'data-overview-live', 'data-max', 'data-has-panel-max', 'hidden', 'open', 'aria-pressed']`.
@@ -120,3 +121,19 @@ Root-cause diagnosis traced the regression to a latent overbroad observer predic
   `go test -v -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`
   `go test -v -count=1 ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'`
 
+### Result (0a4f991e06) - 2026-12-31
+
+The dark-theme active trace recorded **zero** `frameCapReclaim` callbacks in 10 seconds, down from 20. The clock and HUD intervals still ran. The motion audit, budgets and allow-list stayed unchanged.
+
+The observer now groups removed elements and watched attribute targets by identity and checks current ancestry for mounted frames and parked or paused placeholders. Text replacements bypass the scan. Connected moves reconcile protection leases, including additions of tracked frames. Disconnected image relays still drop during observer delivery, before any animation frame. A zero frame limit can leave only paused placeholders, so their map independently triggers cleanup. The relay fixture needed no change. This is T0 transparent. No protocol, store, manifest or MCP surface changed and no Compatibility Ledger row is needed.
+
+Local verification on the implementation branch passed with zero targeted skips.
+
+- `node --check` on the classic fragment, `git diff --check` and all 73 tests in the four Node suites above passed. Before the fix the focused tests reproduced unwanted idle scheduling and missed paused-only cleanup.
+- `node frontend/build.mjs --install && git diff --exit-code` built 111 bundles. The only two warnings were size markers on unchanged `gallery-scenery.mjs` and `remote-chat.mjs`. Package generation and `python3 scripts/generate-package-assets.py --check` passed without tracked drift.
+- `npm run --prefix frontend verify` passed typechecking, unit tests, Node suites and contracts. The separate `npm test --prefix frontend` count was 5,886 passed and 3 skipped. Dashboard had 5,762 passed and 3 skipped, whiteboard 341 passed and 0 skipped. The six optional Chromium cases were outside the pure Node runs.
+- The two headless browser tests above passed. `TestDigitalMotionBrowser` recorded zero indicator callbacks and zero hidden paints. `TestImageRelaySwitchBrowser` confirmed cancellation and surviving-frame delivery.
+- Ten top-level Go guards passed. The untagged commands above selected seven. `internal/wsdashboard/relay_test.go` requires the browser tag, so `go test -v -count=1 -tags browser ./internal/wsdashboard -run '^TestTopicBodyImageRelayStaysNarrow$'` covered it separately. `go test -v -count=1 ./internal/wsdashboard -run '^(TestScriptLineStartMetadata|TestBrowserTagGuard)$'` covered the other two. Both wait ratchets passed with zero baseline additions.
+- `go vet ./...` passed for each of `GOOS=darwin`, `GOOS=linux` and `GOOS=windows`.
+
+The lead's full Retry review of `dc124c662701acf251c36902cbce4d4d1991bd08..0a4f991e0630823b7562e340eed7ec0ae1ae8dbf` cleared all four uncapped large lenses with independent read-only receipts and zero findings (`347b67c6-01-findings.md`). The lead skipped duplicate worker review. The historical M29 range-suite gate for `M29-SUITE-001` remains pending the post-merge rerun.
