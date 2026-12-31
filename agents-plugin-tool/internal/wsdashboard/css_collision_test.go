@@ -148,6 +148,7 @@ var allowedCSSOverlaps = map[string]string{
 	"topic-state dashboard,whiteboard":            "dashboard hides the shared whiteboard fold control in overview previews",
 	"wb-topic-fold dashboard,whiteboard":          "dashboard rotates the shared whiteboard fallback fold icon",
 	"wb-rail dashboard,whiteboard":                "dashboard extends the whiteboard board vocabulary it is inlined after",
+	"wb-stamp-body dashboard,whiteboard":          "Overview's read-only .d-ov-stamp badge intentionally reuses the shared whiteboard SVG glyph atom; pose rules stay scoped under .d-ov-stamp (RTM #55 / 261231-feat-wb-overview-card-rubber-stamp-highlight)",
 	"wb-stuck dashboard,whiteboard":               "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"wb-treply dashboard,whiteboard":              "dashboard exempts the shared whiteboard topic reply bar from content-visibility and paint containment",
 	"wb-treply-mention dashboard,whiteboard":      "dashboard reveals the shared whiteboard topic @ mention button when a chat composer is mounted",
