@@ -658,19 +658,6 @@
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
     },
-    "270101-feat-wb-topic-nav-bottom-anchor": {
-      "registered_at": "2026-12-31T15:17:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-31T20:50:11Z",
-        "impl": {
-          "branch": "impl/develop/knoll-press-armed"
-        }
-      }
-    },
     "270101-refactor-canary135-wb-snapshot-premarshal-alloc": {
       "registered_at": "2026-12-31T20:43:01Z",
       "lease": {
