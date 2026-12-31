@@ -308,8 +308,45 @@ func sessionCompacting(reg Registration, lifecycle SessionLifecycle, live, meta 
 	return meta && reg.Hosted && live && lifecycle != SessionArchived && lifecycle != SessionPendingDeletion
 }
 
+// buildSessionFrameView is the capability projection shared by full views and
+// guarded switches. Observed presence does not require sorting model history.
+func buildSessionFrameView(in pageInputs) SessionView {
+	reg := in.Session.Registration
+	v := SessionView{
+		Adapter:           adapterPresent(in.Snapshot, in.Now),
+		Hosted:            reg.Hosted,
+		IsChild:           in.IsChild || reg.ParentReplyID != "",
+		WhiteboardCapable: in.WhiteboardCapable && !in.IsChild && reg.ParentReplyID == "",
+	}
+	if !v.Adapter && !reg.Agent {
+		v.SavedConversation = len(in.Ring) > 0 || observedHistoryPresent(in.Snapshot)
+	}
+	return v
+}
+
+func observedHistoryPresent(snap *wslive.Snapshot) bool {
+	if snap == nil {
+		return false
+	}
+	if snap.Lead.Observed != nil {
+		return true
+	}
+	for _, observed := range snap.ObservedAgents {
+		if observed != nil {
+			return true
+		}
+	}
+	for _, agent := range snap.Agents {
+		if agent.Observed != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func buildSessionView(in pageInputs) SessionView {
 	reg := in.Session.Registration
+	frame := buildSessionFrameView(in)
 	v := SessionView{
 		ReplyID:           reg.ReplyID,
 		Parent:            resolveParent(in.Session, in.Parents),
@@ -323,14 +360,15 @@ func buildSessionView(in pageInputs) SessionView {
 		Live:              reg.Live(in.Now),
 		Lifecycle:         DeriveSessionLifecycle(reg, in.Session.Hidden, in.Now),
 		ProcessRunning:    harnessRunning(reg, in.Now),
-		Adapter:           adapterPresent(in.Snapshot, in.Now),
-		Hosted:            reg.Hosted,
+		Adapter:           frame.Adapter,
+		Hosted:            frame.Hosted,
 		HandedOff:         in.HandedOff && !reg.Hosted && !reg.Live(in.Now),
-		IsChild:           in.IsChild || reg.ParentReplyID != "",
+		IsChild:           frame.IsChild,
 		ChildCloseKnown:   in.ChildCloseKnown,
 		ChildClosed:       in.ChildClosed,
 		ChildActive:       in.ChildActive,
-		WhiteboardCapable: in.WhiteboardCapable && !in.IsChild && reg.ParentReplyID == "",
+		WhiteboardCapable: frame.WhiteboardCapable,
+		SavedConversation: frame.SavedConversation,
 		WhiteboardOnly:    in.WhiteboardOnly && in.WhiteboardCapable && !in.IsChild && reg.ParentReplyID == "",
 		Model:             in.Model,
 		Effort:            in.Effort,
@@ -412,8 +450,7 @@ func buildSessionView(in pageInputs) SessionView {
 	if !v.Adapter {
 		// The registry/page source already applies serving eligibility. Do not
 		// promote a runner child to a lead, or use stale snapshot activity.
-		if !reg.Agent && (len(in.Ring) > 0 || len(v.ModelHistory) > 0) {
-			v.SavedConversation = true
+		if v.SavedConversation {
 			contacts := resolvedContacts(in.Page.Contacts, reg.ReplyID)
 			v.Conversation = conversation(wslive.Lead{}, in.Ring, in.Page.MailBodies, contacts, in.Lookup, pageReplyMarkdown(reg.Project, reg.ReplyID, in.Page), reg)
 			splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)

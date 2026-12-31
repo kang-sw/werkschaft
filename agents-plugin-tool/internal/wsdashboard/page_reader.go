@@ -204,36 +204,46 @@ func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool,
 
 func (r pageReader) servedWithErrorContext(ctx context.Context, replyID string) (Session, PageContent, bool, error) {
 	r = r.coldReader(replyID)
-	if err := ctx.Err(); err != nil {
+	s, ok, err := r.servedSessionContext(ctx, replyID)
+	if !ok || err != nil {
 		return Session{}, PageContent{}, false, err
+	}
+	page, ok, err := r.readPage(ctx, s)
+	return s, page, ok, err
+}
+
+// servedSessionContext keeps front-door checks shared with the kind preflight;
+// absence and errors found only by ReadPage remain a full-read concern.
+func (r pageReader) servedSessionContext(ctx context.Context, replyID string) (Session, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, false, err
 	}
 	started := r.timing.Start()
 	if r.index == nil || !ValidReplyID(replyID) {
 		r.timing.End("meta", started, "")
-		return Session{}, PageContent{}, false, nil
+		return Session{}, false, nil
 	}
 	if !r.fragment {
 		if err := r.index.hydratePending(replyID); err != nil {
 			r.timing.End("meta", started, "")
-			return Session{}, PageContent{}, false, err
+			return Session{}, false, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		r.timing.End("meta", started, "")
-		return Session{}, PageContent{}, false, err
+		return Session{}, false, err
 	}
 	s, ok := r.sessionFor(replyID)
 	if !ok {
 		err := r.index.readError(replyID)
 		r.timing.End("meta", started, "")
-		return Session{}, PageContent{}, false, err
+		return Session{}, false, err
 	}
 	r.timing.End("meta", started, "")
 	if err := ctx.Err(); err != nil {
-		return Session{}, PageContent{}, false, err
+		return Session{}, false, err
 	}
-	page, ok, err := r.readPage(ctx, s)
-	return s, page, ok, err
+	return s, true, nil
 }
 
 // lookup resolves served sessions, reading a session's snapshot only when
@@ -368,122 +378,12 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 	span := "meta"
 	defer func() { r.timing.End(span, started, "") }()
 	reads := &sessionReads{page: page}
-	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Version: r.version}
-	if err := ctx.Err(); err != nil {
+	in, err := r.sessionInputsContext(ctx, s)
+	if err != nil {
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
-	in.Badges, in.Now = r.badgeSnapshot(), r.clock()
-	in.IsChild = sessionIsChild(s, r.cardBound, r.agents)
-	metaHost, hasSessionMeta := r.agents.(AgentSessionMetaHost)
-	if hasSessionMeta {
-		if meta, found := metaHost.SessionMeta(replyID); found {
-			in.CanSteer = meta.CanSteer
-			if meta.IsChild {
-				in.IsChild = true
-			}
-			in.ChildCloseKnown, in.ChildClosed, in.ChildActive = meta.IsChild, meta.Closed, meta.Active
-			// AgentSessionMeta.Hosted is the conversation's Lead flag; companion
-			// sessions are excluded to match wsagent's whiteboard-only guards.
-			in.WhiteboardCapable = meta.Hosted && !meta.IsCompanion
-			in.WhiteboardOnly = meta.Hosted && !meta.IsCompanion && meta.WhiteboardOnly
-			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
-			in.PreRouterCapable = meta.Hosted && !meta.IsCompanion
-			in.UserMessagePreRouter = meta.Hosted && !meta.IsCompanion && meta.UserMessagePreRouter
-			in.UserMessagePreRouterRev = meta.UserMessagePreRouterRev
-			in.TierBundle = meta.TierBundle
-			in.TierBundleTier = meta.TierBundleTier
-			in.Model, in.Effort = meta.Model, meta.Effort
-			in.HarnessInstructions = meta.HarnessInstructions
-			in.CredentialStale = meta.CredentialStale
-			in.AuthRefreshQueued = meta.AuthRefreshQueued
-			in.Compacting = meta.Compacting
-			in.WorkflowModeApplied = meta.WorkflowModeApplied
-			in.WorkflowModeEffective = meta.WorkflowModeEffective
-			in.WorkflowModeActive = meta.WorkflowModeActive
-			in.WorkflowModeOverride = meta.WorkflowModeOverride
-			in.WorkflowModeStale = meta.WorkflowModeStale
-			in.WorkflowModeFallback = meta.WorkflowModeFallback
-		}
-	}
+	in.Page, in.Badges = page, r.badgeSnapshot()
 	recordHost, hasRecordHost := r.agents.(AgentMetadataHost)
-	if !hasSessionMeta && s.Registration.Agent {
-		if hasRecordHost {
-			if snap, found := recordHost.AgentRecord(replyID); found {
-				if snap.Parent != nil {
-					in.IsChild = true
-				}
-				in.WhiteboardCapable = snap.Lead && snap.CompanionRole == ""
-				in.WhiteboardOnly = snap.Lead && snap.CompanionRole == "" && snap.WhiteboardOnly
-				in.PreRouterCapable = snap.Lead && snap.CompanionRole == ""
-				in.UserMessagePreRouter = snap.Lead && snap.CompanionRole == "" && snap.UserMessagePreRouter
-				in.TierBundle = snap.TierBundle
-				in.TierBundleTier = snap.TierBundleTier
-				in.Model, in.Effort = snap.Model, snap.Effort
-			}
-		} else if r.agents == nil {
-			// Fallback when no live in-memory runner is attached (e.g. unit tests).
-			record, hosted := readAgentRecordEnd(r.sessionDirFor(replyID))
-			if hosted {
-				if record.Parent != nil {
-					in.IsChild = true
-				}
-				in.WhiteboardCapable = record.Lead && record.CompanionRole == ""
-				in.WhiteboardOnly = record.Lead && record.CompanionRole == "" && record.WhiteboardOnly
-				in.PreRouterCapable = record.Lead && record.CompanionRole == ""
-				in.UserMessagePreRouter = record.Lead && record.CompanionRole == "" && record.UserMessagePreRouter
-				in.TierBundle = record.TierBundle
-				in.TierBundleTier = record.TierBundleTier
-				in.Model, in.Effort = record.Model, record.Effort
-			}
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return SessionView{}, refreshInputs{}, nil, false, err
-	}
-	if !s.Registration.Hosted && !s.Live {
-		if hasRecordHost {
-			if snap, found := recordHost.AgentRecord(replyID); found {
-				if !hasSessionMeta {
-					in.TierBundle = snap.TierBundle
-					in.TierBundleTier = snap.TierBundleTier
-				}
-				in.HandedOff = snap.Lead && snap.HandedOffAt != ""
-				if in.Session.ParentReplyID == "" && snap.Parent != nil {
-					in.Session.ParentReplyID = snap.Parent.ReplyID
-				}
-				if snap.Parent != nil {
-					in.IsChild = true
-				}
-				if in.Model == "" {
-					in.Model = snap.Model
-				}
-				if in.Effort == "" {
-					in.Effort = snap.Effort
-				}
-			}
-		} else if r.agents == nil {
-			record, _ := readAgentRecordEnd(r.sessionDirFor(replyID))
-			if !hasSessionMeta {
-				in.TierBundle = record.TierBundle
-				in.TierBundleTier = record.TierBundleTier
-			}
-			in.HandedOff = record.Lead && record.HandedOffAt != ""
-			// An ended child's row may predate ParentReplyID; this record is
-			// already open, so naming its owner from it costs no read.
-			if in.Session.ParentReplyID == "" && record.Parent != nil {
-				in.Session.ParentReplyID = record.Parent.ReplyID
-			}
-			if record.Parent != nil {
-				in.IsChild = true
-			}
-			if in.Model == "" {
-				in.Model = record.Model
-			}
-			if in.Effort == "" {
-				in.Effort = record.Effort
-			}
-		}
-	}
 	looked := map[string]bool{replyID: true}
 	in.Parents = r.parentSource(func(id string) (Session, bool) {
 		looked[id] = true
@@ -507,13 +407,7 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 		if prev != nil && !ringChanged && (prev.conversation || !s.Agent) {
 			reads.ring = prev.ring
 		} else {
-			if r.coldID == replyID {
-				_ = r.coldRead(replyID, "ring", &reads.ring, func() (any, error) {
-					return wslive.ReadRing(wslive.RingDir(r.sessionDirFor(replyID)))
-				})
-			} else {
-				reads.ring, _ = r.entries.readRing(replyID, wslive.RingDir(r.sessionDirFor(replyID)))
-			}
+			reads.ring = r.sessionRing(replyID)
 		}
 		if err := ctx.Err(); err != nil {
 			return SessionView{}, refreshInputs{}, nil, false, err
@@ -594,9 +488,6 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 		}
 	}
 	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(r.sessionDirFor(replyID)), injectedPromptBytes)
-	if r.coldID == replyID {
-		in.Session.Agent = false
-	}
 	if err := ctx.Err(); err != nil {
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
@@ -604,14 +495,7 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 	if err := ctx.Err(); err != nil {
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
-	if r.coldID == replyID {
-		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
-		view.PreRouterCapable, view.UserMessagePreRouter, view.UserMessagePreRouterRev = false, false, 0
-		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
-		view.WorkflowModeApplied, view.WorkflowModeEffective, view.WorkflowModeActive = "", "", ""
-		view.WorkflowModeOverride, view.WorkflowModeStale, view.WorkflowModeFallback = false, false, false
-		view.CredentialStale, view.AuthRefreshQueued = false, false
-	}
+	r.finishSessionView(replyID, &view)
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
 	r.planUsage.projectHUDUsage(view.Tree.HUD.Roots, r.clock().UnixMilli())
@@ -656,6 +540,180 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 		view.Migration = r.migrationNotice(replyID)
 	}
 	return view, inputs, reads, true, nil
+}
+
+// sessionInputsContext reads capability metadata without page or conversation work.
+func (r pageReader) sessionInputsContext(ctx context.Context, s Session) (pageInputs, error) {
+	if err := ctx.Err(); err != nil {
+		return pageInputs{}, err
+	}
+	replyID := s.ReplyID
+	in := pageInputs{Session: s, Snapshot: r.readSnapshot(replyID), Version: r.version}
+	if err := ctx.Err(); err != nil {
+		return pageInputs{}, err
+	}
+	in.Now = r.clock()
+	in.IsChild = sessionIsChild(s, r.cardBound, r.agents)
+	metaHost, hasSessionMeta := r.agents.(AgentSessionMetaHost)
+	if hasSessionMeta {
+		if meta, found := metaHost.SessionMeta(replyID); found {
+			in.CanSteer = meta.CanSteer
+			if meta.IsChild {
+				in.IsChild = true
+			}
+			in.ChildCloseKnown, in.ChildClosed, in.ChildActive = meta.IsChild, meta.Closed, meta.Active
+			// AgentSessionMeta.Hosted is the conversation's Lead flag; companion
+			// sessions are excluded to match wsagent's whiteboard-only guards.
+			in.WhiteboardCapable = meta.Hosted && !meta.IsCompanion
+			in.WhiteboardOnly = meta.Hosted && !meta.IsCompanion && meta.WhiteboardOnly
+			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
+			in.PreRouterCapable = meta.Hosted && !meta.IsCompanion
+			in.UserMessagePreRouter = meta.Hosted && !meta.IsCompanion && meta.UserMessagePreRouter
+			in.UserMessagePreRouterRev = meta.UserMessagePreRouterRev
+			in.TierBundle = meta.TierBundle
+			in.TierBundleTier = meta.TierBundleTier
+			in.Model, in.Effort = meta.Model, meta.Effort
+			in.HarnessInstructions = meta.HarnessInstructions
+			in.CredentialStale = meta.CredentialStale
+			in.AuthRefreshQueued = meta.AuthRefreshQueued
+			in.Compacting = meta.Compacting
+			in.WorkflowModeApplied = meta.WorkflowModeApplied
+			in.WorkflowModeEffective = meta.WorkflowModeEffective
+			in.WorkflowModeActive = meta.WorkflowModeActive
+			in.WorkflowModeOverride = meta.WorkflowModeOverride
+			in.WorkflowModeStale = meta.WorkflowModeStale
+			in.WorkflowModeFallback = meta.WorkflowModeFallback
+		}
+	}
+	recordHost, hasRecordHost := r.agents.(AgentMetadataHost)
+	if !hasSessionMeta && s.Registration.Agent {
+		if hasRecordHost {
+			if snap, found := recordHost.AgentRecord(replyID); found {
+				if snap.Parent != nil {
+					in.IsChild = true
+				}
+				in.WhiteboardCapable = snap.Lead && snap.CompanionRole == ""
+				in.WhiteboardOnly = snap.Lead && snap.CompanionRole == "" && snap.WhiteboardOnly
+				in.PreRouterCapable = snap.Lead && snap.CompanionRole == ""
+				in.UserMessagePreRouter = snap.Lead && snap.CompanionRole == "" && snap.UserMessagePreRouter
+				in.TierBundle = snap.TierBundle
+				in.TierBundleTier = snap.TierBundleTier
+				in.Model, in.Effort = snap.Model, snap.Effort
+			}
+		} else if r.agents == nil {
+			// Fallback when no live in-memory runner is attached (e.g. unit tests).
+			record, hosted := readAgentRecordEnd(r.sessionDirFor(replyID))
+			if hosted {
+				if record.Parent != nil {
+					in.IsChild = true
+				}
+				in.WhiteboardCapable = record.Lead && record.CompanionRole == ""
+				in.WhiteboardOnly = record.Lead && record.CompanionRole == "" && record.WhiteboardOnly
+				in.PreRouterCapable = record.Lead && record.CompanionRole == ""
+				in.UserMessagePreRouter = record.Lead && record.CompanionRole == "" && record.UserMessagePreRouter
+				in.TierBundle = record.TierBundle
+				in.TierBundleTier = record.TierBundleTier
+				in.Model, in.Effort = record.Model, record.Effort
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return pageInputs{}, err
+	}
+	if !s.Registration.Hosted && !s.Live {
+		if hasRecordHost {
+			if snap, found := recordHost.AgentRecord(replyID); found {
+				if !hasSessionMeta {
+					in.TierBundle = snap.TierBundle
+					in.TierBundleTier = snap.TierBundleTier
+				}
+				in.HandedOff = snap.Lead && snap.HandedOffAt != ""
+				if in.Session.ParentReplyID == "" && snap.Parent != nil {
+					in.Session.ParentReplyID = snap.Parent.ReplyID
+				}
+				if snap.Parent != nil {
+					in.IsChild = true
+				}
+				if in.Model == "" {
+					in.Model = snap.Model
+				}
+				if in.Effort == "" {
+					in.Effort = snap.Effort
+				}
+			}
+		} else if r.agents == nil {
+			record, _ := readAgentRecordEnd(r.sessionDirFor(replyID))
+			if !hasSessionMeta {
+				in.TierBundle = record.TierBundle
+				in.TierBundleTier = record.TierBundleTier
+			}
+			in.HandedOff = record.Lead && record.HandedOffAt != ""
+			// An ended child's row may predate ParentReplyID; this record is
+			// already open, so naming its owner from it costs no read.
+			if in.Session.ParentReplyID == "" && record.Parent != nil {
+				in.Session.ParentReplyID = record.Parent.ReplyID
+			}
+			if record.Parent != nil {
+				in.IsChild = true
+			}
+			if in.Model == "" {
+				in.Model = record.Model
+			}
+			if in.Effort == "" {
+				in.Effort = record.Effort
+			}
+		}
+	}
+	if r.coldID == replyID {
+		in.Session.Agent = false
+	}
+	return in, ctx.Err()
+}
+
+func (r pageReader) sessionRing(replyID string) []wslive.RingRecord {
+	if r.coldID == replyID {
+		var ring []wslive.RingRecord
+		_ = r.coldRead(replyID, "ring", &ring, func() (any, error) {
+			return wslive.ReadRing(wslive.RingDir(r.sessionDirFor(replyID)))
+		})
+		return ring
+	}
+	ring, _ := r.entries.readRing(replyID, wslive.RingDir(r.sessionDirFor(replyID)))
+	return ring
+}
+
+func (r pageReader) finishSessionView(replyID string, view *SessionView) {
+	if r.coldID == replyID {
+		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
+		view.PreRouterCapable, view.UserMessagePreRouter, view.UserMessagePreRouterRev = false, false, 0
+		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
+		view.WorkflowModeApplied, view.WorkflowModeEffective, view.WorkflowModeActive = "", "", ""
+		view.WorkflowModeOverride, view.WorkflowModeStale, view.WorkflowModeFallback = false, false, false
+		view.CredentialStale, view.AuthRefreshQueued = false, false
+	}
+}
+
+// readSessionFrameContext reads only inputs to frameKindFor. It deliberately
+// avoids ReadPage, inboxes, and conversation/tree/history projection.
+func (r pageReader) readSessionFrameContext(ctx context.Context, replyID string) (SessionView, bool, error) {
+	r = r.forFragmentRead(replyID)
+	s, ok, err := r.servedSessionContext(ctx, replyID)
+	if !ok || err != nil {
+		return SessionView{}, false, err
+	}
+	in, err := r.sessionInputsContext(ctx, s)
+	if err != nil {
+		return SessionView{}, false, err
+	}
+	if !in.Session.Agent && !adapterPresent(in.Snapshot, in.Now) {
+		in.Ring = r.sessionRing(replyID)
+	}
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, false, err
+	}
+	view := buildSessionFrameView(in)
+	r.finishSessionView(replyID, &view)
+	return view, true, ctx.Err()
 }
 
 // sessionStamp is the refresh stamp of replyID's session page over the

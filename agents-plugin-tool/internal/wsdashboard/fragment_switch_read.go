@@ -23,11 +23,17 @@ func (d *Daemon) sessionSwitchReadSourceContext(ctx context.Context, captured *w
 	return src
 }
 
+// switchReader keeps the preflight and full switch on the same fresh inputs.
+func (r pageReader) switchReader(timing *ServerTiming) pageReader {
+	r.freshSnapshots = true
+	r.boardJSON = false
+	r.timing = timing
+	return r
+}
+
 func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, theme string, timing *ServerTiming, pages pageReader) pageSource {
 	lang := pages.lang
-	pages.freshSnapshots = true
-	pages.boardJSON = false
-	pages.timing = timing
+	pages = pages.switchReader(timing)
 	return pageSource{
 		requestCtx: ctx,
 		timing:     timing,
