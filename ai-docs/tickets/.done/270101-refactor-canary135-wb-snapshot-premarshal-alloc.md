@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: d77bc0672d12b600
 sage-review-completeness-reviewed: d77bc0672d12b600
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Canary #135 Track B #2: Reduce Pre-Hit json.Marshal Allocations in Whiteboard Revisions and Dashboard Snapshot/Audit Paths (T0)
@@ -98,3 +99,36 @@ Implement Units 1 (`wswhiteboard` `topicRevision` + `projectionHash` incremental
 - **Unit 3 (`internal/wsdashboard`):** `board_audit` hub tests verifying single marshal per revision, immutable slice safety across concurrent `current()` readers, and revision invalidation.
 - Run from `agents-plugin-tool/`: `go test ./internal/wswhiteboard/... ./internal/wsdashboard/...`; targeted concurrent coverage `go test -race ./internal/wsdashboard -run '^(TestLiveShareConcurrentReaders|TestLiveShareFoldIsolation|TestLiveShareFailedPublish|TestBoardAuditDedupCleanAndSessionIsolation|TestBoardAuditDiscardsMutatedInFlightResults|TestBoardAuditStreamHydratesAndPushes)$'`, extended with exact names of new concurrent cache tests; and mandatory final-head `go test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'` (`harness_name_scan_test.go:614`).
 - Existing heartbeat baselines: `go test ./internal/wsdashboard -run '^$' -bench '^(BenchmarkSetLiveIdleHeartbeat|BenchmarkPublishTwoCaches)$' -benchmem`. `BenchmarkRenderCacheDependencyKey` in `wswhiteboard/render_cache_bench_test.go` is supporting projectionHash coverage; direct warm topic-key and projection-hash fixtures/golden oracles are new work. Run matched baseline/final fixtures with identical inputs and settings. Package and benchmark runs use local non-exclusive `exec.locked` while remote hosts remain offline.
+
+### Result (7d2ae02f63c4) - 2027-01-01
+
+- Streamed the JSON for topic and projection hashes in field order with call-local scratch. Legacy marshal oracles and reflection checks cover promoted entry encoding, map ordering, nil and empty inputs, reference suffixes and marshal failures. The forward merge of `735f90cbf7a3` added `LatestMessageEntry` to the topic node key and the strict test inventory now checks it.
+- A heartbeat can skip marshaling only when the held parse matched its own input and the incoming values match that owned parse. Any uncertainty, including recovery of a missing end marker, keeps the prior encode path. Audit records publish immutable JSON together with the sequence and wake channel under the hub lock. Readers retain old revisions safely and perform I/O after unlocking.
+- T0 transparent against `v0.57.1`. No wire, persistence, frontend, manifest or compatibility manual changes.
+
+**Verification**
+
+- Full `go test -count=1` passed for `./internal/wswhiteboard/...` with 1,251 top-level tests, 8,581 passes including subtests, 6 skips and 0 failures. All four formerly failing latest-message cases passed.
+- The initial dashboard run exhausted the default 10-minute package budget. The full `./internal/wsdashboard/...` rerun with `-timeout 35m` passed 4,938 top-level tests, 12,281 including subtests, with 8 skips and one failure. `TestStreamAndHistoryFollowTheCookie` passed on rerun. `TestSessionPagesCarryScriptHooks` failed identically on `735f90cbf7a3` with all 14 changed paths restored via Go overlay. The unchanged expectation at `pages_render_test.go:123` omits the intervening `rsbadges` element in `assets/dashboard.tmpl:436`. Home Main accepted separate handling under Dogfood #691.
+- Targeted race checks passed 13 top-level tests and 35 including subtests. All three guards passed (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestCommonCodeHasNoHarnessNameBranch`). `go vet` passed for Darwin, Linux and Windows on both packages. Zero warnings. Whitespace and local identity scans passed.
+- Four independent large reviews cleared `735f90cbf7a3..7d2ae02f63c4` for correctness, fit, tests and performance. Fit noted optional cleanup of the input aliases, heartbeat wrapper and hasher documentation. No review repairs were required.
+
+**Matched benchmarks**
+
+Each cell gives median ns/op, B/op and allocs/op on Go 1.26.2 darwin/arm64 under a single non-exclusive local lock. All three builds used the same benchmark files with Go overlays and `-benchmem -cpu=2 -benchtime=300ms -count=3`.
+
+| Benchmark | Original `49c1e7218840` | Review base `735f90cbf7a3` | Candidate `7d2ae02f63c4` |
+|---|---:|---:|---:|
+| RenderCacheDependencyKey | 63110 / 61845 / 978 | 66865 / 61792 / 978 | 63450 / 48622 / 982 |
+| TopicRevisionWarm/medium | 151607 / 95844 / 1392 | 158704 / 96058 / 1392 | 129360 / 42565 / 1317 |
+| TopicRevisionWarm/large | 497941 / 335739 / 4867 | 556852 / 338444 / 4867 | 409130 / 146038 / 4589 |
+| ProjectionHashTopic | 40462 / 33689 / 224 | 44097 / 33690 / 224 | 44615 / 3456 / 22 |
+| ProjectionHashFragment | 32105 / 33096 / 4 | 35777 / 33133 / 4 | 33444 / 608 / 8 |
+| BoardAuditCurrent | 3352 / 4240 / 2 | 3540 / 4240 / 2 | 8.985 / 0 / 0 |
+| SetLiveIdleHeartbeat | 15219 / 8257 / 20 | 16843 / 8258 / 20 | 2488 / 1056 / 5 |
+| PublishTwoCaches/content/small | 185362 / 115042 / 2260 | 223716 / 115020 / 2260 | 196039 / 115059 / 2260 |
+| PublishTwoCaches/content/large | 888199 / 568333 / 7818 | 994960 / 566800 / 7818 | 1186384 / 568208 / 7818 |
+| PublishTwoCaches/heartbeat/small | 16796 / 9315 / 25 | 16043 / 9379 / 25 | 5718 / 2176 / 10 |
+| PublishTwoCaches/heartbeat/large | 72053 / 52395 / 25 | 73280 / 52465 / 25 | 10528 / 2176 / 10 |
+
+The dependency key and fragment hash each added four allocations while reducing bytes. Large changing-content publish time varied across runs. Alternating the candidate and review base in ABBA order for six one-second samples per build gave medians of 910,031 ns/op on the base and 926,267.5 ns/op on the candidate, both at 7,818 allocations/op. These measurements cover synthetic fixtures only.

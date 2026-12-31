@@ -24,10 +24,15 @@ func (p *pageData) topicRevision(t TopicView) string {
 		sum := sha256.Sum256(raw)
 		p.topicContext = hex.EncodeToString(sum[:])
 	}
-	raw, _ := json.Marshal(t)
-	h := sha256.New()
+	stream := newRevisionHasher()
+	h := stream.hash
 	h.Write([]byte(p.topicContext))
-	h.Write(raw)
+	stream.topic(&t)
+	if stream.err != nil {
+		// json.Marshal used to contribute no topic bytes on any failure.
+		h.Reset()
+		h.Write([]byte(p.topicContext))
+	}
 	referenceKey := func(source string) { h.Write([]byte(referenceDependencyKey(source, p.References))) }
 	referenceKey(t.Doc)
 	referenceKey(t.Recap)

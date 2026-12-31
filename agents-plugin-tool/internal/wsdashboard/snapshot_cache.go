@@ -49,6 +49,10 @@ type SnapshotCache struct {
 	load func(string) (parsedSnapshot, error)
 	// parse is an instance-local decode counter seam, configured before use.
 	parse func([]byte) (parsedSnapshot, error)
+	// liveMarshals optionally counts full live-snapshot encode attempts, including
+	// failures, but not canonical-document encoding inside parseSnapshot.
+	// This instance-local test seam is configured before use; nil adds no counter.
+	liveMarshals *atomic.Int64
 	// now, closedIdleTTL, closedMaxEntries, and viewedPaths are optional
 	// instance-local seams; zero values use production defaults. viewedPaths is
 	// always invoked outside liveMu and files.mu so callers can read broker
@@ -95,6 +99,10 @@ type parsedSnapshot struct {
 	// with the same one is a heartbeat and reuses this parse. Nil on a file
 	// read.
 	beat []byte
+	// beatExact proves snap still represents beat, excluding UpdatedAt and
+	// InProcessLive. Set only after comparing the input to its owned parse;
+	// decoding and RecoverEndUnknown can otherwise change the representation.
+	beatExact bool
 }
 
 // LiveSnapshot is one publish of a hosted session's snapshot, parsed once and
@@ -117,13 +125,25 @@ func NewLiveSnapshot(snap wslive.Snapshot) (LiveSnapshot, error) {
 // newLiveSnapshot is NewLiveSnapshot; it reuses held when snap differs from it
 // in updatedAt or InProcessLive alone. A nil parse is parseSnapshot.
 func newLiveSnapshot(snap wslive.Snapshot, held *parsedSnapshot, parse func([]byte) (parsedSnapshot, error)) (LiveSnapshot, error) {
+	return newLiveSnapshotCounted(snap, held, parse, nil)
+}
+
+func newLiveSnapshotCounted(snap wslive.Snapshot, held *parsedSnapshot, parse func([]byte) (parsedSnapshot, error), marshals *atomic.Int64) (LiveSnapshot, error) {
 	// The document is marshaled with updatedAt 0, the one field a heartbeat
 	// moves, and each wrapper takes snap's back: the same parse as of snap's
 	// own document, since no other field reads updatedAt and the canonical
 	// document drops it. An unchanged document reuses the held parse (only
 	// read by its readers) instead of parsing again.
 	live := LiveSnapshot{parsed: held, updatedAt: snap.UpdatedAt, inProcessLive: snap.InProcessLive}
+	// A normalized parse alone is not a proof of the original beat's bytes.
+	// Compare only against an owned parse previously proven to match its input.
+	if held != nil && held.beatExact && sameSnapshotBeat(snap, held.snap) {
+		return live, nil
+	}
 	snap.UpdatedAt = 0
+	if marshals != nil {
+		marshals.Add(1)
+	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return LiveSnapshot{}, err
@@ -139,6 +159,7 @@ func newLiveSnapshot(snap wslive.Snapshot, held *parsedSnapshot, parse func([]by
 		return LiveSnapshot{}, err
 	}
 	p.beat = raw
+	p.beatExact = sameSnapshotBeat(snap, p.snap)
 	live.parsed = &p
 	return live, nil
 }
@@ -290,7 +311,7 @@ func (c *SnapshotCache) publishLive(stateDir, replyID string, snap wslive.Snapsh
 	c.liveMu.Lock()
 	held := c.live[path]
 	c.liveMu.Unlock()
-	live, err := newLiveSnapshot(snap, held, c.parse)
+	live, err := newLiveSnapshotCounted(snap, held, c.parse, c.liveMarshals)
 	if err != nil {
 		return LiveSnapshot{}, false
 	}

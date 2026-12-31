@@ -46,6 +46,7 @@ type BoardAuditState struct {
 
 type boardAuditRecord struct {
 	state       BoardAuditState
+	raw         []byte // Immutable JSON for this revision; replaced only under the hub lock.
 	seq         uint64
 	wake        chan struct{}
 	cancel      context.CancelFunc
@@ -66,24 +67,26 @@ func (h *boardAuditHub) recordLocked(rid string) *boardAuditRecord {
 	a := h.records[rid]
 	if a == nil {
 		a = &boardAuditRecord{state: BoardAuditState{RID: rid, Status: "idle", Proposals: []BoardAuditProposal{}}, wake: make(chan struct{})}
+		a.raw, _ = json.Marshal(a.state)
 		h.records[rid] = a
 	}
 	return a
 }
 
 func (a *boardAuditRecord) changedLocked() {
+	a.raw, _ = json.Marshal(a.state)
 	a.seq++
 	close(a.wake)
 	a.wake = make(chan struct{})
 }
 
-// current encodes while locked, so subscribers never share mutable slices.
+// current captures a coherent revision under the hub lock. Callers must treat
+// the shared JSON bytes as read-only, including after a newer revision is published.
 func (h *boardAuditHub) current(rid string) (uint64, []byte, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	a := h.recordLocked(rid)
-	raw, _ := json.Marshal(a.state)
-	return a.seq, raw, a.wake
+	return a.seq, a.raw, a.wake
 }
 
 // InvalidateBoardAudit clears completed results and makes in-flight results
@@ -170,7 +173,7 @@ func (d *Daemon) handleBoardAudit(w http.ResponseWriter, r *http.Request, rid st
 	}
 	a := h.recordLocked(rid)
 	if a.state.Status == "running" {
-		raw, _ := json.Marshal(a.state)
+		raw := a.raw
 		h.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(raw)
@@ -192,7 +195,7 @@ func (d *Daemon) handleBoardAudit(w http.ResponseWriter, r *http.Request, rid st
 	a.cancel, a.invalidated = cancel, false
 	a.state = BoardAuditState{RID: rid, Status: "running", Topic: req.Topic, StartedAt: time.Now().UTC().Format(time.RFC3339Nano), Proposals: []BoardAuditProposal{}}
 	a.changedLocked()
-	raw, _ := json.Marshal(a.state)
+	raw := a.raw
 	h.wg.Add(1)
 	h.mu.Unlock()
 	go d.runBoardAudit(ctx, session.Registration, a, req.Topic, payload, version)

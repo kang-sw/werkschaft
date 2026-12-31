@@ -3,7 +3,6 @@ package wswhiteboard
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"reflect"
@@ -117,12 +116,12 @@ func ProjectBoardFor(snap *wsdevassets.Snapshot, view View, reuse BoardJSONReuse
 }
 
 func projectionHash(v any) string {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		panic(fmt.Sprintf("whiteboard projection key: %v", err))
+	h := newRevisionHasher()
+	h.projection(v)
+	if h.err != nil {
+		panic(fmt.Sprintf("whiteboard projection key: %v", h.err))
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(h.hash.Sum(nil))
 }
 
 func renderedFragment(kind, html string, frame *FramedDocSpec) RenderedFragment {
