@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>쿼터 바 8등분 눈금 — A/B/C 비교</title>
+<style>
+/* ---------- page chrome (mockup only) ---------- */
+*{box-sizing:border-box}
+html{background:#141518}
+body{margin:0;padding:16px;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;color:#e7e7e4;background:#141518;font-variant-numeric:tabular-nums}
+h1{font-size:14px;margin:0 0 2px}
+h2{font-size:13px;margin:0 0 8px}
+p{margin:0 0 10px;color:#a2a6ad;font-size:11.5px}
+.card{background:#1e2024;border-radius:12px;padding:12px 14px;margin-top:12px;box-shadow:0 1px 2px rgb(0 0 0/.5),0 2px 8px rgb(0 0 0/.3)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.vrow{padding:7px 0}
+.vname{font-weight:700;font-size:12px;margin-bottom:4px}
+.vname small{font-weight:400;color:#a2a6ad;margin-left:6px;font-size:11px}
+.scroll{overflow-x:auto}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:#16181c}
+.seg button{border:0;border-radius:6px;height:24px;padding:0 10px;background:transparent;color:#a2a6ad;font:700 11px/1 inherit;cursor:pointer}
+.seg button.on{background:color-mix(in srgb,#7aa2ff 18%,#1e2024);color:#7aa2ff}
+label{font-size:11.5px;color:#a2a6ad;display:inline-flex;align-items:center;gap:6px}
+label output{display:inline-block;min-width:4ch;color:#e7e7e4;font-weight:700}
+input[type=range]{width:180px;accent-color:#7aa2ff}
+table{border-collapse:separate;border-spacing:4px;width:max-content}
+th{font-size:11px;color:#a2a6ad;font-weight:700;text-align:left;padding:0 4px;white-space:nowrap}
+td{background:#25272c;border-radius:8px;padding:5px;vertical-align:middle}
+.pair{display:flex;gap:4px}
+.ones{display:flex;flex-direction:column;justify-content:center;gap:4px}
+.pane{display:inline-flex;align-items:center;justify-content:center;padding:3px 6px;border-radius:6px;background:var(--d-shell-bg)}
+
+/* ---------- live dashboard tokens (page.css / dashboard*.css) ---------- */
+.th-dark{--wb-fg:#e7e7e4;--wb-card:#1e2024;--wb-muted-fg:#a2a6ad;--wb-primary:#7aa2ff;--wb-ok:#6cc39a;--wb-fail:#f0797e;--d-shell-bg:#111216;--wb-line:color-mix(in srgb,#e7e7e4 16%,transparent)}
+.th-light{--wb-fg:#1b1d21;--wb-card:#ffffff;--wb-muted-fg:#5f646b;--wb-primary:#2b62d9;--wb-ok:#1d7348;--wb-fail:#c0262d;--d-shell-bg:#e7e7e2;--wb-line:color-mix(in srgb,#1b1d21 16%,transparent)}
+
+/* ---------- copied from usage.css / dashboard-ide-shell.css ---------- */
+.usage-toggle{--qm-w:56px;--qm-w-compact:36px;--q-track:color-mix(in srgb,var(--wb-fg) 13%,transparent);--q-fill:color-mix(in srgb,var(--wb-primary) 66%,transparent);--q-hatch:var(--wb-fail);--q-tri:color-mix(in srgb,var(--wb-fg) 96%,transparent)}
+.th-light .usage-toggle{--q-fill:color-mix(in srgb,var(--wb-primary) 58%,transparent);--q-tri:color-mix(in srgb,var(--wb-fg) 88%,transparent)}
+.shell-bottom{display:inline-flex;align-items:center;justify-content:flex-end;height:26px;padding:0 8px;background:var(--d-shell-bg);color:var(--wb-muted-fg);font-size:11px;border-radius:6px}
+.shell-bottom .usage-toggle,.bare.usage-toggle{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border:0;border-radius:5px;background:color-mix(in srgb,var(--wb-fg) 4%,transparent);color:var(--wb-fg);font:11px/1 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;white-space:nowrap;flex:none}
+.usage-harness{display:inline-flex;align-items:center;gap:4px}
+.usage-harness+.usage-harness::before{content:"";width:1px;height:11px;margin:0 2px;background:var(--wb-line)}
+.usage-mark{display:inline-flex;align-items:center;width:19px;height:14px;flex:none}
+.hb{display:inline-flex;align-items:center;justify-content:center;width:19px;height:12px;border-radius:3.5px;font:800 8px/1 ui-rounded,"Arial Rounded MT Bold",sans-serif;background:var(--hb-fill);color:var(--hb-ink);background-image:linear-gradient(180deg,color-mix(in oklch,var(--hb-fill) 92%,#fff),color-mix(in oklch,var(--hb-fill) 95%,#111318) 50%,color-mix(in oklch,var(--hb-fill) 82%,#111318));box-shadow:inset 0 1px 0 rgb(255 255 255/.12),inset 0 -1px 0 rgb(0 0 0/.16),0 1px 2px rgb(0 0 0/.3)}
+.usage-meter{display:inline-flex;align-items:center;gap:4px;height:20px;flex:none}
+.usage-meter+.usage-meter{margin-left:4px}
+.usage-wtag{font:600 9px/1 system-ui,sans-serif;color:color-mix(in srgb,var(--wb-muted-fg) 80%,var(--wb-fg));letter-spacing:-.01em}
+.usage-column{display:inline-flex;align-items:baseline;gap:2.5px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.usage-number{font-weight:700;font-size:10.5px;letter-spacing:-.035em}
+.usage-key{color:var(--wb-muted-fg);font:500 9px/1 system-ui,sans-serif}
+.qm{position:relative;display:block;flex:none;width:var(--qm-w);height:20px;overflow:visible}
+.qm i,.qm>svg{position:absolute;display:block}
+.qm-track{left:0;top:5px;width:100%;height:7px;border-radius:1.5px;overflow:hidden;background:var(--q-track)}
+.qm-fill{left:0;top:0;bottom:0;width:var(--w);background:var(--q-fill)}
+.qm-hatch{left:var(--x);top:0;bottom:0;width:var(--w);background-color:var(--q-fill);background-image:linear-gradient(135deg,var(--q-hatch) 0 22%,transparent 22% 50%,var(--q-hatch) 50% 72%,transparent 72% 100%);background-size:5px 5px}
+.qm>svg{left:var(--x);top:1px;width:5px;height:4px;overflow:visible;fill:var(--q-tri)}
+.qm>svg.qm-up{top:16px}
+.qm-burn{left:var(--x);top:13px;width:var(--w);height:3px;border-radius:1px 0 0 1px;background:var(--wb-muted-fg)}
+.qm-cap+.qm-burn{border-radius:0}
+.qm-cap{left:-1px;top:12px;width:1px;height:4px;background:var(--wb-muted-fg)}
+.qm-burn.under,.qm-cap.under{background:var(--wb-ok)}
+.qm-burn.over,.qm-cap.over{background:var(--wb-fail)}
+.bu-compact .usage-toggle .qm{width:var(--qm-w-compact)}
+.bu-compact .usage-toggle .qm-fill{width:var(--wc)}
+.bu-compact .usage-toggle .qm-hatch,.bu-compact .usage-toggle .qm-burn{left:var(--xc);width:var(--wc)}
+.bu-compact .usage-toggle .qm>svg{left:var(--xc)}
+.usage-meter.usage-stale{--q-fill:color-mix(in srgb,var(--wb-muted-fg) 45%,transparent);--q-hatch:var(--wb-muted-fg);--q-tri:var(--wb-muted-fg)}
+
+/* =================================================================
+   PROPOSED DELTA — 8 segments. No DOM added inside the meter.
+   Tick column k occupies [round(k*W/8), +1px):
+   W=56: 7 14 21 28 35 42 49   W=36: 5 9 14 18 23 27 32
+   Each painting pseudo-element sets --t (12.5% tick) and --mid (50%).
+   ================================================================= */
+.va .qm-track::after,.vb .qm-track::before,.vb .qm-fill::after,.vb .qm-hatch::after,.vc .qm-track::after{
+  content:"";position:absolute;top:0;bottom:0;left:0;width:var(--qm-w);pointer-events:none;
+  --ticks:linear-gradient(90deg,transparent 0 7px,var(--t) 7px 8px,transparent 8px 14px,var(--t) 14px 15px,transparent 15px 21px,var(--t) 21px 22px,transparent 22px 28px,var(--mid) 28px 29px,transparent 29px 35px,var(--t) 35px 36px,transparent 36px 42px,var(--t) 42px 43px,transparent 43px 49px,var(--t) 49px 50px,transparent 50px);
+  background-image:var(--ticks)}
+.bu-compact.va .qm-track::after,.bu-compact.vb .qm-track::before,.bu-compact.vb .qm-fill::after,.bu-compact.vb .qm-hatch::after,.bu-compact.vc .qm-track::after{
+  width:var(--qm-w-compact);
+  --ticks:linear-gradient(90deg,transparent 0 5px,var(--t) 5px 6px,transparent 6px 9px,var(--t) 9px 10px,transparent 10px 14px,var(--t) 14px 15px,transparent 15px 18px,var(--mid) 18px 19px,transparent 19px 23px,var(--t) 23px 24px,transparent 24px 27px,var(--t) 27px 28px,transparent 28px 32px,var(--t) 32px 33px,transparent 33px)}
+
+/* A — shell-tone cutout */
+.va .qm-track::after{--t:color-mix(in srgb,var(--d-shell-bg) 60%,transparent);--mid:color-mix(in srgb,var(--d-shell-bg) 90%,transparent)}
+.bu-compact.va .qm-track::after{--t:color-mix(in srgb,var(--d-shell-bg) 48%,transparent);--mid:color-mix(in srgb,var(--d-shell-bg) 80%,transparent)}
+
+/* B — tonal hairline: faint tint under (empty track), dark hairline over fill + hatch */
+.vb .qm-track::before{--t:color-mix(in srgb,var(--wb-fg) 8%,transparent);--mid:color-mix(in srgb,var(--wb-fg) 22%,transparent)}
+.vb .qm-fill,.vb .qm-hatch{overflow:hidden}
+.vb .qm-fill::after,.vb .qm-hatch::after{--t:rgb(0 0 0/.30);--mid:rgb(0 0 0/.52)}
+.th-light.vb .qm-fill::after,.th-light.vb .qm-hatch::after,.th-light .vb .qm-fill::after,.th-light .vb .qm-hatch::after{--t:rgb(0 0 0/.20);--mid:rgb(0 0 0/.40)}
+.vb .qm-hatch::after{left:calc(-1 * var(--x))}
+.bu-compact.vb .qm-hatch::after{left:calc(-1 * var(--xc))}
+
+/* C — crisp cutout + 50% centre nibs, all inside the 7px track (y=5..12) */
+.vc .qm-track::after{--t:color-mix(in srgb,var(--d-shell-bg) 72%,transparent);--mid:transparent;--nib:color-mix(in srgb,var(--wb-fg) 82%,transparent);--core:var(--d-shell-bg);--midx:28px;
+  background-image:linear-gradient(180deg,var(--nib) 0 2px,var(--core) 2px 5px,var(--nib) 5px 7px),var(--ticks);
+  background-repeat:no-repeat;background-size:1px 100%,100% 100%;background-position:var(--midx) 0,0 0}
+.bu-compact.vc .qm-track::after{--t:color-mix(in srgb,var(--d-shell-bg) 55%,transparent);--midx:18px}
+
+/* ---------- loupe ---------- */
+.loupe{width:200px;height:73px;position:relative;background:var(--d-shell-bg);border-radius:8px;overflow:hidden}
+.loupe .usage-toggle{position:absolute;left:16px;top:2px;transform:scale(3);transform-origin:0 0;background:none;padding:0;border:0}
+.loupe.bu-compact{width:140px}
+.ruler{position:absolute;left:16px;top:64px;height:8px;width:168px;font:8px/8px ui-monospace,monospace;color:var(--wb-muted-fg)}
+.ruler b{position:absolute;transform:translateX(-50%);font-weight:400}
+.one{display:inline-flex;padding:3px 8px;border-radius:6px;background:var(--d-shell-bg)}
+.one .usage-toggle,.pane .usage-toggle{background:none;border:0;padding:0;display:inline-flex}
+</style>
+</head>
+<body class="th-dark">
+<h1>쿼터 바 8등분 눈금 — 현재 vs A / B / C</h1>
+<p>연속 채움·사선 해치·▼ 페이스·▲ 안전 속도·번 스트립은 그대로 두고, qm-track 위에 CSS 눈금만 얹었습니다. 상세 팝오버는 대상이 아닙니다.</p>
+
+<section class="card">
+  <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">① 실제 크기 26px 하단 상태 바</h2>
+    <div class="seg" id="widthSeg"><button class="on" data-w="full">Full 56px</button><button data-w="compact">Compact 36px</button></div>
+  </div>
+  <p style="margin-top:6px">각 안의 첫 줄은 다크(#111216), 둘째 줄은 라이트(#e7e7e2)입니다.</p>
+  <div id="bars"></div>
+</section>
+
+<section class="card">
+  <h2>② 라이브 스크러버 — 1:1 + 3배 확대</h2>
+  <div class="row" style="gap:14px;margin-bottom:8px">
+    <label>사용량 <input type="range" id="used" min="0" max="100" value="62"><output id="usedO"></output></label>
+    <label>페이스(경과) <input type="range" id="pace" min="0" max="100" value="40"><output id="paceO"></output></label>
+    <label>번 속도 %/h <input type="range" id="burn" min="0" max="60" value="22"><output id="burnO"></output></label>
+    <label><input type="checkbox" id="hatch" checked>초과 페이스 해치</label>
+    <label><input type="checkbox" id="stale">오래된 값(stale)</label>
+    <div class="seg" id="themeSeg"><button class="on" data-t="th-dark">다크</button><button data-t="th-light">라이트</button></div>
+    <div class="seg" id="lwSeg"><button class="on" data-w="full">56px</button><button data-w="compact">36px</button></div>
+  </div>
+  <div class="row" id="live" style="gap:14px"></div>
+  <p style="margin:8px 0 0">눈금 아래 숫자는 12.5% 경계입니다. 확대 화면은 같은 CSS를 3배로 그린 것입니다.</p>
+</section>
+
+<section class="card">
+  <h2>③ Compact 36px (8 × 4.5px) 가독성</h2>
+  <p>눈금은 정수 픽셀로 반올림해 5·4·5·4px 간격이 됩니다. 칸마다 왼쪽은 1:1, 오른쪽은 3배.</p>
+  <div class="scroll"><table id="compact"></table></div>
+</section>
+
+<section class="card">
+  <h2>④ 상태 매트릭스 (1:1, 다크 · 라이트)</h2>
+  <div class="scroll"><table id="matrix"></table></div>
+</section>
+
+<script>
+"use strict";
+var VARIANTS = [
+  ["cur", "현재 (Before)", "눈금 없음"],
+  ["va", "A · 컷아웃 절개선", "셸 톤 1px 60% · 50%는 90%"],
+  ["vb", "B · 저대비 헤어라인", "채움은 어둡게, 빈 트랙은 옅게 · 50% 약간 강조"],
+  ["vc", "C · 컷아웃 + 중앙 마커", "72% 절개 · 50% 위아래 2px 표시"]
+];
+var SVGNS = "http://www.w3.org/2000/svg", TRI_DN = "M0 0H5L2.5 4Z", TRI_UP = "M2.5 0L5 4H0Z";
+
+function el(tag, cls, text) {
+  var n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+/* Same integer-px arithmetic as usage.js meterModel; elapsed is given directly. */
+function model(s, W) {
+  var used = clamp(s.used, 0, 100), ux = Math.round(used * W / 100), pb = Math.round(s.pace * W / 100);
+  var m = { ux: ux, tcol: clamp(pb, 0, W - 1), hatch: null, burnSpan: null, cap: false, state: "", ucol: null };
+  if (used > s.pace && ux > pb && s.hatch !== false) m.hatch = [pb, ux];
+  var rest = (100 - s.pace) / 100 * 5;
+  if (!s.stale && s.burn > 0 && used < 100) {
+    var x0 = Math.round(Math.max(0, 100 - s.burn) * W / 100);
+    if (W - x0 < 3) x0 = W - 3;
+    m.burnSpan = [x0, W];
+    m.cap = s.burn > 100;
+  }
+  if (!s.stale && rest > 0) m.state = s.burn * rest > 100 - used ? "over" : "under";
+  var safe = used >= 100 ? 0 : rest > 0 ? (100 - used) / rest : null;
+  if (safe !== null) m.ucol = clamp(Math.round((100 - Math.min(100, safe)) * W / 100), 0, W - 1);
+  return m;
+}
+function setVars(n, name, a, b) { n.style.setProperty("--" + name, a + "px"); n.style.setProperty("--" + name + "c", b + "px"); }
+function span(cls, f, c) { var n = el("i", cls); setVars(n, "x", f[0], c[0]); setVars(n, "w", f[1] - f[0], c[1] - c[0]); return n; }
+function tri(cls, f, c, d) {
+  var n = document.createElementNS(SVGNS, "svg"), p = document.createElementNS(SVGNS, "path");
+  n.setAttribute("class", cls); n.setAttribute("viewBox", "0 0 5 4"); p.setAttribute("d", d); n.appendChild(p);
+  setVars(n, "x", f - 2, c - 2);
+  return n;
+}
+function meter(s) {
+  var f = model(s, 56), c = model(s, 36), qm = el("span", "qm"), track = el("i", "qm-track");
+  qm.appendChild(track);
+  if (f.ux > 0 || c.ux > 0) { var fill = el("i", "qm-fill"); setVars(fill, "w", f.ux, c.ux); track.appendChild(fill); }
+  if (f.hatch || c.hatch) track.appendChild(span("qm-hatch", f.hatch || [0, 0], c.hatch || [0, 0]));
+  qm.appendChild(tri("qm-tri", f.tcol, c.tcol, TRI_DN));
+  if (f.burnSpan) {
+    var tone = f.state || "neutral";
+    if (f.cap) qm.appendChild(el("i", "qm-cap " + tone));
+    qm.appendChild(span("qm-burn " + tone, f.burnSpan, c.burnSpan));
+  }
+  if (f.ucol !== null) qm.appendChild(tri("qm-up", f.ucol, c.ucol, TRI_UP));
+  return qm;
+}
+function usageMeter(tag, s) {
+  var n = el("span", "usage-meter" + (s.stale ? " usage-stale" : ""));
+  if (tag) n.appendChild(el("span", "usage-wtag", tag));
+  n.appendChild(meter(s));
+  n.title = "사용 " + s.used + "% · 경과 " + s.pace + "%" + (s.stale ? " · 오래된 값" : "");
+  return n;
+}
+function handle(s) { var b = el("span", "bare usage-toggle"); b.appendChild(usageMeter("", s)); return b; }
+function st(used, pace, burn, stale) { return { used: used, pace: pace, burn: burn, stale: !!stale }; }
+
+/* ① status bar */
+var CLUSTER = [
+  ["Cl", "#d97757", "#fff", st(62, 40, 22), st(38, 55, 6)],
+  ["Co", "#f2f2f2", "#1e1f22", st(25, 48, 8), st(88, 70, 9)],
+  ["Ag", "#3b7be8", "#fff", st(50, 50, 10), st(12, 30, 3)]
+];
+function mark(label, fill, ink) {
+  var m = el("span", "usage-mark"), h = el("span", "hb", label);
+  h.style.setProperty("--hb-fill", fill); h.style.setProperty("--hb-ink", ink);
+  m.appendChild(h);
+  return m;
+}
+function statusBar() {
+  var bar = el("div", "shell-bottom"), btn = el("span", "usage-toggle");
+  CLUSTER.forEach(function (p) {
+    var g = el("span", "usage-harness");
+    g.appendChild(mark(p[0], p[1], p[2]));
+    g.appendChild(usageMeter("5h", p[3]));
+    g.appendChild(usageMeter("주", p[4]));
+    btn.appendChild(g);
+  });
+  var or = el("span", "usage-harness"), col = el("span", "usage-column");
+  or.appendChild(mark("OR", "#5b5bd6", "#fff"));
+  col.appendChild(el("span", "usage-key", "잔액"));
+  col.appendChild(el("span", "usage-number", "$14.20"));
+  or.appendChild(col); btn.appendChild(or); bar.appendChild(btn);
+  return bar;
+}
+var widths = { bars: "full", live: "full" }, liveTheme = "th-dark";
+function drawBars() {
+  var root = document.getElementById("bars");
+  root.textContent = "";
+  VARIANTS.forEach(function (v) {
+    var row = el("div", "vrow"), name = el("div", "vname", v[1]);
+    name.appendChild(el("small", "", v[2]));
+    row.appendChild(name);
+    ["th-dark", "th-light"].forEach(function (t) {
+      var wrap = el("div", "scroll"), themed = el("div", t + " " + v[0] + (widths.bars === "compact" ? " bu-compact" : ""));
+      themed.style.width = "max-content"; themed.style.marginBottom = "3px";
+      themed.appendChild(statusBar()); wrap.appendChild(themed); row.appendChild(wrap);
+    });
+    root.appendChild(row);
+  });
+}
+
+/* ② scrubber */
+function drawLive() {
+  var g = function (id) { return document.getElementById(id); };
+  var s = st(+g("used").value, +g("pace").value, +g("burn").value, g("stale").checked);
+  s.hatch = g("hatch").checked;
+  g("usedO").textContent = s.used + "%"; g("paceO").textContent = s.pace + "%"; g("burnO").textContent = s.burn;
+  var root = g("live"), compact = widths.live === "compact";
+  root.textContent = "";
+  VARIANTS.forEach(function (v) {
+    var cls = liveTheme + " " + v[0] + (compact ? " bu-compact" : "");
+    var box = el("div"); box.appendChild(el("div", "vname", v[1]));
+    var one = el("div", cls + " one"); one.appendChild(handle(s));
+    var loupe = el("div", cls + " loupe"); loupe.appendChild(handle(s));
+    var ruler = el("div", "ruler"), W = compact ? 36 : 56;
+    for (var k = 1; k < 8; k++) {
+      if (compact && k % 2) continue;
+      var lab = el("b", "", String(k * 12.5));
+      lab.style.left = (Math.round(k * W / 8) + 0.5) * 3 + "px";
+      ruler.appendChild(lab);
+    }
+    loupe.appendChild(ruler);
+    var line = el("div", "row"); line.appendChild(one); line.appendChild(loupe);
+    box.appendChild(line); root.appendChild(box);
+  });
+}
+
+/* ③ compact + ④ matrix */
+function table(id, states, build) {
+  var t = document.getElementById(id), head = el("tr");
+  head.appendChild(el("th", "", "상태"));
+  VARIANTS.forEach(function (v) { head.appendChild(el("th", "", v[1])); });
+  t.appendChild(head);
+  states.forEach(function (row) {
+    var tr = el("tr"); tr.appendChild(el("th", "", row[0]));
+    VARIANTS.forEach(function (v) { var td = el("td"); td.appendChild(build(v[0], row[1])); tr.appendChild(td); });
+    t.appendChild(tr);
+  });
+}
+table("compact", [
+  ["25%", st(25, 45, 8)], ["50%", st(50, 50, 10)], ["62% 초과+해치", st(62, 40, 22)],
+  ["88% 거의 참", st(88, 70, 9)], ["오래된 값", st(45, 60, 0, true)]
+], function (cls, s) {
+  var pair = el("div", "pair"), ones = el("div", "ones");
+  ["th-dark", "th-light"].forEach(function (theme) {
+    var one = el("div", theme + " " + cls + " bu-compact pane"); one.appendChild(handle(s));
+    var loupe = el("div", theme + " " + cls + " bu-compact loupe"); loupe.style.width = "124px"; loupe.style.height = "62px";
+    loupe.appendChild(handle(s));
+    if (theme === "th-dark") { ones.appendChild(one); pair.appendChild(ones); pair.appendChild(loupe); } else ones.appendChild(one);
+  });
+  return pair;
+});
+table("matrix", [
+  ["0%", st(0, 20, 0)], ["25%", st(25, 40, 8)], ["38% 여유 페이스", st(38, 55, 10)], ["50%", st(50, 50, 10)],
+  ["62% 초과+해치", st(62, 40, 22)], ["88% 높음", st(88, 70, 9)], ["100% 소진", st(100, 80, 0)], ["오래된 값", st(45, 60, 0, true)]
+], function (cls, s) {
+  var pair = el("div", "pair");
+  ["th-dark", "th-light"].forEach(function (theme) {
+    var p = el("div", theme + " " + cls + " pane"); p.appendChild(handle(s)); pair.appendChild(p);
+  });
+  return pair;
+});
+
+function segment(id, apply) {
+  var seg = document.getElementById(id);
+  seg.addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b) return;
+    seg.querySelectorAll("button").forEach(function (x) { x.classList.toggle("on", x === b); });
+    apply(b.dataset);
+  });
+}
+segment("widthSeg", function (d) { widths.bars = d.w; drawBars(); });
+segment("lwSeg", function (d) { widths.live = d.w; drawLive(); });
+segment("themeSeg", function (d) { liveTheme = d.t; drawLive(); });
+["used", "pace", "burn", "hatch", "stale"].forEach(function (id) { document.getElementById(id).addEventListener("input", drawLive); });
+drawBars();
+drawLive();
+</script>
+</body>
+</html>
