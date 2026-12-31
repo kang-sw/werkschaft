@@ -253,6 +253,30 @@ test('a glide whose key target moves under late layout retargets smoothly instea
   assert.equal(moved.top, first.top + 400); assert.equal(jump.targetTop, moved.top); assert.equal(moved.clearJump, false);
 });
 
+test('fractional card observations hold the reading position through footer growth and removal', () => {
+  const { ctx, vp, col, cards } = loadController([230, 300, 300, 300, 300, 300]);
+  ctx.boardReadingCapture = () => ({ key: 'topic-2' });
+  const writes = [];
+  ctx.BoardViewportDOM.scroll = (column, top) => {
+    writes.push(top);
+    column.scrollTop = Math.round(top);
+  };
+  vp.bind(col); vp.flush();
+  col.scrollTop = 400;
+  vp.flush();
+  const y = vp.model().cardY(2) - col.scrollTop;
+
+  // The first measurement used offsetHeight. The observer also sees the fractional part of the same content.
+  for (const height of [266, 230]) {
+    cards[0].offsetHeight = height;
+    vp.recordCardSizes([{ target: cards[0], borderBoxSize: [{ blockSize: height + 0.21875 }] }], vp.generation());
+    vp.flush();
+    assert.equal(vp.model().cardY(2) - col.scrollTop, y);
+    assert.equal(vp.model().heights[0], height);
+  }
+  assert.deepEqual(writes, [436, 400]);
+});
+
 test('a stub or virtual card resize never overwrites its measured height', () => {
   const { vp, col, rafs, cards } = loadController(Array.from({ length: 6 }, () => 300));
   vp.bind(col); vp.flush();

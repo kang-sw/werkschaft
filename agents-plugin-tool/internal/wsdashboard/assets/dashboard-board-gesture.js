@@ -351,7 +351,8 @@ function settle() {
 function recordCardSizes(entries, g) {
   if (g !== gen || isDead(true) || !entries) return;
   for (var e of entries) {
-    var h = vpBox(e), key = !skipsMeasure(e.target, h) && keyOf(e.target);
+    // Match vpElH's offsetHeight precision so a whole-pixel resize cannot leave a fractional anchor shift.
+    var h = Math.round(vpBox(e)), key = !skipsMeasure(e.target, h) && keyOf(e.target);
     if (key && h > 0 && isFinite(h)) { pending.set(key, { height: h, gen: g }); dirty |= SIZES; }
   }
   if (dirty & SIZES) settle();

@@ -85,7 +85,9 @@ async function fixture(page, documentMode) {
     matrix.push({width: scenario === 'latest' ? 2560 : 1440, theme: 'light', reduced: true, documentMode: !keyed});
     for (const {width, theme, reduced, documentMode} of matrix) {
       const id = `${width}-${theme}-${reduced ? 'reduced' : 'motion'}${documentMode ? '-document' : ''}`;
-      const context = await browser.newContext({viewport: {width, height: 900}, colorScheme: theme, reducedMotion: reduced ? 'reduce' : 'no-preference', locale: 'ko-KR'});
+      // At Home the order case samples T07 before scrolling. Keep it in overscan with the topic footers present.
+      const height = scenario === 'order' ? 1020 : 900;
+      const context = await browser.newContext({viewport: {width, height}, colorScheme: theme, reducedMotion: reduced ? 'reduce' : 'no-preference', locale: 'ko-KR'});
       applyDefaultTimeouts(context);
       await context.route('**/*', route => {
         const u = route.request().url();
