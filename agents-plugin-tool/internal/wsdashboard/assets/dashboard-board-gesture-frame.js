@@ -14,7 +14,7 @@ function measureFrame() {
   }
   if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; if (isNum(viewSizes.dock)) sized.dock = viewSizes.dock; }
   viewSizes = null;
-  var top = !board || bounded || isFree || (flags & SCROLLED) || jump ? col.scrollTop || 0 : sampledTop;
+  var top = !board || bounded || isFree || (flags & SCROLLED) || jump || bottomSettle ? col.scrollTop || 0 : sampledTop;
   if (flags & SCROLLED) {
     if (jump?.smooth) {
       sampledTop = lastTop = top;
@@ -55,7 +55,7 @@ function measureFrame() {
     if (!isFree || reply !== vpReplyEl || !vpColRO) sized.reply = vpElH(reply);
   }
   var replyH = nextFree ? Math.ceil(sized.reply || 0) : 0;
-  if (!hidden && !nextFree) dropDest();
+  if (!hidden && !nextFree && dest) dropDest();
   var reindex = (flags & ORDER) || list !== nodes || m.count !== list.length, keys = m.keys;
   if (reindex) {
     keys = list.map((n, i) => anchorId(n) || "i:" + i); nodes = list; nodeByKey = new Map(); keyByNode = new WeakMap();
@@ -64,7 +64,15 @@ function measureFrame() {
   }
   m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD + replyH,
     minBoardHeight: replyH ? viewH - layout.boardOriginY : 0, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
-  if (nextFree && isFree && !hidden && (reindex || remeasure)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
+  // A scheduled read may precede the first card RO delivery. Sample the
+  // newly mounted window once, then consume its normal size batches.
+  var checkMount = false, admission = bottomSettle?.sample && !fromRO;
+  if (admission) bottomSettle.sample = false;
+  if (nextFree && isFree && !hidden && (reindex || remeasure || admission)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
+  if (bottomSettle) {
+    if (hidden || (flags & SCROLLED)) bottomSettle = null;
+    else checkMount = settleBottom(bounded);
+  }
   remeasure = false;
   var live = nextFree && isFree && !hidden, hold = held && !jump && !dest && live ? measureHeld() : null;
   // Keep identity across hydration and whole-card replacement; unresolved
@@ -78,7 +86,13 @@ function measureFrame() {
   // Flow cards have live document offsets, not prefix-sum positions. Resolve
   // even a selection queued before the first bounds measurement in this read pass.
   var flowJump = !bounded && !isFree && jump?.key ? jump : null, flowTop = null;
-  if (flowJump) {
+  if (jump?.alignBottom) {
+    var bottom = boardReadingBand(col, true).bot;
+    if (flowJump) {
+      var rect = nodeByKey.get(flowJump.key)?.getBoundingClientRect();
+      if (rect) flowTop = clampTop(top + rect.bottom - bottom, col.scrollHeight - col.clientHeight);
+    } else jump.bandBottom = bottom - origin;
+  } else if (flowJump) {
     var flowNodeTop = vpTop(nodeByKey.get(flowJump.key));
     if (flowNodeTop != null) {
       var flowHold = isNum(flowJump.jumpOffset) ? flowJump.jumpOffset : padTop + anchorRailInset();
@@ -92,12 +106,26 @@ function measureFrame() {
     top: sampledTop, viewH, inset, pending, gen, heightCache, jump: flowJump ? null : jump, dest: !jump && dest && live ? dest : null, ended, hold: hold && { index: hold.index, cardY: held.cardY, shift: hold.shift },
     gesturing: mode === GESTURING, nextFree, isFree, mountStart, mountEnd, settled, nodes: list, mounted
   });
+  // Observer frames retain the old mount range. Their normal reconciliation
+  // pass sees newly visible siblings. Never queue work for a stalled mount.
+  if (checkMount) {
+    bottomSettle.reconcile = settled;
+    if (++bottomSettle.mounts >= BOTTOM_MOUNT_LIMIT ||
+        (!settled && !bottomMountPending(frame.visible, keyIndex(jump.key)))) bottomSettle = null;
+  }
   if (flowJump) Object.assign(frame, {
     top: flowTop ?? sampledTop, write: flowTop != null && Math.abs(flowTop - sampledTop) >= EPS,
     behavior: flowJump.smooth ? "smooth" : "instant", force: true, why: flowJump.why || "jump", clearJump: true, armJump: false
   });
   // A landed key jump reads at its card, not the card above it, until a user scroll.
   if (frame.clearJump && keyIndex(jump?.key) >= 0) landedKey = jump.key; else if ((flags & SCROLLED) && !jump && !dest) landedKey = null;
+  if (frame.clearJump && jump.alignBottom && !jump.correction && keyIndex(jump.key) >= 0 && !hidden) {
+    // A click may have just ended a gesture. Its own scroll echo must not
+    // cancel the hydration that click requested.
+    mode = READING;
+    bottomSettle = { key: jump.key, revision: nodeByKey.get(jump.key).getAttribute("data-th"), check: true, sample: bounded, mounts: 0 };
+    dirty |= GEOMETRY;
+  }
   if (frame.clearDest) dropDest();
   if (dest) landedKey = dest.key;
   if (frame.clearJump) { dropJump(); if (mode === JUMPING) mode = READING; } else if (frame.armJump) { mode = JUMPING; armDeadman(); }
@@ -209,6 +237,16 @@ function select(target, opts = {}) {
   reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0 };
   held = landedKey = null;
   var board = region("board");
+  var alignBottom = opts.alignBottom === true && !opts.alignTop && !isNum(opts.jumpOffset);
+  if (alignBottom && boardReadingCancel) boardReadingCancel();
+  if (alignBottom && documentBoard()) {
+    dropJump();
+    var scroller = doc.scrollingElement || doc.documentElement;
+    if (byKey) node = anchorNode(key);
+    if (!node) return false;
+    window.wbHistory.jump(node, { scroller, alignBottom: true, behavior: "instant", bandBottom: () => boardReadingBand(scroller, true).bot });
+    return true;
+  }
   // Boards resolve bounded versus flow navigation in the measured frame.
   // MOUNTING also describes measured flow boards, whose viewH remains zero.
   if (col && !board) {
@@ -219,7 +257,7 @@ function select(target, opts = {}) {
     var delta = nodeTop - originOf() - holdAt;
     if (Math.abs(delta) >= EPS) writeTop(Math.max(0, col.scrollTop + delta), opts.smooth ? "smooth" : "instant", true, opts.why || "jump");
   } else {
-    jump = { key, alignTop: !!opts.alignTop, smooth: !!opts.smooth, jumpOffset: isNum(opts.jumpOffset) ? opts.jumpOffset : undefined, force: !!opts.force, why: opts.why || "jump" };
+    jump = { key, alignTop: !!opts.alignTop, alignBottom, smooth: !!opts.smooth, jumpOffset: isNum(opts.jumpOffset) ? opts.jumpOffset : undefined, force: !!opts.force, why: opts.why || "jump" };
     dirty |= ORDER | NAV;
   }
   navNow();
@@ -228,6 +266,8 @@ function select(target, opts = {}) {
 function jumpTo(top, opts = {}) {
   if (!col || isDead(true)) return false;
   intent++;
+  bottomSettle = null;
+  if (jump?.alignBottom && !jump.started) dropJump();
   var smooth = opts.behavior === "smooth", wasSmooth = !!jump?.smooth, known = isNum(opts.knownTop) ? opts.knownTop : sampledTop;
   var native = domMax(), max = isNum(opts.max) ? Math.max(0, opts.max) : !isNaN(native) ? Math.max(native, maxHint || 0) : maxScroll();
   var clamped = clampTop(top, max);
@@ -323,6 +363,8 @@ var viewport = {
   // and closes with one frame, before paint: every mutation inside it is
   // measured against that one anchor. A batch inside a frame is the frame's.
   beginUpdate(reason) {
+    // An ordinary stream patch owns the center anchor, even just after a jump.
+    if (reason === "board" && bottomSettle && !vpHas(nodeByKey.get(bottomSettle.key), "data-wb-stub")) bottomSettle = null;
     // A shared explicit flush can run in the very task that opened this
     // batch. Only a later frame can treat an uncommitted token as leaked.
     if (!depth) {

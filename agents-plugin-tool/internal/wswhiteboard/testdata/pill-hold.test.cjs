@@ -928,6 +928,7 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     scrollY: 0,
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
+    wbHistory: { navigate() {} },
     IntersectionObserver: IdleObserver,
     addEventListener: () => {},
     removeEventListener: () => {},

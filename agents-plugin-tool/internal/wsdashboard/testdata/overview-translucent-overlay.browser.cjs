@@ -216,6 +216,17 @@ function buildBootstrapScript(topicCount = 24) {
       function reducedMotion() { return true; }
       function sessionScoped() {}
       window.wbHistory = {
+        navigate: function (n, opts) {
+          if (!opts?.alignBottom || !n.matches(".overview-preview-stage > section.topic[data-overview-live]")) return;
+          var stage = n.parentNode;
+          window.wsReadPhase(function () {
+            var top = n.scrollHeight - n.clientHeight;
+            window.wsWritePhase(function () {
+              if (n.parentNode === stage && n.isConnected) n.scrollTop = top;
+            });
+          });
+          return n;
+        },
         place: function (n, opts) {
           var col = $("bcol");
           if (!col || !n) return;

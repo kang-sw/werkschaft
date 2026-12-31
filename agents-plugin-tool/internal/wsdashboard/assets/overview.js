@@ -231,8 +231,9 @@
     });
     if (live) overviewStep("landing", function () {
       var anc = window.WsBoardAnchor;
-      if (anc && ((anc.free && anc.free()) || (anc.bounded && anc.bounded())) && anc.select) {
-        anc.select(live, { still: false, smooth: false, force: true, keep: gated });
+      // In flow, a competing keep at the old clearance would undo the jump.
+      if (anc && anc.select && (key.topic !== undefined || (anc.free && anc.free()) || (anc.bounded && anc.bounded()))) {
+        anc.select(live, { still: false, smooth: false, force: true, keep: gated, alignBottom: key.topic !== undefined });
       } else {
         keep(live, clearance(live));
         select(live, gated);

@@ -102,6 +102,17 @@ function buildScripts() {
   const harness = `
     window.wsT = function (k) { return k; };
     window.wbHistory = {
+      navigate: function (n, opts) {
+        if (!opts?.alignBottom || !n.matches(".overview-preview-stage > section.topic[data-overview-live]")) return;
+        var stage = n.parentNode;
+        window.wsReadPhase(function () {
+          var top = n.scrollHeight - n.clientHeight;
+          window.wsWritePhase(function () {
+            if (n.parentNode === stage && n.isConnected) n.scrollTop = top;
+          });
+        });
+        return n;
+      },
       init: function () {},
       keep: function (n) { return { apply: function () {}, end: function () {} }; },
       place: function () {},
@@ -434,78 +445,84 @@ test('a smooth topic jump holds its resting offset when a frame resizes in fligh
   }
 });
 
-test('Part 3: Overview fast exit (0 data-overview-motion tags) + 0 idle rAF while open', async () => {
+async function withOverview(run) {
   const browser = await launchBrowser();
   try {
     const { ctx, page } = await setupPage(browser, { width: 1440, height: 900 }, { topics: 10 });
     try {
-      await page.evaluate(() => {
-        window.__motionTagged = 0;
-        const mo = new MutationObserver(list => {
-          list.forEach(m => {
-            if (m.attributeName === 'data-overview-motion' && m.target.hasAttribute('data-overview-motion')) {
-              window.__motionTagged++;
-            }
-          });
-        });
-        mo.observe(document.getElementById('bcol'), { attributes: true, subtree: true, attributeFilter: ['data-overview-motion'] });
-      });
-
-      // Enter Overview and wait for enter motion (240ms) to settle
       await page.evaluate(() => window.WsOverview.toggle());
-      await page.waitForTimeout(320);
-      await waitFrames(page, 4);
-      assert.equal(await page.evaluate(() => window.WsOverview.active()), true);
-
-      // Trigger frame height report while Overview is open and count rAF invocations over 180ms
-      const rafCount = await page.evaluate(() => new Promise(resolve => {
-        const orig = window.requestAnimationFrame;
-        let count = 0;
-        window.requestAnimationFrame = function (cb) { count++; return orig.call(window, cb); };
-        const f = document.querySelector('iframe.doc-frame');
-        window.__queueFrameHeight(f, 120);
-        setTimeout(() => {
-          window.requestAnimationFrame = orig;
-          resolve(count);
-        }, 180);
-      }));
-      assert.equal(rafCount, 0, 'Overview open must hold 0 idle rAF frames even when frame height arrives');
-
-      // Reset counter right before exit so we measure exit mutations only
-      await page.evaluate(() => { window.__motionTagged = 0; });
-      // Exit Overview onto Topic 6
-      await page.evaluate(() => window.WsOverview.pick(document.getElementById('topic-6')));
-      await page.waitForTimeout(220);
-      await waitFrames(page, 6);
-      const afterExit = await page.evaluate(() => {
-        const card = document.getElementById('topic-6');
-        const col = document.getElementById('bcol');
-        const rect = col.getBoundingClientRect();
-        const contentTop = rect.top + col.clientTop;
-        const top = contentTop + parseFloat(col.style.getPropertyValue('--wb-rail-inset') || 0);
-        const bottom = rect.top + col.clientTop + col.clientHeight - 6;
-        const cardRect = card.getBoundingClientRect();
-        const centerOffset = Math.max(0, (bottom - top - cardRect.height) / 2);
-        return {
-          active: window.WsOverview.active(),
-          hasAttr: document.documentElement.hasAttribute('data-overview'),
-          key: window.WsBoardAnchor.key(),
-          motionTagged: window.__motionTagged,
-          topDelta: +(cardRect.top - top - centerOffset).toFixed(2)
-        };
-      });
-      assert.equal(afterExit.active, false);
-      assert.equal(afterExit.hasAttr, false);
-      assert.equal(afterExit.key, 't:topic-6');
-      assert.equal(afterExit.motionTagged, 0, 'snap-deck Overview exit must never tag cards with data-overview-motion');
-      assert.ok(Math.abs(afterExit.topDelta) <= 2, 'card must land centered in the unobscured free canvas after fast Overview exit: ' + JSON.stringify(afterExit));
+      await page.waitForFunction(() => window.WsOverview.active() && !document.querySelector('[data-overview-motion]'));
+      await run(page);
     } finally {
       await ctx.close();
     }
   } finally {
     await browser.close();
   }
-});
+}
+
+test('Part 3: 0 idle rAF while Overview is open', () => withOverview(async page => {
+  // Enter Overview and wait for enter motion (240ms) to settle
+  await page.waitForTimeout(320);
+  await waitFrames(page, 4);
+  assert.equal(await page.evaluate(() => window.WsOverview.active()), true);
+
+  // Trigger frame height report while Overview is open and count rAF invocations over 180ms
+  const rafCount = await page.evaluate(() => new Promise(resolve => {
+    const orig = window.requestAnimationFrame;
+    let count = 0;
+    window.requestAnimationFrame = function (cb) { count++; return orig.call(window, cb); };
+    const f = document.querySelector('iframe.doc-frame');
+    window.__queueFrameHeight(f, 120);
+    setTimeout(() => {
+      window.requestAnimationFrame = orig;
+      resolve(count);
+    }, 180);
+  }));
+  assert.equal(rafCount, 0, 'Overview open must hold 0 idle rAF frames even when frame height arrives');
+}));
+
+test('Part 3: Overview fast exit and bottom landing without motion tags', () => withOverview(async page => {
+  await page.evaluate(() => {
+    window.__motionTagged = 0;
+    const mo = new MutationObserver(list => {
+      list.forEach(m => {
+        if (m.attributeName === 'data-overview-motion' && m.target.hasAttribute('data-overview-motion')) {
+          window.__motionTagged++;
+        }
+      });
+    });
+    mo.observe(document.getElementById('bcol'), { attributes: true, subtree: true, attributeFilter: ['data-overview-motion'] });
+  });
+  // Land after a frame resize, independently of the idle-frame budget.
+  await page.evaluate(() => window.__queueFrameHeight(document.querySelector('iframe.doc-frame'), 120));
+  await page.waitForFunction(() => !window.__frameHeightPending() && !Object.values(wsLayoutScheduler.pending()).some(Boolean));
+  // Reset counter right before exit so we measure exit mutations only
+  await page.evaluate(() => { window.__motionTagged = 0; });
+  // Exit Overview onto Topic 6
+  await page.evaluate(() => window.WsOverview.pick(document.getElementById('topic-6')));
+  await page.waitForTimeout(220);
+  await waitFrames(page, 6);
+  const afterExit = await page.evaluate(() => {
+    const card = document.getElementById('topic-6');
+    const col = document.getElementById('bcol');
+    const rect = col.getBoundingClientRect();
+    const bottom = rect.top + col.clientTop + col.clientHeight - 6;
+    const cardRect = card.getBoundingClientRect();
+    return {
+      active: window.WsOverview.active(),
+      hasAttr: document.documentElement.hasAttribute('data-overview'),
+      key: window.WsBoardAnchor.key(),
+      motionTagged: window.__motionTagged,
+      bottomDelta: +(cardRect.bottom - bottom).toFixed(2)
+    };
+  });
+  assert.equal(afterExit.active, false);
+  assert.equal(afterExit.hasAttr, false);
+  assert.equal(afterExit.key, 't:topic-6');
+  assert.equal(afterExit.motionTagged, 0, 'snap-deck Overview exit must never tag cards with data-overview-motion');
+  assert.ok(Math.abs(afterExit.bottomDelta) <= 2, 'card must land at the bottom of the unobscured free canvas after fast Overview exit: ' + JSON.stringify(afterExit));
+}));
 
 test('Part 4: assertSheetAboveScrim across #bcol & #bgal, wide & narrow, standalone & shell iframe', async () => {
   const browser = await launchBrowser();

@@ -120,6 +120,16 @@ exports.latest = async ({page, section, scroll, update, idle}) => {
   await page.locator('.d-ov-card[data-ov-topic="T01"]').hover();
   await page.locator('.overview-preview-stage > section[data-topic="T01"][data-overview-live]').waitFor();
   assert.equal(await page.locator('.d-ov-card .wb-pg-ui').count(), 0);
+  async function localBottom(root) {
+    await page.waitForFunction(selector => {
+      const n = document.querySelector(selector);
+      return n && n.scrollTop > 0 && !wbHistory.keeping(n);
+    }, root);
+    const m = await page.locator(root).evaluate(n => ({top: n.scrollTop, max: n.scrollHeight - n.clientHeight}));
+    assert(m.max > 0 && Math.abs(m.top - m.max) <= 1, root + ' ' + JSON.stringify(m));
+  }
+  await localBottom('.overview-preview-stage > section[data-topic="T01"][data-overview-live]');
+  await geometry('preview', false);
   await topic.evaluate(n => { n.scrollTop = 0; });
   await geometry('preview');
   const before = await boardTop();
@@ -144,7 +154,10 @@ exports.latest = async ({page, section, scroll, update, idle}) => {
   const pane = topic.locator(':scope > .gal-pbody');
   await pane.waitFor();
   await geometry('pane');
-  await pane.evaluate(n => { n.scrollTop = n.scrollHeight; });
+  const paneBoard = await boardTop();
+  await topic.evaluate(n => window.wbBoardJump(n.id));
+  await localBottom('section[data-topic="T01"] > .gal-pbody');
+  assert.equal(await boardTop(), paneBoard, 'a docked topic jump scrolls only its pane');
   await geometry('pane', false);
   await pane.evaluate(n => { n.scrollTop = 0; });
   await geometry('pane');
@@ -154,9 +167,10 @@ exports.latest = async ({page, section, scroll, update, idle}) => {
   assert(await topic.evaluate(n => n === document.querySelector('#r-board > section.topic')), 'undocked at the head of the board');
   await scroll('T01', -120);
   await geometry('inline');
+  const beforeClick = await routes();
   await clickLatest('#bcol');
-  assert.deepEqual((await routes()).jumps, [[id, 'function']]);
-  assert((await routes()).gates > 0);
+  assert.deepEqual((await routes()).jumps.slice(beforeClick.jumps.length), [[id, 'function']]);
+  assert((await routes()).gates > beforeClick.gates);
   // Place the editor just inside the board so the next topic cannot
   // already be reserving the bottom edge when this footer releases.
   await topic.evaluate(n => {
@@ -165,6 +179,109 @@ exports.latest = async ({page, section, scroll, update, idle}) => {
     s.scrollTop += n.querySelector('.wb-treply').getBoundingClientRect().top - s.getBoundingClientRect().bottom + clearance + 20;
   });
   await geometry('inline', false);
+
+  // Hold one real footer click at admission while a websocket delta advances
+  // the latest log. Its retry must resolve the new entry before history lookup.
+  await scroll('T01', -120);
+  await geometry('inline');
+  const priorLoads = (await routes()).loads.length;
+  await page.evaluate(() => {
+    const admit = wbPill.beforeNavigate;
+    wbPill.beforeNavigate = retry => {
+      wbPill.beforeNavigate = admit;
+      window.__resumeLatest = retry;
+      return false;
+    };
+  });
+  await button.click();
+  assert.deepEqual((await routes()).jumps.at(-1), [id, 'function']);
+  await update('T01');
+  const admitted = await entry();
+  assert.match(admitted, /^e[1-9]\d*$/);
+  assert.notEqual(admitted, id);
+  assert.equal((await routes()).loads.length, priorLoads);
+  await page.evaluate(() => {
+    const resume = window.__resumeLatest;
+    delete window.__resumeLatest;
+    resume();
+  });
+  const resolved = (await routes()).loads.slice(priorLoads);
+  assert.deepEqual([...new Set(resolved.map(([, key]) => key))], [admitted], 'only the post-admission entry reaches history');
+  await topic.locator('#' + admitted + '.flash').waitFor();
+  await idle();
+  assert.match(await topic.locator('#' + admitted).textContent(), /Live review update/);
+
+  // Exercise the sticky board reply in the layout without a composer.
+  // Give native scroll-into-view a nonzero margin so it cannot masquerade
+  // as a reading-band jump. Keep the real toolbar padding and anchor CSS.
+  await page.evaluate(() => {
+    document.getElementById('grid').removeAttribute('data-has-composer');
+    for (const name of ['T01', 'T02']) __topic(name).style.scrollMarginBottom = '83px';
+  });
+  await idle();
+
+  async function landing(name, tall) {
+    await idle();
+    const m = await section(name).evaluate(n => __read(() => {
+      const col = __holdScroller(), css = getComputedStyle(col), r = col.getBoundingClientRect();
+      const reply = col.querySelector('.r-board > .reply'), rect = n.getBoundingClientRect();
+      const footer = n.querySelector('.wb-pg-bar');
+      const top = r.top + col.clientTop + parseFloat(css.paddingTop) + parseFloat(css.getPropertyValue('--board-toolbar'));
+      const bottom = r.top + col.clientTop + col.clientHeight - 6 - (reply.offsetHeight + 14);
+      return {
+        scrollPad: parseFloat(css.scrollPaddingTop), margin: getComputedStyle(n).scrollMarginBottom,
+        anchor: css.overflowAnchor, reply: reply.offsetHeight, replyTop: reply.getBoundingClientRect().top,
+        top, bottom, cardTop: rect.top, cardBottom: rect.bottom,
+        stuck: footer.hasAttribute('data-wb-pg-stuck'), reserve: wbAskPager.dockReserve(),
+        bar: footer.offsetHeight, clearance: parseFloat(getComputedStyle(footer).bottom),
+        slot: footer.nextElementSibling.getBoundingClientRect().top - footer.getBoundingClientRect().bottom,
+      };
+    }));
+    const label = name + ' ' + JSON.stringify(m);
+    assert(m.scrollPad > 0 && m.margin === '83px' && m.anchor === 'none', label);
+    assert(m.reply > 0 && m.cardBottom <= m.replyTop && m.clearance === m.reply + 16, label);
+    assert(m.bar === 36 && !m.stuck && m.reserve === 0 && Math.abs(m.slot) <= 1, label);
+    assert(Math.abs(m.cardBottom - m.bottom) <= 1, label);
+    assert(tall ? m.cardTop < m.top : m.cardTop >= m.top, label);
+  }
+
+  // T01's stuck 36px bar must not be charged again when T02's footer
+  // lands in flow. Include the pager's subsequent measurement and commit.
+  await scroll('T01', -120);
+  await geometry('inline');
+  const writes = await page.evaluate(() => {
+    const from = [__hold.scrolls.length, __hold.setters.length];
+    window.wbBoardJump(__topic('T02').id);
+    return from;
+  });
+  await landing('T02', false);
+  const moves = await page.evaluate(([a, b]) => [
+    ...__hold.scrolls.slice(a).map(s => s.args[0].top),
+    ...__hold.setters.slice(b).map(s => s.value),
+  ], writes);
+  assert.equal(moves.length, 1, 'no second pager-driven scroll ' + JSON.stringify(moves));
+  assert(Math.abs(moves[0] - await boardTop()) <= 1);
+
+  // Overview gives focus to the tall destination. Observe the native focus
+  // operation itself so a corrective scroll cannot conceal a transient jump.
+  await page.evaluate(() => WsOverview.toggle());
+  await topic.evaluate(n => {
+    const focus = n.focus;
+    n.focus = function (options) {
+      delete this.focus;
+      const position = () => [__holdScroller().scrollTop, document.scrollingElement.scrollTop];
+      const before = position();
+      focus.call(this, options);
+      window.__landingFocus = {preventScroll: options?.preventScroll, before, after: position()};
+    };
+  });
+  await page.locator('.d-ov-card[data-ov-topic="T01"]').click();
+  await page.waitForFunction(() => !WsOverview.holding());
+  await landing('T01', true);
+  const focus = await page.evaluate(() => __landingFocus);
+  assert.equal(focus.preventScroll, true);
+  assert.deepEqual(focus.after, focus.before);
+  assert(await topic.evaluate(n => document.activeElement === n));
 
   // A virtual topic has no clickable footer. Jump by the server's new
   // target through the same dashboard route and verify the restored footer.

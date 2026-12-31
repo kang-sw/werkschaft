@@ -418,7 +418,7 @@
     if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
     if (!hadPreview && window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle({ skipVirtual: true });
     setPreviewLoading(node.hasAttribute("data-wb-stub"));
-    if (o.onPreview) o.onPreview(node);
+    mountPreview(node);
   }
   function onStubFilled(sec) {
     if (!on || !preview || !preview.node || (sec && preview.node !== sec)) return;
@@ -426,7 +426,15 @@
     if (!sec) { setPreviewLoading(false); return; }
     setPreviewLoading(preview.node.hasAttribute("data-wb-stub"));
     syncPlaceholder(preview.node, true);
-    if (o && o.onPreview) o.onPreview(preview.node);
+    mountPreview(preview.node);
+  }
+  function mountPreview(node) {
+    // Hydration can replace the live node. A stub waits for its fill callback.
+    if (o && o.onPreview) o.onPreview(node);
+    var live = preview && preview.node;
+    if (live && live.parentNode === preview.stage && live.hasAttribute("data-topic") && !live.hasAttribute("data-wb-stub")) {
+      window.wbHistory.navigate(live, { alignBottom: true, behavior: "instant" });
+    }
   }
   function onPreviewRemoved() {
     if (!preview) return;

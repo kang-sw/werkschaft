@@ -3,13 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, mockup, artifacts] = process.argv.slice(2);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
+const [base, mockup, artifacts, suite = 'production'] = process.argv.slice(2);
+assert(['production', 'topic-bottom'].includes(suite));
+const topicOnly = suite === 'topic-bottom';
 for (const address of [base, mockup]) {
   const u = new URL(address);
   assert(['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
   assert(u.port && u.port !== '29417');
 }
 async function until(check, why) {
+  if (topicOnly) return waitUntil(why, check);
   const end = Date.now() + 12000;
   while (Date.now() < end) {
     if (await check()) return;
@@ -17,11 +21,52 @@ async function until(check, why) {
   }
   assert.fail(why);
 }
+async function assertTopicBottom(page, target, label) {
+  // Each activation loads a fresh document. An initially correct landing can
+  // drift when a visible predecessor replaces its virtual placeholder.
+  const settled = await page.waitForFunction(id => {
+    const col = document.getElementById('bcol'), topic = document.getElementById(id);
+    if (!topic || document.activeElement !== topic || topic.matches('[data-wb-virtual],[data-wb-stub]') ||
+        !WsBoardScroll.ready() || WsBoardViewport.scrolling() || Object.values(wsLayoutScheduler.pending()).some(Boolean)) {
+      window.wrefLanding = null;
+      return false;
+    }
+    const box = col.getBoundingClientRect(), css = getComputedStyle(col), card = topic.getBoundingClientRect();
+    const reply = col.querySelector('.r-board > .reply')?.offsetHeight || 0;
+    // The destination footer is in flow and already included in card.height.
+    const top = box.top + col.clientTop + parseFloat(css.paddingTop) + parseFloat(css.getPropertyValue('--board-toolbar'));
+    const bottom = Math.min(innerHeight, box.bottom - 6 - (reply ? reply + 14 : 0));
+    // The viewport can include an offscreen neighbor whose frame stays deferred.
+    // Track its geometry and mount state without forcing that frame to load.
+    const visible = WsBoardViewport.visibleNodes().map(n => {
+      const r = n.getBoundingClientRect();
+      return [n.id, r.top, r.height, n.matches('[data-wb-virtual],[data-wb-stub],[data-wb-pending-frame]')];
+    });
+    const sample = { top, bottom, cardTop: card.top, cardBottom: card.bottom, height: card.height,
+      y: col.scrollTop, max: col.scrollHeight - col.clientHeight, visible };
+    const key = JSON.stringify(sample), last = window.wrefLanding;
+    const frames = last?.key === key ? last.frames + 1 : 1;
+    window.wrefLanding = { key, frames };
+    return frames >= 5 && sample;
+  }, target);
+  const m = await settled.jsonValue();
+  await settled.dispose();
+  const expectedY = Math.min(m.max, Math.max(0, m.y + m.cardBottom - m.bottom));
+  const expectedBottom = m.cardBottom + m.y - expectedY;
+  const detail = `${label} expected bottom ${expectedBottom}, measured ${JSON.stringify(m)}`;
+  assert(m.top < m.bottom && m.height > 0, detail);
+  assert(Math.abs(m.cardBottom - expectedBottom) <= 2, detail);
+  if (m.height <= m.bottom - m.top) {
+    assert(m.cardTop >= m.top - 2 && m.cardBottom <= m.bottom + 2, detail);
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
-    context.setDefaultTimeout(12000);
+    if (topicOnly) applyDefaultTimeouts(context);
+    else context.setDefaultTimeout(12000);
     const host = await context.newPage();
     const errors = [];
     const consoleMessages = [];
@@ -107,7 +152,7 @@ async function until(check, why) {
       const frame = await (await frameEl.elementHandle()).contentFrame();
       return frame.locator(suffix).first();
     }
-    const targets = ['item-42', 'p2', 'topic-706c616e', 'e8'];
+    const targets = topicOnly ? ['topic-706c616e'] : ['item-42', 'p2', 'topic-706c616e', 'e8'];
     let activations = 0;
     for (const mode of ['open', 'closed', 'lazy']) {
       for (const surface of ['board', 'iframe', 'chat', 'update', 'preview']) {
@@ -129,11 +174,19 @@ async function until(check, why) {
             assert.equal(landed.topic, 'plan');
             assert(landed.visible, `${mode}/${surface}/${target}/${action}: target scrolls into viewport`);
             assert(landed.folds.every(Boolean), 'all containing folds open');
+            if (topicOnly) await assertTopicBottom(page, target, `${mode}/${surface}/${target}/${action}`);
             activations++;
           }
         }
-        console.log(`${mode}/${surface}: q,p,topic,e x click,Enter,Space exact targets passed`);
+        console.log(`${mode}/${surface}: ${topicOnly ? 'topic' : 'q,p,topic,e'} x click,Enter,Space exact targets passed`);
       }
+    }
+    if (topicOnly) {
+      assert.equal(activations, 45);
+      assert.deepEqual(errors, [], 'production page has no uncaught errors');
+      console.log(`PASS ${activations} topic activations with exact focus and settled bottom alignment`);
+      await context.close();
+      return;
     }
     assert.equal(activations, 180);
     await load('open');

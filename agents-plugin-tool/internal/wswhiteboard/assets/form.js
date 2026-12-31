@@ -353,6 +353,58 @@
     }
   });
 
+  // The dashboard installs its own fragment router after the shared form.
+  // Only a standalone document owns topic links here. Wait for load so
+  // native fragment placement and the later stream script precede the jump.
+  function bindTopicLinks(view) {
+    if (!view || doc.wbTopicLinks || doc.body.classList.contains("dash")) return;
+    doc.wbTopicLinks = true;
+    function target() {
+      var hash = view.location.hash;
+      if (view.wbBoardJump || !/^#topic-(?:[0-9a-f]{2})+$/.test(hash)) return null;
+      var node = doc.getElementById(hash.slice(1));
+      return node && node.matches("section.topic[data-topic]") ? node : null;
+    }
+    function land() {
+      var node = target();
+      if (!node) return;
+      if (node.matches('[data-wb-fold-owner="standalone"][data-size="fold"]')) {
+        node.setAttribute("data-size", "base");
+        node.querySelector(".tophead > .tbar > .topic-state").setAttribute("aria-expanded", "true");
+      }
+      view.wbHistory.navigate(node, { alignBottom: true, behavior: "instant" });
+    }
+    // Reload restores the outgoing entry before this script can intervene.
+    // Decide at departure, including a hash cleared via replaceState.
+    view.addEventListener("pagehide", function () {
+      view.history.scrollRestoration = target() ? "manual" : "auto";
+    });
+    var initialHash = view.location.hash;
+    function initial() {
+      // The pager installs in-flow footers in its first write batch.
+      view.wsWritePhase(function () {
+        if (view.location.hash === initialHash) land();
+      }, { owner: doc, key: "initial-topic" });
+    }
+    if (target()) {
+      if (doc.readyState === "complete") Promise.resolve().then(initial);
+      else view.addEventListener("load", initial, { once: true });
+    }
+    view.addEventListener("hashchange", function () {
+      initialHash = null;
+      land();
+    });
+    doc.addEventListener("click", function (e) {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var a = e.target.closest('a[href^="#topic-"]');
+      if (!a || a.target || a.hasAttribute("download") || a.getAttribute("href") !== view.location.hash || !target()) return;
+      // An already-current fragment click does not emit hashchange.
+      e.preventDefault();
+      land();
+    });
+  }
+  bindTopicLinks(doc.defaultView);
+
   // --- in-page item links: open the collapsed blocks around the target ---
   function inPageLinks(root) {
     q('a[href^="#item-"], a[href^="#check-"], a[href^="#p"]', root).forEach(function (a) {

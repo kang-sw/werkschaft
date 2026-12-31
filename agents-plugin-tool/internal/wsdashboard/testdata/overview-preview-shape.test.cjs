@@ -303,13 +303,16 @@ function openPreview(options = {}, agents) {
   const cachedHeights = new Map([[topic, 420], [card, 180]]);
   const microtasks = [];
   const released = [];
-  const settled = [];
+  const settled = [], navigations = [];
   const storage = {};
   const win = {
     innerWidth: 1600,
     innerHeight: 900,
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
+    wbHistory: { navigate(n, opts) {
+      navigations.push([n.getAttribute('data-topic'), n.parentNode.className, n.hasAttribute('data-overview-live'), opts.alignBottom, opts.behavior]);
+    } },
     WsBoardAnchor: {
       free: () => false,
       windowInfo: () => ({
@@ -346,7 +349,7 @@ function openPreview(options = {}, agents) {
   vm.runInContext(overviewSrc, ctx);
   const flush = installScheduler(ctx, win, microtasks);
 
-  if (agents) win.WsOverviewAgents = { createController: () => agents };
+  if (agents) win.WsOverviewAgents = { createController: hooks => { agents.jumpToTopic = hooks.jumpToTopic; return agents; } };
   win.WsOverview.mount({
     board,
     toolbar,
@@ -360,8 +363,50 @@ function openPreview(options = {}, agents) {
   win.WsOverview.toggle();
   flush();
   assert.equal(win.WsOverview.active(), true);
-  return { ctx, win, body, board, bgal, toolbar, topic, doc, flush, stats, sourceAgo, released };
+  return { ctx, win, body, board, bgal, toolbar, topic, doc, flush, stats, sourceAgo, released, navigations };
 }
+
+test('Quick Look waits for the mounted topic body, skips failed fills, refreshes and non-topic previews', () => {
+  let stub = true;
+  const { win, topic, doc, flush, navigations } = openPreview({
+    onPreview(node) { if (stub) node.setAttribute('data-wb-stub', ''); },
+  });
+  assert.deepEqual(navigations, []);
+  win.WsOverview.onStubFilled(null);
+  assert.deepEqual(navigations, []);
+  stub = false;
+  topic.removeAttribute('data-wb-stub');
+  win.WsOverview.onStubFilled(topic);
+  const landing = ['alpha', 'overview-preview-stage', true, true, 'instant'];
+  assert.deepEqual(navigations, [landing]);
+  win.WsOverview.refresh();
+  flush();
+  const key = key => {
+    doc.dispatch('keydown', { key, target: doc.activeElement, preventDefault() {}, stopImmediatePropagation() {} });
+    flush();
+  };
+  key('ArrowDown');
+  win.WsOverview.onStubFilled(topic);
+  assert.deepEqual(navigations, [landing]);
+  key('ArrowUp');
+  assert.deepEqual(navigations, [landing, landing]);
+});
+
+for (const action of ['click', 'Enter', 'agent']) test('Overview ' + action + ' selects the topic after preview return and releases the lease', () => {
+  const agents = { enter() {}, onLayoutMode() {}, refreshRows() {}, exit() {} };
+  const { win, board, topic, doc, navigations } = openPreview({}, agents);
+  const selections = [];
+  win.WsBoardAnchor.select = (node, opts) => selections.push([
+    node === topic, node.parentNode === board, node.hasAttribute('data-overview-live'), opts.alignBottom, opts.force,
+  ]);
+  const event = { target: doc.activeElement, key: action, preventDefault() {}, stopImmediatePropagation() {} };
+  if (action === 'agent') agents.jumpToTopic('alpha');
+  else doc.dispatch(action === 'Enter' ? 'keydown' : 'click', event);
+  assert.deepEqual(navigations, [['alpha', 'overview-preview-stage', true, true, 'instant']]);
+  assert.deepEqual(selections, [[true, true, true, true, true]]);
+  assert.equal(topic.hasAttribute('data-overview-live'), false);
+  assert.equal(doc.activeElement, topic);
+});
 
 test('Overview exit restores the live preview and releases callbacks through independent failures', () => {
   const errors = [], events = [];
@@ -723,6 +768,7 @@ test('folded topic placeholder keeps <section> selector match and overlay card r
     innerHeight: 900,
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
+    wbHistory: { navigate() {} },
     wsT: k => k,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -882,6 +928,7 @@ test('Overview list reconciles one boundary separator before the trailing closed
     innerHeight: 900,
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
+    wbHistory: { navigate() {} },
     WsBoardAnchor: {
       free: () => false,
       windowInfo: () => ({ indexOf: n => (heights.has(n) ? 0 : -1), heightOf: n => heights.get(n) }),

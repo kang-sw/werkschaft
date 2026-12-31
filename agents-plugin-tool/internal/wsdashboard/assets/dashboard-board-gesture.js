@@ -28,6 +28,7 @@ var heightCache = new Map(), storedKey = null, nodes = [], nodeByKey = new Map()
 var mountStart = 0, mountEnd = -1, mounted = new Set(), visStart = 0, visEnd = -1;
 // held: the center anchor, the one place every geometry change is measured against.
 var selected = null, reading = null, held = null, jump = null, dest = null, landedKey = null, glideTail = null;
+var bottomSettle = null;
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
 var frameQueued = false, batchTask = null, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
@@ -79,10 +80,59 @@ function cancelExtraKeeps() {
 const closeLeaked = () => { if (depth) { depth = 0; epoch++; remeasure = true; cancelExtraKeeps(); } };
 const navNow = () => { if (phase === READY) closeLeaked(); flushNow(); };
 const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
-const dropDest = () => { dest = null; if (typeof boardLandingEnd === "function") boardLandingEnd(); };
+const dropDest = () => { bottomSettle = dest = null; if (typeof boardLandingEnd === "function") boardLandingEnd(); };
 const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
 const freeBoard = () => !!(region("board") && isFree);
 const remount = () => { phase = MOUNTING; mode = READING; };
+
+// A short card can put the reading line in a predecessor. Its placeholder
+// and first frame height both move the landing, even at constant target H.
+// Inspect only the new visible prefix, after vpComputeFrame applies sizes.
+const BOTTOM_MOUNT_LIMIT = 32; // Bound existing geometry passes even if a sibling never reports.
+function bottomMountPending(visible, index) {
+  for (var i = visible.start; i <= visible.end && i < index; i++) {
+    var n = nodes[i];
+    if (vpHas(n, "data-wb-stub-failed") || vpHas(n, "data-wb-residency-paused")) continue;
+    if (vpHas(n, "data-wb-pending-frame") || vpHas(n, "data-wb-stub") ||
+        vpHas(n, "data-wb-virtual") || virtualPostPending.has(n)) return true;
+  }
+  return false;
+}
+
+// One admission, driven by existing resize and hydration passes. A known
+// target load gets one final correction, then yields to the reading line.
+function settleBottom(bounded) {
+  var state = bottomSettle, key = state.key, card = nodeByKey.get(key);
+  if (!card || key !== selected || card.getAttribute("data-th") !== state.revision ||
+      vpHas(card, "data-wb-stub-failed") || vpHas(card, "data-max") || vpHas(card, "data-overview-placeholder")) {
+    bottomSettle = null;
+    return;
+  }
+  var size = pending.get(key), checkMount = false;
+  if (!state.check && !size && !remeasure) return;
+  if (state.mounts && !pending.size && !remeasure && !state.reconcile) return;
+  if (skipsMeasure(card, size?.height)) return;
+  // Stub installation can commit before decoration. Check its final DOM
+  // once, even if the first measured body has no loading markers yet.
+  if (state.check && !state.post && virtualPostPending.has(card)) {
+    state.post = true;
+    dirty |= GEOMETRY;
+  } else {
+    var loading = vpHas(card, "data-wb-pending-frame") ||
+      card.querySelector(".wb-history[data-loading], .history-gap[data-loading], .entry-body[data-loading]");
+    if (!loading) for (var img of card.querySelectorAll("img[src]")) if (!img.complete) { loading = true; break; }
+    if (!state.check && loading) return;
+    if (loading) state.check = false;
+    else if (!bounded || !state.check) bottomSettle = null;
+    else checkMount = true;
+  }
+  if (bounded && !size) {
+    var height = vpElH(card);
+    if (height > 0) pending.set(key, { height, gen });
+  }
+  jump = { key, alignBottom: true, correction: true };
+  return checkMount;
+}
 
 function describeTarget(n, card) {
   var selector = null;
@@ -274,6 +324,7 @@ function bind(el) {
   var same = el === col && !isDead(false);
   if (!same) {
     if (col) cancelFrame();
+    bottomSettle = null;
     unlisten(); col = el || null;
     if (!col) { phase = DETACHED; return null; }
     if (col.wbViewOwner?.off) { col.wbViewOwner.off(); delete col.wbViewOwner; }

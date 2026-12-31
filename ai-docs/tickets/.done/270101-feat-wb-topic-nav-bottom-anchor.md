@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: cd6b81c272b8444f
 sage-review-design-reviewed: cd6b81c272b8444f
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Whiteboard Topic-Level Navigation Bottom-First Anchoring
@@ -143,3 +144,13 @@ promoted: 2027-01-01
      - `go test -tags browser ./internal/wswhiteboard -run '^(TestAskJumpBarBrowser|TestPillGrowBrowser|TestReplyPairBrowser|TestPanelNavTopAlignBrowser)$'`
      - Explicit browser assertions covering the 5 runtime items from audit panel `p888`: standalone `#topic` hash jump, CSS `scroll-padding-top`/`scroll-margin-bottom`/`overflow-anchor` interaction, sticky reply/footer reserve accuracy (no double-counting/oscillation), mobile `<=640px` maximized sheet geometry, and zero focus auto-scroll side effects.
    - Harness guard: `go test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'`.
+
+### Result (9634e09dca) - 2027-01-01
+
+Explicit topic navigation now places the destination bottom at the usable reading edge, clamped to the available scroll range. Rail, dial, Overview, topic references, search, notifications, cached shell and standalone topic hashes opt in. Live previews, maximized sheets and docked panes scroll locally. The landing calculation excludes a stale source dock and counts an in-flow destination footer once. Exact targets, including fallback and the latest-message resolver, explicit top returns and reading restores retain their existing behavior. T0 against `v0.57.1` (`60208b08d968`), with no wire, hash format or persisted state change.
+
+The first correctness review caught a short closed topic drifting below the viewport as preceding virtual cards mounted. `9977283040` measures the new window once and uses existing geometry passes to account for changes above the destination before returning control to the reading anchor. `9634e09dca` covers all 45 production topic activations across open, paginated closed and lazy boards. The pre-repair control failed on the first closed click at 931px against a 914px edge with 45px of available scroll.
+
+- Built 111 frontend bundles. Package asset checks, 19 Go guards including the harness-name check, 245 tests across the eight named Node fixtures and both focused dial and Overview browser cases passed. Frontend verification passed 12,044 tests with three optional composer Chromium skips and zero warnings.
+- Headless whiteboard passed 5/5. Dashboard passed 14/18 including 45/45 topic activations, the 640px sheet and six footer deltas covering the post-admission target change and single scroll. The same four failures reproduced on `3461cbec89` and the final code. P2 kept the gallery popup visible, Feel reported 8333 vs 8349 and four idle frames vs zero, Center lacked the recap link to `#item-15`, and the existing Wref closed `item-42` click missed focus. No thresholds, allow-list entries or baselines changed.
+- Four independent large reviewers cleared the cumulative range through `9634e09dca` after checking the repair. Five minor follow-ups remain in the fit review, including simultaneous target and neighboring frame loads and keyboard fold changes during a delayed frame.

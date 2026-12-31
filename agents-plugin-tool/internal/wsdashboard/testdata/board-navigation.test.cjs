@@ -311,6 +311,42 @@ for (const pending of [false, true]) for (const id of ['topic-aa', 'p33', 'item-
   });
 }
 
+test('explicit topic routes opt in only for the requested destination, including held conversation docks', async () => {
+  const { context: c, nodes, events } = environment(false);
+  const topic = nodes['topic-aa'], calls = [];
+  c.window.wbHistory.navigate = (n, opts) => calls.push([n.id, opts.alignBottom === true, opts.behavior, opts.keep]);
+  c.window.WsCards = { convo: { holds: n => n === topic }, unfoldTopic() {} };
+  c.grid = {};
+  c.tabShown = () => false;
+  c.setTab = tab => events.push('tab:' + tab);
+  c.boardJump(topic.id);
+  assert.deepEqual(events, [], 'held topic stays in the conversation dock without scrollIntoView');
+  c.effectJump(topic.id, topic.id);
+  await c.palettePick({ kind: 'board-topic', topic: 'topic' });
+  await c.palettePick({ kind: 'board-body', topic: 'topic' }); // no .tdoc
+  c.boardQ = selector => selector === 'section.topic[data-topic]' ? [topic] : [];
+  c.effectJump(topic.id, 'p44');
+  c.effectJump(topic.id, 'e101', null, { boardWide: true });
+  assert.deepEqual(calls, [true, true, true, false, false, false].map(bottom => [topic.id, bottom, 'instant', true]));
+});
+
+test('doc-frame routes validated topic jumps and preserves missing exact-target fallback', () => {
+  const { context: c, events } = environment(false);
+  const source = readAssetSource('wsdashboard', 'dashboard-frames-nav.js');
+  const start = source.indexOf('  window.addEventListener("message"');
+  const listener = source.slice(start, source.indexOf('\n  });', start) + 6);
+  const frame = { getAttribute: () => 'frame' };
+  c.docFrame = () => frame;
+  c.convoFrame = c.routerFrame = () => false;
+  c.window.addEventListener = (_, fn) => { c.receive = fn; };
+  c.window.wbHistory.navigate = (n, opts) => events.push([n.id, opts.alignBottom === true]);
+  vm.runInContext(func(source, 'str') + listener, c);
+  for (const payload of [{ id: 'topic-aa' }, { topic: 'topic-aa', id: 'topic-aa' }, { topic: 'topic-aa', id: 'p44' }]) {
+    c.receive({ data: { wbDoc: 'jump', docKey: 'frame', ...payload } });
+  }
+  assert.deepEqual(events.filter(Array.isArray), [['topic-aa', true], ['topic-aa', true], ['topic-aa', false]]);
+});
+
 test('invalid board navigation and session palette navigation do not apply updates', () => {
   const { context, events } = environment(true);
   context.boardJump('p0'); context.effectJump('other/session', 'p33');
@@ -485,7 +521,10 @@ function latestJump() {
       };
       return node;
     },
-    navigate: (node, opts) => events.push('land:' + node.id + ':' + opts.keep),
+    navigate(node, opts) {
+      assert.notEqual(opts.alignBottom, true, 'latest entry keeps the exact landing');
+      events.push('land:' + node.id + ':' + opts.keep);
+    },
   });
   vm.runInContext(['valid', 'loadTarget', 'loading', 'landTarget', 'openTarget'].map(name => func(stream, name)).join(''), c);
   c.window.WsBoardScroll = { owns: () => true, jump: () => events.push('fallback') };
@@ -734,14 +773,17 @@ test('direct Overview target selection applies before landing on its fresh ident
     findBoardNode: key => nodes[key.topic],
     unbindPreviewCancel() {}, teardownPreview() {}, unmountOverlay() {},
     save() {}, changed() {}, notifyDone() { holding = false; },
-    clearance: () => 0, keep: n => n.scrollIntoView(), flash() {},
-    select: n => events.push('select:' + n.id),
+    clearance: () => 0, keep: () => events.push('competing keep'), flash() {},
   });
+  context.window.WsBoardAnchor = {
+    free: () => false, bounded: () => false,
+    select(n, opts) { events.push(['select', n === nodes['topic-aa'], opts.alignBottom, opts.keep, opts.force]); },
+  };
   const source = readAssetSource('wsdashboard', 'overview.js');
   vm.runInContext(func(source, 'overviewStep') + func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), context);
   context.exit(nodes['topic-aa']);
   assert.equal(context.on, false);
-  assert.deepEqual(events, ['apply', 'scroll:topic-aa', 'select:topic-aa', 'focus:topic-aa']);
+  assert.deepEqual(events, ['apply', ['select', true, true, true, true], 'focus:topic-aa']);
 });
 
 test('held navigation shares one overview exit and only the latest jump survives', () => {
@@ -771,12 +813,13 @@ test('edit-held overview exit completes cleanup immediately without a navigation
     findBoardNode: key => key ? preview : null,
     unbindPreviewCancel() {}, teardownPreview() {}, unmountOverlay() {},
     save() {}, changed() {}, notifyDone() {},
-    clearance: () => 0, keep: n => n.scrollIntoView(), flash() {}, select: () => events.push('stale'),
+    flash() {},
   });
+  c.window.WsBoardAnchor = { bounded: () => true, select(n, opts) { events.push(['select', n === preview, opts.alignBottom]); } };
   const source = readAssetSource('wsdashboard', 'overview.js');
   vm.runInContext(func(source, 'overviewStep') + func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), c);
   c.exit(preview, () => events.push('done'));
-  assert.deepEqual(events, ['scroll:topic-aa', 'stale', 'remove:data-overview-live', 'focus:topic-aa', 'done']);
+  assert.deepEqual(events, [['select', true, true], 'remove:data-overview-live', 'focus:topic-aa', 'done']);
   assert.equal(c.boardAfterApply.length, 0);
 });
 
@@ -865,9 +908,11 @@ for (const outcome of ['found', 'missing', 'superseded']) test('effect jump wait
 });
 
 for (const opts of [{ revealOnly: true }, { open: false }]) test('reveal-only topic navigation focuses the section without opening the note editor (' + JSON.stringify(opts) + ')', () => {
-  const { context: c, events } = heldBoard();
+  const { context: c, events, nodes } = heldBoard();
+  c.window.wbHistory.navigate = (n, options) => events.push([n.id, options.alignBottom, options.keep, options.behavior]);
+  nodes['topic-aa'].focus = options => { assert.equal(options.preventScroll, true); events.push('focus:topic-aa'); };
   c.focusTopicNote('beta', opts);
-  assert.ok(events.includes('scroll:topic-aa'), 'topic revealed');
+  assert.deepEqual(events[0], ['topic-aa', true, true, 'instant']);
   assert.ok(events.includes('focus:topic-aa'), 'topic section focused');
   assert.ok(!events.includes('pen'), 'no synthetic pen click');
   assert.ok(!events.includes('refocus'), 'no editor re-focus');
@@ -875,7 +920,9 @@ for (const opts of [{ revealOnly: true }, { open: false }]) test('reveal-only to
 
 test('reveal-only navigation never re-focuses an already-open note editor', () => {
   const { context: c, events } = heldBoard();
+  c.window.WsBoardAnchor = { owner: n => n, select: (n, opts) => events.push(['edit', !!opts.alignBottom]) };
   c.focusTopicNote('beta');
+  assert.deepEqual(events[0], ['edit', false]);
   assert.equal(events.filter(e => e === 'pen').length, 1, 'explicit action opens the editor');
   c.focusTopicNote('beta', { revealOnly: true });
   assert.equal(events.filter(e => e === 'pen').length, 1, 'no second pen click');
@@ -899,6 +946,73 @@ test('reveal-only opts survive the beforeNavigate gate continuation', async () =
   assert.ok(events.includes('focus:topic-aa'), 'topic section focused after the gate');
   assert.ok(!events.includes('pen'), 'deferred reveal still never clicks the pen');
   assert.ok(!events.includes('refocus'), 'deferred reveal still never re-focuses the editor');
+});
+
+function topicHashPage() {
+  const h = environment(false), { context: c, events } = h;
+  const frames = [], disposers = new Set(), listeners = new Map();
+  c.doc.addEventListener = (type, fn) => listeners.set(type, fn);
+  c.doc.removeEventListener = type => listeners.delete(type);
+  c.window.wbHistory.navigate = (n, opts) => events.push([n.id, opts.alignBottom, opts.behavior]);
+  Object.assign(c, {
+    location: { hash: '', pathname: '/s/A', search: '' }, shHidden: false, pendingTopicHash: null,
+    sessionScoped(fn) { disposers.add(fn); return fn; }, sessionUnscope(fn) { disposers.delete(fn); },
+    sessionRaf(fn) { frames.push(fn); },
+  });
+  vm.runInContext(['parseTopicHash', 'topicJumpFromHash', 'boardFragmentJump'].map(name => func(dashboard, name)).join(''), c);
+  return { ...h, frames, listeners, disposers };
+}
+
+test('topic fragment waits for boot and lands once while exact hashes still use boardJump', () => {
+  const { context: c, events } = topicHashPage();
+  c.location.hash = '#topic-aa';
+  c.boardFragmentJump();
+  assert.deepEqual(events, []);
+  c.topicJumpFromHash();
+  assert.deepEqual(events, [['topic-aa', true, 'instant']]);
+  c.location.hash = '#p33';
+  assert.equal(c.topicJumpFromHash(), false);
+  c.boardFragmentJump();
+  assert.deepEqual(events.slice(1), ['load:p33', 'scroll:p33']);
+  c.location.hash = '#ws-topic=%74opic';
+  c.window.history = { replaceState: (_, __, url) => events.push(url) };
+  c.topicJumpFromHash();
+  assert.deepEqual(events.slice(3), [['topic-aa', true, 'instant'], 'focus:topic-aa', '/s/A']);
+});
+
+for (const hash of ['#ws-topic=topic', '#topic-aa', '#entry=X', '']) test('cached shell reopen routes only explicit topic hashes, hash=' + hash, () => {
+  const { context: c, events, frames, listeners, disposers } = topicHashPage();
+  c.shHidden = true;
+  const f = { rid: 'A', path: '/s/A', hash };
+  const child = { location: c.location, wsTopicJumpFromHash: c.topicJumpFromHash, wsEntryJumpFromHash: h => events.push(h) };
+  const host = vm.createContext({
+    rid: 'A', window: { WsShell: { cacheLimit: 2 } }, shHistoryIndex: () => 0,
+    shFrames: [{ ready: true, f, el: { contentWindow: child } }], shShow() {},
+  });
+  vm.runInContext(func(dashboard, 'shStart'), host);
+  host.shStart(f, false);
+  assert.deepEqual(events, hash === '#entry=X' ? [hash] : []);
+  if (hash && hash !== '#entry=X') {
+    c.shHidden = false;
+    listeners.get('ws-page-visibility')();
+    assert.deepEqual(events, [], 'wait for shown frame layout');
+    frames.shift()();
+    assert.deepEqual(events[0], ['topic-aa', true, 'instant']);
+    assert.equal(events.length, hash.startsWith('#ws-topic=') ? 2 : 1);
+  }
+  assert.equal(listeners.size + frames.length + disposers.size, 0);
+});
+
+test('a newer explicit destination supersedes an outstanding cached topic replay', () => {
+  const { context: c, events, frames, listeners, disposers } = topicHashPage();
+  c.shHidden = true;
+  c.topicJumpFromHash('#ws-topic=topic');
+  c.shHidden = false;
+  listeners.get('ws-page-visibility')();
+  c.topicJumpFromHash('#topic-aa');
+  frames.shift()();
+  assert.deepEqual(events, [['topic-aa', true, 'instant']]);
+  assert.equal(listeners.size + disposers.size, 0);
 });
 
 test('userAlertGo same-session branch is reveal-only; cross-session and shell routes use the topic hash', () => {

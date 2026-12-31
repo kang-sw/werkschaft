@@ -491,7 +491,7 @@
         } else ent.lateHash = f.hash;
       } else if (/^#entry=/.test(f.hash) && (ent.loaded || ent.ready)) {
         try { if (ent.el.contentWindow.wsEntryJumpFromHash) ent.el.contentWindow.wsEntryJumpFromHash(f.hash); } catch (x) { /* unloading */ }
-      } else if (/^#ws-topic=/.test(f.hash) && (ent.loaded || ent.ready)) {
+      } else if (/^#(?:ws-topic=|topic-(?:[0-9a-f]{2})+$)/.test(f.hash) && (ent.loaded || ent.ready)) {
         try { if (ent.el.contentWindow.wsTopicJumpFromHash) ent.el.contentWindow.wsTopicJumpFromHash(f.hash); } catch (x) { /* unloading */ }
       }
       ent.f = f;
@@ -576,7 +576,7 @@
       else if (/^#entry=/.test(f.hash)) {
         // Back/Forward and session returns (no push) only restore; a pushed open is a request.
         try { if (cached.el.contentWindow.wsEntryJumpFromHash) cached.el.contentWindow.wsEntryJumpFromHash(f.hash, push ? undefined : { replay: true }); } catch (e) {}
-      } else if (/^#ws-topic=/.test(f.hash)) {
+      } else if (/^#(?:ws-topic=|topic-(?:[0-9a-f]{2})+$)/.test(f.hash)) {
         try { if (cached.el.contentWindow.wsTopicJumpFromHash) cached.el.contentWindow.wsTopicJumpFromHash(f.hash); } catch (e) {}
       }
       cached.f = f;

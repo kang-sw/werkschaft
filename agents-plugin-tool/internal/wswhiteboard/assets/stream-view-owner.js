@@ -35,7 +35,10 @@
         if (o.transaction) o.transaction.cancel();
         if (o.pin) o.pin.end();
         var s = sessions.get(scroller);
-        if (s && s.follow) { scroller.scrollTo({ top: scroller.scrollTop, left: scroller.scrollLeft, behavior: 'instant' }); s.cancel(); }
+        if (s && s.follow) {
+          if (!s.follow.bottom) scroller.scrollTo({ top: scroller.scrollTop, left: scroller.scrollLeft, behavior: 'instant' });
+          s.cancel();
+        }
       }
       ['wheel', 'touchstart', 'touchmove', 'pointerdown'].forEach(function (type) { target.addEventListener(type, intent, { passive: true, capture: true }); });
       // A gap click completes the press that cancelled the previous keep.
@@ -334,14 +337,16 @@
         if (s.cancel) s.cancel(); else s.handle.end();
         s = null;
       }
-      if (!s || !s.follow) s = start(scroller);
+      if (!s || !s.follow) s = start(scroller, opt && opt.alignBottom === true);
       if (opt && opt.onEnd) s.ends.push(opt.onEnd);
       if (opt && opt.prepare) opt.prepare();
       s.jump(node, opt || {});
       return s.handle;
     }
-    function start(scroller) {
-      var o = owner(scroller);
+    function start(scroller, bottom) {
+      // Document selects may arrive in a scheduler write. Claim input now,
+      // then sample the initial position in the first landing read.
+      var o = owner(scroller, bottom ? 0 : undefined);
       if (o.transaction) o.transaction.cancel();
       if (o.pin) o.pin.end();
       o.state = 'explicit-jump-follow'; o.settle = null;
@@ -350,7 +355,7 @@
       function apply() {
         if (s.done) return;
         if (s.follow) s.follow.align();
-        o.wrote = scroller.scrollTop;
+        if (!s.follow || !s.follow.bottom) o.wrote = scroller.scrollTop;
       }
       function end(reason) {
         if (s.done) return;
@@ -359,7 +364,8 @@
         sessions.delete(scroller);
         if (s.ro) s.ro.disconnect();
         if (o.state === 'explicit-jump-follow') o.state = 'idle';
-        o.wrote = scroller.scrollTop;
+        if (!s.follow || !s.follow.bottom) o.wrote = scroller.scrollTop;
+        if (s.transient) o.off();
         s.ends.forEach(function (fn) { fn(reason); });
       }
       s.retire = function () {
@@ -370,8 +376,65 @@
         sessions.delete(scroller);
       };
       s.cancel = function () { end('user'); };
+      // An explicit topic landing follows layout events for one bounded
+      // window. It never polls frames or follows a new revision of the topic.
+      function followBottom(node, opt) {
+        var job = { owner: s, key: 'topic-bottom' }, parent = node.parentElement;
+        var revision = node.getAttribute('data-th'), board = win.WsBoardViewport;
+        var generation = board && board.generation(), stage, detached;
+        var fragment = main && !board ? win.location.hash : null;
+        if (node === scroller) {
+          s.transient = true;
+          if (node.matches('.overview-preview-stage > section.topic[data-overview-live]')) stage = parent;
+        }
+        function current() {
+          if (s.done || s.follow !== follow || doc.hidden || !node.isConnected || !scroller.isConnected ||
+              node.parentElement !== parent || node.getAttribute('data-th') !== revision ||
+              (board && generation !== board.generation())) return false;
+          if (main) return (fragment === null || fragment === win.location.hash) &&
+            !node.matches('section.topic[data-max], .overview-preview-stage > section.topic');
+          if (node !== scroller) return scroller.parentElement === node;
+          return node.hasAttribute(stage ? 'data-overview-live' : 'data-max');
+        }
+        function measure() {
+          if (!current()) {
+            win.wsWritePhase(function () { if (s.follow === follow) end('ended'); }, job);
+            return;
+          }
+          // The sheet, preview and gallery each clip their own content. Their
+          // client height already excludes insets and includes the in-flow
+          // footer once. A document instead lands at the topic's actual edge.
+          var from = scroller.scrollTop, max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          var to = max;
+          if (main) {
+            var edge = opt.bandBottom ? opt.bandBottom() : scroller.clientHeight;
+            to = Math.min(max, Math.max(0, from + node.getBoundingClientRect().bottom - edge));
+          }
+          win.wsWritePhase(function () {
+            if (!current()) { if (s.follow === follow) end('ended'); return; }
+            if (Math.abs(to - from) > 0.5) scroller.scrollTo({ top: to, behavior: 'instant' });
+            o.wrote = to;
+          }, job);
+        }
+        function align() { if (!s.done) win.wsReadPhase(measure, job); }
+        function off() {
+          win.wsLayoutScheduler.cancelOwner(s);
+          win.clearTimeout(cap);
+          if (detached) detached.disconnect();
+          if (s.ro) s.ro.unobserve(node);
+        }
+        var follow = s.follow = { bottom: true, align: align, off: off };
+        if (s.ro) s.ro.observe(node);
+        if (stage) {
+          detached = new win.MutationObserver(function () { if (!current()) end('ended'); });
+          detached.observe(stage, { childList: true });
+        }
+        var cap = win.setTimeout(function () { end('settled'); }, PIN_MS);
+        align();
+      }
       s.jump = function (node, opt) {
         if (s.follow) s.follow.off();
+        if (opt.alignBottom === true) return followBottom(node, opt);
         var block = opt.block || "center", raf = 0, cap = 0, stable = 0, quiet = 0, last, position, held, rechecked = false, behavior;
         function off() {
           win.cancelAnimationFrame(raf);
