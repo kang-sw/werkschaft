@@ -67,7 +67,8 @@ var errFSBinary = errors.New("binary file (a NUL byte in its first 8 KiB); fs.re
 
 // callFS runs the admitted fs.* read tools for a bound session. A ws/do
 // CallBudget on ctx lifts the text reply caps (fsLimits).
-func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any, doCall *doCallState) (resp response) {
+func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any, opts dispatchOptions) (resp response) {
+	doCall := opts.doCall
 	lim := fsLimitsFrom(ctx)
 	raw, _ := args["path"].(string)
 	if (name == "fs.glob" || name == "code.symbols") && raw == "" {
@@ -160,6 +161,16 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 	var text string
 	switch name {
 	case "fs.read":
+		// Static preflight grants no runtime authority. Dispatch proves the
+		// actual path again, and a path-exempt call rechecks immediately before
+		// the ordinary protected reader runs. Baseline/unlocked reads do no
+		// extra filesystem work here.
+		if opts.prepareReadExempt != nil && *opts.prepareReadExempt &&
+			(path != raw || !s.prepareSpillReadPath(raw)) {
+			resp := toolErrorTextResponse(id, "prepare_locked: "+s.prepareSpillReadAdvice())
+			resp.prepareRefusal = true
+			return resp
+		}
 		if image, handled := s.readFSImage(id, path, args, guard); handled {
 			return image
 		}

@@ -42,13 +42,16 @@ type dispatchOptions struct {
 	// callerKey preserves ws/do's original identity across transport-only
 	// fs.write/fs.edit argument stripping. It never changes handler arguments.
 	callerKey string
+	// prepareReadExempt is an invocation-local output of prepareGate. Only a
+	// read admitted by its path exception needs a fresh handler-time proof.
+	prepareReadExempt *bool
 	// splitGuardArgs, when non-nil, is the typed guard-only argument view
 	// for ws/do static preflight. It may hold doUnknown sentinels for
 	// statically named or dynamically-omitted guard keys; it travels
 	// in-process only, is never serialized, and is never reconstructed
 	// from JSON. Normal preflight auth/schema gates keep seeing
 	// params.Arguments (the true partial shape, no injected keys); only
-	// the split-base guard reads this view.
+	// the split-base guard and prepare spill-read proof read this view.
 	splitGuardArgs map[string]any
 	// strictArgSchema, when non-nil, is set only at the ws/do
 	// strictDoArguments failure point in callToolInternal. It is an
@@ -90,11 +93,11 @@ func (s *Server) preDispatchCheck(ctx context.Context, req request) response {
 	return s.preDispatchCheckWithGuard(ctx, req, nil)
 }
 
-// preDispatchCheckWithGuard is preDispatchCheck plus the typed split-base
+// preDispatchCheckWithGuard is preDispatchCheck plus the typed argument
 // guard view for ws/do static preflight. The guard view is carried
 // in-process through dispatchOptions and never enters req.Params, so a
 // doUnknown sentinel survives intact instead of being erased by JSON into
-// an empty object the guard would read as a malformed literal.
+// an empty object the guards would read as a malformed literal.
 func (s *Server) preDispatchCheckWithGuard(ctx context.Context, req request, guardArgs map[string]any) response {
 	return s.preDispatchCheckForCaller(ctx, req, guardArgs, nil)
 }
@@ -161,6 +164,8 @@ func (s *Server) admitWorkerMCP() (release func(), admitted bool) {
 // preflight mode; do not add policy gates in a second script-only dispatcher.
 // Retained name check: old MCP tool names remain callable through 0.52 (TestRetiredPiExecutionToolsAreHiddenAndRefuse).
 func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatchOptions) (resp response) {
+	prepareReadExempt := false
+	opts.prepareReadExempt = &prepareReadExempt
 	if !opts.preflight && !s.workerMCPAdmitted(ctx) {
 		release, admitted := s.admitWorkerMCP()
 		if !admitted {
@@ -793,7 +798,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols":
-		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts.doCall)
+		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioMaterializeTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:
