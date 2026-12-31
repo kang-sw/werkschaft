@@ -250,6 +250,8 @@ func TestInsightsWatermarkWaitingChildRestartAndWake(t *testing.T) {
 	if restarted.ringReads != 0 || len(restarted.evidence) != 0 {
 		t.Fatal("unchanged waiting child reread ring history at restart")
 	}
+	d.insightsDrain(restarted)
+	assertInsightsKnown(t, restarted, id)
 	host.meta = AgentSessionMeta{IsChild: true} // Resident idle child, no process.
 	delete(restarted.backfilled, id)
 	d.insightsBackfill(restarted, id)
@@ -339,6 +341,7 @@ func TestInsightsOverflowRecoversBeforeNewerDelta(t *testing.T) {
 	if c, _ := h.aggregate.Cursor(id); c.Entries != 2 {
 		t.Fatalf("dropped-only catchup=%+v", c)
 	}
+	assertInsightsKnown(t, h, id)
 	h = watermarkHost()
 	const untouched = "untouched00001"
 	writeTestReg(t, d.dir, Registration{ReplyID: untouched, EndedAt: time.Now().Format(time.RFC3339Nano)})
@@ -366,6 +369,10 @@ func TestInsightsOverflowRecoversBeforeNewerDelta(t *testing.T) {
 	}
 	if untouchedReads != 0 {
 		t.Fatal("overflow recovery discarded valid closed watermark")
+	}
+	assertInsightsKnown(t, h, id, untouched)
+	if h.pendingKnown != nil {
+		t.Fatal("full rescan retained pending known identities")
 	}
 }
 
