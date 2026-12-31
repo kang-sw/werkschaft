@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -155,8 +156,12 @@ func TestBoardTopicsOnDemandLastGoodAndRecovery(t *testing.T) {
 	boardTopicsDemandSet(f, "demand-last-good")
 	boardTopicsDemandAnswer(t, boardTopicsDemandRequest(f.d), "demand-last-good")
 	p.mu.Lock()
-	good := p.r.board
+	goodRender := p.r
 	p.mu.Unlock()
+	good, err := goodRender.boardTopics(context.Background(), nil)
+	if err != nil || good == nil {
+		t.Fatalf("last good board: board=%v err=%v", good, err)
+	}
 	source.fail.Store(true)
 	f.d.cache.broker.wake("boardsession")
 	reads := f.src.readCount("boardsession")
@@ -164,6 +169,10 @@ func TestBoardTopicsOnDemandLastGoodAndRecovery(t *testing.T) {
 	p.mu.Lock()
 	failed, flight := p.published(), p.flight
 	p.mu.Unlock()
+	failed.r.board, err = failed.r.boardTopics(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !errors.Is(failed.r.err, errBoardTopicsDemandRead) || failed.r.board != good || flight != nil || f.src.readCount("boardsession") != reads+1 {
 		t.Fatalf("failed refresh lost last good or flight cleanup: err=%v flight=%v", failed.r.err, flight)
 	}
@@ -203,6 +212,11 @@ func TestBoardTopicsOnDemandFreshReadFollowsFlight(t *testing.T) {
 	wstestutil.WaitSignal(t, "fresh reader completed", freshDone)
 	wstestutil.WaitSignal(t, "topics reader completed", topicsDone)
 	boardTopicsDemandAnswer(t, answer, "demand-before-fresh")
+	var err error
+	fresh.board, err = fresh.boardTopics(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if fresh.err != nil || fresh.board == nil || fresh.board.topics["A"].Hash != "demand-own-fresh-read" || f.src.readCount("boardsession") != reads+1 || waits.Load() != 0 {
 		t.Fatalf("fresh reader did not perform its own full read: err=%v reads=%d want=%d cadence=%d", fresh.err, f.src.readCount("boardsession"), reads+1, waits.Load())
 	}
