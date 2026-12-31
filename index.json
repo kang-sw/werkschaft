@@ -655,6 +655,9 @@
     "261230-feat-ws-bash-core-engine-and-mcp-tool": {
       "registered_at": "2026-12-30T08:29:39Z"
     },
+    "261231-feat-chat-router-lead-board-agenda-agent-read-access": {
+      "registered_at": "2026-12-31T01:39:33Z"
+    },
     "261231-feat-dashboard-session-switch-relay-and-fastpath": {
       "registered_at": "2026-12-31T00:32:24Z",
       "lease": {
