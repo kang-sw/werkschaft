@@ -58,8 +58,8 @@ function dashboard({ cap = false } = {}) {
     c.requestAnimationFrame = () => 1;
     c.MutationObserver = class {
       constructor(fn) { this.fn = fn; observers.push(this); }
-      observe() {}
-      disconnect() {}
+      observe() { this.live = true; }
+      disconnect() { this.live = false; }
     };
     vm.runInContext(read('dashboard-frame-cap.js'), c);
   }
@@ -83,14 +83,17 @@ function dashboard({ cap = false } = {}) {
     doc.hidden = value;
     for (const fn of events['ws-page-visibility']) fn();
   }
-  // Boot the frame cap over the existing frames, then deliver child removals
-  // to its real observer without going through unmountFrame.
-  function track() { boots.forEach(fn => fn()); }
+  // Register frames as mountFrame does, then deliver child removals to the
+  // frame cap's one live observer without going through unmountFrame. The page
+  // load runs no boot hooks; a swap does (boot).
+  function track() { frames.filter(f => f.isConnected).forEach(f => c.frameCapMount(f)); }
+  function boot() { boots.forEach(fn => fn()); }
+  const live = () => observers.filter(o => o.live);
   function removed(...rows) {
-    assert.equal(observers.length, 1);
-    observers[0].fn([{ type: 'childList', addedNodes: [], removedNodes: rows }]);
+    assert.equal(live().length, 1);
+    live()[0].fn([{ type: 'childList', addedNodes: [], removedNodes: rows }]);
   }
-  return { c, frame, hidden, track, removed, requests, fragments, navigation, state: () => ({ ...c.WsImageRelayState() }),
+  return { c, frame, hidden, track, boot, live, observers, removed, requests, fragments, navigation, state: () => ({ ...c.WsImageRelayState() }),
     swap: rid => c.swapSession({ rid, path: '/s/' + rid }) };
 }
 
@@ -392,6 +395,26 @@ test('direct row removal drops orphaned subscriptions at mutation delivery', asy
   assert.equal(state().subscribers, 0);
   assert.deepEqual([replacement, board, moved].map(f => f.replies.length), [1, 1, 1]);
   assert.equal(convo.replies.length + lone.replies.length, 0);
+});
+
+test('one live removal observer serves the page load and each swap', () => {
+  const { c, frame, track, boot, live, observers, removed, requests } = dashboard({ cap: true });
+  const first = frame(image(0)), kept = frame(image(2));
+  track();
+  assert.equal(live().length, 1, 'mounting alone installs it');
+  first.ask(); first.remove(); removed(first);
+  assert.equal(requests[0].options.signal.aborted, true);
+
+  // The swap's reset tears it down; its mounts and boot hooks share one more.
+  kept.remove();
+  c.frameCapReset();
+  assert.equal(live().length, 0);
+  const next = frame(image(1));
+  track(); boot(); boot();
+  assert.equal(live().length, 1);
+  assert.equal(observers.length, 2);
+  next.ask(); next.remove(); removed(next);
+  assert.equal(requests[1].options.signal.aborted, true);
 });
 
 test('overflow bounds queued URLs and shared subscribers separately without suppressing a retry', async () => {

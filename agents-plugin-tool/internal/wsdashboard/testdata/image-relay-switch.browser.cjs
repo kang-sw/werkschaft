@@ -83,8 +83,10 @@ const [base] = process.argv.slice(2);
       return (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
     }
     const host = await loadSession('livesession');
-    async function heldBurst(group) {
-      const topic = host.locator('section.topic[data-topic="Relay"]');
+    // target is the session document under test; startsBefore is how many of
+    // this group's requests earlier documents already sent to the fixture.
+    async function heldBurst(group, target = host, startsBefore = 0) {
+      const topic = target.locator('section.topic[data-topic="Relay"]');
       await topic.evaluate(el => {
         el.querySelectorAll('details:not(.panel-versions)').forEach(d => { d.open = true; });
         window.wbPanel.setOpen(el.querySelector('#p1'), true);
@@ -93,7 +95,7 @@ const [base] = process.argv.slice(2);
       for (const selector of [bodySelector, panelSelector]) await topic.locator(selector).waitFor({ state: 'visible' });
       const offset = group === 'outgoing' ? 0 : 3;
       await waitUntil(group + ' PNG bodies held with both subscribers mounted', async () => {
-        const info = await host.evaluate(() => ({
+        const info = await target.evaluate(() => ({
           state: window.WsImageRelayState(), headers: window.relayTrace.headers, peak: window.relayTrace.peak
         }));
         for (const header of info.headers) {
@@ -107,9 +109,9 @@ const [base] = process.argv.slice(2);
           info.headers.length === offset + 3 && counts.Held[group] === 3, detail: JSON.stringify({ info, counts }) };
       });
       const counts = await state();
-      assert.equal(counts.Starts[group], 3);
+      assert.equal(counts.Starts[group], startsBefore + 3);
       assert.equal(counts.Max[group], 3);
-      assert.equal(await host.evaluate(() => window.relayTrace.blobs.length), 0,
+      assert.equal(await target.evaluate(() => window.relayTrace.blobs.length), 0,
         'headers alone do not complete the three body slots');
       console.log(group, 'HTTP 200 image/png, held after signature', JSON.stringify(counts));
     }
@@ -277,6 +279,63 @@ const [base] = process.argv.slice(2);
     assert.deepEqual(final.Held, { outgoing: 0, incoming: 0, retry: 0 });
     assert.deepEqual(final.Cancelled, { outgoing: 3 });
     console.log('surviving frame decoded retry after stale completion', JSON.stringify(final));
+
+    // Direct DOM removal bypasses unmountFrame: only the frame cap's mutation
+    // delivery can release the removed frame's requests. The outgoing gate has
+    // never been released, and no-store keeps the bodies off the HTTP cache.
+    const direct = await loadSession('livesession');
+    await heldBurst('outgoing', direct, final.Starts.outgoing);
+    const held = await state();
+    const count = (counts, name) => counts.Paths['livesession-' + name + '.png'] || 0;
+    const fetched = name => count(held, name) - count(final, name);
+    assert.deepEqual(['shared', 'one', 'two', 'three', 'four', 'five'].map(fetched), [1, 1, 1, 0, 0, 0],
+      'the shared first URL is one of the three held bodies');
+    const bodyFrame = await direct.locator(bodySelector).elementHandle();
+    const panelFrame = await direct.locator(panelSelector).elementHandle();
+    const asked = frame => Object.keys(frame.wbRelayAsked).length;
+    assert.deepEqual([await bodyFrame.evaluate(asked), await panelFrame.evaluate(asked)], [6, 1],
+      'both frames subscribe');
+
+    await bodyFrame.evaluate(frame => frame.remove());
+    await waitUntil('removed frame HTTP requests cancelled', async () => {
+      const counts = await state();
+      return { ok: counts.Cancelled.outgoing === final.Cancelled.outgoing + 2 && counts.Held.outgoing === 1,
+        detail: JSON.stringify(counts) };
+    });
+    // Active falls to one only after both aborted finalizers ran their drain.
+    await direct.waitForFunction(() => {
+      const s = window.WsImageRelayState();
+      return s.active === 1 && s.queued === 0 && s.subscribers === 1 && window.relayTrace.aborted.length === 2;
+    });
+    assert.equal(await bodyFrame.evaluate(f => f.isConnected), false, 'the removed frame stays removed');
+    assert.equal(await direct.evaluate(() => window.WsImageRelayState().aborts), 2);
+    assert.deepEqual(await direct.evaluate(() => [...window.relayTrace.aborted].sort()),
+      ['livesession-one.png', 'livesession-two.png'], 'the shared URL survives its other subscriber');
+    assert.equal(await direct.evaluate(() => window.relayTrace.starts.length), 3, 'no fetch after removal');
+
+    await release('outgoing');
+    const panel = await panelFrame.contentFrame();
+    await panel.waitForFunction(() => document.images[0]?.complete && document.images[0].naturalWidth > 0);
+    const survived = await panel.evaluate(async () => {
+      const images = [...document.images];
+      await Promise.all(images.map(image => image.decode()));
+      return images.map(image => image.getAttribute('data-relay'));
+    });
+    assert.deepEqual(survived.map(h => new URL(h, base).searchParams.get('path')), ['livesession-shared.png']);
+    await direct.waitForFunction(() => {
+      const s = window.WsImageRelayState();
+      return s.active === 0 && s.queued === 0 && s.subscribers === 0;
+    });
+    assert.deepEqual(await direct.evaluate(() => {
+      const { starts, blobs } = window.relayTrace;
+      return { starts: starts.length, blobs };
+    }), { starts: 3, blobs: ['livesession-shared.png'] });
+    const removed = await state();
+    assert.equal(removed.Starts.outgoing, final.Starts.outgoing + 3, 'no extra request reached the HTTP handler');
+    assert.equal(removed.Cancelled.outgoing, final.Cancelled.outgoing + 2);
+    assert.equal(removed.Held.outgoing, 0);
+    assert.deepEqual(errors, []);
+    console.log('surviving panel decoded after direct removal', JSON.stringify(removed));
   } finally {
     await browser.close();
   }
