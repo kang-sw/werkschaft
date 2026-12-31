@@ -151,8 +151,13 @@
                 host._wbCachedHeightPending = true;
                 if (ranges) host._wbRangeSettled = ranges.get(host.getAttribute("data-history"));
               });
-              // Insert above any client-only bar, which belongs to the kept node after it.
+              // A pager and sentinel can still trail the stub until its observer runs.
+              // Restore body segments above them and the reply composer below.
               var before = keptNodes[seg.beforeKeptIndex] || null;
+              if (!before && !tpl.content.firstElementChild?.classList.contains("wb-treply")) {
+                var tail = s.childNodes[s.childNodes.length - 1];
+                if (virtualIsClientOnly(tail)) before = tail;
+              }
               while (before && virtualIsClientOnly(before.previousSibling)) before = before.previousSibling;
               vpSlice.call(tpl.content.childNodes || []).forEach(function (n) { s.insertBefore(n, before); });
             });
