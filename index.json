@@ -660,6 +660,9 @@
     },
     "270101-feat-wb-topic-nav-bottom-anchor": {
       "registered_at": "2026-12-31T15:17:56Z"
+    },
+    "270101-refactor-canary135-wsmailbox-clone-write-roots": {
+      "registered_at": "2026-12-31T20:43:01Z"
     }
   }
 }
