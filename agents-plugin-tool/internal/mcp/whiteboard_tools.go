@@ -549,7 +549,8 @@ func (s *Server) whiteboardQueryResponse(ctx context.Context, id json.RawMessage
 	}
 	// Only the item query prints item titles. A sub-lead reads this board
 	// under the lead's key, but cannot mark anything seen by that lead.
-	if sublead == nil && result.Mode == "" {
+	// A plain silent explorer likewise delivers no item titles to the Lead.
+	if sublead == nil && !(s.routerExplore && s.routerBoard == nil) && result.Mode == "" {
 		s.whiteboardSeen.observe(key, out.PrintedIDs)
 	}
 	return toolTextResponse(id, out.Text, nil)

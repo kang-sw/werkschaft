@@ -474,7 +474,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// Listed where a runner answers them, the daemon's or the token
 			// route's; the agentless product mode keeps them, since
 			// delegation runs through them there too.
-			if !s.agentListed() {
+			if !s.agentListed() && !s.routerLeadReadAllowed(name) {
 				continue
 			}
 		}
@@ -596,6 +596,12 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 		}
 		if isWhiteboardTool(name) {
 			return board, ""
+		}
+		return nil, ""
+	}
+	if s.routerExplore && s.routerBoard == nil && wsagent.IsRouterLeadReadTool(name) {
+		if key != s.connectionSessionKey() || entry.scope != roleLeaf || entry.parent != "" || !s.routerLeadReadAllowed(name) {
+			return nil, "tool unavailable to this read-only exploration worker"
 		}
 		return nil, ""
 	}

@@ -49,6 +49,7 @@ const RouterEscalateTool = "router.escalate_to_lead"
 var routerExploreTools = []string{
 	"fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols", "tickets.query",
 	"git.status", "git.diff", "git.log", "transcript.read", "transcript.search",
+	"whiteboard.query", "agenda.list", "agent.list",
 	RouterEscalateTool,
 }
 
