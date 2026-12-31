@@ -440,6 +440,13 @@ test('footer meter widths mirror the usage.css tokens and the compact stage only
   assert.match(css, /:root\[data-theme="light"\] \.usage-toggle \{[^}]*--q-fill: color-mix\(in srgb, var\(--wb-primary\) 58%, transparent\);[^}]*--q-tri: /);
   assert.match(css, /\.qm-burn\.over, \.qm-cap\.over \{ background: var\(--wb-fail\); \}/);
   assert.match(css, /\.qm-burn\.under, \.qm-cap\.under \{ background: var\(--wb-ok\); \}/);
+  // Eight segments: one pseudo-element per track, ticks on the k*W/8 boundaries.
+  const stops = rule => [...rule.matchAll(/var\(--(?:t|mid)\) ([\d.]+)px ([\d.]+)px/g)].map(m => [Number(m[1]), Number(m[2]) - Number(m[1])]);
+  const [full, compact, retina] = [...css.matchAll(/\.qm-track::after \{[^}]*\}/g)].map(m => stops(m[0]));
+  const columns = (w, at) => [1, 2, 3, 4, 5, 6, 7].map(k => [at(k * w / 8), 1]);
+  assert.deepEqual(full, columns(token('--qm-w'), x => x));
+  assert.deepEqual(compact, columns(token('--qm-w-compact'), Math.round));
+  assert.deepEqual(retina, columns(token('--qm-w-compact'), x => x));
   // Retired text-column rules leave nothing behind.
   for (const gone of ['.usage-burn', '.usage-percent', '.usage-columns', '.tcen .usage-number', '.tcen .usage-pace', 'bu-base']) assert.ok(!css.includes(gone), gone);
 });
