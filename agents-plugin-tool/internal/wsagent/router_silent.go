@@ -114,6 +114,35 @@ func (r *Runner) RouterExploreLead(callerID, callerKey string) (string, bool) {
 	return c.silent.leadID, true
 }
 
+// RouterExploreRead resolves only the three implicit owning-Lead reads for
+// an authenticated plain explorer. Call it at dispatch, never for discovery
+// or caching: the returned key is a transient target, not worker authority.
+func (r *Runner) RouterExploreRead(callerID, callerKey, tool string) (leadKey string, children []AgentChild, ok bool) {
+	if !IsRouterLeadReadTool(tool) {
+		return "", nil, false
+	}
+	leadID, ok := r.RouterExploreLead(callerID, callerKey)
+	if !ok {
+		return "", nil, false
+	}
+	c := r.resident(callerID)
+	lead, proj, ok := r.routerLead(leadID)
+	if !ok || c == nil || c.silent == nil || c.silent.gen != lead.OpenGen {
+		return "", nil, false
+	}
+	if mode, restricted := parentWorkflowModeSpec(routerLeadWorkflowMode(lead, proj)); restricted && mode.HidesTool(tool) {
+		return "", nil, false
+	}
+	if tool == "agent.list" {
+		cfg := r.opts.Config
+		cfg.RepoRoot = lead.Root
+		caller := LeadCaller(lead.ReplyID, lead.Root, lead.Backend, cfg)
+		caller.VerifiedBackend, caller.PolicyKey = lead.Backend, lead.WSKey
+		children = r.agentList(r.Children(caller.Parent), true)
+	}
+	return lead.WSKey, children, true
+}
+
 // RouterExploreActive rechecks the live binding even for local read tools.
 func (r *Runner) RouterExploreActive(callerID, callerKey string) bool {
 	_, ok := r.RouterExploreRoot(callerID, callerKey)

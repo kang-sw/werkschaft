@@ -667,10 +667,20 @@ func worktreePathContains(root, path string) bool {
 
 // AgentList lists caller's direct children, oldest first.
 func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
-	states := r.Children(caller.Parent)
+	return r.agentList(r.Children(caller.Parent), false)
+}
+
+// agentList keeps the standard child projection for both callers. Only the
+// plain explorer's owning-Lead read excludes internal silent workers.
+func (r *Runner) agentList(states []State, excludeSilent bool) []AgentChild {
 	out := make([]AgentChild, 0, len(states))
 	for _, st := range states {
-		rec, _ := r.memoryRecordOf(st.ID)
+		rec, present := r.memoryRecordOf(st.ID)
+		// A silent loop may disappear after Children snapshots its state.
+		// Do not project that stale state without its authoritative marker.
+		if excludeSilent && (!present || rec.silent != nil) {
+			continue
+		}
 		activity := &AgentChildActivity{LastActiveAt: rec.LastActiveAt}
 		if closed, err := time.Parse(time.RFC3339, rec.ClosedAt); err == nil && closed.After(lastActive(rec)) {
 			activity.LastActiveAt = rec.ClosedAt
