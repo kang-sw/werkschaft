@@ -24,9 +24,9 @@ type migrationReceipt struct {
 // forward receipt must still suppress stale claims if rollback crashes.
 const reversedReceipt = "reversed"
 
-func readReceipt(reply *ReplyStore, op string) (migrationReceipt, int, error) {
+func readReceipt(queues map[string][]Envelope, op string) (migrationReceipt, int, error) {
 	var receipt migrationReceipt
-	q := reply.Queues[migrationReceiptPrefix+op]
+	q := queues[migrationReceiptPrefix+op]
 	if len(q) == 0 {
 		return receipt, 0, nil
 	}
@@ -52,7 +52,7 @@ func (s Store) TransferMigrationMail(opID, src, dst string, claimed []Envelope) 
 	err := s.Update("migrate", func(tx *Tx) error {
 		if opID == "" {
 			op := dst + ":" + src
-			receipt, _, err := readReceipt(tx.Reply(), op)
+			receipt, _, err := readReceipt(tx.in.st.Reply.Queues, op)
 			if err != nil {
 				return err
 			}
@@ -63,22 +63,23 @@ func (s Store) TransferMigrationMail(opID, src, dst string, claimed []Envelope) 
 				if err := tx.unstageMail(op, src); err != nil {
 					return err
 				}
-				tx.Reply().Queues[migrationReceiptPrefix+op][0].Label = reversedReceipt
+				(*tx.stagedReplyQueues())[migrationReceiptPrefix+op][0].Label = reversedReceipt
 				tx.finishMove(moveKey{op, src})
 			}
 			q := tx.in.moveQueues(src, dst)
+			queues := tx.stagedReplyQueues()
 			batch, err := tx.takeSource(q, claimed)
 			if err != nil || len(batch) == 0 {
 				return err
 			}
-			if err := restorePrefix(tx.Reply().Queues, dst); err != nil {
+			if err := restorePrefix(*queues, dst); err != nil {
 				return err
 			}
 			tx.insertReply(dst, 0, batch)
 			moved = true
-			return splitReply(tx.Reply().Queues, dst)
+			return splitReply(*queues, dst)
 		}
-		receipt, pos, err := readReceipt(tx.Reply(), opID)
+		receipt, pos, err := readReceipt(tx.in.st.Reply.Queues, opID)
 		if err != nil {
 			return err
 		}
@@ -89,17 +90,18 @@ func (s Store) TransferMigrationMail(opID, src, dst string, claimed []Envelope) 
 			claimed = nil
 		}
 		q := tx.in.moveQueues(src, dst)
-		remaining, err := q.capacity(tx.reply, opID, src, dst, len(claimed))
+		remaining, err := q.capacity(tx.in.st.Reply.Queues, opID, src, dst, len(claimed))
 		if err != nil {
 			return err
 		}
+		queues := tx.stagedReplyQueues()
 		batch, err := tx.takeSource(q, claimed)
 		if err != nil {
 			return err
 		}
 		move := moveKey{opID, dst}
 		guard := tx.in.moves[dst][move]
-		empty := len(batch) == 0 && queueSize(tx.reply.Queues, dst) == 0
+		empty := len(batch) == 0 && queueSize(*queues, dst) == 0
 		// Even an empty reserved Move needs a final sweep if a source
 		// enqueue lands after the last transfer, before receipt cleanup.
 		if empty && guard == nil && receipt.OpID == "" {
@@ -115,16 +117,16 @@ func (s Store) TransferMigrationMail(opID, src, dst string, claimed []Envelope) 
 				guard.remaining = remaining
 			}
 		})
-		if receipt.OpID != "" && len(batch) == 0 && len(tx.reply.Queues[dst]) == 0 && pos >= 0 {
+		if receipt.OpID != "" && len(batch) == 0 && len((*queues)[dst]) == 0 && pos >= 0 {
 			return nil
 		}
-		delete(tx.reply.Queues, migrationAdmission+src)
+		delete(*queues, migrationAdmission+src)
 		if err := tx.unstageMail(opID, dst); err != nil {
 			return err
 		}
 		// R1 placed its prefix in the public queue, where it might have
 		// been consumed before upgrade. Never reconstruct it from claims.
-		pos = min(max(0, pos), len(tx.reply.Queues[dst]))
+		pos = min(max(0, pos), len((*queues)[dst]))
 		if len(batch) != 0 {
 			tx.insertReply(dst, pos, batch)
 		}
@@ -138,9 +140,9 @@ func (s Store) TransferMigrationMail(opID, src, dst string, claimed []Envelope) 
 			if err != nil {
 				return err
 			}
-			tx.reply.Queues[key] = []Envelope{{Content: string(payload), SentAt: now, UndeliveredNotified: true}}
+			(*queues)[key] = []Envelope{{Content: string(payload), SentAt: now, UndeliveredNotified: true}}
 		}
-		tx.reply.Queues[key][0].Label = strconv.Itoa(pos + len(batch))
+		(*queues)[key][0].Label = strconv.Itoa(pos + len(batch))
 		moved = !empty
 		return nil
 	})
@@ -162,7 +164,7 @@ func (tx *Tx) takeSource(q moveQueues, claimed []Envelope) ([]Envelope, error) {
 // Keep the destination's collection tags with their exact entries across
 // sweeps. Only the migration transaction can access this private slot.
 func (tx *Tx) stageMail(op, dst string) error {
-	queues := tx.Reply().Queues
+	queues := *tx.stagedReplyQueues()
 	key := migrationBatch + op
 	n := min(MaxQueueLen, len(queues[dst]))
 	mail, err := wrapMail(queues[dst][:n])
@@ -179,7 +181,7 @@ func (tx *Tx) stageMail(op, dst string) error {
 }
 
 func (tx *Tx) unstageMail(op, dst string) error {
-	queues := tx.Reply().Queues
+	queues := *tx.stagedReplyQueues()
 	if err := restorePrefix(queues, dst); err != nil {
 		return err
 	}
@@ -238,10 +240,11 @@ func (tx *Tx) finishMove(key moveKey) {
 // commit, after the source claims and durable retry have both cleared.
 func (s Store) ClearMigrationReceipt(opID string) error {
 	return s.Update("migrate-clear", func(tx *Tx) error {
-		receipt, pos, err := readReceipt(tx.Reply(), opID)
+		receipt, pos, err := readReceipt(tx.in.st.Reply.Queues, opID)
 		if err != nil || receipt.OpID == "" {
 			return err
 		}
+		queues := tx.stagedReplyQueues()
 		if pos >= 0 {
 			src, dst := receipt.Source, receipt.Destination
 			if err := tx.unstageMail(opID, dst); err != nil {
@@ -253,14 +256,14 @@ func (s Store) ClearMigrationReceipt(opID string) error {
 				return err
 			}
 			if len(late) > 0 {
-				tx.insertReply(dst, min(pos, len(tx.reply.Queues[dst])), late)
+				tx.insertReply(dst, min(pos, len((*queues)[dst])), late)
 			}
-			if err := splitReply(tx.reply.Queues, dst); err != nil {
+			if err := splitReply(*queues, dst); err != nil {
 				return err
 			}
 		}
 		tx.finishMove(moveKey{opID, receipt.Destination})
-		delete(tx.reply.Queues, migrationReceiptPrefix+opID)
+		delete(*queues, migrationReceiptPrefix+opID)
 		return nil
 	})
 }
