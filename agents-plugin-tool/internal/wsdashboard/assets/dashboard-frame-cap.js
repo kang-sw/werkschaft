@@ -315,12 +315,17 @@
     if (window.MutationObserver && !frameCapChanges) {
       var changes = frameCapChanges = new MutationObserver(function (records) {
         if (frameCapChanges !== changes) return;
-        var reclaim = false;
+        var reclaim = false, removed = false;
         records.forEach(function (r) {
           if (r.type === "childList") {
             Array.prototype.forEach.call(r.addedNodes, frameCapScan);
-            if (r.removedNodes.length) reclaim = true;
+            if (r.removedNodes.length) reclaim = removed = true;
           } else reclaim = true;
+        });
+        // Rows can leave without unmountFrame. Release their image requests
+        // now, not at reclaim; a moved frame is connected again by delivery.
+        if (removed) frameCap.forEach(function (_, f) {
+          if (!f.isConnected && f.wbRelay) f.wbRelay.drop(f);
         });
         if (reclaim && (frameCap.size || frameCapParked.size)) frameCapSchedule();
       });

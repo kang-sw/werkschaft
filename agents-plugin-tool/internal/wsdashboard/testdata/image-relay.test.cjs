@@ -15,7 +15,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 // Both the headers and the body can outlive abort. Release them independently
 // so a late promise is observable even after a new session has bound.
-function dashboard() {
+function dashboard({ cap = false } = {}) {
+  const observers = [], boots = [];
   const requests = [], frames = [], events = {}, messages = [], fragments = [], navigation = [];
   const doc = { addEventListener(type, fn) { (events[type] ||= []).push(fn); } };
   const c = vm.createContext({
@@ -51,6 +52,17 @@ function dashboard() {
   });
   c.window = c;
   vm.runInContext(source, c);
+  if (cap) {
+    doc.body = {};
+    c.onSessionBoot = fn => boots.push(fn);
+    c.requestAnimationFrame = () => 1;
+    c.MutationObserver = class {
+      constructor(fn) { this.fn = fn; observers.push(this); }
+      observe() {}
+      disconnect() {}
+    };
+    vm.runInContext(read('dashboard-frame-cap.js'), c);
+  }
   c.applySwap = a => { c.rid = a.boot.rid; return true; };
   c.sessionAfterPaint = fn => { c.afterPaint = fn; };
   function frame(...allowed) {
@@ -59,6 +71,7 @@ function dashboard() {
     const replies = [];
     const f = { attrs, replies, isConnected: true, getAttribute: name => attrs[name],
       contentWindow: { postMessage(m) { replies.push(m); } }, remove() { f.isConnected = false; },
+      nodeType: 1, matches: sel => sel === 'iframe.doc-frame',
       ask(id = 0, href = allowed[id], docKey = key, source = f.contentWindow) {
         for (const fn of messages) fn({ source, data: { wbDoc: 'img', href, id, docKey } });
       } };
@@ -70,7 +83,14 @@ function dashboard() {
     doc.hidden = value;
     for (const fn of events['ws-page-visibility']) fn();
   }
-  return { c, frame, hidden, requests, fragments, navigation, state: () => ({ ...c.WsImageRelayState() }),
+  // Boot the frame cap over the existing frames, then deliver child removals
+  // to its real observer without going through unmountFrame.
+  function track() { boots.forEach(fn => fn()); }
+  function removed(...rows) {
+    assert.equal(observers.length, 1);
+    observers[0].fn([{ type: 'childList', addedNodes: [], removedNodes: rows }]);
+  }
+  return { c, frame, hidden, track, removed, requests, fragments, navigation, state: () => ({ ...c.WsImageRelayState() }),
     swap: rid => c.swapSession({ rid, path: '/s/' + rid }) };
 }
 
@@ -322,6 +342,56 @@ test('unmount removes pending subscriptions immediately and aborts only the last
   assert.equal(requests[2].options.signal.aborted, true);
   assert.equal(state().subscribers, 0);
   assert.equal(state().active, 1);
+});
+
+test('direct row removal drops orphaned subscriptions at mutation delivery', async () => {
+  const { c, frame, track, removed, requests, state } = dashboard({ cap: true });
+  const board = frame(image(0), image(3)), convo = frame(image(0));
+  c.convoFrame = f => f === convo && f.isConnected;
+  c.convoFrameAllowed = () => true;
+  const lone = frame(image(1)), moved = frame(image(2));
+  track();
+  board.ask(); convo.ask(); lone.ask(); moved.ask(); board.ask(1);
+  assert.equal(requests.length, 3);
+  assert.equal(state().queued, 1);
+
+  removed(moved);
+  assert.equal(state().subscribers, 5, 'a moved frame is still connected');
+
+  board.remove();
+  removed(board);
+  assert.equal(state().queued, 0, 'the queued orphan leaves the queue');
+  assert.equal(state().subscribers, 3);
+  assert.equal(requests[0].options.signal.aborted, false, 'the conversation still shares it');
+  assert.deepEqual(Object.keys(board.wbRelayAsked), []);
+
+  convo.remove(); lone.remove();
+  removed(convo, lone);
+  assert.deepEqual(requests.map(r => r.options.signal.aborted), [true, true, false]);
+  assert.equal(state().subscribers, 1);
+  assert.equal(state().active, 3, 'an aborted body holds its slot until it settles');
+  removed(convo, lone);
+  assert.equal(state().aborts, 2);
+
+  const replacement = frame(image(0));
+  replacement.ask();
+  assert.equal(requests.length, 3);
+  assert.equal(state().queued, 1);
+  board.isConnected = true;
+  board.ask(1);
+  assert.equal(state().queued, 2, 'a returning frame can ask again');
+  requests[0].complete();
+  await flush();
+  assert.equal(requests[3].url, image(0));
+  requests[1].reject(Object.assign(Error(), { name: 'AbortError' }));
+  await flush();
+  assert.equal(requests[4].url, image(3));
+  requests.slice(2).forEach(r => r.complete());
+  await flush();
+  assert.equal(state().active, 0);
+  assert.equal(state().subscribers, 0);
+  assert.deepEqual([replacement, board, moved].map(f => f.replies.length), [1, 1, 1]);
+  assert.equal(convo.replies.length + lone.replies.length, 0);
 });
 
 test('overflow bounds queued URLs and shared subscribers separately without suppressing a retry', async () => {
