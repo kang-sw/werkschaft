@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 531e5695e96897c1
 sage-review-completeness-reviewed: 531e5695e96897c1
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Dashboard Image-Heavy Session Switch Latency: Async Image Relay Cancellation, Concurrency Isolation, and Server Switch Fast-Path
@@ -198,3 +199,15 @@ Eliminate unnecessary server-side cold re-renders, full-page builds wasted befor
   2. **Early `kind` 409:** Verify a mismatched `kind` query returns HTTP 409 with target `kind` without invoking whiteboard/conversation HTML rendering, while skipping early extraction for an absent `kind` guard and preserving `regions=tree`, front-door `404`/`503`/admission/access/asset checks, adapter-freshness/saved-history accuracy, and post-render drift recheck. Cover the confirmed boundary explicitly: a guarded mismatch returns 409 without calling `ReadPage`, while a subsequent full-frame reload reports absence/errors injected only inside `ReadPage`.
   3. **On-demand `/board/topics` cadence:** Verify an on-demand `/board/topics` refresh right after a prior render does not wait on `sseMinInterval=250 ms`, coalesces concurrent callers via singleflight, and leaves SSE push cadence throttling unchanged.
 - Re-run Phase 1's `//go:build browser` switch regression suite and targeted `./internal/wsdashboard` + `./internal/mcp` `-race` suites to verify end-to-end cleanliness.
+
+### Result (1c45608d8031) - 2026-12-31
+
+The classic board memo takes canonical stamps for images alone and for images with ticket directories before rendering. The second candidate covers waiting-only references that the projected metadata omits. The memo reuses board and topic output only when the observed paths match the selected candidate. The outer page keeps its invalid cold stamp. Its next refresh can reuse the inner board, including watches for offscreen images.
+
+The first full MCP run exposed stale badges immediately after a ticket move. Authoritative session refreshes now detach the project's cached ticket directory metadata. The next ticket read checks directory stats before reuse, without enumerating tickets or resetting the shared image watch cache. Tests cover moves after a warm hit and during rendering, including concurrent invalidation.
+
+Guarded fragment requests compare shared frame metadata after admission and access checks. A mismatch returns 409 before rendering. Errors visible only to `ReadPage` surface on the full reload per (10831). Matching requests retain the final drift check. HTTP topic hydration skips the push interval only when it starts the shared refresh. SSE keeps its 250 ms cadence. These changes are T0.
+
+Under the race detector, 50 dashboard and 24 MCP tests passed. All 60 focused Node checks, five browser checks and ten repeated browser race checks passed. The build, asset check, frontend verification and five static checks passed with three frontend skips. The full dashboard suite passed 4,898 tests and skipped eight. The full MCP suite passed 4,093 tests, including the ticket-move regression, skipped 16 and failed three. All three failures reproduced on a54477a175 and the lead accepted them as existing issues. The two catalog checks disagree with the opt-in `fs.pipe` inventory and alias, and the stale-turn fixture times out awaiting a foreign holder's status.
+
+Four independent reviewers checked the integrated range `a54477a175..1c45608d8031` and recorded clean receipts. Fit review noted unused switch reader wrappers, directory stats outside the file I/O counters, and the relay's dependency on the bundled swap script. No Critical or Important findings remain.
