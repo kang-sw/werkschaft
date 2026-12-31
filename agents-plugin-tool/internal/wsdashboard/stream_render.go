@@ -162,7 +162,7 @@ func (c *pageCache) refreshPage(p *sharedPage, src pageSource, refresh bool, pre
 			c.finishFlight(p, src, publishedPage{}, false, false)
 		}
 	}()
-	if prev.rendered && (!current || src.minInterval > 0) {
+	if !src.onDemand && prev.rendered && (!current || src.minInterval > 0) {
 		interval := src.minInterval
 		if interval <= 0 {
 			interval = sseMinInterval

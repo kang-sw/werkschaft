@@ -139,6 +139,9 @@ type pageSource struct {
 	// minInterval overrides the default page cadence (the shared rail uses
 	// one second). The render flight preserves a single trailing pass.
 	minInterval time.Duration
+	// onDemand skips cadence only for the refresh this caller elects.
+	// It still joins an existing flight and shares its publication.
+	onDemand bool
 	// stamp hashes, at call time, what in may have changed with no wake;
 	// ok false means the page has inputs the stamp cannot cover, so every
 	// refresh tick re-renders it.
