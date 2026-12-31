@@ -82,7 +82,7 @@ function harness(noIO = false, opts = {}) {
     takeRecords() { return []; }
     report(n, visible) { this.fn([{ target: n, isIntersecting: visible }]); }
   }
-  class MO { constructor(fn) { this.fn = fn; mutations.push(this); } observe() {} disconnect() { this.disconnected = true; } }
+  class MO { constructor(fn) { this.fn = fn; mutations.push(this); } observe(target, options) { this.options = options; } disconnect() { this.disconnected = true; } }
   const c = { console, doc, document: doc, IntersectionObserver: noIO ? null : IO, MutationObserver: MO,
     requestAnimationFrame: fn => { raf.push(fn); return raf.length; }, cancelAnimationFrame: () => {},
     wsWritePhase: fn => fn(),
@@ -105,7 +105,7 @@ function harness(noIO = false, opts = {}) {
   function flush() { let left = 100; while (raf.length) { assert.ok(left--, 'no recurring idle frame'); raf.shift()(); } }
   function frame(parent = body, frameOpts) { return c.mountFrame(parent.appendChild(new El('div', { class: 'doc-frame', 'data-srcdoc': '<p>hello</p>', 'data-doc': 'd', 'data-sandbox': '' })), frameOpts); }
   const viewport = observers[0];
-  return { c, El, body, box, frame, flush, viewport, lifecycle, mutations, observers, boots, selection,
+  return { c, El, body, box, frame, flush, raf, viewport, lifecycle, mutations, observers, boots, selection,
     reset: () => resets.slice().forEach(fn => fn()),
     event: name => (listeners[name] || []).forEach(fn => fn()),
     report(f, visible) { viewport.report(f, visible); flush(); },
@@ -189,16 +189,119 @@ test('conversation FAR is three scroller heights and NEAR and board FAR stay unc
   assert.match(read('dashboard.js'), /FAR = "300% 0px"/);
 });
 
-test('server/graft insertions are counted and removed frames release observation', () => {
-  const h = harness(); h.boots[0]();
-  const f = h.frame(); h.c.frameCapUnmount(f);
-  h.mutations[0].fn([{ type: 'childList', addedNodes: [f], removedNodes: [] }]);
-  assert.equal(h.c.frameCap.size, 1);
-  f.parentNode.children = []; f.parentNode = null;
-  h.mutations[0].fn([{ type: 'childList', addedNodes: [], removedNodes: [f] }]);
+const watched = ['data-docked', 'data-active', 'data-overview-live', 'data-max', 'data-has-panel-max', 'hidden', 'open', 'aria-pressed'];
+
+test('settled frames ignore clock text replacements, unrelated subtrees and sibling controls', () => {
+  const h = harness(false, { ledger: true }), card = h.group({ class: 'bcard' });
+  const control = card.appendChild(new h.El('button'));
+  h.report(h.frame(card), false);
+  for (const attributeName of watched) {
+    h.mutations[0].fn([{ type: 'childList', target: control, addedNodes: [{ nodeType: 3 }], removedNodes: [{ nodeType: 3 }] }]);
+    assert.equal(h.raf.length, 0, 'clock text');
+    h.mutations[0].fn([{ type: 'childList', target: card, addedNodes: [], removedNodes: [new h.El('span')] }]);
+    assert.equal(h.raf.length, 0, 'unrelated element');
+    control.setAttribute(attributeName, 'true');
+    h.mutations[0].fn([{ type: 'attributes', target: control, attributeName }]);
+    assert.equal(h.raf.length, 0, attributeName);
+  }
+});
+
+test('watched changes on the owner or frame coalesce and reconcile protection leases', () => {
+  const h = harness(false, { ledger: true }), card = h.group({ class: 'bcard' }), f = h.frame(card);
+  h.report(f, false);
+  const reasons = { 'data-docked': 'docked', 'data-active': 'selection', 'data-overview-live': 'nav-transaction',
+    'data-max': 'docked', 'data-has-panel-max': 'docked' };
+  for (const attributeName of watched) {
+    assert.ok(h.mutations[0].options.attributeFilter.includes(attributeName), attributeName);
+    const target = attributeName === 'hidden' ? f : card;
+    const record = { type: 'attributes', target, attributeName };
+    target.setAttribute(attributeName, 'true');
+    h.mutations[0].fn([record]);
+    h.mutations[0].fn([record]);
+    assert.equal(h.raf.length, 1, attributeName);
+    h.flush();
+    const ledger = h.c.wsResidencyLedger;
+    if (reasons[attributeName]) assert.ok(ledger.hasLease(h.c.frameCapOwner(f), reasons[attributeName]), attributeName);
+    else assert.equal(ledger.snapshot().frames.protected, 0, attributeName);
+    target.removeAttribute(attributeName);
+    h.mutations[0].fn([record]);
+    assert.equal(h.raf.length, 1, attributeName);
+    h.flush();
+    assert.equal(ledger.snapshot().frames.protected, 0, attributeName);
+  }
+});
+
+for (const nested of [false, true]) test('observer tracks insertion and drops hidden orphan before reclaim, nested=' + nested, () => {
+  const h = harness(false, { ledger: true });
+  h.boots[0]();
+  const f = new h.El('iframe', { class: 'doc-frame' });
+  const root = nested ? new h.El('div', { 'data-docked': '' }) : f;
+  if (nested) root.appendChild(f);
+  h.body.appendChild(root);
+  h.mutations[0].fn([{ type: 'childList', addedNodes: [root], removedNodes: [] }]);
+  assert.ok(h.c.frameCap.has(f));
+  assert.equal(h.raf.length, 1);
+  h.flush();
+
+  h.c.doc.hidden = true;
+  const dropped = [];
+  f.wbRelay = { drop(frame) { dropped.push(frame); } };
+  h.body.removeChild(root);
+  h.mutations[0].fn([{ type: 'childList', addedNodes: [], removedNodes: [root] }]);
+  assert.deepEqual(dropped, [f]);
+  assert.equal(h.raf.length, 1);
   h.flush();
   assert.equal(h.c.frameCap.size, 0);
   assert.equal(h.viewport.nodes.size, 0);
+  assert.equal(h.c.wsResidencyLedger.snapshot().protectedResidency.leaseCount, 0);
+});
+
+test('moving a connected subtree changes leases without dropping its relay', () => {
+  const h = harness(false, { ledger: true });
+  const from = h.group({ 'data-docked': '' }), to = h.group({ class: 'topic', 'data-active': '' });
+  const row = from.appendChild(new h.El('div')), f = h.frame(row);
+  h.report(f, false);
+  const ledger = h.c.wsResidencyLedger, owner = h.c.frameCapOwner(f);
+  assert.ok(ledger.hasLease(owner, 'docked'));
+  f.wbRelay = { drop() { assert.fail('moved frame is still connected'); } };
+  to.appendChild(from.removeChild(row));
+  h.mutations[0].fn([
+    { type: 'childList', target: from, addedNodes: [], removedNodes: [row] },
+    { type: 'childList', target: to, addedNodes: [row], removedNodes: [] },
+  ]);
+  assert.equal(h.raf.length, 1);
+  h.flush();
+  assert.equal(ledger.hasLease(owner, 'docked'), false);
+  assert.ok(ledger.hasLease(owner, 'selection'));
+
+  // A frame moved back from outside the observed body has only an addition.
+  from.appendChild(to.removeChild(row));
+  h.mutations[0].fn([{ type: 'childList', target: from, addedNodes: [row], removedNodes: [] }]);
+  h.flush();
+  assert.ok(ledger.hasLease(owner, 'docked'));
+  assert.equal(ledger.hasLease(owner, 'selection'), false);
+});
+
+for (const paused of [false, true]) test('placeholder alone keeps observer cleanup active, paused=' + paused, () => {
+  const h = harness(false, { ledger: true }), group = h.group({});
+  h.boots[0]();
+  h.c.wsResidencyLedger.configure({ frames: 0 });
+  const node = h.frame(group, { manual: !paused });
+  if (!paused) h.report(node, false);
+  const collection = paused ? h.c.frameCapPaused : h.c.frameCapParked;
+  const [p] = collection.keys();
+  assert.ok(p && group.contains(p));
+  assert.equal(h.c.frameCap.size, 0);
+  h.mutations[0].fn([{ type: 'attributes', target: group, attributeName: 'open' }]);
+  assert.equal(h.raf.length, 1);
+  h.flush();
+  h.body.removeChild(group);
+  h.mutations[0].fn([{ type: 'childList', addedNodes: [], removedNodes: [group] }]);
+  assert.equal(h.raf.length, 1);
+  h.flush();
+  assert.equal(collection.size, 0);
+  assert.equal(h.viewport.nodes.size, 0);
+  assert.ok(!p.wbCapPauseBtn);
 });
 
 test('session boots reuse the page observer', () => {
