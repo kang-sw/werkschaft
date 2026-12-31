@@ -665,7 +665,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-31T20:49:03Z"
+        "touched_at": "2026-12-31T20:50:11Z",
+        "impl": {
+          "branch": "impl/develop/knoll-press-armed"
+        }
       }
     },
     "270101-refactor-canary135-wb-snapshot-premarshal-alloc": {
