@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "已請求審批印章",
+  "entry.stamp.requested.on": "已請求開啟審批印章",
+  "entry.stamp.requested.off": "已請求關閉審批印章",
+  "entry.action.requested": "已請求操作",
   "js.capture.badge.label": "擷取",
   "js.capture.badge.path": "路徑",
   "js.capture.badge.rect": "區域",

@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "Sello de aprobación solicitado",
+  "entry.stamp.requested.on": "Activación del sello solicitada",
+  "entry.stamp.requested.off": "Desactivación del sello solicitada",
+  "entry.action.requested": "Acción solicitada",
   "js.capture.badge.label": "Captura",
   "js.capture.badge.path": "Ruta",
   "js.capture.badge.rect": "Región",

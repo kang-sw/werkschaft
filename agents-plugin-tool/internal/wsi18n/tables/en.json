@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "Rubber-stamp requested",
+  "entry.stamp.requested.on": "Rubber-stamp ON requested",
+  "entry.stamp.requested.off": "Rubber-stamp OFF requested",
+  "entry.action.requested": "Action requested",
   "js.capture.badge.label": "Capture",
   "js.capture.badge.path": "Path",
   "js.capture.badge.rect": "Region",

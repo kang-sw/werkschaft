@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "Freigabestempel angefordert",
+  "entry.stamp.requested.on": "Freigabestempel EIN angefordert",
+  "entry.stamp.requested.off": "Freigabestempel AUS angefordert",
+  "entry.action.requested": "Aktion angefordert",
   "js.capture.badge.label": "Aufnahme",
   "js.capture.badge.path": "Pfad",
   "js.capture.badge.rect": "Bereich",

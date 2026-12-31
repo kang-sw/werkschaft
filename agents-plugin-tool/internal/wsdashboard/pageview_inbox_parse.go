@@ -200,58 +200,75 @@ func splitSelectionContent(text, attachDir, replyID string) (string, []Selection
 	return rest.String(), content, loose
 }
 
-// splitUserEntries unwraps each inbox item before the leading-anchored
-// capsule parsers run. A batch retains one stream key; its bubbles keep
-// independent timestamps and attachment numbers. Malformed envelopes stay
-// wholly plain, as does report/mail text outside a valid batch's envelopes.
+// userBlockProjection is shared by rendering and the copy route. Extend this
+// per-block seam for display-only system rows without introducing file I/O.
+type userBlockProjection struct {
+	text, at     string
+	parse, voice bool
+	exec         *ExecNoticeView
+	stamps       []deliveredStamp
+	stampsOnly   bool
+}
+
+func projectUserBlocks(text string) []userBlockProjection {
+	blocks, ok := wsinbox.ParseUserMessages(text)
+	if !ok {
+		return []userBlockProjection{{text: text}}
+	}
+	enveloped := hasUserEnvelope(blocks)
+	if !enveloped {
+		blocks = []wsinbox.UserMessage{{Text: text}}
+	}
+	out := make([]userBlockProjection, 0, len(blocks))
+	for _, b := range blocks {
+		p := userBlockProjection{text: b.Text, at: b.At, parse: !enveloped || b.At != ""}
+		if ev, at, ok := parseExecNoticeWithAt(b.Text); ok {
+			p.exec = ev
+			if p.at == "" {
+				p.at = at
+			}
+		} else {
+			if p.parse {
+				p.voice, p.text = wsinbox.ParseVoiceInput(p.text)
+			}
+			p.text, p.stamps = projectDeliveredStamps(p.text)
+			p.stampsOnly = len(p.stamps) > 0 && strings.TrimSpace(p.text) == ""
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// splitUserEntries keeps one stream root and direct user-bubble siblings.
+// A stamp-only batch still acknowledges optimistic outbox delivery.
 func splitUserEntries(entries []ConvEntry, attachDir, replyID string) {
 	for i, e := range entries {
 		if e.Kind != wslive.RingUser {
 			continue
 		}
-		blocks, ok := wsinbox.ParseUserMessages(e.Text)
-		if !ok {
-			continue
-		}
-		if !hasUserEnvelope(blocks) {
-			if ev, atStr, ok := parseExecNoticeWithAt(e.Text); ok {
-				entries[i].ExecNotice = ev
-				if atStr != "" {
-					entries[i].EnvelopeAt = atStr
-					if at, err := time.Parse("2006-01-02T15:04-07:00", atStr); err == nil {
-						entries[i].At = at.UnixMilli()
-					}
-				}
-				continue
-			}
-			parseUserContent(&entries[i], attachDir, replyID)
-			continue
-		}
 		var views []ConvEntry
-		for _, b := range blocks {
+		hasStamps := false
+		for _, p := range projectUserBlocks(e.Text) {
 			v := e
-			v.Key, v.Text, v.EnvelopeAt = "", b.Text, b.At
-			if b.At != "" {
-				at, _ := time.Parse("2006-01-02T15:04-07:00", b.At)
-				v.At = at.UnixMilli()
-			}
-			if ev, atStr, ok := parseExecNoticeWithAt(b.Text); ok {
-				v.ExecNotice = ev
-				if v.EnvelopeAt == "" && atStr != "" {
-					v.EnvelopeAt = atStr
-					if at, err := time.Parse("2006-01-02T15:04-07:00", atStr); err == nil {
-						v.At = at.UnixMilli()
-					}
+			v.Key, v.Text, v.EnvelopeAt = "", p.text, p.at
+			v.UserBlocks = nil
+			v.ExecNotice, v.DeliveredStamps, v.StampsOnly = p.exec, p.stamps, p.stampsOnly
+			v.VoiceInput = p.voice
+			hasStamps = hasStamps || len(p.stamps) > 0
+			if p.at != "" {
+				if at, err := time.Parse("2006-01-02T15:04-07:00", p.at); err == nil {
+					v.At = at.UnixMilli()
 				}
-			} else if b.At != "" {
-				parseUserContent(&v, attachDir, replyID)
+			}
+			if p.exec == nil && p.parse && !p.stampsOnly {
+				parseUserContentBody(&v, attachDir, replyID)
 			}
 			views = append(views, v)
 		}
-		if len(views) == 1 {
+		if len(views) == 1 && !hasStamps {
 			views[0].Key = e.Key
 			entries[i] = views[0]
-		} else {
+		} else if len(views) > 0 {
 			entries[i].UserBlocks = views
 		}
 	}
@@ -276,14 +293,14 @@ func countUserEntries(entries []ConvEntry) int {
 		}
 		if len(e.UserBlocks) > 0 {
 			for _, b := range e.UserBlocks {
-				if b.ExecNotice == nil {
+				if b.ExecNotice == nil && !b.StampsOnly {
 					n++
 					break
 				}
 			}
 			continue
 		}
-		if e.ExecNotice == nil {
+		if e.ExecNotice == nil && !e.StampsOnly {
 			n++
 		}
 	}
@@ -299,33 +316,14 @@ func hasUserEnvelope(blocks []wsinbox.UserMessage) bool {
 	return false
 }
 
-// userBlockTexts is the text of each bubble splitUserEntries draws of a user
-// entry's text, in order, as it stands before parseUserContent: each user
-// block of an enveloped batch (omitting blocks rendered as exec rows), else
-// the whole text as its one bubble (nil when rendered as an exec row). The
-// entry text route answers it, so a bubble's index in its batch picks its text.
+// userBlockTexts returns exactly one raw text per rendered user bubble,
+// omitting display-only rows. Projection is pure even for attachment bodies.
 func userBlockTexts(text string) []string {
-	blocks, ok := wsinbox.ParseUserMessages(text)
-	if !ok {
-		return []string{text}
-	}
-	if !hasUserEnvelope(blocks) {
-		if _, ok := parseExecNoticeEntry(text); ok {
-			return nil
+	var out []string
+	for _, p := range projectUserBlocks(text) {
+		if p.exec == nil && !p.stampsOnly {
+			out = append(out, p.text)
 		}
-		_, clean := wsinbox.ParseVoiceInput(text)
-		return []string{clean}
-	}
-	out := make([]string, 0, len(blocks))
-	for _, b := range blocks {
-		if _, ok := parseExecNoticeEntry(b.Text); ok {
-			continue
-		}
-		seg := b.Text
-		if b.At != "" {
-			_, seg = wsinbox.ParseVoiceInput(seg)
-		}
-		out = append(out, seg)
 	}
 	return out
 }
@@ -335,6 +333,12 @@ func parseUserContent(e *ConvEntry, attachDir, replyID string) {
 		e.VoiceInput = true
 		e.Text = rest
 	}
+	parseUserContentBody(e, attachDir, replyID)
+}
+
+// parseUserContentBody hydrates a block after the shared projection has stripped
+// exactly one leading voice tag. Direct parseUserContent callers use its wrapper.
+func parseUserContentBody(e *ConvEntry, attachDir, replyID string) {
 	var text string
 	text, e.TextRefs, e.TextFiles, e.BinFiles = stripMessageAttachments(e.Text, attachDir, replyID)
 	if lines, rest, ok := wsinbox.ParseAnswerBlock(text); ok {

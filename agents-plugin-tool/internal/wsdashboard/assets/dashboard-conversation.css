@@ -38,6 +38,10 @@
 .conv { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; padding-inline: var(--conv-pad, 12px); }
 .conv.clive { padding-top: 0; padding-bottom: 28px; }
 .user-batch { display: flex; flex-direction: column; gap: 10px; }
+.delivered-stamps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; color: var(--wb-muted-fg); }
+.delivered-stamps > .rs-cap { height: auto; min-height: 24px; border: 0; box-shadow: none; background: var(--wb-muted); }
+.delivered-stamps .rs-cap-badge { height: auto; min-height: 20px; flex-shrink: 1; flex-wrap: wrap; }
+.delivered-stamps .rs-cap-topic { white-space: nowrap; }
 .reply-batch { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .conv > .reply-batch { margin-block: 8px; }
 .reply-batch > .msg.fromlead { margin-block: 0; }

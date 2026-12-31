@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "Carimbo de aprovação solicitado",
+  "entry.stamp.requested.on": "Ativação do carimbo solicitada",
+  "entry.stamp.requested.off": "Desativação do carimbo solicitada",
+  "entry.action.requested": "Ação solicitada",
   "js.capture.badge.label": "Captura",
   "js.capture.badge.path": "Caminho",
   "js.capture.badge.rect": "Região",

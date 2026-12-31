@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "Запрошен штамп одобрения",
+  "entry.stamp.requested.on": "Запрошено включение штампа",
+  "entry.stamp.requested.off": "Запрошено отключение штампа",
+  "entry.action.requested": "Запрошено действие",
   "js.capture.badge.label": "Снимок",
   "js.capture.badge.path": "Путь",
   "js.capture.badge.rect": "Область",

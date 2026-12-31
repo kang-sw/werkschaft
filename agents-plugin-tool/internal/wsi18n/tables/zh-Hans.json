@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "已请求审批印章",
+  "entry.stamp.requested.on": "已请求开启审批印章",
+  "entry.stamp.requested.off": "已请求关闭审批印章",
+  "entry.action.requested": "已请求操作",
   "js.capture.badge.label": "截图",
   "js.capture.badge.path": "路径",
   "js.capture.badge.rect": "区域",

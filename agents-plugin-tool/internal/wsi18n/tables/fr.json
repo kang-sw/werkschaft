@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "Tampon d’approbation demandé",
+  "entry.stamp.requested.on": "Activation du tampon demandée",
+  "entry.stamp.requested.off": "Désactivation du tampon demandée",
+  "entry.action.requested": "Action demandée",
   "js.capture.badge.label": "Capture",
   "js.capture.badge.path": "Chemin",
   "js.capture.badge.rect": "Zone",

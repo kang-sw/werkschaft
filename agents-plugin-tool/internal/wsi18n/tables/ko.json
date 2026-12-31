@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "러버스탬프 요청",
+  "entry.stamp.requested.on": "러버스탬프 켜기 요청",
+  "entry.stamp.requested.off": "러버스탬프 끄기 요청",
+  "entry.action.requested": "작업 요청",
   "js.capture.badge.label": "캡처",
   "js.capture.badge.path": "경로",
   "js.capture.badge.rect": "영역",

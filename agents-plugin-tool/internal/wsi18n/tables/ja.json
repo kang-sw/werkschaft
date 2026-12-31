@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "承認スタンプをリクエスト",
+  "entry.stamp.requested.on": "承認スタンプのオンをリクエスト",
+  "entry.stamp.requested.off": "承認スタンプのオフをリクエスト",
+  "entry.action.requested": "アクションをリクエスト",
   "js.capture.badge.label": "キャプチャ",
   "js.capture.badge.path": "パス",
   "js.capture.badge.rect": "領域",

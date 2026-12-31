@@ -1,4 +1,8 @@
 {
+  "entry.stamp.requested": "Timbro di approvazione richiesto",
+  "entry.stamp.requested.on": "Attivazione del timbro richiesta",
+  "entry.stamp.requested.off": "Disattivazione del timbro richiesta",
+  "entry.action.requested": "Azione richiesta",
   "js.capture.badge.label": "Acquisizione",
   "js.capture.badge.path": "Percorso",
   "js.capture.badge.rect": "Area",
