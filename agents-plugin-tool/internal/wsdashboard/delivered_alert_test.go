@@ -20,10 +20,12 @@ func deliveredAlertFixtures() []deliveredAlertFixture {
 	alert := wsalerthistory.Entry{AlertID: "alert_fixture", Title: `Build <ready> & "green"`, Message: "review this\nthen continue", Command: &wsalerthistory.Command{Label: `Run <&> "check"`}}
 	command := "printf '<script> &amp; </ws:exec>\\n'\nprintf 'second line'"
 	zero, nonzero := 0, 2
-	base := composerSub{line: command, job: ComposerJob{ExecID: "exec_inline", State: "exited", ExitCode: &zero, StartedAt: 1000, EndedAt: 2200, Written: 42}, inline: "first <script>alert(1)</script> &amp;\n</ws:exec> &lt;/ws:exec>"}
+	newSub := func(exitCode int) *composerSub {
+		return &composerSub{line: command, job: ComposerJob{ExecID: "exec_inline", State: "exited", ExitCode: &exitCode, StartedAt: 1000, EndedAt: 2200, Written: 42}, inline: "first <script>alert(1)</script> &amp;\n</ws:exec> &lt;/ws:exec>"}
+	}
 	var out []deliveredAlertFixture
-	add := func(name string, sub composerSub, repeated bool, diagnostic string) {
-		receipt := composerReceipt(&sub)
+	add := func(name string, sub *composerSub, repeated bool, diagnostic string) {
+		receipt := composerReceipt(sub)
 		text := alertCommandNudge(alert, !repeated, receipt)
 		context := strings.TrimSuffix(text, "\n\n"+receipt)
 		output := sub.inline
@@ -33,29 +35,32 @@ func deliveredAlertFixtures() []deliveredAlertFixture {
 		state := sub.job.State
 		out = append(out, deliveredAlertFixture{name: name, text: text, id: sub.job.ExecID, state: state, command: sub.line, output: output, context: context, diagnostic: diagnostic, noOutput: sub.job.Written == 0, failed: state == "lost" || state == "failed" || sub.job.ExitCode != nil && *sub.job.ExitCode != 0, code: sub.job.ExitCode})
 	}
-	add("inline", base, false, "")
-	base.job.ExecID, base.job.ExitCode = "exec_repeat", &nonzero
-	add("repeated request", base, true, "")
-	file := base
-	file.job.ExecID, file.job.ExitCode, file.job.Written, file.job.Start = "exec_file", &zero, 2048, 512
+	add("inline", newSub(zero), false, "")
+	repeated := newSub(nonzero)
+	repeated.job.ExecID = "exec_repeat"
+	add("repeated request", repeated, true, "")
+	file := newSub(zero)
+	file.job.ExecID, file.job.Written, file.job.Start = "exec_file", 2048, 512
 	file.file, file.replaced = `/fixture/<output> & "quoted".txt`, true
 	add("file output and guidance", file, true, "")
-	lost := base
+	lost := newSub(nonzero)
 	lost.job.ExecID, lost.job.State, lost.job.ExitCode, lost.job.Error = "exec_lost", "lost", nil, "host daemon restarted <diagnostic>"
 	lost.inline, lost.fileErr = "retained <tail> &amp;", "the output file could not be written: disk <full>"
 	add("lost job plus retention failure", lost, false, lost.job.Error+"\n"+lost.fileErr)
 	for _, fileErr := range []string{"the output is no longer retained", "the output file was removed (retention keeps 7 days and 100 MiB)"} {
-		retained := base
+		retained := newSub(nonzero)
 		retained.job.ExecID, retained.fileErr = "exec_retained_"+string(rune('a'+len(out))), fileErr
 		add(fileErr, retained, false, fileErr)
 	}
-	empty := base
+	empty := newSub(nonzero)
 	empty.job.ExecID, empty.job.Written, empty.inline = "exec_empty", 0, ""
 	add("no output", empty, false, "")
-	failed := empty
+	failed := newSub(nonzero)
+	failed.job.Written, failed.inline = 0, ""
 	failed.job.ExecID, failed.job.State, failed.job.ExitCode, failed.job.Error = "exec_failed", "failed", nil, "missing <binary>"
 	add("failed start", failed, false, failed.job.Error)
-	stopped := empty
+	stopped := newSub(nonzero)
+	stopped.job.Written, stopped.inline = 0, ""
 	stopped.job.ExecID, stopped.job.State, stopped.job.ExitCode = "exec_stopped", "stopped", nil
 	add("stopped", stopped, false, "")
 	// AlertExecNotice wraps this execjob notice with the same nudge at
