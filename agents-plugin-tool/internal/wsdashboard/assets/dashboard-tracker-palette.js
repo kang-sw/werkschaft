@@ -207,7 +207,7 @@
     var target = row.kind === "board-body" && topic.querySelector(":scope > .tdoc") || topic;
     for (var p = target; p && p !== topic.parentElement; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
     focus(target);
-    window.wbHistory.navigate(target, { behavior: "instant", keep: gated });
+    window.wbHistory.navigate(target, { behavior: "instant", keep: gated, alignBottom: row.kind === "board-topic" });
     target.classList.remove("palette-flash");
     void target.offsetWidth;
     target.classList.add("palette-flash");

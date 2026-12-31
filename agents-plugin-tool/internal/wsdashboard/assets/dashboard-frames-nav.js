@@ -139,10 +139,14 @@
           if (p.tagName === "DETAILS") p.open = true;
           else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) wbPanelApi().setOpen(p, true);
         }
+        if (isTopic && window.wbHistory && window.wbHistory.navigate) {
+          window.wbHistory.navigate(target, { alignBottom: true, behavior: "instant", keep: attempt.gated });
+          return;
+        }
         if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
         var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
         // loadTarget has already navigated to an exact history target.
-        if (!loaded && card === target) { anchor.select(card, { smooth: false, keep: attempt.gated }); return; }
+        if (!loaded && card === target) { anchor.select(card, { smooth: false, keep: attempt.gated, alignBottom: isTopic }); return; }
         if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant", keep: attempt.gated });
         else if (!loaded && window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
         // History targets were anchored by the loader; never scroll their clip.
@@ -245,8 +249,12 @@
     mermaid([el]);
     math([el]);
   });
-  window.addEventListener("hashchange", function () { boardJump(location.hash.slice(1)); });
-  if (location.hash) boardJump(location.hash.slice(1));
+  // Topic fragments run through topicJumpFromHash after wbForm and anchorInit.
+  function boardFragmentJump() {
+    if (!/^#topic-/.test(location.hash)) boardJump(location.hash.slice(1));
+  }
+  window.addEventListener("hashchange", boardFragmentJump);
+  if (location.hash) boardFragmentJump();
   function str(v) { return typeof v === "string" ? v : ""; }
   function num(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
   function frameLink(m) {

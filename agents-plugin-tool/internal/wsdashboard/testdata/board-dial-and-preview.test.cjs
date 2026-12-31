@@ -334,17 +334,11 @@ function buildDialContext(cardSpecs, opts = {}) {
       ctx.boardDialMark(n);
       return true;
     },
-    anchorStep: d => {
-      const idx = Math.max(0, Math.min(cards.length - 1, cards.indexOf(curCard) + d));
-      curCard = cards[idx];
-      dom.stats.selects.push({ card: curCard, step: d });
-      ctx.boardDialMark(curCard);
-      return true;
-    },
     boardPending,
     boardFlushViewed: () => { dom.stats.flushes++; },
   });
 
+  vm.runInContext(anchorSrc.slice(anchorSrc.indexOf('function anchorPick('), anchorSrc.indexOf('function anchorSettle(')), ctx);
   vm.runInContext(dialSrc, ctx);
   ctx.boardDialInit();
   return { dom, grid, bcol, board, cards, ctx, setCur: c => { curCard = c; } };
@@ -519,11 +513,37 @@ test('dial scrub >18 freezes window, throttles aligns to 1 rAF/frame, never flus
   dom.flushRaf();
   assert.equal(dom.stats.selects.length, 1);
   assert.equal(dom.stats.selects[0].opt.keep, true);
+  assert.equal(dom.stats.selects[0].opt.alignBottom, true);
   assert.equal(dom.stats.flushes, 0);
 
   dom.doc.dispatch('pointerup', { pointerId: 1 });
+  assert.equal(dom.stats.selects.length, 2);
+  assert.equal(dom.stats.selects[1].opt.alignBottom, true);
   assert.equal(dom.stats.flushes, 0, 'pointerup does not release drafts');
   assert.equal(dom.rafQueue.length, 0, 'zero idle rAF after pointerup');
+});
+
+test('dial click, keys, step and scrub only bottom-align topic picks', () => {
+  const { ctx, dom, grid, cards } = buildDialContext([{ topic: 'a' }, { card: 'web', kind: 'web' }, { topic: 'b' }]);
+  const dial = grid.children[1], dots = dial.querySelector('.d-board-dial-track').children;
+  const focused = [];
+  dots.forEach((dot, i) => {
+    dot.focus = opts => focused.push([i, opts.preventScroll]);
+    dot._rect = { top: i * 22, height: 22 };
+  });
+  dial.dispatch('click', { target: dots[2] });
+  dial.dispatch('click', { target: dots[1] });
+  for (const key of ['Home', 'ArrowDown', 'End']) dial.dispatch('keydown', { key, preventDefault() {} });
+  ctx.anchorStep(-1);
+  ctx.anchorStep(-1);
+  dial.dispatch('pointerdown', { pointerId: 1, clientY: 11, target: dots[0] });
+  dom.doc.dispatch('pointermove', { pointerId: 1, clientY: 33 });
+  dom.flushRaf();
+  dom.doc.dispatch('pointerup', { pointerId: 1 });
+  assert.deepEqual(dom.stats.selects.map(({ card, opt }) => [cards.indexOf(card), opt.alignBottom === true]), [
+    [2, true], [1, false], [0, true], [1, false], [2, true], [1, false], [0, true], [1, false], [1, false],
+  ]);
+  assert.deepEqual(focused, [[0, true], [1, true], [2, true]]);
 });
 
 test('dial wheel uses WsGallery.RailWheel and calls preventDefault', () => {
@@ -534,7 +554,8 @@ test('dial wheel uses WsGallery.RailWheel and calls preventDefault', () => {
   dial.dispatch('wheel', { deltaY: 120, deltaMode: 0, preventDefault() { prevented++; } });
   assert.equal(prevented, 1);
   assert.equal(dom.stats.selects.length, 1);
-  assert.equal(dom.stats.selects[0].step, 1);
+  assert.equal(dom.stats.selects[0].card.getAttribute('data-topic'), 'b');
+  assert.equal(dom.stats.selects[0].opt.alignBottom, true);
 });
 
 test('gal-rail-preview hover, drag-hover, spring WAAPI, Escape, and 0-write unchanged dragOver', () => {

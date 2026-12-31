@@ -450,7 +450,7 @@
     var targetIdx = sc.pendingIdx;
     sc.pendingIdx = -1;
     if (targetIdx >= 0 && targetIdx < dialCards.length) {
-      anchorSelect(dialCards[targetIdx], { smooth: false, keep: true });
+      anchorPick(dialCards[targetIdx], true);
     }
   }
 
@@ -467,7 +467,7 @@
       dialSwallowClick = true;
       setTimeout(function () { dialSwallowClick = false; }, 0);
       if (commit && finalIdx >= 0 && finalIdx < dialCards.length) {
-        anchorSelect(dialCards[finalIdx], { smooth: false, keep: true });
+        anchorPick(dialCards[finalIdx], true);
       }
       if (typeof virtualReconcile === "function") virtualReconcile();
       boardDialSync();
@@ -493,7 +493,7 @@
             else index = list.findIndex(function (n) { return n.getAttribute("data-topic") === topic; });
           }
           if (!list[index]) return;
-          anchorSelect(list[index], { smooth: false });
+          anchorPick(list[index]);
         } finally { if (batch) BoardViewport.commitUpdate(batch); }
         var dot = key && dialDots[index - dialWinStart];
         if (dot) { dot.focus({ preventScroll: true }); dialShowTip(dot, index); }

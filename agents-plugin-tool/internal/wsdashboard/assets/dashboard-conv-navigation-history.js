@@ -45,13 +45,13 @@
         if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
         else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
       }
-      if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant", keep: lopts?.keep });
+      if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant", keep: lopts?.keep, alignBottom: id === topicID });
       else if (!loaded && cards && cards.activate) cards.activate(target);
       // loadTarget owns lazy-history positioning, including version folds.
       if (!target.closest(".wb-history")) {
         if (!loaded && (!window.wbHistory || !window.wbHistory.navigate)) {
           var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
-          if (card) anchor.select(card, { smooth: false, keep: lopts?.keep });
+          if (card) anchor.select(card, { smooth: false, keep: lopts?.keep, alignBottom: id === topicID });
           if (target !== card) {
             target.scrollIntoView({ block: "start", behavior: "instant" });
             if (card && anchor.land) anchor.land(target);

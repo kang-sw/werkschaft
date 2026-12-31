@@ -217,11 +217,15 @@
     var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === meta.topic; })[0] || null;
     if (!topic) return;
     if (live && !tabShown("board")) setTab("board");
-    if (window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
+    var navigate = revealOnly && window.wbHistory && window.wbHistory.navigate;
+    if (!navigate && window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
     if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
-    var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
-    if (card) anchor.select(card, { smooth: false, keep: !!gate });
-    else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+    if (navigate) window.wbHistory.navigate(topic, { alignBottom: true, behavior: "instant", keep: !!gate });
+    else {
+      var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
+      if (card) anchor.select(card, { smooth: false, keep: !!gate, alignBottom: revealOnly });
+      else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
     if (revealOnly) {
       topic.setAttribute("tabindex", "-1");
       topic.focus({ preventScroll: true });
@@ -241,9 +245,30 @@
     if (raw.indexOf("#ws-topic=") !== 0) return "";
     try { return decodeURIComponent(raw.slice("#ws-topic=".length)).trim(); } catch (e) { return ""; }
   }
+  var pendingTopicHash = null;
   function topicJumpFromHash(h) {
-    var name = parseTopicHash(h !== undefined ? h : location.hash);
-    if (!name) return false;
+    var hash = h !== undefined ? h : location.hash;
+    var name = parseTopicHash(hash), native = /^#topic-(?:[0-9a-f]{2})+$/.test(hash);
+    if (pendingTopicHash) pendingTopicHash();
+    if (!name && !native) return false;
+    // A cached shell frame receives the hash before its shown message.
+    // Resolve the latest request after showRegions and gallery relayout.
+    if (shHidden) {
+      var cancel = sessionScoped(function () {
+        doc.removeEventListener("ws-page-visibility", shown);
+        pendingTopicHash = null;
+      });
+      function shown() {
+        if (shHidden) return;
+        doc.removeEventListener("ws-page-visibility", shown);
+        sessionRaf(function () { if (pendingTopicHash === clear) topicJumpFromHash(hash); });
+      }
+      function clear() { cancel(); sessionUnscope(cancel); }
+      pendingTopicHash = clear;
+      doc.addEventListener("ws-page-visibility", shown);
+      return true;
+    }
+    if (native) return !!boardJump(hash.slice(1));
     focusTopicNote(name, { revealOnly: true });
     if (location.hash.indexOf("#ws-topic=") === 0 && window.history && typeof window.history.replaceState === "function") {
       try { window.history.replaceState(null, "", location.pathname + location.search); } catch (e) {}

@@ -424,12 +424,20 @@ function anchorSelect(t, o) {
     return BoardViewport.select(n, o || {});
   } finally { BoardViewport.commitUpdate(batch); }
 }
+// Explicit rail and dial picks only. Restores and exact-target fallbacks
+// also select topic sections, but own their own reading position.
+function anchorPick(node, keep) {
+  var opts = { smooth: false };
+  if (keep) opts.keep = true;
+  if (node.hasAttribute("data-topic")) opts.alignBottom = true;
+  return anchorSelect(node, opts);
+}
 function anchorStep(d) {
   var l = anchorCards(); if (!l.length) return false;
   var cur = anchorCurrent(), nxt = Math.max(0, cur ? l.indexOf(cur) : 0) + (d > 0 ? 1 : -1);
   if (nxt < 0) return false;
   if (nxt >= l.length) { var col = $("bcol"); if (col) BoardScroll.jump(col.scrollHeight || 0, { behavior: "instant", force: true }); return false; }
-  return anchorSelect(l[nxt], { smooth: false });
+  return anchorPick(l[nxt]);
 }
 function anchorSettle(before) {
   anchorCache = null; var l = anchorCards(true); anchorSlotCaps(l);
