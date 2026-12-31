@@ -236,9 +236,15 @@ func prepareSelectorOnlyTools() []string {
 	}
 }
 
+// prepareCompactHint is shared by broad hints and exact canonical-name matching.
+func prepareCompactHint() PrepareKeywordRule {
+	return PrepareKeywordRule{ID: "hint-action-compact", Action: true, Keywords: []string{"compact", "compacting"}, StepBundleIDs: []string{"session-compaction"}}
+}
+
 // prepareKeywordRules lists the hint rules, then the BLOCK rules.
 //
-// A hint rule matches on any Keywords word or Phrases phrase and only suggests
+// Inspection hints match any keyword or phrase. Action hints require an
+// asserted keyword verb and, when present, a phrase object. Hints only suggest
 // bundles, rules, and tools. A Block rule needs both halves of an action: a
 // Keywords verb acting on a Phrases object (see prepareBlockedAction). Block
 // rules cover only actions the shipped text forbids outright, and cite the
@@ -247,19 +253,19 @@ func prepareKeywordRules() []PrepareKeywordRule {
 	return []PrepareKeywordRule{
 		{ID: "hint-files", Keywords: []string{"file", "files", "directory", "directories", "grep", "glob"}, Phrases: []string{"read source", "search source", "edit source", "tool documentation"}, StepBundleIDs: []string{"file-access"}},
 		{ID: "hint-execution", Keywords: []string{"execute", "shell", "command", "commands", "build", "tests", "job", "jobs"}, StepBundleIDs: []string{"command-inspection"}},
-		{ID: "hint-action-execution", Keywords: []string{"execute", "run", "build", "test", "stop", "terminate"}, Phrases: []string{"shell", "command", "commands", "build", "test", "tests", "job", "jobs", "package", "suite"}, StepBundleIDs: []string{"command-execution", "command-run"}},
-		{ID: "hint-action-files", Keywords: []string{"edit", "editing", "write", "writing", "modify", "modifying", "rewrite", "rewriting", "overwrite", "overwriting"}, Phrases: []string{"file", "files", "source", "code", "directory", "directories", "path", "paths"}, StepBundleIDs: []string{"file-editing"}},
+		{ID: "hint-action-execution", Action: true, Keywords: []string{"execute", "run", "build", "test", "stop", "terminate"}, Phrases: []string{"shell", "command", "commands", "build", "test", "tests", "job", "jobs", "package", "suite"}, StepBundleIDs: []string{"command-execution", "command-run"}},
+		{ID: "hint-action-files", Action: true, Keywords: []string{"edit", "editing", "write", "writing", "modify", "modifying", "rewrite", "rewriting", "overwrite", "overwriting"}, Phrases: []string{"file", "files", "source", "code", "directory", "directories", "path", "paths"}, StepBundleIDs: []string{"file-editing"}},
 		{ID: "hint-ticket", Keywords: []string{"ticket", "tickets", "epic", "backlog"}, Phrases: []string{"open decision", "decision queue"}, StepBundleIDs: []string{"ticket-authoring", "ticket-handling"}},
 		{ID: "hint-run", Keywords: []string{"implement", "implementing", "implementation"}, Phrases: []string{"run ticket", "run the ticket", "ticket execution", "ready ticket", "route facts"}, StepBundleIDs: []string{"ticket-execution", "ticket-implementation", "assignment-implementation"}},
 		{ID: "hint-delegate", Keywords: []string{"delegate", "delegating", "delegation", "subagent", "subagents", "spawn", "worker", "workers", "helper", "tier"}, StepBundleIDs: []string{"delegation"}},
 		{ID: "hint-git", Keywords: []string{"git", "commit", "commits", "committing", "merge", "merging", "worktree", "worktrees", "checkout", "branch", "branches"}, StepBundleIDs: []string{"git-inspection"}},
-		{ID: "hint-action-git", Keywords: []string{"commit", "committing", "merge", "merging", "checkout"}, StepBundleIDs: []string{"git-and-worktree"}},
-		{ID: "hint-action-worktree", Keywords: []string{"acquire", "release", "create", "open", "switch"}, Phrases: []string{"worktree", "worktrees", "checkout", "checkouts", "branch"}, StepBundleIDs: []string{"git-and-worktree"}},
+		{ID: "hint-action-git", Action: true, Keywords: []string{"commit", "committing", "merge", "merging", "checkout"}, StepBundleIDs: []string{"git-and-worktree"}},
+		{ID: "hint-action-worktree", Action: true, Keywords: []string{"acquire", "release", "create", "open", "switch"}, Phrases: []string{"worktree", "worktrees", "checkout", "checkouts", "branch"}, StepBundleIDs: []string{"git-and-worktree"}},
 		{ID: "hint-review", Keywords: []string{"review", "reviewing", "reviewer", "reviewers", "findings", "sweep"}, StepBundleIDs: []string{"code-review", "review-dispatch", "review-handling", "review-partition"}},
 		{ID: "hint-release", Keywords: []string{"release", "releasing", "ship", "shipping", "publish"}, StepBundleIDs: []string{"release", "release-handling"}},
 		{ID: "hint-continuity", Keywords: []string{"compact", "compaction", "restore", "resume", "agenda", "handoff"}, StepBundleIDs: []string{"session-continuity"}},
-		{ID: "hint-action-save", Keywords: []string{"save", "record", "update", "set", "write", "add"}, Phrases: []string{"agenda", "handoff", "plan", "session", "state", "todo", "steps"}, StepBundleIDs: []string{"session-save"}},
-		{ID: "hint-action-compact", Keywords: []string{"compact", "compacting"}, StepBundleIDs: []string{"session-compaction"}},
+		{ID: "hint-action-save", Action: true, Keywords: []string{"save", "record", "update", "set", "write", "add"}, Phrases: []string{"agenda", "handoff", "plan", "session", "state", "todo", "steps"}, StepBundleIDs: []string{"session-save"}},
+		prepareCompactHint(),
 		{ID: "hint-discussion", Keywords: []string{"ask", "asking", "discuss", "discussion", "question", "questions", "explain"}, StepBundleIDs: []string{"discussion", "whiteboard-discussion"}},
 		{ID: "hint-whiteboard", Keywords: []string{"whiteboard", "board", "panel"}, StepBundleIDs: []string{"whiteboard-discussion"}},
 		{ID: "hint-tracker", Keywords: []string{"tracker", "progress"}, StepBundleIDs: []string{"progress-tracking"}},
@@ -269,7 +275,7 @@ func prepareKeywordRules() []PrepareKeywordRule {
 		{ID: "hint-lookup", Keywords: []string{"explore", "investigate", "lookup", "rationale", "artifact"}, Phrases: []string{"look up", "find where"}, StepBundleIDs: []string{"code-lookup"}},
 		{ID: "hint-prose", Keywords: []string{"prose", "readme", "changelog"}, StepBundleIDs: []string{"prose-writing"}},
 		{ID: "hint-notes", Keywords: []string{"note", "notes"}, RuleIDs: []string{"notes-and-agenda", "vanilla-notes"}, UnlockTools: []string{"note.query"}},
-		{ID: "hint-action-notes", Keywords: []string{"write", "record", "save", "edit", "update", "erase", "delete", "mute", "unmute"}, Phrases: []string{"note", "notes"}, StepBundleIDs: []string{"note-writing"}},
+		{ID: "hint-action-notes", Action: true, Keywords: []string{"write", "record", "save", "edit", "update", "erase", "delete", "mute", "unmute"}, Phrases: []string{"note", "notes"}, StepBundleIDs: []string{"note-writing"}},
 
 		{
 			ID:    "block-closed-ticket-edit",
@@ -330,7 +336,7 @@ type prepareKeywordMatch struct {
 type prepareKeywordBlock struct {
 	KeywordRuleID string
 	Keyword       string // the matched action, such as "modify .done"
-	RuleID        string // the first cited part or chunked parent in the palette
+	RuleID        string // the first cited part in the palette
 	Reason        string
 }
 
@@ -451,7 +457,7 @@ func prepareHintMatches(sentences [][]prepareWord, rule PrepareKeywordRule) bool
 // canonical restricts the asserted action to an exact case-sensitive tool token.
 // Empty canonical keeps ordinary keyword matching case-insensitive.
 func prepareHintMatchesCanonical(sentences [][]prepareWord, rule PrepareKeywordRule, canonical string) bool {
-	if !strings.HasPrefix(rule.ID, "hint-action-") {
+	if !rule.Action {
 		return prepareMentions(sentences, rule)
 	}
 	for _, words := range sentences {

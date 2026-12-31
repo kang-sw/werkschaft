@@ -360,15 +360,8 @@ func buildPrepareSelectorPrompt(in prepareSelection) string {
 			strings.Join(bundle.RuleIDs, ", "), strings.Join(bundle.UnlockTools, ", "))
 	}
 	b.WriteString("\nRule IDs:\n")
-	parents := map[string]bool{}
 	for _, id := range in.palette.PartOrder {
-		parent := in.palette.Parts[id].ParentID
-		if parent == "" {
-			fmt.Fprintf(&b, "- %s\n", id)
-		} else if !parents[parent] {
-			parents[parent] = true
-			fmt.Fprintf(&b, "- %s (%d chunks)\n", parent, len(in.palette.ParentChunks[parent]))
-		}
+		fmt.Fprintf(&b, "- %s\n", id)
 	}
 	fmt.Fprintf(&b, "\nTools:\n%s\n", strings.Join(in.palette.ToolOrder, ", "))
 	writePrepareNoteIndex(&b, in.palette.Notes)

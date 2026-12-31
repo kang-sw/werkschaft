@@ -97,8 +97,8 @@
           "tools": ["tickets.query", "tickets.acquire", "git.merge"]
         },
         {
-          "id": "run-ticket-drain", "delta": "drain",
-          "intent": "Continue the run ticket flow and send the deferred run-section rules before I dispatch a worker.",
+          "id": "run-ticket-repeat", "delta": "repeat",
+          "intent": "Continue the same run ticket flow before I dispatch a worker.",
           "step": "Dispatch the ticket.",
           "intent_status": "ALLOW", "bundles": ["ticket-execution"], "rules": ["run-section", "risk-rubric", "wsflow-git-and-worktree"],
           "tools": ["tickets.query", "tickets.acquire", "git.merge"]
@@ -198,8 +198,8 @@
           "tools": ["whiteboard.update"]
         },
         {
-          "id": "whiteboard-drain", "delta": "drain",
-          "intent": "Continue the same whiteboard discussion and send the remaining whiteboard rules.",
+          "id": "whiteboard-repeat", "delta": "repeat",
+          "intent": "Continue the same whiteboard discussion.",
           "step": "Write the panels.",
           "intent_status": "ALLOW", "bundles": ["whiteboard-discussion", "discussion"], "rules": ["whiteboard"],
           "tools": ["whiteboard.update"]

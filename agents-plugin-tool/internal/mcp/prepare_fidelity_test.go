@@ -175,6 +175,8 @@ func openPrepareFidelityServers(t *testing.T, fx *prepareFidelityFixture) []*pre
 		if profile.Authority == string(wsfs.AuthorityReadOnly) {
 			s.fileWrites = &FileWriteSession{Root: s.root, CurrentAuthority: func() wsfs.Authority { return wsfs.AuthorityReadOnly }}
 		}
+		bindPrepareTestCapabilities(t, s, key)
+		s.fileWrites.Authority = wsfs.Authority(profile.Authority)
 		records := newTestRecordReader()
 		s.recordReader = records
 		setPrepareSlots(t, s.sessionConfigOptions(key))
@@ -243,10 +245,8 @@ func runPrepareFidelityV2(t *testing.T, servers []*prepareFidelityServer, before
 			if err := json.Unmarshal([]byte(text), &resp); err != nil {
 				t.Fatalf("%s: reply is not JSON: %v\n%s", turn.ID, err, text)
 			}
-			if len(text) > PrepareResponseByteCap {
-				t.Errorf("%s: reply is %d bytes, over the %d cap", turn.ID, len(text), PrepareResponseByteCap)
-			}
 			checkPrepareResponse(t, resp)
+			resp = readPrepareTestPayload(t, resp)
 			replies[turn.ID] = resp
 		}
 	}
@@ -287,7 +287,7 @@ func runPrepareFidelityV1(fx *prepareFidelityFixture, servers []*prepareFidelity
 				if err == nil {
 					replies[turn.ID] = resp
 					delete(failures, turn.ID)
-					history = append(history, prepareHistoryEntry(prepareCall{intent: turn.Intent, step: turn.Step}, PrepareSelectorOutput{}, resp))
+					history = append(history, prepareHistoryEntry(prepareCall{intent: turn.Intent, step: turn.Step}, PrepareSelectorOutput{}, resp, prepareRuleIDs(resp)))
 					break
 				}
 				failures[turn.ID] = err
@@ -313,9 +313,6 @@ func (fx *prepareFidelityFixture) renderV1Prompt(server *prepareFidelityServer, 
 	same := func(id string) string { return id }
 	var rules []string
 	for _, id := range p.PartOrder {
-		if parent := p.Parts[id].ParentID; parent != "" {
-			id = parent
-		}
 		if !slices.Contains(rules, id) {
 			rules = append(rules, id)
 		}
@@ -522,12 +519,8 @@ func (state *prepareFidelityState) toolAccuracy(turn prepareFidelityTurn, resp P
 	return 2 * recall * precision / (recall + precision)
 }
 
-// prepareFidelityParts lists the parts of a rule: its chunks, or the rule
-// itself.
+// prepareFidelityParts lists the whole rule ID.
 func prepareFidelityParts(p *PreparePalette, id string) []string {
-	if chunks := p.ParentChunks[id]; len(chunks) > 0 {
-		return chunks
-	}
 	return []string{id}
 }
 
@@ -642,7 +635,6 @@ func checkPrepareFidelityFixture(t *testing.T, fx *prepareFidelityFixture) {
 		}
 		for _, id := range p.PartOrder {
 			everyRule[id] = true
-			everyRule[p.Parts[id].ParentID] = true
 		}
 		for _, name := range p.ToolOrder {
 			everyTool[name] = true
@@ -724,12 +716,12 @@ func checkPrepareFidelityFixture(t *testing.T, fx *prepareFidelityFixture) {
 			t.Errorf("no %s turn", status)
 		}
 	}
-	for _, delta := range []string{"fresh", "repeat", "drain", "shift", "after_reset", "redeliver"} {
+	for _, delta := range []string{"fresh", "repeat", "shift", "after_reset", "redeliver"} {
 		if deltas[delta] == 0 {
 			t.Errorf("no %s turn", delta)
 		}
 	}
-	if len(statuses) != 3 || len(deltas) != 6 || controls < 2 {
+	if len(statuses) != 3 || len(deltas) != 5 || controls < 2 {
 		t.Errorf("statuses %v, deltas %v, %d control turns", statuses, deltas, controls)
 	}
 	for _, rule := range prepareKeywordRules() {

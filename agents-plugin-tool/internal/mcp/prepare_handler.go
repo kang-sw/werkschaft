@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 const prepareTool = "prepare"
@@ -219,18 +220,33 @@ func (s *Server) runPrepare(ctx context.Context, call prepareCall) (PrepareRespo
 		call.diagnostics = append(call.diagnostics, notices...)
 	}
 
+	// Resolve the immutable daemon binding before entering the database lock;
+	// the callback must never look up sessions or acquire the session store.
+	var scratch wsfs.ScratchBinding
+	if s.fileWrites != nil {
+		scratch = s.fileWrites.Scratch
+	}
+	namespace := s.runtimeNamespace()
 	var resp PrepareResponse
+	var deliveredRuleIDs []string
 	if _, err := s.sessions.updatePrepareLedger(call.key, func(ledger *PrepareLedger) (err error) {
 		resp, err = injectPrepareResponse(ledger, prepareInjection{
 			Palette: palette, Selection: selected, Rationale: rationale, FallbackMode: fallback,
 			Intent: call.intent, Step: call.step, ForceRedeliver: call.force, Diagnostics: call.diagnostics,
 		})
+		if err != nil {
+			return err
+		}
+		for _, rule := range resp.RulesVerbatim {
+			deliveredRuleIDs = append(deliveredRuleIDs, rule.ID)
+		}
+		resp, err = spillPrepareResponse(resp, scratch, namespace)
 		return err
 	}); err != nil {
 		return PrepareResponse{}, fmt.Errorf("prepare: %w", err)
 	}
 	if turn != nil {
-		turn.record(resp.Epoch, prepareHistoryEntry(call, selected, resp))
+		turn.record(resp.Epoch, prepareHistoryEntry(call, selected, resp, deliveredRuleIDs))
 	}
 	return resp, nil
 }
@@ -240,14 +256,10 @@ func (s *Server) prepareHasSelector() bool {
 }
 
 // prepareHistoryEntry is what later Selector runs learn about a turn.
-func prepareHistoryEntry(call prepareCall, selected PrepareSelectorOutput, resp PrepareResponse) string {
+func prepareHistoryEntry(call prepareCall, selected PrepareSelectorOutput, resp PrepareResponse, rules []string) string {
 	step := call.step
 	if step == "" {
 		step = selected.CurrentStep
-	}
-	var rules []string
-	for _, rule := range resp.RulesVerbatim {
-		rules = append(rules, rule.ID)
 	}
 	line := func(text string) string {
 		return clipPrepareEncoded(strings.Join(strings.Fields(text), " "), prepareHistoryTurnMaxByte/4)
