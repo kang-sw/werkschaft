@@ -357,11 +357,18 @@ type ReferenceText struct {
 // PrepareReferenceText uses Markdown's own code boundaries, plus raw HTML
 // code/pre and tag boundaries. The same tokens drive HTML, text and cache keys.
 func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
-	return prepareReferenceText(source, lookup, nil)
+	if !strings.Contains(source, "<ws:wref") {
+		return ReferenceText{Source: source}
+	}
+	return referencePlans.get(source).resolve(lookup)
 }
 
 func prepareReferenceText(source string, lookup ReferenceLookup, protected []text.Segment, refParser ...parser.Parser) ReferenceText {
-	r := ReferenceText{Source: source}
+	return buildReferencePlan(source, protected, refParser...).resolve(lookup)
+}
+
+func buildReferencePlan(source string, protected []text.Segment, refParser ...parser.Parser) referencePlan {
+	r := referencePlan{source: source}
 	if !strings.Contains(source, "<ws:wref") {
 		return r
 	}
@@ -453,11 +460,11 @@ func prepareReferenceText(source string, lookup ReferenceLookup, protected []tex
 		if !escaped || len(literals) > 0 {
 			if t, n := parseAt(i); n > 0 {
 				b.WriteString(source[last:i])
-				b.WriteString(r.marker(len(r.refs)))
+				b.WriteString(r.prefix + strconv.Itoa(len(r.tokens)) + "END")
 				if len(literals) > 0 {
-					r.refs = append(r.refs, Reference{Label: source[i : i+n], literal: true})
+					r.tokens = append(r.tokens, referencePlanToken{literal: source[i : i+n]})
 				} else {
-					r.refs = append(r.refs, lookup.Resolve(t))
+					r.tokens = append(r.tokens, referencePlanToken{token: t})
 				}
 				i += n
 				last = i
@@ -508,7 +515,7 @@ func prepareReferenceText(source string, lookup ReferenceLookup, protected []tex
 		i += rawLen
 	}
 	b.WriteString(source[last:])
-	r.Source = b.String()
+	r.source = b.String()
 	return r
 }
 
@@ -573,12 +580,15 @@ func (r ReferenceText) replaceMarkersIndexed(source string, render func(int, Ref
 func (r ReferenceText) Key() string {
 	var b strings.Builder
 	for _, ref := range r.refs {
-		if ref.literal {
-			continue
-		}
-		fmt.Fprintf(&b, "\x00%s\x00%s\x00%t\x00%s\x00%s\x00%s", ref.Kind, ref.ID, ref.Resolved, ref.Label+"\x00"+ref.Canonical, ref.Anchor, ref.Topic)
+		writeReferenceKey(&b, ref)
 	}
 	return b.String()
+}
+
+func writeReferenceKey(b *strings.Builder, ref Reference) {
+	if !ref.literal {
+		fmt.Fprintf(b, "\x00%s\x00%s\x00%t\x00%s\x00%s\x00%s", ref.Kind, ref.ID, ref.Resolved, ref.Label+"\x00"+ref.Canonical, ref.Anchor, ref.Topic)
+	}
 }
 
 // HTML restores generated chips into Markdown output; enclosing authored

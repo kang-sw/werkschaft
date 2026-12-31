@@ -28,7 +28,7 @@ func (p *pageData) topicRevision(t TopicView) string {
 	h := sha256.New()
 	h.Write([]byte(p.topicContext))
 	h.Write(raw)
-	referenceKey := func(source string) { h.Write([]byte(PrepareReferenceText(source, p.References).Key())) }
+	referenceKey := func(source string) { h.Write([]byte(referenceDependencyKey(source, p.References))) }
 	referenceKey(t.Doc)
 	referenceKey(t.Recap)
 	itemReferences := func(item ItemView) {

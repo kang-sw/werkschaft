@@ -16,10 +16,6 @@ type BoardTargetMap map[string]string
 
 func (m BoardTargetMap) Resolve(id string) string { return m[id] }
 
-type boardTargetFunc func(string) string
-
-func (f boardTargetFunc) Resolve(id string) string { return f(id) }
-
 func resolveBoardTarget(r BoardTargetResolver, id string) string {
 	if r == nil {
 		return ""
@@ -48,18 +44,25 @@ func ProjectedBoardNavigation(p *wswhiteboard.BoardDisplayProjection) BoardTarge
 			targets[ref.ID] = ref.Topic
 		}
 	}
-	return boardTargetFunc(func(id string) string {
-		if target := targets[id]; target != "" {
-			return target
-		}
-		if !conversationEntryID.MatchString(id) {
-			return ""
-		}
-		if target, ok := p.LookupEntries([]string{id})[id]; ok {
-			return boardTopicTarget(target.Topic)
-		}
+	return projectedBoardTargetResolver{targets: targets, projection: p}
+}
+
+type projectedBoardTargetResolver struct {
+	targets    BoardTargetMap
+	projection *wswhiteboard.BoardDisplayProjection
+}
+
+func (r projectedBoardTargetResolver) Resolve(id string) string {
+	if target := r.targets[id]; target != "" {
+		return target
+	}
+	if !conversationEntryID.MatchString(id) {
 		return ""
-	})
+	}
+	if target, ok := r.projection.LookupEntries([]string{id})[id]; ok {
+		return boardTopicTarget(target.Topic)
+	}
+	return ""
 }
 
 func ProjectedSystemEntries(p *wswhiteboard.BoardDisplayProjection) SystemEntryResolver {
@@ -93,6 +96,18 @@ func (e ConvEntry) referenceLookup(source string) wswhiteboard.ReferenceLookup {
 		return e.ResolveReferences(source)
 	}
 	return e.References
+}
+
+func (e ConvEntry) referenceDependencyKey(source string) string {
+	if !strings.Contains(source, "<ws:wref") {
+		return ""
+	}
+	if e.ResolveReferences != nil {
+		if resolver, ok := e.BoardTargets.(projectedBoardTargetResolver); ok {
+			return resolver.projection.ReferenceDependencyKey(source)
+		}
+	}
+	return wswhiteboard.PrepareReferenceText(source, e.referenceLookup(source)).Key()
 }
 
 // Keep token construction in one place for the reference preview's fallback.
