@@ -125,15 +125,18 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		wakeRefused, undeliverable, released = companion.remote.wakeRefused(), companion.remote.undeliverable(), companion.remote.checkoutReleased()
 	}
 	var boardRouter wsagent.BoardRouter
+	var routerBoardIndex wsagent.RouterBoardIndexProvider
 	if boards != nil {
 		boardRouter = boards
+		routerBoardIndex = boards
 	}
 	var stagedActions func(replyID string, accepted []string, unprepared []wsinbox.StagedDelivery) error
 	if boards != nil {
 		stagedActions = boards.DeliverStagedActions
 	}
 	runner = wsagent.NewRunner(wsagent.Options{
-		BoardRouter: boardRouter,
+		BoardRouter:      boardRouter,
+		RouterBoardIndex: routerBoardIndex,
 		HarnessInstructions: func(backend, model string) (wsagent.HarnessInstructionParts, error) {
 			value, err := wsconfig.GlobalHarnessInstructions(wsconfig.Options{}, backend)
 			harness, exactModel := value.Effective(model)
