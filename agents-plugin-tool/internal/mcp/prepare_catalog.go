@@ -13,13 +13,23 @@ func prepareStepBundles() []PrepareStepBundle {
 	return []PrepareStepBundle{
 		{
 			ID:          "file-access",
-			Description: "Read, search, list, or edit files and inspect tool documentation.",
-			UnlockTools: []string{"fs.read", "fs.grep", "fs.glob", "fs.list", "fs.edit", "fs.write", "doc", "fs.pipe"},
+			Description: "Read, search, or list files and inspect tool documentation.",
+			UnlockTools: []string{"fs.read", "fs.grep", "fs.glob", "fs.list", "doc", "fs.pipe"},
+		},
+		{
+			ID:          "file-editing",
+			Description: "Write or edit files.",
+			UnlockTools: []string{"fs.edit", "fs.write"},
+		},
+		{
+			ID:          "command-inspection",
+			Description: "List running jobs and read command results.",
+			UnlockTools: []string{"exec.list", "exec.tail"},
 		},
 		{
 			ID:          "command-execution",
-			Description: "Execute commands and inspect, stop, or supply input to running jobs.",
-			UnlockTools: []string{"exec.shell", "exec.run", "exec.locked", "exec.list", "exec.tail", "exec.stop", "exec.write"},
+			Description: "Execute commands, stop jobs, or supply their input.",
+			UnlockTools: []string{"exec.shell", "exec.run", "exec.locked", "exec.stop", "exec.write"},
 		},
 		{
 			ID:          "ticket-authoring",
@@ -67,10 +77,15 @@ func prepareStepBundles() []PrepareStepBundle {
 			UnlockTools: []string{"git.status", "git.diff", "git.commit", "mailbox.send"},
 		},
 		{
+			ID:          "git-inspection",
+			Description: "Inspect Git status, diffs, history, merge plans, and pooled checkouts.",
+			UnlockTools: []string{"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "worktree.list"},
+		},
+		{
 			ID:          "git-and-worktree",
 			Description: "Commit, merge, or work in another checkout.",
 			RuleIDs:     []string{"wsflow-git-and-worktree"},
-			UnlockTools: []string{"git.status", "git.diff", "git.log", "git.commit", "git.merge_plan", "git.merge", "worktree.acquire", "worktree.release"},
+			UnlockTools: []string{"git.commit", "git.merge", "worktree.acquire", "worktree.release"},
 		},
 		{
 			ID:          "code-review",
@@ -116,9 +131,27 @@ func prepareStepBundles() []PrepareStepBundle {
 		},
 		{
 			ID:          "session-continuity",
-			Description: "Save working state before compaction, or pick work back up after a restore.",
+			Description: "Read saved working state and resume after a restore.",
 			RuleIDs:     []string{"notes-and-agenda", "vanilla-notes"},
-			UnlockTools: []string{"workflow_manual", "workflow_state", "runtime.read", "agenda.list", "agenda.set", "todo.add", "todo.list", "note.query", "note.write", "note.erase", "note.mute", "note.unmute", "mailbox.recv", "compact"},
+			UnlockTools: []string{"workflow_manual", "workflow_state", "runtime.read", "agenda.list", "todo.list", "note.query"},
+		},
+		{
+			ID:          "session-save",
+			Description: "Record the working plan or add open steps before a handoff.",
+			RuleIDs:     []string{"notes-and-agenda", "vanilla-notes"},
+			UnlockTools: []string{"agenda.set", "todo.add"},
+		},
+		{
+			ID:          "session-compaction",
+			Description: "Compact the current context after saving working state.",
+			RuleIDs:     []string{"notes-and-agenda", "vanilla-notes"},
+			UnlockTools: []string{"compact"},
+		},
+		{
+			ID:          "note-writing",
+			Description: "Write, erase, mute, or unmute durable notes.",
+			RuleIDs:     []string{"notes-and-agenda", "vanilla-notes"},
+			UnlockTools: []string{"note.write", "note.erase", "note.mute", "note.unmute"},
 		},
 		{
 			ID:          "discussion",
@@ -128,8 +161,8 @@ func prepareStepBundles() []PrepareStepBundle {
 		{
 			ID:          "whiteboard-discussion",
 			Description: "Put questions, answers, and panels on the whiteboard.",
-			RuleIDs:     []string{"whiteboard", "vanilla-whiteboard", "command-syntax"},
-			UnlockTools: []string{"whiteboard.update", "whiteboard.query", "whiteboard.load"},
+			RuleIDs:     []string{"whiteboard", "vanilla-whiteboard", "command-syntax", "whiteboard-execute", "whiteboard-execute-decisions", "whiteboard-execute-reference", "vanilla-whiteboard-execute"},
+			UnlockTools: []string{"whiteboard.update", "whiteboard.query", "whiteboard.load", "whiteboard.execute", "whiteboard.explore"},
 		},
 		{
 			ID:          "progress-tracking",
@@ -213,14 +246,20 @@ func prepareSelectorOnlyTools() []string {
 func prepareKeywordRules() []PrepareKeywordRule {
 	return []PrepareKeywordRule{
 		{ID: "hint-files", Keywords: []string{"file", "files", "directory", "directories", "grep", "glob"}, Phrases: []string{"read source", "search source", "edit source", "tool documentation"}, StepBundleIDs: []string{"file-access"}},
-		{ID: "hint-execution", Keywords: []string{"execute", "shell", "command", "commands", "build", "tests"}, Phrases: []string{"run test", "run the test", "run command", "run commands", "run the command", "run the build", "run the tests"}, StepBundleIDs: []string{"command-execution"}},
+		{ID: "hint-execution", Keywords: []string{"execute", "shell", "command", "commands", "build", "tests", "job", "jobs"}, StepBundleIDs: []string{"command-inspection"}},
+		{ID: "hint-action-execution", Keywords: []string{"execute", "run", "build", "test", "stop", "terminate"}, Phrases: []string{"shell", "command", "commands", "build", "test", "tests", "job", "jobs", "package", "suite"}, StepBundleIDs: []string{"command-execution", "command-run"}},
+		{ID: "hint-action-files", Keywords: []string{"edit", "editing", "write", "writing", "modify", "modifying", "rewrite", "rewriting", "overwrite", "overwriting"}, StepBundleIDs: []string{"file-editing"}},
 		{ID: "hint-ticket", Keywords: []string{"ticket", "tickets", "epic", "backlog"}, Phrases: []string{"open decision", "decision queue"}, StepBundleIDs: []string{"ticket-authoring", "ticket-handling"}},
 		{ID: "hint-run", Keywords: []string{"implement", "implementing", "implementation"}, Phrases: []string{"run ticket", "run the ticket", "ticket execution", "ready ticket", "route facts"}, StepBundleIDs: []string{"ticket-execution", "ticket-implementation", "assignment-implementation"}},
 		{ID: "hint-delegate", Keywords: []string{"delegate", "delegating", "delegation", "subagent", "subagents", "spawn", "worker", "workers", "helper", "tier"}, StepBundleIDs: []string{"delegation"}},
-		{ID: "hint-git", Keywords: []string{"commit", "committing", "merge", "merging", "worktree", "checkout", "branch"}, StepBundleIDs: []string{"git-and-worktree"}},
+		{ID: "hint-git", Keywords: []string{"git", "commit", "commits", "committing", "merge", "merging", "worktree", "worktrees", "checkout", "branch", "branches"}, StepBundleIDs: []string{"git-inspection"}},
+		{ID: "hint-action-git", Keywords: []string{"commit", "committing", "merge", "merging", "checkout"}, StepBundleIDs: []string{"git-and-worktree"}},
+		{ID: "hint-action-worktree", Keywords: []string{"acquire", "release", "create", "open", "get", "switch"}, Phrases: []string{"worktree", "worktrees", "checkout", "checkouts", "branch"}, StepBundleIDs: []string{"git-and-worktree"}},
 		{ID: "hint-review", Keywords: []string{"review", "reviewing", "reviewer", "reviewers", "findings", "sweep"}, StepBundleIDs: []string{"code-review", "review-dispatch", "review-handling", "review-partition"}},
 		{ID: "hint-release", Keywords: []string{"release", "releasing", "ship", "shipping", "publish"}, StepBundleIDs: []string{"release", "release-handling"}},
 		{ID: "hint-continuity", Keywords: []string{"compact", "compaction", "restore", "resume", "agenda", "handoff"}, StepBundleIDs: []string{"session-continuity"}},
+		{ID: "hint-action-save", Keywords: []string{"save", "record", "update", "set", "write", "add"}, Phrases: []string{"agenda", "handoff", "plan", "session", "state", "todo", "steps"}, StepBundleIDs: []string{"session-save"}},
+		{ID: "hint-action-compact", Keywords: []string{"compact", "compacting"}, StepBundleIDs: []string{"session-compaction"}},
 		{ID: "hint-discussion", Keywords: []string{"ask", "asking", "discuss", "discussion", "question", "questions", "explain"}, StepBundleIDs: []string{"discussion", "whiteboard-discussion"}},
 		{ID: "hint-whiteboard", Keywords: []string{"whiteboard", "board", "panel"}, StepBundleIDs: []string{"whiteboard-discussion"}},
 		{ID: "hint-tracker", Keywords: []string{"tracker", "progress"}, StepBundleIDs: []string{"progress-tracking"}},
@@ -228,9 +267,9 @@ func prepareKeywordRules() []PrepareKeywordRule {
 		{ID: "hint-tuning", Keywords: []string{"knob", "knobs", "tune", "tuning", "setting", "settings"}, StepBundleIDs: []string{"workflow-tuning"}},
 		{ID: "hint-peers", Keywords: []string{"peer", "peers", "hire", "alarm", "mailbox"}, Phrases: []string{"call the user", "alert the user"}, StepBundleIDs: []string{"peer-coordination"}},
 		{ID: "hint-lookup", Keywords: []string{"explore", "investigate", "lookup", "rationale", "artifact"}, Phrases: []string{"look up", "find where"}, StepBundleIDs: []string{"code-lookup"}},
-		{ID: "hint-commands", Phrases: []string{"run command", "run commands", "run the command", "run the build", "run the tests"}, StepBundleIDs: []string{"command-run"}},
 		{ID: "hint-prose", Keywords: []string{"prose", "readme", "changelog"}, StepBundleIDs: []string{"prose-writing"}},
-		{ID: "hint-notes", Keywords: []string{"note", "notes"}, RuleIDs: []string{"notes-and-agenda", "vanilla-notes"}, UnlockTools: []string{"note.query", "note.write"}},
+		{ID: "hint-notes", Keywords: []string{"note", "notes"}, RuleIDs: []string{"notes-and-agenda", "vanilla-notes"}, UnlockTools: []string{"note.query"}},
+		{ID: "hint-action-notes", Keywords: []string{"write", "record", "save", "edit", "update", "erase", "delete", "mute", "unmute"}, Phrases: []string{"note", "notes"}, StepBundleIDs: []string{"note-writing"}},
 
 		{
 			ID:    "block-closed-ticket-edit",
@@ -308,7 +347,7 @@ func matchPrepareKeywordRules(intent, step string, palette *PreparePalette) prep
 	var rules, bundles, tools []string
 	for _, rule := range prepareKeywordRules() {
 		if !rule.Block {
-			if prepareMentions(sentences, rule) {
+			if prepareHintMatches(sentences, rule) {
 				rules = append(rules, rule.RuleIDs...)
 				bundles = append(bundles, rule.StepBundleIDs...)
 				tools = append(tools, rule.UnlockTools...)
@@ -394,6 +433,37 @@ func prepareMentions(sentences [][]prepareWord, rule PrepareKeywordRule) bool {
 					if prepareTermAt(words, i, term) > 0 {
 						return true
 					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Action hints require an asserted verb; bare objects such as "latest commit"
+// or "command results" suggest only inspection. Other hints remain broad.
+func prepareHintMatches(sentences [][]prepareWord, rule PrepareKeywordRule) bool {
+	if !strings.HasPrefix(rule.ID, "hint-action-") {
+		return prepareMentions(sentences, rule)
+	}
+	for _, words := range sentences {
+		if len(rule.Phrases) > 0 && !prepareMentions([][]prepareWord{words}, PrepareKeywordRule{Phrases: rule.Phrases}) {
+			continue
+		}
+		context := slices.Clone(words)
+		for i := range context {
+			switch context[i].text {
+			case "read", "list", "show", "query", "summarize", "summarise", "view", "look":
+				context[i].text = "inspect"
+			case "then":
+				context[i].text = "and"
+			}
+		}
+		for i := range words {
+			for _, verb := range rule.Keywords {
+				if n := prepareTermAt(words, i, verb); n > 0 &&
+					!prepareNotAsserted(context[:i], rule.Keywords) && !prepareNegatedAfter(words[i+n:]) {
+					return true
 				}
 			}
 		}

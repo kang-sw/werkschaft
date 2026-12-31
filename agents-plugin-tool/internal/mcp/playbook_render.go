@@ -314,7 +314,7 @@ func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, m
 		switch name {
 		case whiteboardPlaybookName, whiteboardExecutorPlaybook, whiteboardExplorePlaybook, whiteboardStatusPlaybookName:
 			if s.sidecarLeadPrompt(callerKey) {
-				guide, err := s.executeGuide(rsrcRoot)
+				guide, err := s.executeGuideCollected(rsrcRoot, parts)
 				return guide, "", err
 			}
 		case workflowManualPlaybookName, "lead-ticket", "lead-mockup", "lead-coauthor-paged-document":
@@ -527,11 +527,11 @@ func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, m
 		}
 	}
 	if sidecarManual {
-		guide, err := s.executeGuide(rsrcRoot)
+		guide, err := s.executeGuideCollected(rsrcRoot, parts)
 		if err != nil {
 			return "", "", err
 		}
-		body = parts.append(body, s.executeGuidePart(), guide)
+		body = strings.TrimRight(body, "\n") + "\n\n" + guide
 	}
 	if name == "lead-bootstrap" {
 		body, err = appendBootstrapTemplates(body, s.runtimeNamespace())

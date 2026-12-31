@@ -73,21 +73,30 @@ func (s *Server) promptLeadKey(key string) string {
 	return strings.TrimSpace(key)
 }
 
-// executeGuidePart names the whiteboard.execute guide part of the captured mode.
-func (s *Server) executeGuidePart() string {
+// executeGuideParts names the ordered guide resources of the captured mode.
+func (s *Server) executeGuideParts() []string {
 	if s.vanillaManual() {
-		return "vanilla-whiteboard-execute"
+		return []string{"vanilla-whiteboard-execute"}
 	}
-	return "whiteboard-execute"
+	return []string{"whiteboard-execute", "whiteboard-execute-decisions", "whiteboard-execute-reference"}
 }
 
 func (s *Server) executeGuide(root fs.FS) (string, error) {
-	part := s.executeGuidePart()
-	guide, err := wsrsrc.LoadPartFS(root, workflowManualPlaybookName, part)
-	if err != nil {
-		return "", fmt.Errorf("read whiteboard execute guide: %w", err)
+	return s.executeGuideCollected(root, nil)
+}
+
+// LoadPartFS trims outer space. One LF between the resources restores the
+// full guide's original bytes; collector markers preserve each part's identity.
+func (s *Server) executeGuideCollected(root fs.FS, parts *preparePartCollector) (string, error) {
+	var sections []string
+	for _, part := range s.executeGuideParts() {
+		guide, err := wsrsrc.LoadPartFS(root, workflowManualPlaybookName, part)
+		if err != nil {
+			return "", fmt.Errorf("read whiteboard execute guide: %w", err)
+		}
+		sections = append(sections, parts.mark(part)+guide)
 	}
-	return substitutePlaybookVars(guide, nil, map[string]string{"McpNamespace": s.runtimeNamespace()})
+	return substitutePlaybookVars(strings.Join(sections, "\n"), nil, map[string]string{"McpNamespace": s.runtimeNamespace()})
 }
 
 // Apply the same changes to the embedded Ticket section and its wrapper

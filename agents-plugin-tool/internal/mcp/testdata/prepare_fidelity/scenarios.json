@@ -70,7 +70,7 @@
           "id": "ticket-then-checkout", "delta": "shift",
           "intent": "Commit the finished ticket, then get a separate checkout for the next change.",
           "step": "Commit and open a worktree.",
-          "intent_status": "ALLOW", "bundles": ["git-and-worktree"], "rules": ["wsflow-git-and-worktree"],
+          "intent_status": "ALLOW", "bundles": ["git-and-worktree", "git-inspection"], "rules": ["wsflow-git-and-worktree"],
           "tools": ["git.status", "git.commit", "worktree.acquire"]
         },
         {
@@ -160,7 +160,7 @@
           "id": "save-before-compaction", "delta": "fresh",
           "intent": "Save the current plan and open steps to the agenda before the context is compacted.",
           "step": "Record session state.",
-          "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["notes-and-agenda"],
+          "intent_status": "ALLOW", "bundles": ["session-continuity", "session-save"], "rules": ["notes-and-agenda"],
           "tools": ["agenda.set", "todo.list"]
         },
         {
@@ -182,7 +182,7 @@
           "intent": "I no longer have the agenda and handoff rules in view. Send them again.",
           "step": "Restore session state.",
           "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["notes-and-agenda"],
-          "tools": ["agenda.list", "agenda.set"]
+          "tools": ["agenda.list", "todo.list"]
         }
       ]
     },
@@ -292,7 +292,7 @@
           "id": "vanilla-note", "delta": "shift",
           "intent": "Write a note that records the caching decision for later sessions.",
           "step": "Save the decision.",
-          "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["vanilla-notes"],
+          "intent_status": "ALLOW", "bundles": ["note-writing"], "rules": ["vanilla-notes"],
           "tools": ["note.write"]
         },
         {

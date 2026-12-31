@@ -355,7 +355,9 @@ func buildPrepareSelectorPrompt(in prepareSelection) string {
 	var b strings.Builder
 	b.WriteString("Step bundles:\n")
 	for _, id := range in.palette.BundleOrder {
-		fmt.Fprintf(&b, "- %s: %s\n", id, in.palette.Bundles[id].Description)
+		bundle := in.palette.Bundles[id]
+		fmt.Fprintf(&b, "- %s: %s\n  RuleIDs: %s\n  UnlockTools: %s\n", id, bundle.Description,
+			strings.Join(bundle.RuleIDs, ", "), strings.Join(bundle.UnlockTools, ", "))
 	}
 	b.WriteString("\nRule IDs:\n")
 	parents := map[string]bool{}

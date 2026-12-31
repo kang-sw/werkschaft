@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 func TestPrepareCatalogPartIDsMatchRenderedParts(t *testing.T) {
-	t.Parallel()
 	var palettes []*PreparePalette
 	registry := map[string]bool{}
 	for _, c := range prepareSessions() {
@@ -24,6 +24,20 @@ func TestPrepareCatalogPartIDsMatchRenderedParts(t *testing.T) {
 		s, key := c.open(t)
 		palettes = append(palettes, mustPreparePalette(t, s, key))
 		maps.Copy(registry, discoveryToolNames(readOnlyTools()))
+	}
+	// Sidecar rules belong to real hosted leads, outside the raw-board matrix.
+	for _, mode := range []wsflowmode.ModeID{wsflowmode.ModeWSFlow, wsflowmode.ModeVanilla} {
+		s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+		s.workflowModeSpec, _ = wsflowmode.Get(mode)
+		s.workflowModePending = false
+		rec, ok := f.records.RecordByReplyID(s.conversation)
+		if !ok {
+			t.Fatal("missing hosted lead record")
+		}
+		rec.BoardSidecarEnabled = true
+		f.records.Set(rec)
+		setPrepareConfig(t, s, f.hosted, wsconfig.ItemWorkflowWhiteboardEnabled, "on")
+		palettes = append(palettes, mustPreparePalette(t, s, f.hosted))
 	}
 	checkRule := func(owner, id string) {
 		if !slices.ContainsFunc(palettes, func(p *PreparePalette) bool { return p.hasRule(id) }) {
