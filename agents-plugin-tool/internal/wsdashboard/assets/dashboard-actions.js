@@ -24,7 +24,7 @@
     u = t.closest("[data-unwcon]");
     if (u) { wconsoles.splice(+u.getAttribute("data-unwcon"), 1); renderChips(); return; }
     u = t.closest("[data-remove-action]");
-    if (u && cchips && cchips.contains(u)) { removeStagedAction(u.getAttribute("data-remove-action")); return; }
+    if (u && rsbadges && rsbadges.contains(u)) { removeStagedAction(u.getAttribute("data-remove-action")); return; }
     u = t.closest("[data-unclose-request]");
     if (u) { removeCloseRequest(u.getAttribute("data-unclose-request")); return; }
     if (t.closest("[data-unvoice-input]")) { setVoiceInput(false); if (typeof ctext !== "undefined" && ctext && typeof ctext.focus === "function" && inlineEditor && inlineEditor()) ctext.focus(); return; }

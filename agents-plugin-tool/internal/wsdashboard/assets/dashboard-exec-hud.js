@@ -203,7 +203,7 @@
     xhBindGroup(xhGroup);
     if (window.ResizeObserver) {
       xhRo = new ResizeObserver(xhObserved);
-      [((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges")), $("ibadge"), $("sbadge"), $("bgbadge"), $("monbadge"), $("hbadge"), $("cronbadge"), $("ucmdbadge")].forEach(function (n) { if (n) xhRo.observe(n); });
+      [((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges")), $("ibadge"), $("sbadge"), $("bgbadge"), $("monbadge"), $("hbadge"), $("cronbadge"), $("ucmdbadge"), $("scbadge"), $("rsbadges")].forEach(function (n) { if (n) xhRo.observe(n); });
     }
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { xhResetWidths(); xhLayout(); });
     return xhGroup;
