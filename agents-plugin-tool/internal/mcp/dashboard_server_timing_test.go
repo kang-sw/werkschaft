@@ -21,12 +21,17 @@ func TestDashboardServerTimingBoardMemo(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("read: %v %v", ok, err)
 		}
-		if !strings.Contains(timing.String(), `desc="`+want+`"`) {
+		var boardMetric string
+		for _, metric := range strings.Split(timing.String(), ", ") {
+			if strings.HasPrefix(metric, "board;") {
+				boardMetric = metric
+			}
+		}
+		if !strings.HasSuffix(boardMetric, `;desc="`+want+`"`) {
 			t.Fatalf("want %s: %s", want, timing)
 		}
 	}
 	read("miss")
-	read("miss") // first render has no validated watch stamp
 	read("hit")
 	assets, err := wsdevassets.Open(filepath.Join("..", ".."))
 	if err != nil {
@@ -35,8 +40,8 @@ func TestDashboardServerTimingBoardMemo(t *testing.T) {
 	wsdevassets.Swap(assets)
 	t.Cleanup(func() { wsdevassets.Revert() })
 	read("miss")
-	read("miss")
 	read("hit")
 	wsdevassets.Swap(assets)
 	read("miss")
+	read("hit")
 }

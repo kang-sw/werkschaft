@@ -248,6 +248,7 @@ var WsDumpCollect = (function () {
       return { total: all.length, listed: list.length, suspectCount: failed, entries: list };
     });
     o.memory = guard(ctx, "memory", function () { var m = p.memory; return m ? { usedJSHeapSize: m.usedJSHeapSize, totalJSHeapSize: m.totalJSHeapSize, jsHeapSizeLimit: m.jsHeapSizeLimit } : null; });
+    o.imageRelay = guard(ctx, "imageRelay", function () { return typeof win.WsImageRelayState === "function" ? win.WsImageRelayState() : null; });
     o.jank = guard(ctx, "jank", function () { return win.WsJank && typeof win.WsJank.formatJSON === "function" ? JSON.parse(win.WsJank.formatJSON()) : null; });
     o.errors = ctx.errors;
     return o;

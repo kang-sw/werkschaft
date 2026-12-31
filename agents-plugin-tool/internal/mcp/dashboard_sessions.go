@@ -1021,6 +1021,7 @@ func (src *DashboardSessionSource) invalidateSession(reg wsdashboard.Registratio
 	// A nudge may follow a ticket move or an image write: the next history
 	// read looks again instead of waiting out the validation window.
 	src.ticketDirs.invalidate(reg.Project)
+	src.boards.invalidateTicketDirectoryStamp(reg.Project)
 	src.images.invalidateUnder(reg.Project)
 }
 

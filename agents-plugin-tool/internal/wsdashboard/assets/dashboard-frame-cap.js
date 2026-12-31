@@ -115,6 +115,7 @@
     frameCapBindExhaustion();
     var rec = { seen: ++frameCapClock, visible: null, surface: frameCapSurface(f) };
     frameCap.set(f, rec);
+    frameCapObserve();
     var ledger = frameLedger();
     if (ledger) {
       ledger.setFrameMounted(frameCapKey(f), true);
@@ -310,23 +311,33 @@
     if (n.matches("iframe.doc-frame")) frameCapMount(n);
     q("iframe.doc-frame", n).forEach(frameCapMount);
   }
+  // One observer per session, installed by the first tracked mount: boot hooks
+  // run only after an in-place swap, never at the page load. frameCapReset
+  // disconnects it, and the next mount or boot installs it again.
+  function frameCapObserve() {
+    if (!window.MutationObserver || frameCapChanges) return;
+    var changes = frameCapChanges = new MutationObserver(function (records) {
+      if (frameCapChanges !== changes) return;
+      var reclaim = false, removed = false;
+      records.forEach(function (r) {
+        if (r.type === "childList") {
+          Array.prototype.forEach.call(r.addedNodes, frameCapScan);
+          if (r.removedNodes.length) reclaim = removed = true;
+        } else reclaim = true;
+      });
+      // Rows can leave without unmountFrame. Release their image requests
+      // now, not at reclaim; a moved frame is connected again by delivery.
+      if (removed) frameCap.forEach(function (_, f) {
+        if (!f.isConnected && f.wbRelay) f.wbRelay.drop(f);
+      });
+      if (reclaim && (frameCap.size || frameCapParked.size)) frameCapSchedule();
+    });
+    frameCapChanges.observe(doc.body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ["data-docked", "data-active", "data-overview-live", "data-max", "data-has-panel-max", "hidden", "open", "aria-pressed"] });
+  }
   onSessionBoot(function () {
     q("iframe.doc-frame").forEach(frameCapMount);
-    if (window.MutationObserver && !frameCapChanges) {
-      var changes = frameCapChanges = new MutationObserver(function (records) {
-        if (frameCapChanges !== changes) return;
-        var reclaim = false;
-        records.forEach(function (r) {
-          if (r.type === "childList") {
-            Array.prototype.forEach.call(r.addedNodes, frameCapScan);
-            if (r.removedNodes.length) reclaim = true;
-          } else reclaim = true;
-        });
-        if (reclaim && (frameCap.size || frameCapParked.size)) frameCapSchedule();
-      });
-      frameCapChanges.observe(doc.body, { childList: true, subtree: true, attributes: true,
-        attributeFilter: ["data-docked", "data-active", "data-overview-live", "data-max", "data-has-panel-max", "hidden", "open", "aria-pressed"] });
-    }
+    frameCapObserve();
   });
   // Ledger reset releases leases before the cap's reset hook runs. Drop
   // paused candidates first so that release cannot restart outgoing mounts.

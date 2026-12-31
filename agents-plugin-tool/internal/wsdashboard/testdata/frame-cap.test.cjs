@@ -82,7 +82,7 @@ function harness(noIO = false, opts = {}) {
     takeRecords() { return []; }
     report(n, visible) { this.fn([{ target: n, isIntersecting: visible }]); }
   }
-  class MO { constructor(fn) { this.fn = fn; mutations.push(this); } observe() {} disconnect() {} }
+  class MO { constructor(fn) { this.fn = fn; mutations.push(this); } observe() {} disconnect() { this.disconnected = true; } }
   const c = { console, doc, document: doc, IntersectionObserver: noIO ? null : IO, MutationObserver: MO,
     requestAnimationFrame: fn => { raf.push(fn); return raf.length; }, cancelAnimationFrame: () => {},
     wsWritePhase: fn => fn(),
@@ -205,6 +205,19 @@ test('session boots reuse the page observer', () => {
   const h = harness();
   h.boots[0](); h.boots[0]();
   assert.equal(h.mutations.length, 1);
+});
+
+test('the first mount installs the observer without a boot, and again after reset', () => {
+  const h = harness();
+  assert.equal(h.mutations.length, 0, 'no mounted frame, no observer');
+  h.frame(); h.frame();
+  assert.equal(h.mutations.length, 1);
+  h.reset();
+  assert.equal(h.mutations[0].disconnected, true);
+  assert.equal(h.c.frameCapChanges, null);
+  h.frame(); h.boots[0]();
+  assert.equal(h.mutations.length, 2);
+  assert.equal(h.mutations[1].disconnected, undefined);
 });
 
 test('without IO, a real viewport entry remounts while ordinary scans stay blocked', () => {

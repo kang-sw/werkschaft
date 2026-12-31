@@ -394,6 +394,7 @@
   // Cards may have detached their bodies while taking the outgoing snapshot.
   // Include those frames and any superseded graft still awaiting promotion.
   function disposeDocFrames(outgoingFrames) {
+    pauseImageRelay();
     clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
     if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
     frameSizeFrame = 0;
@@ -490,6 +491,7 @@
     var selection = window.WsBoardSelection;
     if (!dispose && selection && selection.frameActive(f)) return;
     if (dispose && selection) selection.dispose(f);
+    if (f.wbRelay) f.wbRelay.drop(f);
     boardLandingRetire(f);
     if (dispose) {
       // Neither a graft reveal nor an eviction placeholder belongs to the

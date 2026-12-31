@@ -233,32 +233,170 @@
     try { path = decodeURIComponent(name.slice(pre.length).replace(/\+/g, " ")); } catch (x) { return ""; }
     return /\.(avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(path) ? href : "";
   }
-  // relayImage answers a topic-body frame's image request: the frame's
-  // opaque origin cannot load the protected image route, so this same-origin
-  // page fetches its file images, in-root and outside-root (the latter
-  // served only for a loopback viewer), then posts their bytes as a
-  // Blob to the frame. This is a security boundary between
-  // a body's scripts and this page's origin, and it stays narrow: only a
-  // message from one of this page's own body frames (docFrame), only a URL
-  // relayHref allows for that frame, only an answer that is an image, and
-  // only back to the frame that asked. It is never a generic fetch relay. A
-  // failed fetch (a LAN viewer's outside-root image, a missing file) answers
-  // nothing, and the frame keeps the path text.
+  // A generation owns only outstanding URLs. The three slots belong to the
+  // page: aborting a fetch cannot release its slot ahead of body settlement.
+  var RELAY_ACTIVE_LIMIT = 3, RELAY_QUEUE_LIMIT = 256, RELAY_SUBSCRIBER_LIMIT = 512;
+  var relayGeneration = 0, relayCurrent = null, relayActive = 0, relayAborts = 0, relayDrops = 0;
+  function relayPaused() { return swapSession.relayPaused || pageHidden(); }
+  window.WsImageRelayState = function () {
+    return { generation: relayGeneration, paused: !!relayPaused(), active: relayActive,
+      queued: relayCurrent ? relayCurrent.queue.size : 0, subscribers: relayCurrent ? relayCurrent.subscribers : 0,
+      aborts: relayAborts, drops: relayDrops };
+  };
+  // Allocate lazily. A swap can precede even the first image, so the
+  // admission gate lives on swapSession independently of this cleanup hook.
+  function resumeImageRelay() {
+    if (!relayCurrent) {
+      swapSession.cancelImages = pauseImageRelay;
+      relayCurrent = { controller: new AbortController(), jobs: new Map(), queue: new Set(), subscribers: 0 };
+    }
+    return relayCurrent;
+  }
+  function pauseImageRelay() {
+    var gen = relayCurrent;
+    if (!gen) return;
+    relayCurrent = null;
+    relayGeneration++;
+    gen.controller.abort();
+    gen.jobs.forEach(function (job) {
+      job.listeners.forEach(function (sub) { removeRelaySubscriber(sub, true); });
+    });
+    gen.jobs.clear();
+    gen.queue.clear();
+  }
+  var relayHidden = false;
+  doc.addEventListener("ws-page-visibility", function () {
+    if (pageHidden()) { relayHidden = true; pauseImageRelay(); return; }
+    if (!relayHidden) return;
+    relayHidden = false;
+    if (relayPaused()) return;
+    // A background tab can return without the shell's pauseDocFrames(false).
+    q("iframe.doc-frame[data-relay]").forEach(function (f) {
+      if (!f.wbParked && frameShown(f)) postDoc(f, { wbDoc: "size" });
+    });
+  });
+  function removeRelaySubscriber(sub, retry) {
+    var job = sub.job, f = sub.frame.deref();
+    job.listeners.delete(sub);
+    job.gen.subscribers--;
+    if (!f) return;
+    var owner = f.wbRelay;
+    owner.pending.delete(sub);
+    if (retry) { delete f.wbRelayAsked[sub.id]; return; }
+    // A sandbox can invent IDs indefinitely. Keep only a bounded history of
+    // terminal numeric IDs, separate from requests still awaiting a reply.
+    owner.done.add(sub.id);
+    if (owner.done.size > RELAY_SUBSCRIBER_LIMIT) {
+      var oldest = owner.done.values().next().value;
+      owner.done.delete(oldest);
+      delete f.wbRelayAsked[oldest];
+    }
+  }
+  function dropFrameRelays(f) {
+    f.wbRelay.pending.forEach(function (sub) {
+      var job = sub.job;
+      removeRelaySubscriber(sub, true);
+      if (job.listeners.size) return;
+      job.gen.queue.delete(job);
+      job.gen.jobs.delete(job.key);
+      if (job.abort) job.abort();
+    });
+  }
+  function relayOwner(sub) {
+    var f = sub.frame.deref(), win = sub.win.deref();
+    if (!f || !win || !f.isConnected || f.contentWindow !== win || frameWins.get(win) !== f ||
+        f.wbParked || f.hidden || !frameShown(f) || !(inBoard(f) || convoFrame(f) || routerFrame(f)) ||
+        !sub.docKey || f.getAttribute("data-doc-key") !== sub.docKey || f.getAttribute("data-doc") !== sub.docKey) return null;
+    return relayHref(f.getAttribute("data-relay") || "", sub.href) ? f : null;
+  }
+  async function fetchRelayImage(job, signal) {
+    var href = job.listeners.values().next().value.href;
+    var r = await fetch(href, { credentials: "same-origin", redirect: "error", signal: signal });
+    var type = (r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (signal.aborted || !r.ok || r.redirected || !/^image\/[a-z0-9.+-]+$/.test(type)) {
+      if (r.body) await r.body.cancel();
+      return null;
+    }
+    return r.blob();
+  }
+  function startRelayJob(job) {
+    var gen = job.gen, ctl = new AbortController();
+    job.abort = function () {
+      if (ctl.signal.aborted) return;
+      relayAborts++;
+      ctl.abort();
+    };
+    gen.controller.signal.addEventListener("abort", job.abort);
+    relayActive++;
+    function finish(blob, cancelled) {
+      gen.controller.signal.removeEventListener("abort", job.abort);
+      relayActive--;
+      // A last-subscriber eviction can also replace a URL in the same generation.
+      if (gen === relayCurrent && gen.jobs.get(job.key) === job) {
+        gen.jobs.delete(job.key);
+        job.listeners.forEach(function (sub) {
+          var f = !cancelled && !relayPaused() && relayOwner(sub);
+          if (f && blob) {
+            try { postDoc(f, { wbDoc: "img", id: sub.id, blob: blob }); }
+            catch (_) { f = null; }
+          }
+          removeRelaySubscriber(sub, !f);
+        });
+      }
+      drainImageRelay();
+    }
+    fetchRelayImage(job, ctl.signal).then(finish, function (error) {
+      finish(null, error && error.name === "AbortError");
+    });
+  }
+  function drainImageRelay() {
+    var gen = relayCurrent;
+    while (gen && gen === relayCurrent && relayActive < RELAY_ACTIVE_LIMIT && gen.queue.size && !relayPaused()) {
+      var job = gen.queue.values().next().value;
+      gen.queue.delete(job);
+      job.listeners.forEach(function (sub) {
+        if (!relayOwner(sub)) removeRelaySubscriber(sub, true);
+      });
+      if (job.listeners.size) startRelayJob(job);
+      else gen.jobs.delete(job.key);
+    }
+  }
+  // Every opaque-origin subscriber must own the URL independently, even
+  // when another document has already started fetching it.
   function relayImage(f, m) {
-    var href = relayHref(f.getAttribute("data-relay") || "", m.href), id = m.id;
-    if (!href || typeof id !== "number" || !window.fetch) return;
-    // A frame asks again when the host asks for its height, in case its
-    // first request went out before this listener; each frame element
-    // fetches each of its requests once.
-    var asked = f.wbRelayAsked || (f.wbRelayAsked = {});
+    var id = m.id, win = f.contentWindow;
+    if (!win || !window.fetch || !Number.isSafeInteger(id) || id < 0) return;
+    var sub = { frame: new WeakRef(f), win: new WeakRef(win), docKey: m.docKey, id: id, href: m.href };
+    if (!relayOwner(sub)) return;
+    // Moving an iframe can give the same element a new Window and a fresh
+    // sequence of request IDs before the old document's responses arrive.
+    var owner = f.wbRelay;
+    if (!owner || owner.win.deref() !== win || owner.docKey !== m.docKey) {
+      if (owner) dropFrameRelays(f);
+      owner = f.wbRelay = { win: sub.win, docKey: m.docKey, pending: new Set(), done: new Set(), drop: dropFrameRelays };
+      f.wbRelayAsked = Object.create(null);
+    }
+    var asked = f.wbRelayAsked;
+    if (relayPaused()) { owner.done.delete(id); delete asked[id]; relayDrops++; return; }
     if (asked[id]) return;
+    var gen = resumeImageRelay(), url = new URL(m.href, location.href);
+    var key = url.pathname + "?" + url.searchParams.toString(), job = gen.jobs.get(key);
+    if (gen.subscribers >= RELAY_SUBSCRIBER_LIMIT || (!job && gen.queue.size >= RELAY_QUEUE_LIMIT)) {
+      delete asked[id];
+      relayDrops++;
+      return;
+    }
+    if (!job) {
+      job = { gen: gen, key: key, listeners: new Set() };
+      gen.jobs.set(key, job);
+      gen.queue.add(job);
+    }
     asked[id] = true;
-    fetch(href, { credentials: "same-origin", redirect: "error" }).then(function (r) {
-      var type = (r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-      return r.ok && /^image\/[a-z0-9.+-]+$/.test(type) ? r.blob() : null;
-    }).then(function (b) {
-      if (b) postDoc(f, { wbDoc: "img", id: id, blob: b });
-    }, function () {});
+    sub.job = job;
+    owner.pending.add(sub);
+    job.listeners.add(sub);
+    gen.subscribers++;
+    drainImageRelay();
   }
   // A frame's height lands in the next frame callback, with every other
   // height reported meanwhile (applyFrameHeights): one host layout for a

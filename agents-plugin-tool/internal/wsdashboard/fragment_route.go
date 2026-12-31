@@ -224,19 +224,7 @@ func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	if !uncached {
 		d.cache.holdFor(src.key, held, pageHandoffHold)
 	}
-	view := *pr.view
-	view.Lang, view.LangPref, view.Theme = lang, pref, theme
-	// The shared render already set Git and rendered the regions, which
-	// depend on neither Worktrees, Holders nor LangPref.
-	view.Worktrees = d.worktrees != nil
-	view.Holders = d.holdersOffered()
-	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
-	compact := r.URL.Query().Get("compact") == "1"
-	page := sessionPageData{resolvedAssets: a, SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: compact, HideComposer: compact && r.URL.Query().Get("hide_composer") == "1", Companion: d.companion.current().config}
-	if d.offersTerminals(r) {
-		page.Terminal, _ = XtermAsset()
-	}
-	page.Kind = frameKindFor(snap, page)
+	page := d.switchFramePage(snap, r, a, *pr.view, lang, pref, theme)
 	timing.End("meta", metaStart, "")
 	return page, pr, 0
 }
@@ -259,7 +247,48 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	if err := ctx.Err(); err != nil {
 		return sessionPageData{}, pageRender{err: err}, http.StatusServiceUnavailable
 	}
-	src := d.sessionSwitchReadSourceContext(ctx, snap, a, replyID, lang, theme, timing, r.URL.Query().Get("copy") == "archive")
+	pages := d.fragmentReader(replyID, lang, r.URL.Query().Get("copy") == "archive").switchReader(timing)
+	src := d.switchReadSourceForReader(ctx, snap, a, replyID, theme, timing, pages)
+	if pages.coldID == "" {
+		src.fragment = pages.index
+	}
+	if kind := r.URL.Query().Get("kind"); kind != "" && r.URL.Query().Get("regions") != "tree" {
+		for {
+			err := src.admitFragment()
+			var view SessionView
+			var ok bool
+			if err == nil {
+				started := timing.Start()
+				view, ok, err = pages.readSessionFrameContext(ctx, replyID)
+				timing.End("meta", started, "")
+			}
+			if err := ctx.Err(); err != nil {
+				return sessionPageData{}, pageRender{err: err}, http.StatusServiceUnavailable
+			}
+			// Read failures can also belong to a replaced registration.
+			if !src.fragmentCurrent() {
+				continue
+			}
+			if err != nil {
+				return sessionPageData{}, pageRender{err: err}, http.StatusServiceUnavailable
+			}
+			if !ok {
+				return sessionPageData{}, pageRender{}, http.StatusNotFound
+			}
+			started := timing.Start()
+			page := d.switchFramePage(snap, r, a, view, lang, pref, theme)
+			timing.End("meta", started, "")
+			if !src.fragmentCurrent() {
+				continue
+			}
+			if page.Kind != kind {
+				// The handler uses the existing no-store conflict envelope.
+				// Never publish a metadata-only view into the page cache.
+				return page, pageRender{}, 0
+			}
+			break
+		}
+	}
 	var held *sharedPage
 	var pr pageRender
 	if src.fragment == nil {
@@ -288,10 +317,15 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	if held != nil {
 		d.cache.holdFor(src.key, held, pageHandoffHold)
 	}
-	view := *pr.view
+	page := d.switchFramePage(snap, r, a, *pr.view, lang, pref, theme)
+	timing.End("meta", metaStart, "")
+	return page, pr, 0
+}
+
+// switchFramePage decorates both metadata-only and fully rendered frame views
+// with the same request capabilities and captured assets before hashing them.
+func (d *Daemon) switchFramePage(snap *wsdevassets.Snapshot, r *http.Request, a *dashboardAssets, view SessionView, lang, pref, theme string) sessionPageData {
 	view.Lang, view.LangPref, view.Theme = lang, pref, theme
-	// The shared render already set Git and rendered the regions, which
-	// depend on neither Worktrees, Holders nor LangPref.
 	view.Worktrees = d.worktrees != nil
 	view.Holders = d.holdersOffered()
 	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
@@ -301,8 +335,7 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 		page.Terminal, _ = XtermAsset()
 	}
 	page.Kind = frameKindFor(snap, page)
-	timing.End("meta", metaStart, "")
-	return page, pr, 0
+	return page
 }
 
 // frameKind names what a framed session page holds outside its regions,

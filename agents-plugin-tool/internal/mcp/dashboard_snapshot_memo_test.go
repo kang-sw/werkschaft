@@ -44,9 +44,7 @@ func TestDashboardBoardSnapshotSwapBeforeStore(t *testing.T) {
 func TestDashboardBoardSnapshotUnchangedMemo(t *testing.T) {
 	snapshotMemoRoot(t)
 	_, src, reg, _ := hydrationFixture(t)
-	for i := 0; i < 2; i++ {
-		readPageOK(t, src, reg)
-	}
+	readPageOK(t, src, reg)
 	before := boardRenders(src)
 	readPageOK(t, src, reg)
 	if boardRenders(src) != before {

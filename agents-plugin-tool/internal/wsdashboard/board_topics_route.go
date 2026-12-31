@@ -40,6 +40,7 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 	theme := requestTheme(r)
 	timing.End("theme", themeStart, "")
 	src := d.sessionPageSourceWith(replyID, lang, theme, false, timing)
+	src.onDemand = true
 	page := d.cache.acquire(src.key, timing)
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)

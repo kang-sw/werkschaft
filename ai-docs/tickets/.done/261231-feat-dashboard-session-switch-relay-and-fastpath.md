@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 531e5695e96897c1
 sage-review-completeness-reviewed: 531e5695e96897c1
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Dashboard Image-Heavy Session Switch Latency: Async Image Relay Cancellation, Concurrency Isolation, and Server Switch Fast-Path
@@ -144,6 +145,16 @@ Prevent outgoing or bursty `<ws:view>` / panel image relay fetches from starving
   2. Verify aborted old requests settle cleanly and incoming session's `/fragment` completes without waiting behind held old image requests.
   3. On an image-heavy incoming session with duplicate URLs across multiple mounted frames, assert concurrent in-flight `/image` fetches never exceed **3**, duplicate URLs coalesce to a single network fetch, stale-generation completions are ignored, and a surviving frame's cancelled request can retry.
 
+### Result (dff4ce25a5) - 2026-12-31
+
+The browser pauses image admission when the frame accepts a swap, before saving the outgoing draft. Three page-wide slots cover each fetch through body settlement. Outstanding URLs share work only within one generation and each frame must authorize the URL. Unmount removes subscribers, and visibility changes let connected frames retry. The frontend dump reports queue, drop, abort and active counts. The page allows at most 256 queued URLs and 512 subscribers. Each frame retains up to 512 completed numeric IDs. T0 preserves the document protocol and session epoch during draft writes.
+
+The isolated browser proxy forwards fixture credentials and holds successful PNG responses after eight bytes. A real rail click produced three aborted body reads, zero new outgoing requests after acceptance and HTTP 200 in the same document while the old gate remained closed. Seven incoming images decoded from six requests at a peak of three. The same frame retried after visibility resumed and ignored the stale completion.
+
+Review found that direct row and board frame removal bypassed explicit teardown. The frame cap now starts its existing observer on first mount and after swaps. This also enables its insertion scans and reclaim scheduling before the first swap. The browser reproduced the missed initial cleanup and now confirms that direct removal cancels two unshared requests while the panel decodes the shared response.
+
+All 60 focused Node tests and five targeted Go/browser checks passed. The two changed checks also passed ten runs under the race detector. The frontend build, tracked diff, package assets and frontend verification passed with three skips. The additional diagnostic `TestSessionSwapBrowser` failed at `session-swap.browser.cjs:335` with the same counts (105, 107, 107) on both a54477a175 and d8655e93e9. The lead confirmed that existing failure is tracked by `261227-research-browser-red-leftovers` and the allow-list remains unchanged. The four independent reviewers cleared the repair in round two.
+
 ---
 
 ### Phase 2: Server Switch Fast-Path — Cold Double-MISS Fix, Early Kind 409 Check, and On-Demand Topics Hydration
@@ -188,3 +199,15 @@ Eliminate unnecessary server-side cold re-renders, full-page builds wasted befor
   2. **Early `kind` 409:** Verify a mismatched `kind` query returns HTTP 409 with target `kind` without invoking whiteboard/conversation HTML rendering, while skipping early extraction for an absent `kind` guard and preserving `regions=tree`, front-door `404`/`503`/admission/access/asset checks, adapter-freshness/saved-history accuracy, and post-render drift recheck. Cover the confirmed boundary explicitly: a guarded mismatch returns 409 without calling `ReadPage`, while a subsequent full-frame reload reports absence/errors injected only inside `ReadPage`.
   3. **On-demand `/board/topics` cadence:** Verify an on-demand `/board/topics` refresh right after a prior render does not wait on `sseMinInterval=250 ms`, coalesces concurrent callers via singleflight, and leaves SSE push cadence throttling unchanged.
 - Re-run Phase 1's `//go:build browser` switch regression suite and targeted `./internal/wsdashboard` + `./internal/mcp` `-race` suites to verify end-to-end cleanliness.
+
+### Result (1c45608d8031) - 2026-12-31
+
+The classic board memo takes canonical stamps for images alone and for images with ticket directories before rendering. The second candidate covers waiting-only references that the projected metadata omits. The memo reuses board and topic output only when the observed paths match the selected candidate. The outer page keeps its invalid cold stamp. Its next refresh can reuse the inner board, including watches for offscreen images.
+
+The first full MCP run exposed stale badges immediately after a ticket move. Authoritative session refreshes now detach the project's cached ticket directory metadata. The next ticket read checks directory stats before reuse, without enumerating tickets or resetting the shared image watch cache. Tests cover moves after a warm hit and during rendering, including concurrent invalidation.
+
+Guarded fragment requests compare shared frame metadata after admission and access checks. A mismatch returns 409 before rendering. Errors visible only to `ReadPage` surface on the full reload per (10831). Matching requests retain the final drift check. HTTP topic hydration skips the push interval only when it starts the shared refresh. SSE keeps its 250 ms cadence. These changes are T0.
+
+Under the race detector, 50 dashboard and 24 MCP tests passed. All 60 focused Node checks, five browser checks and ten repeated browser race checks passed. The build, asset check, frontend verification and five static checks passed with three frontend skips. The full dashboard suite passed 4,898 tests and skipped eight. The full MCP suite passed 4,093 tests, including the ticket-move regression, skipped 16 and failed three. All three failures reproduced on a54477a175 and the lead accepted them as existing issues. The two catalog checks disagree with the opt-in `fs.pipe` inventory and alias, and the stale-turn fixture times out awaiting a foreign holder's status.
+
+Four independent reviewers checked the integrated range `a54477a175..1c45608d8031` and recorded clean receipts. Fit review noted unused switch reader wrappers, directory stats outside the file I/O counters, and the relay's dependency on the bundled swap script. No Critical or Important findings remain.

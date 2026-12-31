@@ -684,11 +684,9 @@ func TestDashboardBoardMemoKeysEveryBoardInput(t *testing.T) {
 	mustWrite(t, f.root, "shots/a.png", "v1")
 	f.update(t, `<wb:topic name="t" tickets="261101-feat-ready-one"><wb:body>![shot](shots/a.png)</wb:body><wb:add class="technical"><wb:title>q one</wb:title></wb:add></wb:topic>`)
 
-	// settle reads until the memo holds a verified render, then expects the
-	// next read to reuse it.
+	// A single read publishes a verified render, and the next read reuses it.
 	settle := func(step string) wsdashboard.PageContent {
 		t.Helper()
-		readPageOK(t, src, reg)
 		readPageOK(t, src, reg)
 		before := boardRenders(src)
 		page := readPageOK(t, src, reg)
@@ -877,7 +875,6 @@ func TestDashboardBoardMemoTracksDevAssetGenerations(t *testing.T) {
 	}
 	wsdevassets.Swap(root)
 	t.Cleanup(func() { wsdevassets.Revert() })
-	readPageOK(t, src, reg)
 	readPageOK(t, src, reg)
 	before := boardRenders(src)
 	readPageOK(t, src, reg)
