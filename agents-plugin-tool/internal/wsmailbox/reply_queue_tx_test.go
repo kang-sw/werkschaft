@@ -102,6 +102,7 @@ func TestReplyQueueTxMergesEntriesAndQueuesEitherOrder(t *testing.T) {
 		entries := rqSeedEntries()
 		target := entries["target"]
 		target.Contacts["id:peernew"] = Contact{LastExchange: "2026-12-23T09:15:00Z"}
+		target.Cwd = "/edited"
 		entries["target"] = target
 		return entries
 	}
@@ -129,8 +130,36 @@ func TestReplyQueueTxMergesEntriesAndQueuesEitherOrder(t *testing.T) {
 			*queues = AppendQueue(*queues, "target", Envelope{Content: "from-queue"})
 			return tx.Enqueue("", "peerok", Envelope{Content: "to-peer"}, nil)
 		},
+		// Targeted entries and queues are adopted even if generic access
+		// occurs inside the edit callback, before its final in-place write.
+		"targeted-then-generic": func(tx *Tx) error {
+			if err := tx.Enqueue("", "target", Envelope{Content: "from-queue"}, nil); err != nil {
+				return err
+			}
+			tx.EditReplyEntry("target", replyReapNow, func(entry *ReplyEntry) {
+				entry.Contacts["id:peernew"] = Contact{LastExchange: "before-adoption"}
+				reply := tx.Reply()
+				reply.Queues["target"] = append(reply.Queues["target"], Envelope{Content: "from-reply"})
+				entry.Contacts["id:peernew"] = Contact{LastExchange: "2026-12-23T09:15:00Z"}
+				entry.Cwd = "/edited"
+			})
+			return tx.Enqueue("", "peerok", Envelope{Content: "to-peer"}, nil)
+		},
+		"generic-then-targeted": func(tx *Tx) error {
+			reply := tx.Reply()
+			reply.Entries["target"].Contacts["id:peernew"] = Contact{LastExchange: "before-targeted"}
+			reply.Queues["target"] = append(reply.Queues["target"], Envelope{Content: "from-reply"})
+			tx.EditReplyEntry("target", replyReapNow, func(entry *ReplyEntry) {
+				entry.Contacts["id:peernew"] = Contact{LastExchange: "2026-12-23T09:15:00Z"}
+				entry.Cwd = "/edited"
+			})
+			_, queues, _ := tx.queue("", "target")
+			*queues = AppendQueue(*queues, "target", Envelope{Content: "from-queue"})
+			return tx.Enqueue("", "peerok", Envelope{Content: "to-peer"}, nil)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			replyEntryTxClock(t, replyReapNow)
 			f := newMemFixture(t)
 			f.open()
 			store := f.paths.Store()
@@ -146,7 +175,7 @@ func TestReplyQueueTxMergesEntriesAndQueuesEitherOrder(t *testing.T) {
 				t.Fatalf("merged entries = %+v; want entry edit kept", full.Entries)
 			}
 			wantTarget := "seed,from-queue,from-reply"
-			if name == "reply-first" {
+			if name == "reply-first" || name == "generic-then-targeted" {
 				wantTarget = "seed,from-reply,from-queue"
 			}
 			if got := contents(full.Queues["target"]); got != wantTarget {
