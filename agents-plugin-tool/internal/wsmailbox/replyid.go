@@ -90,9 +90,9 @@ func SortedContacts(contacts map[string]Contact) []ContactRecord {
 // RecordContact upserts address into e.Contacts and trims the history to
 // the MaxContacts most recent entries.
 //
-// The map is replaced, never written in place: the memory store shares an
-// entry's Contacts map between its committed state and a transaction's
-// working copy (memstore.go), so an in-place write would leak into both.
+// The map is replaced before writing so earlier copies of this entry keep
+// their contact history. Transactions separately clone Contacts before
+// handing an entry to a mutable callback.
 func (e *ReplyEntry) RecordContact(address string, c Contact) {
 	contacts := make(map[string]Contact, len(e.Contacts)+1)
 	maps.Copy(contacts, e.Contacts)

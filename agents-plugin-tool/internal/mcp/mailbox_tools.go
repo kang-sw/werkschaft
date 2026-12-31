@@ -286,7 +286,7 @@ func (s *Server) enqueueMailboxCopy(sessionKey string, entry sessionEntry, sende
 			envelope.From, envelope.ReplyTo = from, replyTo
 			return nil
 		}
-		s.publishReplyEntry(tx.Reply(), sessionKey, entry.root, sender.ownNamed, entry.companionRole != "", contact)
+		s.publishReplyEntry(tx, sessionKey, entry.root, sender.ownNamed, entry.companionRole != "", contact)
 		if route.final != "" {
 			hold = s.collectionMail(sessionKey, route.final)
 		}
@@ -424,7 +424,6 @@ func (s *Server) claimMail(sessionKey string, entry sessionEntry, automatic bool
 				}
 			}
 		}
-		reply := tx.Reply()
 		queued, _ := tx.ClaimQueue("", replyID, automatic)
 		drained = append(drained, queued...)
 		if len(drained) == 0 {
@@ -450,7 +449,7 @@ func (s *Server) claimMail(sessionKey string, entry sessionEntry, automatic bool
 			contacts = append(contacts, mailboxContactInTx(tx, paths, handle, entry.root))
 		}
 		if len(contacts) > 0 {
-			s.publishReplyEntry(reply, sessionKey, entry.root, ownNamed, entry.companionRole != "", contacts...)
+			s.publishReplyEntry(tx, sessionKey, entry.root, ownNamed, entry.companionRole != "", contacts...)
 		}
 
 		// One received history entry per message, in the order recv

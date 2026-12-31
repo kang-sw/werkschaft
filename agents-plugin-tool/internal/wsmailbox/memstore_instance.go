@@ -191,6 +191,7 @@ func (in *instance) nextStamp(at time.Time) time.Time {
 
 func (in *instance) update(op string, fn func(*Tx) error) ([]string, error) {
 	tx := &Tx{in: in, named: map[string]*StoreFile{}, history: map[string][]HistoryEntry{}, listening: map[string]*ListeningMarker{}}
+	defer tx.clearReplyEdits()
 	if err := fn(tx); err != nil {
 		return nil, err
 	}
@@ -199,8 +200,11 @@ func (in *instance) update(op string, fn func(*Tx) error) ([]string, error) {
 		if err := in.ring.append(rec); err != nil {
 			return nil, err
 		}
+		tx.installReplyExpiry()
 		in.st.apply(rec)
 		in.maybeRotate()
+	} else {
+		tx.installReplyExpiry()
 	}
 	tx.commitHolds()
 	return changed, nil
@@ -226,20 +230,25 @@ func (tx *Tx) record(op string) (*record, []string) {
 	}
 	if tx.reply != nil {
 		normalizeQueues(tx.reply.Queues)
-		if d := diffReply(tx.in.st.Reply, *tx.reply); d != nil {
+		if d := tx.diffFullReply(); d != nil {
 			rec.Reply = d
 			if len(d.Queues) > 0 {
 				changed = append(changed, tx.in.replyPath)
 			}
 		}
-	} else if tx.replyQueuesStaged {
-		// Queue-only transaction: commit a queues-only delta in the same
-		// ring record shape (replyDelta with no entries), never a diff
-		// against an empty Entries map (which would delete every entry).
-		normalizeQueues(tx.replyQueues)
-		if queues := diffQueues(tx.in.st.Reply.Queues, tx.replyQueues); queues != nil {
-			rec.Reply = &replyDelta{Queues: queues}
-			changed = append(changed, tx.in.replyPath)
+	} else {
+		// Targeted entries and queue-only edits use the existing delta
+		// shape, without comparing a partial registry via diffReply.
+		d := &replyDelta{Entries: tx.diffReplyEntries()}
+		if tx.replyQueuesStaged {
+			normalizeQueues(tx.replyQueues)
+			d.Queues = diffQueues(tx.in.st.Reply.Queues, tx.replyQueues)
+		}
+		if d.Entries != nil || d.Queues != nil {
+			rec.Reply = d
+			if len(d.Queues) > 0 {
+				changed = append(changed, tx.in.replyPath)
+			}
 		}
 	}
 	if len(tx.history) > 0 {
@@ -428,8 +437,17 @@ func entryEqual(a, b ReplyEntry) bool {
 }
 
 func diffReply(before, after ReplyStore) *replyDelta {
+	return diffReplyWithExpiry(before, after, nil)
+}
+
+// diffReplyWithExpiry optionally folds the final view into a scanned expiry
+// bound during the existing diff traversal. Legacy imports use diffReply.
+func diffReplyWithExpiry(before, after ReplyStore, expiry *state) *replyDelta {
 	d := &replyDelta{Queues: diffQueues(before.Queues, after.Queues)}
 	for id, e := range after.Entries {
+		if expiry != nil {
+			expiry.lowerReplyExpiryEntry(e, len(after.Queues[id]))
+		}
 		if b, ok := before.Entries[id]; !ok || !entryEqual(b, e) {
 			if d.Entries == nil {
 				d.Entries = map[string]*ReplyEntry{}

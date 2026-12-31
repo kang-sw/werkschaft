@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: b8d0866d22a3ec7b
 sage-review-completeness-reviewed: b8d0866d22a3ec7b
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Canary #135 Track B #1: Eliminate wsmailbox Write-Root cloneReplyEntries Full Clones (T0)
@@ -103,3 +104,79 @@ Implement Root A (`claimMail` deferred reply access), Root C (internal targeted 
   3. Migration reserve/release/transfer/clear queue-only parity (witness/receipt serialization, ordering, prefix recovery, holds, capacity/guard charges, idempotent recovery, rollback).
 - Run targeted `-race` tests for concurrent explicit/automatic `claimMail`, concurrent send/publish with targeted entry mutation, and migration transactions.
 - Add matched before/after `go test -bench -benchmem` benchmarks (`N=0` new empty-registry case and `N=2000` matching the existing fixed fixture in `wsmailbox/idle_churn_test.go`; include actual transaction commits rather than only the existing discarded queue-staging benchmark) separating empty claim, senderless-system-only claim, contact-bearing claim, single-entry publish/send, and migration queue-only transactions, reporting B/op and allocs/op deltas directly.
+
+### Result (ac6ecaab4210) - 2027-01-01
+
+Empty and senderless claims stage queues without copying reply entries. Claims with contacts, sends and publication use `Tx.EditReplyEntry` and `Tx.ReplyPeer` under the existing update lock. Reserve, release, transfer and receipt clearing use the staged queue view. Generic `Tx.Reply()` and `WithReplyLock` keep their private copies.
+
+- (10921) Caller and peer expiry use the publication clock and staged queues, including an emptied queue whose entry had been protected.
+- (10922) Expiry deletions share the ring record with entry and queue edits. After a due scan, a successful update installs the refreshed bound even if it needs no append. Append failure leaves committed state untouched, and rotation can replace the bound.
+- (10923) Generic reply access adopts staged edits. Subsequent targeted edits use the generic view.
+- T0 against `v0.57.1` (`60208b08d968`). All eight persisted struct definitions checked, plus `ring.go`, `legacy.go` and `migration_prefix.go`, match the tag. No wire or storage format changes, compatibility table update or test baseline changes.
+
+**Verification**
+
+- 141 tests, 94 subtests passed, no skips or warnings (exec_immodest-opposing-likely, 35.860s)
+
+  ```sh
+  env -u GOTMPDIR go test -count=1 -json ./internal/wsmailbox
+  ```
+- 130 test runs, 310 subtest runs, passed, zero warnings or skips (exec_stowaway-slapstick-matter, 2.145s)
+
+  ```sh
+  env -u GOTMPDIR GOMAXPROCS=2 go test -race -count=5 -json -run '^(TestReplyEntryTx.*|TestReplyQueue.*|TestReplyLoadEntryConcurrentWithQueueWrites|TestMemStoreInPlaceContactWritePersists|TestMigration.*|TestAdmitOnceMoveReservationAndRecoveredPrefix|TestQueueHolds.*)$' ./internal/wsmailbox
+  ```
+- 228/228 tests and 267 subtests passed, no skips or warnings (exec_koala-kilometer-basics, 65.358s)
+
+  ```sh
+  sel=$(sed -nE 's/^func (Test[[:alnum:]_]+)\(.*/\1/p' internal/mcp/{mailbox*,lead_mail,lead_mail_peek,session_mail_access,session_migration_capacity,session_migration_receipt,session_migration_downgrade,hosted_login,hosted_ring,do_tool,return_shape_struct,dashboard_reply_entry,dashboard_mailbox_memo,dashboard_read_cache}_test.go | sort -u | paste -sd '|' -)
+  env -u GOTMPDIR go test -count=1 -json -run "^($sel)$" ./internal/mcp
+  ```
+- 55 test runs and 35 subtest runs passed, no skips, warnings or races (exec_fretted-placidly-rewind, 93.571s)
+
+  ```sh
+  env -u GOTMPDIR GOMAXPROCS=2 go test -race -count=5 -json -run '^(TestMailboxWrite.*|TestMailboxRecvConcurrentCallsNeverDoubleDeliver|TestSessionAccessMailKeepsOneClaimOwnerAcrossEntryModes|TestSessionMigrationReceiptReplayFIFO|TestSessionMigrationTransferHoldsAndRollback)$' ./internal/mcp
+  ```
+- 3/3 guards passed across 2 packages, no skips or warnings (exec_salon-estrogen-casket, 3.831s and 6.157s)
+
+  ```sh
+  env -u GOTMPDIR go test -count=1 -json -run '^(TestCommonCodeHasNoHarnessNameBranch|TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wsagent ./internal/wstestutil
+  ```
+- 18 cases × 3 samples × 10 iterations per revision, 54/54 measurements each passed with no skips or warnings (exec_obituary-gift-luxury, exec_robust-actress-visor)
+
+  ```sh
+  env -u GOTMPDIR go test -count=3 -run '^$' -bench '^BenchmarkMailboxWriteRoots$' -benchmem -benchtime=10x ./internal/mcp
+  ```
+
+The Go commands ran from `agents-plugin-tool` in local non-exclusive slots with isolated temporary homes and the existing Go caches. `gofmt -l` and `git diff --check` were clean. The tests cover generic and targeted access in both orders, publication parity, expiry bounds, callback and append failures, restart and replay, receipt and witness recovery, queue holds, capacity and concurrent claims.
+
+All four independent read-only reviewers recorded clean receipts for `fa79b5527745..ac6ecaab4210` at the uncapped large tier. Correctness, test and performance had no findings. Fit raised three optional maintenance items. No escalation was requested.
+
+Fit minors only. Clarify the reference role of `ReapReplyEntries` (`replyid.go:233`), consider extracting the two expiry-bound fields from the temporary `state` values (`reply_expiry.go:94`, `reply_entry_tx.go:108`), and update comments on staged expiry and transaction publication (`reply_expiry.go:8`, `mailbox_runtime.go:494`).
+
+**Benchmarks**
+
+The same benchmark ran at `3f93713e7520` and `ac6ecaab4210` on an Apple M3 Max. Each cell shows the median for three samples of ten calls. Setup and validation were outside the timer. Each modifying call appended one real record. The empty claim correctly committed no record. The larger fixture had 2,000 entries, 8,016 contacts and one queued envelope.
+
+| N | Operation | ns/op before → after | B/op before → after | Δ B/op | allocs/op before → after | Δ allocs/op |
+|---:|---|---:|---:|---:|---:|---:|
+| 0 | claim empty | 7975 → 9008 | 2352 → 2336 | -16 | 40 → 38 | -2 |
+| 0 | claim senderless | 14521 → 16733 | 5224 → 5192 | -32 | 68 → 66 | -2 |
+| 0 | claim contact | 19092 → 24871 | 9062 → 8582 | -480 | 95 → 94 | -1 |
+| 0 | publish | 1722408 → 1680008 | 39228 → 38500 | -728 | 410 → 407 | -3 |
+| 0 | send | 20333 → 20858 | 9113 → 8633 | -480 | 96 → 95 | -1 |
+| 0 | migration reserve | 15825 → 12537 | 5886 → 5854 | -32 | 56 → 54 | -2 |
+| 0 | migration transfer | 15687 → 19463 | 6816 → 6784 | -32 | 68 → 66 | -2 |
+| 0 | migration clear | 13746 → 15175 | 4128 → 4096 | -32 | 57 → 55 | -2 |
+| 0 | migration release | 13975 → 12925 | 3552 → 3520 | -32 | 47 → 45 | -2 |
+| 2000 | claim empty | 812846 → 16608 | 1741023 → 2613 | -1738410 | 6051 → 38 | -6013 |
+| 2000 | claim senderless | 740575 → 223837 | 1744196 → 5920 | -1738276 | 6080 → 68 | -6012 |
+| 2000 | claim contact | 915617 → 110525 | 2113756 → 378060 | -1735696 | 6159 → 153 | -6006 |
+| 2000 | publish | 2979708 → 2167221 | 2141585 → 407123 | -1734462 | 6473 → 467 | -6006 |
+| 2000 | send | 1064083 → 83696 | 2113795 → 378118 | -1735677 | 6159 → 153 | -6006 |
+| 2000 | migration reserve | 769129 → 38729 | 1743844 → 5436 | -1738408 | 6067 → 54 | -6013 |
+| 2000 | migration transfer | 722683 → 58571 | 1743887 → 5248 | -1738639 | 6078 → 65 | -6013 |
+| 2000 | migration clear | 636487 → 38279 | 1742504 → 4096 | -1738408 | 6068 → 55 | -6013 |
+| 2000 | migration release | 683596 → 42996 | 1742059 → 3520 | -1738539 | 6058 → 45 | -6013 |
+
+At N=2000 each operation saved 6,006–6,013 allocations and 1,734,462–1,738,639 bytes. Entry changes still copy the outer entries map during apply. N=0 saved one to three allocations. Timing varied on the shared host and six of the nine N=0 medians increased.

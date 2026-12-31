@@ -481,8 +481,8 @@ func mailboxContactWith(paths wsmailbox.Paths, address, root string, presence fu
 func (s *Server) publishReplyID(callerSessionKey, root, ownNamed string, contacts ...mailboxContact) (string, error) {
 	var replyID string
 	caller, _ := s.sessions.lookup(callerSessionKey)
-	err := s.mailboxPaths().Store().WithReplyLock(func(store *wsmailbox.ReplyStore) error {
-		replyID = s.publishReplyEntry(store, callerSessionKey, root, ownNamed, caller.companionRole != "", contacts...)
+	err := s.mailboxPaths().Store().Update("reply", func(tx *wsmailbox.Tx) error {
+		replyID = s.publishReplyEntry(tx, callerSessionKey, root, ownNamed, caller.companionRole != "", contacts...)
 		return nil
 	})
 	if err != nil {
@@ -492,42 +492,41 @@ func (s *Server) publishReplyID(callerSessionKey, root, ownNamed string, contact
 }
 
 // publishReplyEntry is publishReplyID's change to store, for a caller that
-// makes it inside a larger mailbox transaction (a send, a recv). It reaps
-// expired entries (wsmailbox.ReapReplyEntries) in the same change.
-func (s *Server) publishReplyEntry(store *wsmailbox.ReplyStore, callerSessionKey, root, ownNamed string, hidden bool, contacts ...mailboxContact) string {
+// makes it inside a larger mailbox transaction (a send, a recv). It stages
+// the caller entry and expired entries in the same change.
+func (s *Server) publishReplyEntry(tx *wsmailbox.Tx, callerSessionKey, root, ownNamed string, hidden bool, contacts ...mailboxContact) string {
 	replyID := s.mailboxReplyID(callerSessionKey)
 	nowStr := mailboxNowString()
 	harness := s.currentHarness()
-	wsmailbox.ReapReplyEntries(store, mailboxNow())
-	entry := store.Entries[replyID]
-	entry.LastSeen = nowStr
-	if hidden {
-		entry.Hidden = true
-	}
-	// A caller that does not know its harness (the dashboard daemon
-	// claiming mail for a session it hosts) keeps the recorded one.
-	if harness != "" {
-		entry.Harness = harness
-	}
-	entry.Cwd = root
-	for _, c := range contacts {
-		if c.Address == "" || c.Address == wsmailbox.ReplyIDPrefix+replyID || (ownNamed != "" && c.Address == ownNamed) {
-			continue
+	now := mailboxNow()
+	tx.EditReplyEntry(replyID, now, func(entry *wsmailbox.ReplyEntry) {
+		entry.LastSeen = nowStr
+		if hidden {
+			entry.Hidden = true
 		}
-		if peerID, ok := strings.CutPrefix(c.Address, wsmailbox.ReplyIDPrefix); ok {
-			if s.sessions.isCompanionReplyID(peerID) || store.Entries[peerID].Hidden {
+		// A caller that does not know its harness (the dashboard daemon
+		// claiming mail for a session it hosts) keeps the recorded one.
+		if harness != "" {
+			entry.Harness = harness
+		}
+		entry.Cwd = root
+		for _, c := range contacts {
+			if c.Address == "" || c.Address == wsmailbox.ReplyIDPrefix+replyID || (ownNamed != "" && c.Address == ownNamed) {
 				continue
 			}
-		}
-		rec := wsmailbox.Contact{LastExchange: nowStr, Harness: c.Harness, Cwd: c.Cwd}
-		if peerID, ok := strings.CutPrefix(c.Address, wsmailbox.ReplyIDPrefix); ok {
-			if peer, found := store.Entries[peerID]; found {
-				rec.Harness, rec.Cwd = peer.Harness, peer.Cwd
+			rec := wsmailbox.Contact{LastExchange: nowStr, Harness: c.Harness, Cwd: c.Cwd}
+			if peerID, ok := strings.CutPrefix(c.Address, wsmailbox.ReplyIDPrefix); ok {
+				peer, found := tx.ReplyPeer(peerID, now)
+				if s.sessions.isCompanionReplyID(peerID) || peer.Hidden {
+					continue
+				}
+				if found {
+					rec.Harness, rec.Cwd = peer.Harness, peer.Cwd
+				}
 			}
+			entry.RecordContact(c.Address, rec)
 		}
-		entry.RecordContact(c.Address, rec)
-	}
-	store.Entries[replyID] = entry
+	})
 	return replyID
 }
 

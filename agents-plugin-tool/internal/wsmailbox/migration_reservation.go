@@ -123,9 +123,9 @@ func (s Store) CheckMoveMail(src string, claimed int) error {
 // A committed batch owns the claims. When an old writer independently
 // added destination mail after admission, leave that suffix separate.
 // It cannot justify a new admission or a larger source batch.
-func (q moveQueues) capacity(reply *ReplyStore, op, src, dst string, claimed int) (int, error) {
-	batch := len(reply.Queues[migrationBatch+op])
-	if len(reply.Queues[migrationReceiptPrefix+op]) != 0 {
+func (q moveQueues) capacity(queues map[string][]Envelope, op, src, dst string, claimed int) (int, error) {
+	batch := len(queues[migrationBatch+op])
+	if len(queues[migrationReceiptPrefix+op]) != 0 {
 		claimed = 0
 	}
 	remaining := MaxQueueLen - q.count - batch
@@ -135,10 +135,10 @@ func (q moveQueues) capacity(reply *ReplyStore, op, src, dst string, claimed int
 	if claimed <= remaining {
 		return remaining - claimed, nil
 	}
-	witness := reply.Queues[migrationAdmission+src]
+	witness := queues[migrationAdmission+src]
 	admitted := batch > 0 || len(witness) == 1 && witness[0] == admissionWitness(op, claimed)
 	extra := claimed - remaining
-	if admitted && extra <= min(MaxQueueLen, queueSize(reply.Queues, dst)) {
+	if admitted && extra <= min(MaxQueueLen, queueSize(queues, dst)) {
 		return 0, nil
 	}
 	return 0, ErrMoveMailCapacity
@@ -155,7 +155,7 @@ func (s Store) ReserveMoveMail(opID, src, dst string, claimed int) error {
 		if guard := tx.in.moves[dst][key]; guard != nil && guard.source != src {
 			return fmt.Errorf("mismatched mailbox migration reservation")
 		}
-		receipt, _, err := readReceipt(&tx.in.st.Reply, opID)
+		receipt, _, err := readReceipt(tx.in.st.Reply.Queues, opID)
 		if err != nil {
 			return err
 		}
@@ -163,12 +163,12 @@ func (s Store) ReserveMoveMail(opID, src, dst string, claimed int) error {
 			return fmt.Errorf("mismatched mailbox migration receipt")
 		}
 		q := tx.in.moveQueues(src, dst)
-		remaining, err := q.capacity(&tx.in.st.Reply, opID, src, dst, claimed)
+		remaining, err := q.capacity(tx.in.st.Reply.Queues, opID, src, dst, claimed)
 		if err != nil {
 			return err
 		}
 		if receipt.OpID == "" {
-			tx.Reply().Queues[migrationAdmission+src] = []Envelope{admissionWitness(opID, claimed)}
+			(*tx.stagedReplyQueues())[migrationAdmission+src] = []Envelope{admissionWitness(opID, claimed)}
 		}
 		for _, slot := range append(q.source, q.destination...) {
 			_, queues, err := tx.queue(slot.path, slot.name)
@@ -212,8 +212,9 @@ func (s Store) ReleaseMoveMail(opID, recipient string) error {
 			}
 		}
 		marker := migrationAdmission + guard.source
-		if witness := tx.Reply().Queues[marker]; len(witness) == 1 && witness[0].Content == opID {
-			delete(tx.reply.Queues, marker)
+		queues := tx.stagedReplyQueues()
+		if witness := (*queues)[marker]; len(witness) == 1 && witness[0].Content == opID {
+			delete(*queues, marker)
 		}
 		tx.queueCallbacks = append(tx.queueCallbacks, func() { tx.in.removeMove(key, guard) })
 		return nil

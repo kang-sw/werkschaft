@@ -481,12 +481,20 @@ type Tx struct {
 	// unstaged from a staged map replaced with nil through the pointer.
 	replyQueues       map[string][]Envelope
 	replyQueuesStaged bool
-	history           map[string][]HistoryEntry
-	listening         map[string]*ListeningMarker
-	queueHolds        map[queueSlot][]QueueHold
-	queueCallbacks    []func()
-	charges           map[*moveGuard]int
-	visibility        queueVisibility
+	// replyEntries overlays only accessed entries; nil stages deletion.
+	// Reply adopts it, and update clears it on commit or abort.
+	replyEntries map[string]*ReplyEntry
+	// A due expiry scan publishes its bound only after a successful append.
+	replyExpiryBound   time.Time
+	replyExpiryStaged  bool
+	replyExpiryInvalid bool
+	replyExpiryQueues  []string // scan-time protection by uncommitted queues
+	history            map[string][]HistoryEntry
+	listening          map[string]*ListeningMarker
+	queueHolds         map[queueSlot][]QueueHold
+	queueCallbacks     []func()
+	charges            map[*moveGuard]int
+	visibility         queueVisibility
 }
 
 // Named returns the working copy of the named store at path.
@@ -506,7 +514,8 @@ func (tx *Tx) Named(path string) (*StoreFile, error) {
 
 // Reply returns the working copy of the reply-id registry, adopting
 // *stagedReplyQueues() as its queues so queue edits made before or after
-// Reply() in one Tx share a single map (entries are still deep-cloned).
+// Reply() in one Tx share a single map. Entries are deep-cloned and adopt
+// any earlier targeted edits.
 func (tx *Tx) Reply() *ReplyStore {
 	if tx.reply == nil {
 		queues := tx.stagedReplyQueues()
@@ -521,7 +530,15 @@ func (tx *Tx) Reply() *ReplyStore {
 		if working.Queues == nil {
 			working.Queues = map[string][]Envelope{}
 		}
+		for id, entry := range tx.replyEntries {
+			if entry == nil {
+				delete(working.Entries, id)
+			} else {
+				working.Entries[id] = *entry
+			}
+		}
 		tx.reply = &working
+		tx.replyEntries = nil
 		tx.replyQueues = nil
 		tx.replyQueuesStaged = false
 	}
