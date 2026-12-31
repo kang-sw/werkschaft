@@ -308,8 +308,23 @@
   }
   function frameCapScan(n) {
     if (!n || n.nodeType !== 1) return;
-    if (n.matches("iframe.doc-frame")) frameCapMount(n);
-    q("iframe.doc-frame", n).forEach(frameCapMount);
+    function added(f) {
+      if (frameCap.has(f)) frameCapSchedule();
+      else frameCapMount(f);
+    }
+    if (n.matches("iframe.doc-frame")) added(n);
+    q("iframe.doc-frame", n).forEach(added);
+  }
+  // Match a whole delivery against current ancestry. A moved row can still
+  // own a connected frame whose protection leases now need to change.
+  function frameCapAffected(nodes, roots, removed) {
+    for (var node of nodes.keys()) {
+      if (removed && !node.isConnected) return true;
+      for (var n = node; n; n = n.parentNode) {
+        if (roots.has(n)) return true;
+      }
+    }
+    return false;
   }
   // One observer per session, installed by the first tracked mount: boot hooks
   // run only after an in-place swap, never at the page load. frameCapReset
@@ -318,19 +333,26 @@
     if (!window.MutationObserver || frameCapChanges) return;
     var changes = frameCapChanges = new MutationObserver(function (records) {
       if (frameCapChanges !== changes) return;
-      var reclaim = false, removed = false;
+      var roots = new Set(), removed = false;
       records.forEach(function (r) {
         if (r.type === "childList") {
           Array.prototype.forEach.call(r.addedNodes, frameCapScan);
-          if (r.removedNodes.length) reclaim = removed = true;
-        } else reclaim = true;
+          for (var node of r.removedNodes) {
+            if (node.nodeType !== 1) continue;
+            roots.add(node);
+            removed = true;
+          }
+        } else roots.add(r.target);
       });
+      if (!roots.size) return;
       // Rows can leave without unmountFrame. Release their image requests
       // now, not at reclaim; a moved frame is connected again by delivery.
       if (removed) frameCap.forEach(function (_, f) {
         if (!f.isConnected && f.wbRelay) f.wbRelay.drop(f);
       });
-      if (reclaim && (frameCap.size || frameCapParked.size)) frameCapSchedule();
+      if (frameCapAffected(frameCap, roots, removed) ||
+          frameCapAffected(frameCapParked, roots, removed) ||
+          frameCapAffected(frameCapPaused, roots, removed)) frameCapSchedule();
     });
     frameCapChanges.observe(doc.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ["data-docked", "data-active", "data-overview-live", "data-max", "data-has-panel-max", "hidden", "open", "aria-pressed"] });
