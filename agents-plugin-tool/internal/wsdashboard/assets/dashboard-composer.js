@@ -74,6 +74,7 @@
       heldStamps.forEach(function (on, topic) { pending.set(topic, on ? "held-on" : "held-off"); });
       stagedActions.forEach(function (a) { pending.set(a.topic, a.on ? "staged-on" : "staged-off"); });
     }
+    var repose = false;
     boardQ("section.topic[data-topic] button.wb-topic-rubber-stamp").forEach(function (button) {
       var section = button.closest("section.topic[data-topic]");
       var committed = button.getAttribute("data-stamp-committed") === "on";
@@ -81,6 +82,7 @@
       var disabled = !enabled && committed;
       var pose = hidden ? null : pending.get(section.getAttribute("data-topic")) || null;
       if (button.getAttribute("data-stamp-pending") !== pose) {
+        repose = true;
         if (pose) button.setAttribute("data-stamp-pending", pose);
         else button.removeAttribute("data-stamp-pending");
       }
@@ -91,6 +93,8 @@
       if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
       if (button.hidden !== hidden) button.hidden = hidden;
     });
+    // A staged or held pose changes with no board swap; Overview mirrors it.
+    if (repose && window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
   }
   function removeStagedAction(topic) {
     stagedActions = stagedActions.filter(function (a) { return a.topic !== topic; });

@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 7da77170f7146ee9
 sage-review-completeness-reviewed: 7da77170f7146ee9
 promoted: 2026-12-31
+completed: 2026-12-31
 ---
 
 # Whiteboard Overview Card Rubber-Stamp Highlighting
@@ -119,3 +120,17 @@ Make rubber-stamped open topics immediately recognizable in the Whiteboard Quick
   4. **Live update while Overview is open/refreshed:** Verify toggling `data-stamp-committed` on the source topic and triggering `WsOverview.refresh()` updates the existing `.d-ov-card` after its scheduled read/write cycle without stale full-content signatures. Also verify live source pending-state transitions while Overview remains open; a signature change alone does not schedule refresh.
   5. **Click-to-jump preserved:** Verify clicking on the stamp icon badge inside `.d-ov-card` still jumps to the topic and does NOT toggle rubber-stamp state.
   6. **Static & unit guards:** Verify affected Overview Go/Node/browser tests, `overview-preview-shape.test.cjs`, `css-layers.test.cjs`, and `TestWindowsTestStaticGuards` pass. Keep placeholder no-dashed, global no-`:has()`, and stylesheet size contracts intact. Exercise pending staging/unstaging and held echoes without a board swap, and prove no refresh request on unchanged stamp projection. Use targeted browser gates per the frontend manual; do not require unfiltered package browser sweeps.
+
+### Result (fbdceca41b) - 2026-12-31
+
+Landed: Overview cards read `data-stamp-committed` / `data-stamp-pending` from the topic header control, mirror them onto `.d-ov-card`, and show a read-only stamp badge. Committed cards get the amber rail, wash and badge (coexisting with `.d-ov-here`); pending poses get the subtle treatment. `syncStampButtons()` requests one coalesced Overview refresh when a pending pose changes. Added `overview_rubber_stamp_browser_test.go` with `testdata/overview-rubber-stamp.browser.cjs`. Compatibility: T0.
+
+Verification on fbdceca41b: frontend build with clean diff, package-assets check, `npm test` (5889 pass, 0 fail, 0 skip), typecheck, frontend contract, JS testwait ratchet, harness-name guard, Windows and testwait guards, targeted wsdashboard Go tests (212 PASS lines, 0 FAIL, 0 SKIP): pass. Overview (light, dark) and board rubber-stamp browser tests: pass.
+
+Known failures outside this change:
+- `test:node`: 1 of 5742 failed (`frontend-history-cache.test.js`, batch name order; 3 skipped); passed 3 of 3 isolated and in `npm test`.
+- `TestBoardOverviewShortcutBrowser`: a Ctrl+Q keypress is dropped. It also fails on base assets (5 of 5, 4 at the same line as head).
+
+Review: lite (lead-selected), correctness/test and performance both clean.
+
+Decisions: the badge keeps default pointer events so its title tooltip works, and clicks still navigate; labels reuse existing `js.wb.stamp.*` keys.

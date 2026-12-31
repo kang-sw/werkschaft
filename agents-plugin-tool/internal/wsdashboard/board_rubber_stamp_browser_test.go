@@ -45,14 +45,28 @@ func TestBoardRubberStampBrowser(t *testing.T) {
 		t.Skip("headless browser and isolated board")
 	}
 	wstestutil.RequirePlaywright(t)
+	server := serveStampBrowser(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/board-rubber-stamp.browser.cjs", server.URL).CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serveStampBrowser serves a fresh board holding one closed topic, the stamp
+// topic and any extra commands; cleanup closes the stream, server and board.
+func serveStampBrowser(t *testing.T, extra ...string) *httptest.Server {
+	t.Helper()
 	dir := t.TempDir()
 	f := &stampBrowser{dir: filepath.Join(dir, "board"), inbox: wsinbox.Dir(dir), phase: "idle"}
 	state := &wswhiteboard.State{LoadedAt: "2026-12-28T00:00:00.000Z"}
-	for _, cmd := range []string{
+	for _, cmd := range append([]string{
 		`<wb:topic name="done"><wb:log>완료</wb:log></wb:topic>`,
 		`<wb:topic name="done"><wb:close result="완료"/></wb:topic>`,
 		`<wb:topic name="topic-scenery" label="고정 패널 시너리 팝업 시 검정 화면 버그"><wb:log>검토 대기</wb:log></wb:topic>`,
-	} {
+	}, extra...) {
 		if _, problems := wswhiteboard.Apply(state, cmd, wswhiteboard.Env{Now: time.Now()}); len(problems) != 0 {
 			t.Fatal(problems)
 		}
@@ -74,27 +88,22 @@ func TestBoardRubberStampBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer board.Close()
+	t.Cleanup(func() { board.Close() })
 	f.board, f.transactions = board, 0
 	mux := http.NewServeMux()
 	mux.Handle("/s/"+stampRID+"/events", websocket.Handler(f.stream))
 	mux.HandleFunc("/", f.serve)
 	server := httptest.NewServer(mux)
-	defer server.Close()
-	defer func() {
+	// Cleanups run last-first: the stream closes before the server waits on it.
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.conn != nil {
 			f.conn.Close()
 		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/board-rubber-stamp.browser.cjs", server.URL).CombinedOutput()
-	t.Logf("%s", out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
+	return server
 }
 
 func (f *stampBrowser) render(mode string) (sessionPageData, error) {

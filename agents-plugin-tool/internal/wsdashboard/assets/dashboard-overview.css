@@ -18,6 +18,25 @@
 .d-ov-card.d-ov-here { background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); box-shadow: inset 4px 0 0 var(--wb-primary), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent), var(--wb-shadow); }
 .d-ov-card.d-ov-previewing { box-shadow: inset 0 0 0 1.5px var(--wb-primary), var(--wb-shadow); }
 .d-ov-card.d-ov-here.d-ov-previewing { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); box-shadow: inset 4px 0 0 var(--wb-primary), inset 0 0 0 1.5px var(--wb-primary), var(--wb-shadow); }
+/* Rubber stamp: the board's amber rail and wash on committed cards. Selection
+   stays --wb-primary; the current topic shows both rails side by side. */
+.d-ov-card[data-stamp-committed="on"] { background: color-mix(in srgb, var(--rs-on-glow) 9%, var(--wb-card)); box-shadow: inset 3px 0 0 var(--rs-on-glow), var(--wb-shadow); }
+.d-ov-card[data-stamp-committed="on"]:hover { background: color-mix(in srgb, var(--wb-fg) 4%, color-mix(in srgb, var(--rs-on-glow) 9%, var(--wb-card))); box-shadow: inset 3px 0 0 var(--rs-on-glow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 65%, transparent), var(--wb-shadow); }
+.d-ov-card[data-stamp-committed="on"]:focus-visible,
+.d-ov-card[data-stamp-committed="on"].d-ov-previewing { box-shadow: inset 3px 0 0 var(--rs-on-glow), inset 0 0 0 1.5px var(--wb-primary), var(--wb-shadow); }
+.d-ov-card[data-stamp-committed="on"].d-ov-here { background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); box-shadow: inset 4px 0 0 var(--wb-primary), inset 7px 0 0 var(--rs-on-glow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent), var(--wb-shadow); }
+.d-ov-card[data-stamp-committed="on"].d-ov-here.d-ov-previewing { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); box-shadow: inset 4px 0 0 var(--wb-primary), inset 7px 0 0 var(--rs-on-glow), inset 0 0 0 1.5px var(--wb-primary), var(--wb-shadow); }
+.d-ov-stamp { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: 7px; }
+.d-ov-stamp .i { width: 14px; height: 14px; }
+.d-ov-stamp[data-stamp-committed="on"]:not([data-stamp-pending]) { color: var(--rs-on); background: color-mix(in srgb, var(--rs-on-glow) 28%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px var(--rs-on-ring); }
+.d-ov-stamp[data-stamp-pending]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1.5px dashed var(--stamp-ring); }
+.d-ov-stamp[data-stamp-pending^="held-"]::after { border-style: dotted; }
+.d-ov-stamp[data-stamp-pending="staged-on"] { background: var(--rs-on-bg); color: var(--rs-on); --stamp-ring: var(--rs-on-ring); }
+.d-ov-stamp[data-stamp-pending="staged-off"] { background: var(--rs-off-bg); color: var(--rs-off-accent); --stamp-ring: color-mix(in srgb, var(--rs-off-accent) 62%, transparent); }
+.d-ov-stamp[data-stamp-pending="held-on"] { background: var(--rs-held-bg); color: var(--rs-held); --stamp-ring: var(--rs-held-ring); }
+.d-ov-stamp[data-stamp-pending="held-off"] { background: var(--rs-off-bg); color: var(--rs-off); --stamp-ring: var(--rs-off-ring); }
+.d-ov-stamp[data-stamp-pending$="-on"] .wb-stamp-body { transform: translateY(.35px); }
+.d-ov-stamp[data-stamp-committed="on"]:not([data-stamp-pending]) .wb-stamp-body { transform: translateY(1.15px); }
 .d-ov-card.d-ov-closed:not(.d-ov-quiet) .d-ov-title { opacity: .7; }
 .d-ov-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .d-ov-dot { display: inline-flex; align-items: center; flex-shrink: 0; width: 15px; height: 15px; color: var(--ov-state-ink); --ov-state-ink: light-dark(#484f5c, #b9bdc6); }
