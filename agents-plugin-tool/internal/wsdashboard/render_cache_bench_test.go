@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -120,13 +121,16 @@ func BenchmarkRenderCacheWarmEntryRegionsAndSplit(b *testing.B) {
 		b.Fatal(err)
 	}
 	cache := newEntryCache()
-	regions, _, err := renderSessionRegionsWithAssets(assets, view, cache, nil)
+	regions, board, plan, err := renderSessionRegionsWithEntryPlan(assets, view, cache, nil)
 	if err != nil {
 		b.Fatal(err)
 	}
-	if rows := splitEntryRows(string(regions[regionEntries].HTML)); rows == nil || len(rows.order) == 0 {
+	previous := (pageRender{regions: regions, board: board}).withEntrySplit(plan.build).withSessionSplits(pageRender{})
+	rows, err := previous.keyedRows(context.Background(), regionEntries, nil)
+	if err != nil || rows == nil || len(rows.order) == 0 {
 		b.Fatal("empty warm entries split")
 	}
+	cell := previous.splits.entries
 	builds := cache.buildCount()
 	if builds == 0 {
 		b.Fatal("entry cache was not warmed")
@@ -134,19 +138,23 @@ func BenchmarkRenderCacheWarmEntryRegionsAndSplit(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		regions, _, err := renderSessionRegionsWithAssets(assets, view, cache, nil)
+		regions, board, plan, err := renderSessionRegionsWithEntryPlan(assets, view, cache, nil)
 		if err != nil {
 			b.Fatal(err)
 		}
 		region := regions[regionEntries]
-		// Keep split demand at one callsite for the future shared split path.
-		rows := splitEntryRows(string(region.HTML))
-		if region.HTML == "" || rows == nil || len(rows.order) == 0 {
+		current := (pageRender{regions: regions, board: board}).withEntrySplit(plan.build).withSessionSplits(previous)
+		got, err := current.keyedRows(context.Background(), regionEntries, nil)
+		if err != nil || region.HTML == "" || got != rows || current.splits.entries != cell {
 			b.Fatal("empty cached entries region or split")
 		}
+		previous = current
 	}
 	b.StopTimer()
 	if cache.buildCount() != builds {
 		b.Fatal("unchanged entries missed the warm fragment cache")
+	}
+	if cell.computations.Load() != 1 {
+		b.Fatal("unchanged entries repeated split computation")
 	}
 }
