@@ -149,6 +149,7 @@ func TestPrepareModeOffersAllFourModes(t *testing.T) {
 	}
 
 	s, _, lead := newParallelManifestServer(t)
+	bindPrepareTestCapabilities(t, s, lead)
 	list := keyedCall(t, s, 954000, lead, "config.list", map[string]any{"format": "json"})
 	if out := toolText(t, list); toolIsError(t, list) || !strings.Contains(out, wsconfig.ItemPrepareMode) || !strings.Contains(out, wsconfig.ItemPrepareTimeoutSec) || !strings.Contains(out, PrepareModeWarn+`"`) || !strings.Contains(out, PrepareModeEnforce+`"`) {
 		t.Fatalf("config.list does not offer the prepare settings as expected:\n%s", out)

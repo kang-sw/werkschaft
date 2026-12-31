@@ -398,6 +398,11 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		f.server.userCommands = func() UserCommandHost { return commands }
 		f.server.descriptorResolved = true
 		f.server.descriptor = connectionDescriptor{callFallback: true}
+		enableCatalogMode(t, f.server, f.key)
+		bindPrepareTestScratch(t, f.server, f.key)
+		if entry, found := f.server.lookupSession(f.key); !found || f.server.fsReadDirectForRole(entry) || !f.server.fsReadInnerForRole(entry) {
+			t.Fatal("hosted lead must admit fs.read through ws/do only")
+		}
 		fullLead := f.server.callDiscoveryTools(f.key, sessionEntry{scope: roleLead, root: f.root}, true)
 
 		for _, tc := range []struct {

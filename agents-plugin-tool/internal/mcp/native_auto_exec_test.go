@@ -34,9 +34,10 @@ func TestNativeAutoAllowedToolsMatchAuthorizedInventory(t *testing.T) {
 					s.execCutover = wsagent.BackendClaude
 					s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
 					s.fileWrites = &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite}
+					bindPrepareTestCapabilities(t, s, f.hosted)
 					// CurlAccessReader mirrors the production options (cmd/ws-mcp/dashboard.go
 					// nativeAutoOptions, built by proxyHost.mcpOptions in proxy.go).
-					opts := ServerOptions{CurlAccessReader: s.curlAccessReader, Root: f.root, Version: "test", Env: os.Environ(), Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding, AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents, ExecCutover: s.execCutover, Exec: s.exec, FileWrites: s.fileWrites, ApprovalStrategy: s.approvalStrategy}
+					opts := ServerOptions{CurlAccessReader: s.curlAccessReader, Root: f.root, Version: "test", Env: os.Environ(), Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding, AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents, ExecCutover: s.execCutover, Exec: s.exec, FileWrites: s.fileWrites, NativeReadsRemoved: s.nativeReadsRemoved, ApprovalStrategy: s.approvalStrategy}
 					allowed, err := ClaudeNativeAutoAllowedTools(opts, reg, f.hosted)
 					if err != nil {
 						t.Fatal(err)
@@ -140,13 +141,16 @@ func TestNativeAutoLaunchFingerprintInputsTrackProjectionDrift(t *testing.T) {
 				t.Fatal(err)
 			}
 			setPrepareMode(t, s, f.hosted, PrepareModeOff, wsconfig.ScopeSession)
+			s.fileWrites = &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite}
+			bindPrepareTestCapabilities(t, s, f.hosted)
 			opts := ServerOptions{
 				CurlAccessReader: s.curlAccessReader, Root: f.root, Version: "test", Env: os.Environ(),
 				Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding,
 				AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents,
-				ExecCutover:      wsagent.BackendClaude,
-				FileWrites:       &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite},
-				ApprovalStrategy: func() string { return string(wsagent.ApprovalStrategyNativeAuto) },
+				ExecCutover:        wsagent.BackendClaude,
+				FileWrites:         s.fileWrites,
+				NativeReadsRemoved: s.nativeReadsRemoved,
+				ApprovalStrategy:   func() string { return string(wsagent.ApprovalStrategyNativeAuto) },
 			}
 			execHost := func() *execjob.Hosted { return &execjob.Hosted{} }
 			if tc.change != "exec-host" {

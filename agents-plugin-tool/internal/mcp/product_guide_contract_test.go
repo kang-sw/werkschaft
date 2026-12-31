@@ -147,6 +147,7 @@ func TestPrepareCodeLookupDeliversGuideLookups(t *testing.T) {
 			t.Setenv(wspackage.EnvDevCheckout, "")
 			s, key := prepareSession{mode: mode}.open(t)
 			r := &prepareRig{s: s, key: key, clock: newPrepareFakeClock(), records: newTestRecordReader()}
+			bindPrepareTestCapabilities(t, s, key)
 			s.recordReader, s.prepareClock = r.records, r.clock
 			setPrepareSlots(t, s.sessionConfigOptions(key))
 			setPrepareMode(t, s, key, PrepareModeShadow, wsconfig.ScopeGlobal)
@@ -157,23 +158,17 @@ func TestPrepareCodeLookupDeliversGuideLookups(t *testing.T) {
 				t.Fatalf("the palette has no %s part", guideLookupsPart)
 			}
 
-			// The byte cap may defer the part; later turns must drain it.
-			for turn := 0; turn < 4; turn++ {
-				resp := r.call(t, map[string]any{"intent": "find where a limit is set"})
-				if resp.FallbackMode != PrepareFallbackNone {
-					t.Fatalf("fallback mode %q", resp.FallbackMode)
-				}
-				if i := slices.Index(prepareRuleIDs(resp), guideLookupsPart); i >= 0 {
-					if resp.RulesVerbatim[i].Text != part.Text {
-						t.Fatal("the delivered part is not the manual's text")
-					}
-					return
-				}
-				if !slices.Contains(resp.DeferredRuleIDs, guideLookupsPart) {
-					t.Fatalf("turn %d neither delivered nor deferred %s: %+v", turn, guideLookupsPart, resp)
-				}
+			resp := r.call(t, map[string]any{"intent": "find where a limit is set"})
+			if resp.FallbackMode != PrepareFallbackNone || resp.Truncated || len(resp.DeferredRuleIDs) != 0 || len(resp.DeferredTools) != 0 {
+				t.Fatalf("incomplete single-call delivery: %+v", resp)
 			}
-			t.Fatalf("%s was never delivered", guideLookupsPart)
+			i := slices.Index(prepareRuleIDs(resp), guideLookupsPart)
+			if i < 0 {
+				t.Fatalf("single call did not deliver %s: %+v", guideLookupsPart, resp)
+			}
+			if resp.RulesVerbatim[i].Text != part.Text {
+				t.Fatal("the delivered part is not the manual's text")
+			}
 		})
 	}
 }

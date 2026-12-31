@@ -184,6 +184,7 @@ func TestFSReadConfinementDoMixedDiagnostics(t *testing.T) {
 
 func TestFSReadConfinementDoPrepareWarning(t *testing.T) {
 	f := newFSReadConfinementFixture(t)
+	bindPrepareTestScratch(t, f.s, f.key)
 	f.setMode(t, f.key, "warn")
 	enableCatalogMode(t, f.s, f.key)
 	if err := f.s.sessions.setOverride(f.key, wsconfig.ItemPrepareMode, PrepareModeWarn); err != nil {

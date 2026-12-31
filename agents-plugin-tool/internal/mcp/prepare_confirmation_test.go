@@ -265,6 +265,7 @@ func TestPrepareResetConfirmation(t *testing.T) {
 		for _, mode := range []string{PrepareModeOff, PrepareModeShadow, PrepareModeWarn, PrepareModeEnforce, "degraded"} {
 			t.Run(initial+"/"+mode, func(t *testing.T) {
 				s, key := doTestServer(t)
+				bindPrepareTestCapabilities(t, s, key)
 				enableCatalogMode(t, s, key)
 				configured := mode
 				if mode == "degraded" {
