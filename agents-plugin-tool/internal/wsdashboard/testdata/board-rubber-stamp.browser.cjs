@@ -7,8 +7,9 @@ const {pathToFileURL} = require('node:url');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const ko = require('../../wsi18n/tables/ko.json');
-const origin = process.argv[2];
+const [origin, layoutOrigin] = process.argv.slice(2);
 const session = origin + '/s/stampbrowser';
+const layoutSession = layoutOrigin + '/s/stampbrowser';
 const topic = 'topic-scenery';
 const title = '고정 패널 시너리 팝업 시 검정 화면 버그';
 const section = 'section.topic[data-topic="' + topic + '"]';
@@ -20,7 +21,7 @@ const gpu = process.env.MESA_D3D12_DEFAULT_ADAPTER_NAME === 'NVIDIA';
 const label = key => ko['js.wb.stamp.' + key];
 
 async function fixture(page, action) {
-  const response = await page.request.post(origin + '/fixture/' + action);
+  const response = await page.request.post(new URL('/fixture/' + action, page.url()).href);
   assert.ok(response.ok(), action + ' ' + await response.text());
   const data = await response.json();
   if (data.board) {
@@ -140,15 +141,16 @@ async function pose(page, on, pending = '') {
   if (held) assert.equal(await cap.getAttribute('data-stamp-incarnation'), await page.locator('html').getAttribute('data-board-incarnation'));
 }
 
-async function loadSession(page, theme, mode = '') {
-  const ready = page.waitForEvent('websocket', socket => socket.url().includes('/stampbrowser/events'))
+async function loadSession(page, url, theme, mode = '') {
+  const events = url.replace(/^http/, 'ws') + '/events';
+  const ready = page.waitForEvent('websocket', socket => socket.url().startsWith(events))
     .then(socket => socket.waitForEvent('framereceived'));
-  await Promise.all([ready, page.goto(session + '?theme=' + theme + '&mode=' + mode)]);
+  await Promise.all([ready, page.goto(url + '?theme=' + theme + '&mode=' + mode)]);
   await page.locator('#grid:not([inert])').waitFor();
 }
 
 async function openSession(page, theme) {
-  await loadSession(page, theme);
+  await loadSession(page, session, theme);
   if (!await page.locator('#bcol').isVisible()) await page.locator('[data-cv-right="board"]').click();
   await page.locator(toggle + ':not([hidden])').waitFor({state: 'attached'});
   await reveal(page);
@@ -176,7 +178,7 @@ async function badgeLayouts(page) {
     id: 'exec_layout_' + i, command: 'test-layout ' + i, tool: 'exec.shell', state: 'running',
     origin: 'user', started_at: Date.now() - 10000 - i,
   }));
-  await page.route(session + '/exec/changes*', route => route.fulfill({json: {
+  await page.route(layoutSession + '/exec/changes*', route => route.fulfill({json: {
     cursor: 'layout', reset: true, upserts: jobs, removed: [], can_control: true,
     self_running: jobs.length, total_running: jobs.length, descendant_running: 0, total_finished: 0,
   }}));
@@ -184,7 +186,7 @@ async function badgeLayouts(page) {
   for (const compact of [false, true]) {
     const mode = compact ? 'compact-badges' : 'badges';
     await page.setViewportSize({width: 1800, height: 1100});
-    await loadSession(page, 'dark', mode);
+    await loadSession(page, layoutSession, 'dark', mode);
     await page.locator(compact ? '#composer.ccomp-real .cc-real-ring' : '#composer .sb-ctx').waitFor();
     await page.locator(toggle + ':not([hidden])').waitFor({state: 'attached'});
     await page.evaluate(() => document.fonts.ready);
@@ -510,7 +512,8 @@ async function comparison(context, page, theme) {
       applyDefaultTimeouts(context);
       await context.route('**/*', route => {
         const url = route.request().url();
-        return url.startsWith(origin + '/') || (reference && url.startsWith('file:')) ? route.continue() : route.abort();
+        const local = url.startsWith(origin + '/') || url.startsWith(layoutOrigin + '/');
+        return local || (reference && url.startsWith('file:')) ? route.continue() : route.abort();
       });
       page = await context.newPage();
       page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });

@@ -45,12 +45,14 @@ func TestBoardRubberStampBrowser(t *testing.T) {
 		t.Skip("headless browser and isolated board")
 	}
 	wstestutil.RequirePlaywright(t)
-	server := serveStampBrowser(t,
+	server := serveStampBrowser(t)
+	// Extra topics can place the touch toolbar under the board dial.
+	layoutServer := serveStampBrowser(t,
 		`<wb:topic name="layout" label="Composer layout"><wb:log>Layout</wb:log></wb:topic>`,
 		`<wb:topic name="overflow" label="Another long pending action that needs to scroll"><wb:log>Overflow</wb:log></wb:topic>`)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/board-rubber-stamp.browser.cjs", server.URL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/board-rubber-stamp.browser.cjs", server.URL, layoutServer.URL).CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {
 		t.Fatal(err)
