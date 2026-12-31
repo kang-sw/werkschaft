@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ import (
 func TestBoardHoldPillBrowser(t *testing.T) { runBoardPillBrowser(t, "pill") }
 
 func TestBoardInlineBadgeSync(t *testing.T) { runBoardPillBrowser(t, "badges") }
+
+func TestBoardLatestFooterBrowser(t *testing.T) { runBoardPillBrowser(t, "latest") }
 
 func TestBoardLiveOrderBrowser(t *testing.T) { runBoardPillBrowser(t, "order") }
 
@@ -65,7 +68,13 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 		t.Fatal("board-json module missing")
 	}
 	apply := func(command string) error {
-		_, problems := wswhiteboard.Apply(st, command, wswhiteboard.Env{Now: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)})
+		now := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
+		if scenario == "latest" && strings.Contains(command, `name="T01"`) {
+			// Gallery undock seats topics by activity time. A tie would
+			// put T01 after the virtualized tail instead of above T02.
+			now = now.Add(time.Minute)
+		}
+		_, problems := wswhiteboard.Apply(st, command, wswhiteboard.Env{Now: now})
 		if len(problems) != 0 {
 			return fmt.Errorf("fixture Apply: %v", problems)
 		}
@@ -79,8 +88,18 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 		held = nil
 		for i := count; i > 0; i-- {
 			command := fmt.Sprintf(`<wb:topic name="T%02d"><wb:log>Stable reading context for topic %02d.</wb:log><wb:log>Keep the visible review notes in place.</wb:log></wb:topic>`, i, i)
-			if i == 4 {
+			if scenario == "latest" && i > 2 && i < count {
+				// No other sticky footer at the column edge while T01 is docked.
+				command = fmt.Sprintf(`<wb:topic name="T%02d"><wb:body>Reading context</wb:body></wb:topic>`, i)
+			} else if i == 4 {
 				command += `<wb:topic name="T04"><wb:panel recap="Reading panel"><p>Stable panel document.</p></wb:panel></wb:topic>`
+			}
+			if scenario == "latest" && i == 1 {
+				// Keep the target below every scrollport, with T02's open
+				// question below it to show the floating bottom capsule.
+				for j := 1; j <= 24; j++ {
+					command += fmt.Sprintf(`<wb:topic name="T01"><wb:reply>Reading note %d with enough detail to keep the discussion taller than the preview and the gallery pane.</wb:reply></wb:topic>`, j)
+				}
 			}
 			if i <= 2 {
 				command += fmt.Sprintf(`<wb:topic name="T%02d"><wb:add class="policy"><wb:title>Review choice %d</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`, i, i)
@@ -156,7 +175,7 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 			conn = nil
 		}
 		count := 25
-		if scenario == "badges" {
+		if scenario == "badges" || scenario == "latest" {
 			count = 21
 		} else if keyed || r.URL.Query().Has("document") {
 			count = 10
