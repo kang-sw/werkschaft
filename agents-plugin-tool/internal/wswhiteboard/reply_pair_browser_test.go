@@ -93,7 +93,7 @@ func TestReplyPairBrowser(t *testing.T) {
 	}))
 	defer srv.Close()
 	spec, _ := json.Marshal(ids)
-	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/reply-pair.browser.cjs", srv.URL, string(spec), os.Getenv("WS_REPLY_PAIR_SHOTS"))
 	cmd.WaitDelay = 5 * time.Second

@@ -348,9 +348,54 @@ async function clickChip(p, from, jump) {
   await p.waitForTimeout(400);
 }
 
+// A held navigation can admit a different target than the one visible at
+// click time. Let the real history loader fetch that band from the lazy gap.
+async function latestPair(b) {
+  const p = await tab(b, 806, 'dark');
+  const warnings = [];
+  p.on('console', msg => { if (msg.type() === 'warning') warnings.push(msg.text()); });
+  await p.goto(base + '/lazy?hold');
+  const section = p.locator(topic);
+  assert.equal(await section.getAttribute('data-latest-message-entry'), ids.ghost);
+  assert.equal(await card(p, ids.v1), null, 'paired target starts in a lazy gap');
+  await p.evaluate(topic => {
+    const scope = document.querySelector(topic);
+    const history = window.wbHistory, load = history.loadTarget, loading = history.loading;
+    window.calls = [];
+    window.wbPill.beforeNavigate = admit => { window.admit = admit; return false; };
+    history.loadTarget = function (root, id, unfold, fetched, opts) {
+      window.calls.push([root === scope, id, fetched, opts?.keep]);
+      return load.apply(this, arguments);
+    };
+    history.loading = id => { window.calls.push(id); return loading(id); };
+  }, topic);
+  await section.locator(':scope > .wb-pg-bar > .wb-pg-jump').click();
+  assert.deepEqual(await p.evaluate(() => window.calls), [], 'gate holds the lookup');
+  await section.evaluate((t, id) => {
+    t.dataset.latestMessageEntry = id;
+    window.admit();
+  }, ids.r1);
+  await waitUntil('latest jump flashes the fetched reply band', () => p.evaluate(id => {
+    const band = document.getElementById(id);
+    if (!band?.matches('.wb-pair-reply.flash') || band.dataset.entry !== id) return false;
+    const r = band.getBoundingClientRect();
+    return r.height > 0 && r.top >= 0 && r.top < innerHeight;
+  }, ids.r1));
+  assert.deepEqual(await p.evaluate(() => window.calls), [
+    [true, ids.r1, false, true], ids.r1, [true, ids.r1, true, true],
+  ], 'one claim and one post-load landing on the admitted topic');
+  assert.deepEqual(await p.evaluate(() => window.wbQueries.filter(q => q.startsWith('target='))), ['target=' + ids.r1]);
+  const pair = await card(p, ids.v1);
+  assert(!pair.open && pair.hidden && !pair.flash && pair.bodyHeight === 0, JSON.stringify(pair));
+  assert.equal(await section.locator(`#${ids.v1} .entry-body iframe.doc-frame`).count(), 0);
+  assert.deepEqual(warnings, [], 'no diagnostic on a claimed successful jump');
+  await p.close();
+}
+
 (async () => {
   const b = await chromium.launch();
   try {
+    await latestPair(b);
     for (const theme of ['dark', 'light']) for (const width of [806, 420]) {
       const tag = `${theme}-${width}`;
       let p = await tab(b, width, theme);
@@ -536,7 +581,8 @@ async function clickChip(p, from, jump) {
       await p.close();
       p = await tab(b, width, theme);
       await open(p, '/lazy', theme);
-      await p.waitForSelector(`#${ids.toNotes} .wb-rechip`, { timeout: 5000 });
+      const notesChip = p.locator(`#${ids.toNotes} .wb-rechip`);
+      await waitUntil(`${tag}: lazy reply chip visible`, () => notesChip.isVisible());
       await clearFlash(p);
       await clickChip(p, ids.toNotes, ids.notes);
       await p.waitForFunction(id => { const a = document.getElementById(id), d = a && a.querySelector('.entry-panel'); return d && d.classList.contains('flash'); }, ids.notes, { timeout: 5000 });
