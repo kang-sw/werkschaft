@@ -136,6 +136,13 @@ Both contradiction-candidates are explicitly superseded by `(10865)` under the O
 - Confirm `agents-plugin-wsflow/rsrc/manifest.json` hashes and `prepare_core_prompt_test.go` / `prepare_core_reachability_test.go` pass, and read-only intents no longer pull write/mutation/compact tools.
 - Verify sidecar and raw-board bundle coverage after filtering, distinct split-part IDs in the prepare palette, preservation of full/off-mode concatenated guidance, and the updated topic-splitting/ready-parking assertions (`go test ./internal/mcp -run '^(TestWhiteboardSidecar.*|TestWhiteboardTopicSplittingRules|TestWhiteboardStateTicketHygieneRules|TestPrepareCatalog.*|TestPreparePalette.*)$'`).
 
+### Result (29c00a7e2f) - 2026-12-31
+
+- Split inspection, mutation, note, agenda and compaction bundles. The selector sees eligible rule IDs and tools per bundle. Fallback distinguishes assertions from inspection and negation, including the ordinary verb `compact`.
+- Preserved the full ordered whiteboard guide with three independently rendered wsflow parts. Filtered raw and sidecar bundles retain their eligible tools. The generated `whiteboard.execute.intents` schema documents existing string-only values (T0). The `fs.pipe` baseline is unchanged.
+- Ran `go generate ./internal/mcp`, the Phase 1 MCP selectors including the catalog, TypeScript, sidecar and prepare checks, and the full toolgen and wsdoc package tests. The integrated run passed 699 top-level tests with zero warnings. One wsdoc fallback test skipped because the installed Git supports sparse-checkout check-rules (`tickets_scope_test.go:383`). The independent `TestFSPipeSurfaceLiveMatrix` also passed. The extended package timeout accommodated background execution. Asset verification, legacy guide byte comparison, `go vet ./internal/mcp` and diff checks passed.
+- Full independent review of `c3573090f1..29c00a7e2f` found no Critical or Important issues. Fit noted minor maintenance concerns about the action hint ID prefix, its documentation and the compact rule lookup.
+
 ### Phase 2: Hybrid 4 KiB Scratch-File Spill, Narrow Enforce Read Exemption, and Capability Gating
 
 **Goal:** Deliver `<=4 KiB` `ws/prepare` responses inline and dump `>4 KiB` responses uncapped as a single atomic multiline Markdown scratch file with a compact T0 inline manifest, preserving Top-level Lead two-tool surface, delivery-ledger atomicity, and strict underlying `fs.read` + scratch capability gating.
