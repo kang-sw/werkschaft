@@ -287,6 +287,41 @@ const frames = (page, n = 4) => page.evaluate(
     assert.equal(afterTop.midHitTopic, 'max-02', 'top-of-board tall topic restore stays mid-card (does not jump to scrollTop=0): ' + JSON.stringify({ preTop, afterTop }));
     assert.ok(Math.abs(afterTop.offset - preTop.offset) <= 4, 'top-of-board tall topic visual offset preserved: ' + JSON.stringify({ preTop, afterTop }));
 
+    // A topic jump while maximized scrolls the fixed sheet itself. Its mobile
+    // insets come out of the viewport exactly once, even with the board behind it.
+    await page.setViewportSize({ width: 640, height: 800 });
+    if (!(await col.isVisible())) await page.locator('#conv-right-group [data-cv-right="board"]').click();
+    await col.waitFor();
+    await col.locator('section.topic[data-topic="max-02"]').evaluate(n => window.WsBoardAnchor.select(n, { smooth: false }));
+    await settled('max-02');
+    await clickTool('max-02', 'd-max');
+    const sheet = col.locator('section.topic[data-topic="max-02"][data-max]');
+    await sheet.waitFor();
+    await settled('max-02');
+    const outer = await sheet.evaluate(n => {
+      n.scrollTop = 0;
+      const board = document.getElementById('bcol');
+      const before = [board.scrollTop, document.scrollingElement.scrollTop];
+      window.wbBoardJump(n.id);
+      return before;
+    });
+    await page.waitForFunction(() => {
+      const n = document.querySelector('section.topic[data-topic="max-02"][data-max]');
+      return n && n.scrollTop > 0 && !wbHistory.keeping(n) && !Object.values(wsLayoutScheduler.pending()).some(Boolean);
+    });
+    const mobile = await sheet.evaluate(n => {
+      const r = n.getBoundingClientRect();
+      return {
+        insets: [r.top, innerWidth - r.right, innerHeight - r.bottom, r.left],
+        height: n.clientHeight, extent: n.scrollHeight, top: n.scrollTop,
+        outer: [document.getElementById('bcol').scrollTop, document.scrollingElement.scrollTop],
+      };
+    });
+    assert.deepEqual(mobile.insets, [46, 8, 8, 8]);
+    assert.equal(mobile.height, 800 - 46 - 8);
+    assert.ok(mobile.extent > mobile.height && Math.abs(mobile.extent - mobile.height - mobile.top) <= 1, JSON.stringify(mobile));
+    assert.deepEqual(mobile.outer, outer, 'mobile topic navigation leaves the board and document in place');
+
     assert.deepEqual(errors, [], 'no page errors');
     console.log('PASS board topic maximize: drifted mid-scroll, SSE-while-max, panel-max, and start=0 tall-card restore all preserved visibility and heights');
   } finally {

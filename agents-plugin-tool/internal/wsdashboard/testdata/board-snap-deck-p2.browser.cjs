@@ -228,7 +228,7 @@ async function openFixture(browser, viewport, opts = {}) {
   return { ctx, page };
 }
 
-test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail preview, and 3a/3b clearance', async () => {
+test('Phase 2 Playwright: dial layout, rings, hide states and 3b bottom landing', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     // 1. Live split layout: dial placement, rings, hide states without padding shift, wheel & zero idle rAF
@@ -328,7 +328,7 @@ test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail previ
       await page.evaluate(() => window.__dialScrollDone);
       assert.equal(await page.evaluate(() => window.WsBoardAnchor.key()), 't:topic-4');
 
-      // 3b: the resting jump centers short cards and clears the sticky head line for tall cards.
+      // 3b: the dial lands the entire short topic at the bottom of the reading band.
       const align3b = await page.evaluate(() => {
         const col = document.getElementById('bcol');
         const card = document.querySelector('section.topic[data-topic="topic-4"]');
@@ -337,16 +337,17 @@ test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail previ
         const inset = parseFloat(col.style.getPropertyValue('--wb-rail-inset')) || 0;
         const top = colRect.top + col.clientTop + inset;
         const bottom = colRect.top + col.clientTop + col.clientHeight - 6;
-        const expectedTop = top + Math.max(0, (bottom - top - cardRect.height) / 2);
         const bar = window.WsCards.toolbar();
         return {
-          err: Math.abs(cardRect.top - expectedTop),
+          err: Math.abs(cardRect.bottom - bottom),
+          fullyVisible: cardRect.top >= top && cardRect.bottom <= bottom + 1,
           floating: bar && bar.hasAttribute('data-floating'),
           scrollPad: col.style.getPropertyValue('scroll-padding-top'),
           railInset: col.style.getPropertyValue('--wb-rail-inset')
         };
       });
       assert.equal(align3b.scrollPad, align3b.railInset, '3b: scroll-padding-top matches --wb-rail-inset');
+      assert.ok(align3b.fullyVisible, JSON.stringify(align3b));
       assert.ok(align3b.err <= 2, `3b: free-canvas landing error ${align3b.err}px within the 2px board inset`);
 
       // Zero idle rAF check over 250ms
@@ -359,7 +360,14 @@ test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail previ
       assert.equal(idleRafs, 0, 'zero idle rAF when board/dial are at rest');
       await ctx.close();
     }
+  } finally {
+    await browser.close();
+  }
+});
 
+test('Phase 2 Playwright: dial modes, scrub>18, gal-rail preview and 3a clearance', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
     // 2. Unbounded .dgrid.board NEVER mounts #bdial
     {
       const { ctx, page } = await openFixture(browser, { width: 1200, height: 800 }, { topicCount: 4, gridClass: 'board' });
