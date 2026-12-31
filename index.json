@@ -696,6 +696,9 @@
           "branch": "impl/develop/reps-jawed-spew"
         }
       }
+    },
+    "261231-refactor-canary135-backend-alloc-and-directory-churn": {
+      "registered_at": "2026-12-31T14:33:47Z"
     }
   }
 }
