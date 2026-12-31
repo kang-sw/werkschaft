@@ -655,6 +655,9 @@
     "261230-feat-ws-bash-core-engine-and-mcp-tool": {
       "registered_at": "2026-12-30T08:29:39Z"
     },
+    "261231-bug-wb-inline-open-badge-sync": {
+      "registered_at": "2026-12-31T04:50:19Z"
+    },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
     }
