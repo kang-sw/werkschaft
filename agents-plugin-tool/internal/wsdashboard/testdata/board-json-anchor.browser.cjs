@@ -88,7 +88,8 @@ async function exercise(browser, legacy) {
       probe.read = fn => new Promise((resolve, reject) => wsReadPhase(() => {
         try { resolve(fn()); } catch (error) { reject(error); }
       }));
-      // Independently measure the toolbar, reply and any stuck question bar.
+      // Independently measure the toolbar, reply and any stuck topic footer
+      // (an open-question bar or a latest-message footer).
       // The board leaves 6px at each edge and 14px around the reply.
       probe.mid = () => {
         const r = col.getBoundingClientRect(), toolbar = WsCards.toolbar();
@@ -204,8 +205,9 @@ async function exercise(browser, legacy) {
     // Unified bottom capsule: the new-arrival segment shares the single 28px
     // row with the below-fold question segments, separated by a divider. An
     // ask-free runway topic leads the board, so at the top beta's asks and
-    // their open-question jump bar (pill-pager.js) sit wholly below the fold:
-    // the bar is not stuck and reserves nothing at the board's bottom edge.
+    // their open-question jump bar (pill-pager.js) sit wholly below the fold
+    // and that bar is not stuck. Runway's own latest-message footer is stuck
+    // there instead, and its height is the board's bottom reserve.
     await publish('anchor-runway');
     await page.waitForFunction(() => document.querySelector('#r-board > section.topic')?.getAttribute('data-topic') === 'runway');
     await settled();
@@ -231,6 +233,8 @@ async function exercise(browser, legacy) {
         return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, mid: r.y + r.height / 2 };
       };
       const visible = el => !!rect(el) && el.getClientRects().length > 0;
+      const px = name => parseFloat(col.style.getPropertyValue(name));
+      const reply = col.querySelector('#r-board > .reply')?.getBoundingClientRect().height || 0;
       return {
         wrapVisibility: wrap ? getComputedStyle(wrap).visibility : '',
         pill: rect(pill),
@@ -259,8 +263,10 @@ async function exercise(browser, legacy) {
         // The scrollport's bottom edge (the bar's sticky line before the reply clearance).
         port: col.getBoundingClientRect().top + col.clientTop + col.clientHeight,
         reserve: wbAskPager.dockReserve(),
-        bars: wbAskPager.bars.filter(r => !r.stopped).map(r => ({ stuck: r.stuck, height: r.height, board: !r.root || r.root.id === 'bcol' })),
-        usable: parseFloat(col.style.getPropertyValue('--board-usable')),
+        bars: wbAskPager.bars.filter(r => !r.stopped).map(r => ({ topic: r.topic.dataset.topic, stuck: r.stuck, height: r.height, board: !r.root || r.root.id === 'bcol' })),
+        usable: px('--board-usable'),
+        // --board-usable = h - toolbar - (6 + reply clearance + dock): the dock term is what remains.
+        dockTerm: px('--board-h') - px('--board-toolbar') - px('--board-usable') - 6 - (reply ? reply + 14 : 0),
       };
     });
     const capsule = await probeCapsule();
@@ -294,7 +300,9 @@ async function exercise(browser, legacy) {
     assert(capsule.bar && capsule.barNext, 'beta\'s jump bar sits right before its asks: ' + JSON.stringify(capsule.bar));
     assert(capsule.bar.h === 0 || capsule.bar.y >= capsule.col.bottom, 'beta\'s jump bar is off screen: ' + JSON.stringify(capsule.bar));
     assert.equal(capsule.stuck, false, 'an off-screen jump bar is not stuck');
-    assert.equal(capsule.reserve, 0, 'a jump bar off screen reserves nothing at the bottom edge: ' + JSON.stringify(capsule.bars));
+    assert.deepEqual(capsule.bars.filter(b => b.stuck).map(b => [b.topic, b.board]), [['runway', true]], 'only runway\'s footer is stuck on the board: ' + JSON.stringify(capsule.bars));
+    assert(Math.abs(capsule.bars.find(b => b.stuck).height - 36) <= 0.5, 'a 36px latest-message footer: ' + JSON.stringify(capsule.bars));
+    assert(Math.abs(capsule.reserve - 36) <= 0.5, 'runway\'s stuck footer alone sets the bottom reserve: ' + JSON.stringify([capsule.reserve, capsule.bars]));
     assert(capsule.usable > 0, 'bounded board publishes its usable height');
     if (shots) {
       await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-merged.png') });
@@ -350,9 +358,10 @@ async function exercise(browser, legacy) {
     await settled();
 
     // Beta's head at the top: its body fills the board, so its jump bar
-    // sticks to the board's scrollport bottom above the reply clearance, the
-    // capsule rides above the stuck bar, and the bar's 36px height is the
-    // anchor's bottom reserve.
+    // takes over the stuck footer slot from runway's latest-message footer.
+    // It sticks to the board's scrollport bottom above the reply clearance,
+    // the capsule rides above it, and its 36px height is the anchor's bottom
+    // reserve.
     await page.evaluate(() => {
       const col = document.querySelector('#bcol'), t = document.querySelector('section.topic[data-topic="beta"]');
       col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
@@ -382,9 +391,11 @@ async function exercise(browser, legacy) {
     assert.equal(stuck.pillVisible, true, 'the capsule shows the asks below the stuck bar');
     assert(stuck.segments.map(s => s.k).includes('open'), 'the capsule names the below-fold open question: ' + JSON.stringify(stuck.segments));
     assert(stuck.pill.bottom <= stuck.bar.y + 0.5, 'the capsule sits above the stuck bar: ' + JSON.stringify([stuck.pill, stuck.bar]));
-    assert.deepEqual(stuck.bars.filter(b => b.stuck), [{ stuck: true, height: stuck.bar.h, board: true }], 'one bar stuck on the board scroller');
+    assert.deepEqual(stuck.bars.filter(b => b.stuck), [{ topic: 'beta', stuck: true, height: stuck.bar.h, board: true }], 'one bar stuck on the board scroller');
     assert(Math.abs(stuck.reserve - stuck.bar.h) <= 0.5, 'the stuck bar reserves its height: ' + JSON.stringify([stuck.reserve, stuck.bar.h]));
-    assert(Math.abs((capsule.usable - stuck.usable) - stuck.bar.h) <= 1, 'the anchor band clears the stuck bar: ' + JSON.stringify([capsule.usable, stuck.usable, stuck.bar.h]));
+    for (const state of [capsule, stuck]) {
+      assert(Math.abs(state.dockTerm - state.reserve) <= 1, 'the anchor band clears the stuck footer: ' + JSON.stringify([state.dockTerm, state.reserve, state.usable]));
+    }
     if (shots) await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-jump-bar.png') });
     // Maximized, beta is its own scroll sheet even while it holds a jump
     // bar: the bar topic's clip must not override the sheet's overflow, so
@@ -490,10 +501,11 @@ async function exercise(browser, legacy) {
       col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
     });
     await settled();
-    await page.waitForFunction(() => wbAskPager.dockReserve() > 0 && !!document.querySelector('.wb-pg-bar[data-wb-pg-stuck]'));
+    await page.waitForFunction(() => wbAskPager.dockReserve() > 0 && !!document.querySelector('section.topic[data-topic="beta"] > .wb-pg-bar[data-wb-pg-stuck]'));
     // A bar click glides to beta's first open question through the board's
-    // own navigation; the bar then docks above the asks and releases the
-    // reserve. It runs after the unread checks: the glide reads arrivals.
+    // own navigation; the bar then docks above the asks and stops being
+    // stuck (the following topic's footer may take the reserve). It runs
+    // after the unread checks: the glide reads arrivals.
     const glides = await page.evaluate(() => probe.smooth.length);
     await page.locator('section.topic[data-topic="beta"] > .wb-pg-bar .wb-pg-t').click();
     await waitLanded('#item-1');
@@ -502,7 +514,8 @@ async function exercise(browser, legacy) {
     assert(await page.evaluate(n => probe.smooth.length > n, glides), 'the bar click scrolls smoothly');
     await page.waitForFunction(() => {
       const bar = document.querySelector('section.topic[data-topic="beta"] > .wb-pg-bar'), asks = bar && bar.nextElementSibling;
-      return !!bar && !bar.hasAttribute('data-wb-pg-stuck') && Math.abs(bar.getBoundingClientRect().bottom - asks.getBoundingClientRect().top) <= 1 && wbAskPager.dockReserve() === 0;
+      return !!bar && !bar.hasAttribute('data-wb-pg-stuck') && Math.abs(bar.getBoundingClientRect().bottom - asks.getBoundingClientRect().top) <= 1 &&
+        !wbAskPager.bars.some(r => r.stuck && r.topic.dataset.topic === 'beta');
     });
     // Back to beta's head so the swap below leaves a stuck bar behind.
     await page.evaluate(() => {
@@ -510,7 +523,7 @@ async function exercise(browser, legacy) {
       col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
     });
     await settled();
-    await page.waitForFunction(() => wbAskPager.dockReserve() > 0 && !!document.querySelector('.wb-pg-bar[data-wb-pg-stuck]'));
+    await page.waitForFunction(() => wbAskPager.dockReserve() > 0 && !!document.querySelector('section.topic[data-topic="beta"] > .wb-pg-bar[data-wb-pg-stuck]'));
     await tab.evaluate(() => document.querySelector('iframe.sframe.on').contentWindow.postMessage({ wsShell: 'swap', rid: 'livesession', path: '/s/livesession', hash: '', anchor: '' }, location.origin));
     await page.waitForFunction(() => location.pathname === '/s/livesession' && !!document.querySelector('#bcol section.topic[data-topic="calm"]') && !document.querySelector('.wb-asks') && !document.querySelector('.wb-pg-bar'));
     await settled();
