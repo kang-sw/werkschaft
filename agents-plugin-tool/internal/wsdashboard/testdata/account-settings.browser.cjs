@@ -256,6 +256,14 @@ async function waitFor(condition) {
   }
 }
 
+async function closePageAfterRouteDrain(page) {
+  try {
+    await page.unrouteAll({behavior:'wait'});
+  } finally {
+    await page.close();
+  }
+}
+
 // data-sign-in-drawer anchor of the node right after a row, or ''.
 const drawerAnchor = rowLoc => rowLoc.evaluate(n => n.nextElementSibling?.dataset.signInDrawer || '');
 const row = (frame, name) => frame.locator('[data-account-row=' + JSON.stringify(name) + ']');
@@ -626,17 +634,22 @@ async function exercise(page) {
 async function capture(browser, authenticated) {
   await fs.mkdir(shots, {recursive:true});
   const auth = await authenticated.context().storageState();
-  const reference = await browser.newPage();
-  const voiceRef = await browser.newPage();
-  const actual = await browser.newPage({locale:'ko-KR', storageState:auth});
-  const state = await setup(actual);
-  state.openrouter = configuredKey('verified');
-  state.openai = {...demoAccount(), background_consent:true};
-  state.voiceSharedOpenRouter = true;
-  const accountMock = path.resolve('../../../ai-docs/assets/mockups/261128/account-panel-rework/index.html');
-  const voiceMock = path.resolve('../../../ai-docs/assets/mockups/261128/voice-provider-ui/index.html');
-  for (const width of [1280, 390]) {
-    for (const theme of ['dark', 'light']) {
+  const pages = [];
+  try {
+    const reference = await browser.newPage();
+    pages.push(reference);
+    const voiceRef = await browser.newPage();
+    pages.push(voiceRef);
+    const actual = await browser.newPage({locale:'ko-KR', storageState:auth});
+    pages.push(actual);
+    const state = await setup(actual);
+    state.openrouter = configuredKey('verified');
+    state.openai = {...demoAccount(), background_consent:true};
+    state.voiceSharedOpenRouter = true;
+    const accountMock = path.resolve('../../../ai-docs/assets/mockups/261128/account-panel-rework/index.html');
+    const voiceMock = path.resolve('../../../ai-docs/assets/mockups/261128/voice-provider-ui/index.html');
+    for (const width of [1280, 390]) {
+      for (const theme of ['dark', 'light']) {
       const viewport = {width, height:width === 390 ? 844 : 900};
       await actual.setViewportSize(viewport);
       await reference.setViewportSize(viewport);
@@ -678,47 +691,53 @@ async function capture(browser, authenticated) {
       await voiceRef.locator('[data-sim="theme"][data-val="' + theme + '"]').click();
       await voiceRef.locator('[data-sim="view"][data-val="settings"]').click();
       await voiceRef.locator('#voiceSection').screenshot({path:path.join(shots, 'mockup-voice-' + name + '.png'), animations:'disabled'});
+      }
     }
+    // Harness group (Group 1): Default + managed + custom rows, footer, and one open inline drawer.
+    state.slots.claude.push({id:'custom-1', label:'Custom Dir', kind:'custom', managed:false, active:false, config_dir:'/Users/demo/custom-claude'});
+    state.slots.codex.push({id:'codex-work', label:'Codex Work', kind:'managed', managed:true, active:false, config_dir:'/Users/demo/.codex-work'});
+    for (const theme of ['dark', 'light']) {
+      await actual.setViewportSize({width:1280, height:900});
+      await actual.emulateMedia({colorScheme:theme});
+      await actual.goto(origin + '/settings?section=account');
+      const frame = actual.frameLocator(frameSelector);
+      const claude = row(frame, 'slots-claude');
+      await claude.locator('[data-slot-refresh="work-1"]').waitFor();
+      await claude.locator('[data-slot-refresh="work-1"]').click();
+      await claude.locator('[data-sign-in-drawer="work-1"]').waitFor();
+      await frame.locator('[data-account-group="harness"]').screenshot({path:path.join(shots, 'account-group1-1280-' + theme + '.png'), animations:'disabled'});
+      await claude.locator('[data-sign-in-cancel="work-1"]').click();
+      await claude.locator('[data-sign-in-drawer]').waitFor({state:'detached'});
+    }
+    await actual.goto(origin + '/');
+    await state.emit(2, false);
+    const banner = actual.locator('[data-openai-consent]');
+    await banner.getByText('응답하려면 데몬이 실행되는 컴퓨터에서 대시보드를 여세요.').waitFor();
+    assert.equal(await banner.locator('button, a').count(), 0);
+    await banner.screenshot({path:path.join(shots, 'lan-consent-390-light.png'), animations:'disabled'});
+    assert.deepEqual(state.errors, []);
+    // The bare test daemon has no lock service or support choices; those loads fail on every page load.
+    const unrelated = /\/api\/locks$|\/support\/choices$/;
+    const unexpected = state.failedResponses.filter(item => !unrelated.test(item));
+    if (unexpected.length) console.error('Failed responses:', unexpected);
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(state.consoleErrors.filter(msg => !msg.startsWith('Failed to load resource:')), []);
+    console.log('Captured Account, Voice, and approved mockups at 1280px and 390px, dark and light, plus LAN consent.');
+  } finally {
+    await Promise.all(pages.map(closePageAfterRouteDrain));
   }
-  // Harness group (Group 1): Default + managed + custom rows, footer, and one open inline drawer.
-  state.slots.claude.push({id:'custom-1', label:'Custom Dir', kind:'custom', managed:false, active:false, config_dir:'/Users/demo/custom-claude'});
-  state.slots.codex.push({id:'codex-work', label:'Codex Work', kind:'managed', managed:true, active:false, config_dir:'/Users/demo/.codex-work'});
-  for (const theme of ['dark', 'light']) {
-    await actual.setViewportSize({width:1280, height:900});
-    await actual.emulateMedia({colorScheme:theme});
-    await actual.goto(origin + '/settings?section=account');
-    const frame = actual.frameLocator(frameSelector);
-    const claude = row(frame, 'slots-claude');
-    await claude.locator('[data-slot-refresh="work-1"]').waitFor();
-    await claude.locator('[data-slot-refresh="work-1"]').click();
-    await claude.locator('[data-sign-in-drawer="work-1"]').waitFor();
-    await frame.locator('[data-account-group="harness"]').screenshot({path:path.join(shots, 'account-group1-1280-' + theme + '.png'), animations:'disabled'});
-    await claude.locator('[data-sign-in-cancel="work-1"]').click();
-    await claude.locator('[data-sign-in-drawer]').waitFor({state:'detached'});
-  }
-  await actual.goto(origin + '/');
-  await state.emit(2, false);
-  const banner = actual.locator('[data-openai-consent]');
-  await banner.getByText('응답하려면 데몬이 실행되는 컴퓨터에서 대시보드를 여세요.').waitFor();
-  assert.equal(await banner.locator('button, a').count(), 0);
-  await banner.screenshot({path:path.join(shots, 'lan-consent-390-light.png'), animations:'disabled'});
-  assert.deepEqual(state.errors, []);
-  // The bare test daemon has no lock service or support choices; those loads fail on every page load.
-  const unrelated = /\/api\/locks$|\/support\/choices$/;
-  const unexpected = state.failedResponses.filter(item => !unrelated.test(item));
-  if (unexpected.length) console.error('Failed responses:', unexpected);
-  assert.deepEqual(unexpected, []);
-  assert.deepEqual(state.consoleErrors.filter(msg => !msg.startsWith('Failed to load resource:')), []);
-  await Promise.all([reference.close(), voiceRef.close(), actual.close()]);
-  console.log('Captured Account, Voice, and approved mockups at 1280px and 390px, dark and light, plus LAN consent.');
 }
 
 (async () => {
   const browser = await chromium.launch({headless:true});
   try {
     const page = await browser.newPage({viewport:{width:1280, height:900}, locale:'en-US'});
-    await exercise(page);
-    if (shots) await capture(browser, page);
+    try {
+      await exercise(page);
+      if (shots) await capture(browser, page);
+    } finally {
+      await page.unrouteAll({behavior:'wait'});
+    }
   } finally {
     await browser.close();
   }
