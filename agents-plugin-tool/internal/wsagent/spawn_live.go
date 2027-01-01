@@ -90,12 +90,18 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 // SpawnAgentEvents reconciles all own response evidence after a coalesced
 // parent wake or holder replay, while projecting the lifecycle only once.
 func SpawnAgentEvents(st State, key string) []wslive.Event {
+	return appendSpawnAgentEvents(make([]wslive.Event, 0, 1+len(st.Observations)), st, key)
+}
+
+// appendSpawnAgentEvents reuses only the outer event storage. Observations and
+// batch payloads retain the same independent allocation/ownership as publication.
+func appendSpawnAgentEvents(out []wslive.Event, st State, key string) []wslive.Event {
 	row := SpawnAgentEvent(st, key)
 	if len(st.Observations) == 0 {
-		return []wslive.Event{row}
+		return append(out, row)
 	}
 	row.Observed = nil
-	out := []wslive.Event{row}
+	out = append(out, row)
 	for _, o := range st.Observations {
 		ev := row
 		ev.Batches, ev.Model, ev.Effort, ev.ContextTokens, ev.OutputTps = nil, "", "", nil, nil
@@ -208,6 +214,11 @@ func (c *conv) seedSpawnRows() {
 	}
 	c.spawnNext = now.Add(time.Second)
 	c.spawnDirty = false
+	if c.spawnScratch == nil {
+		c.spawnScratch = &spawnSeedScratch{}
+	}
+	scratch := c.spawnScratch
+	defer scratch.release()
 	kind := ParentConversation
 	if c.rec.Lead {
 		kind = ParentLead
@@ -217,8 +228,13 @@ func (c *conv) seedSpawnRows() {
 	existing := c.live.st.AgentRows()
 	// known is keyed by raw reply ID (projected prefix stripped), so the
 	// per-node membership checks below allocate no projected ID string.
-	known := make(map[string]bool, len(existing))
-	rows := make(map[string]wslive.AgentRow, len(existing))
+	if scratch.known == nil {
+		scratch.known = make(map[string]bool, len(existing))
+	}
+	if scratch.rows == nil {
+		scratch.rows = make(map[string]wslive.AgentRow, len(existing))
+	}
+	known, rows := scratch.known, scratch.rows
 	for _, a := range existing {
 		rows[a.ID] = a
 		if id, ok := strings.CutPrefix(a.ID, spawnAgentIDPrefix); ok {
@@ -230,8 +246,8 @@ func (c *conv) seedSpawnRows() {
 	}
 	// Metadata-first selection: one indexed BFS, then cheap snapshots; full
 	// State materialization below covers kept rows only.
-	nodes := c.r.collectSpawnNodes(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID})
-	keep, protectedKeep, keptCount := selectSpawnNodes(nodes, known)
+	nodes := c.r.collectSpawnNodesInto(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID}, scratch)
+	keep, protectedKeep, keptCount := selectSpawnNodesInto(nodes, known, scratch)
 	// Revalidate before evicting any: a known omitted row, or a selected
 	// idle-window row, that became protected since selection (or a known
 	// omitted row that settled closed) re-enters with its ancestry, so the
@@ -251,15 +267,16 @@ func (c *conv) seedSpawnRows() {
 			keptCount += markSpawnAncestry(nodes, i, keep, protectedKeep)
 		}
 	}
-	order := spawnMaterializationOrder(nodes, keep)
+	order := spawnMaterializationOrderInto(nodes, keep, scratch)
 	// Reconcile this producer's exact selection before the shared reducer's
 	// finished-time/ID tie-break can retain a deselected older idle row.
-	var omitted []string
+	omitted := scratch.omitted
 	for i := range nodes {
 		if !keep[i] && known[nodes[i].id] && nodes[i].status != StatusClosed {
 			omitted = append(omitted, spawnAgentID(nodes[i].id))
 		}
 	}
+	scratch.omitted = omitted
 	evicted := c.live.st.EvictSpawnRows(omitted)
 	if evicted {
 		c.live.stateRev++
@@ -269,7 +286,6 @@ func (c *conv) seedSpawnRows() {
 		c.live.invalidateSeedProjection()
 		return
 	}
-	events := make([]wslive.Event, 0, keptCount)
 	restoreMiss := false
 	for _, i := range order {
 		node := &nodes[i]
@@ -341,8 +357,9 @@ func (c *conv) seedSpawnRows() {
 			restoreMiss = true
 		}
 		c.live.st.RestoreSpawnRows([]string{spawnAgentID(st.ID)})
-		events = append(events, SpawnAgentEvents(st, rec.WSKey)...)
+		scratch.events = appendSpawnAgentEvents(scratch.events, st, rec.WSKey)
 	}
+	events := scratch.events
 	// Skip only a projection identical to the last applied batch while the
 	// writer revision and current AgentRows confirm no external divergence.
 	// Evict/Restore, hydration, and compaction seeding above already ran.

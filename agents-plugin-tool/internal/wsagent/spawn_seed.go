@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -46,13 +47,20 @@ func (n *spawnNode) setParent(p *ParentRef) {
 // node records its parent's slice index, so selection ancestry and
 // materialization order need no ID maps.
 func (r *Runner) collectSpawnNodes(root ParentRef) []spawnNode {
+	return r.collectSpawnNodesInto(root, &spawnSeedScratch{nodes: []spawnNode{}})
+}
+
+func (r *Runner) collectSpawnNodesInto(root ParentRef, scratch *spawnSeedScratch) []spawnNode {
 	r.mu.Lock()
 	// The root's direct fanout sizes the first allocation round.
 	hint := len(r.childrenIndex[root])
-	nodes := make([]spawnNode, 0, hint)
-	seen := make(map[string]int, hint+1)
+	nodes := slices.Grow(scratch.nodes[:0], hint)
+	if scratch.seen == nil {
+		scratch.seen = make(map[string]int, hint+1)
+	}
+	seen := scratch.seen
 	seen[root.ReplyID] = -1
-	queue := []int{-1}
+	queue := append(slices.Grow(scratch.queue[:0], hint+1), -1)
 	for head := 0; head < len(queue); head++ {
 		pIdx := queue[head]
 		ref := root
@@ -76,6 +84,7 @@ func (r *Runner) collectSpawnNodes(root ParentRef) []spawnNode {
 		}
 	}
 	r.mu.Unlock()
+	scratch.nodes, scratch.queue = nodes, queue
 	for i := range nodes {
 		if nodes[i].conv != nil {
 			nodes[i].conv.fillSpawnNode(&nodes[i])
@@ -204,8 +213,13 @@ func markSpawnAncestry(nodes []spawnNode, i int, keep, protectedKeep []bool) (ad
 // remaining open rows (CreatedAt desc, ID desc). known is keyed by raw
 // reply ID.
 func selectSpawnNodes(nodes []spawnNode, known map[string]bool) (keep, protectedKeep []bool, keptCount int) {
-	keep = make([]bool, len(nodes))
-	protectedKeep = make([]bool, len(nodes))
+	return selectSpawnNodesInto(nodes, known, &spawnSeedScratch{keep: []bool{}, protectedKeep: []bool{}})
+}
+
+func selectSpawnNodesInto(nodes []spawnNode, known map[string]bool, scratch *spawnSeedScratch) (keep, protectedKeep []bool, keptCount int) {
+	scratch.keep = slices.Grow(scratch.keep[:0], len(nodes))[:len(nodes)]
+	scratch.protectedKeep = slices.Grow(scratch.protectedKeep[:0], len(nodes))[:len(nodes)]
+	keep, protectedKeep = scratch.keep, scratch.protectedKeep
 	for i := range nodes {
 		if nodes[i].status == StatusClosed && known[nodes[i].id] {
 			if !keep[i] {
@@ -219,7 +233,8 @@ func selectSpawnNodes(nodes []spawnNode, known map[string]bool) (keep, protected
 	}
 	// Newest idle window via a bounded insertion list (cap is tiny), so the
 	// full descendant set is never sorted.
-	var window []int
+	var windowStorage [wslive.FinishedAgentCap + 1]int
+	window := windowStorage[:0]
 	for i := range nodes {
 		if protectedKeep[i] || nodes[i].status == StatusClosed {
 			continue
@@ -260,7 +275,12 @@ func spawnIdleNewer(a, b spawnNode) bool {
 // appear, never across the full descendant set. Kept nodes whose effective
 // parent lies outside the tree append last in the same sibling order.
 func spawnMaterializationOrder(nodes []spawnNode, keep []bool) []int {
-	relevant := make([]bool, len(nodes))
+	return spawnMaterializationOrderInto(nodes, keep, &spawnSeedScratch{order: []int{}})
+}
+
+func spawnMaterializationOrderInto(nodes []spawnNode, keep []bool, scratch *spawnSeedScratch) []int {
+	scratch.relevant = slices.Grow(scratch.relevant[:0], len(nodes))[:len(nodes)]
+	relevant := scratch.relevant
 	keptCount := 0
 	for i := range nodes {
 		if !keep[i] {
@@ -292,7 +312,7 @@ func spawnMaterializationOrder(nodes []spawnNode, keep []bool) []int {
 			sortSiblings(list)
 		}
 	}
-	order := make([]int, 0, keptCount)
+	order := slices.Grow(scratch.order[:0], keptCount)
 	var walk func(parentIdx int)
 	walk = func(parentIdx int) {
 		for _, i := range children[parentIdx] {
@@ -317,5 +337,6 @@ func spawnMaterializationOrder(nodes []spawnNode, keep []bool) []int {
 		sortSiblings(rest)
 		order = append(order, rest...)
 	}
+	scratch.order = order
 	return order
 }
