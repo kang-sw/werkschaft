@@ -662,7 +662,14 @@
       "registered_at": "2027-01-01T11:14:26Z"
     },
     "270101-bug-wslive-resident-idle-append-fd-expiry": {
-      "registered_at": "2027-01-01T11:14:32Z"
+      "registered_at": "2027-01-01T11:14:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-01T11:31:11Z"
+      }
     },
     "270101-bug-wslockview-projector-removed-lane-observer-cleanup": {
       "registered_at": "2027-01-01T11:18:38Z"
