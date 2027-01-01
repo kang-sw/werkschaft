@@ -471,6 +471,14 @@ func (p *Projector) refresh() error {
 		}
 	}
 	sort.Strings(names)
+	// Only a successful listing authorizes eviction. Detach before closing so
+	// cleanup failures neither poison healthy lanes nor leave handles to close twice.
+	for name, l := range p.lanes {
+		if i := sort.SearchStrings(names, name); i == len(names) || names[i] != name {
+			delete(p.lanes, name)
+			_ = l.Close()
+		}
+	}
 	next := State{QueueID: p.queueID, Lanes: []Lane{}}
 	seen := make(map[string]bool)
 	for _, name := range names {
