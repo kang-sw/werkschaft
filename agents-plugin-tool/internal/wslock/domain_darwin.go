@@ -565,14 +565,14 @@ func (d *darwinDomain) scanWindow(ctx context.Context, w *unixProofWindow) ([]un
 	if d.scan != nil {
 		return d.scan(ctx, w)
 	}
-	return d.scanWindowWith(
-		ctx,
-		w,
-		func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
-		unix.Getsid,
-		unixFenceBackoff,
-		time.Now,
-	)
+	return d.scanWindowFrom(ctx, w, darwinProcBuffers, unix.Getsid)
+}
+
+func (d *darwinDomain) scanWindowFrom(ctx context.Context, w *unixProofWindow, pool *darwinProcPool, getsid func(int) (int, error)) ([]unixProcMember, error) {
+	lease := pool.acquire()
+	defer lease.release()
+	// Each capture is fresh; S1 derivation finishes before S2 reuses scratch.
+	return d.scanWindowWith(ctx, w, lease.snapshot, getsid, unixFenceBackoff, time.Now)
 }
 
 func (d *darwinDomain) scanWindowWith(
@@ -795,9 +795,10 @@ func (d *darwinDomain) markUncertain(err error) {
 // verified (pid, P_starttime) nonmembers and retrying up to a bound if the
 // process table does not stabilize.
 func darwinSessionMembers(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool) ([]unixProcMember, error) {
+	lease := darwinProcBuffers.acquire()
+	defer lease.release()
 	return darwinSessionMembersWith(ctx, targetSID, leaderStart, tracked, requireStableEmpty,
-		func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
-		unixFenceBackoff)
+		lease.snapshot, unixFenceBackoff)
 }
 
 func darwinSessionMembersWith(ctx context.Context, targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool,
