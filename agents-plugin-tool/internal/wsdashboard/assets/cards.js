@@ -50,16 +50,17 @@
   // pinned is its flat pin order (WsGallery.ordinals), 0 when not docked.
   // An unpinned card enters at the head of the unpinned flow when it opens
   // (bump counts as an open); after that it only moves down, as a topic
-  // updated after the card opened rises above it. A card's open time is
-  // kept with its view state, so a reload puts it back where it stood among
-  // the topics. Topics otherwise keep the board's own order. Dragging a
+  // created or reopened after the card opened stands above it. A card's open
+  // time is kept with its view state, so a reload puts it back where it stood
+  // among the topics. Topics otherwise keep the board's own order. Dragging a
   // header moves a card or a topic: onto a rail dot it docks (+: a new
   // page; a page's dot: below what that page holds; the narrow view's home
   // dot: undocks), onto a pane of the page shown it docks at that pane's
   // zone (an edge splits the pane; the center, offered to a docked pane
   // only, swaps the two), into the board's open flow it undocks and stands
   // where it was dropped (a time between its new neighbours'). A topic moved by
-  // hand keeps that time until the topic itself next updates; a closed
+  // hand keeps that time through ordinary updates, until the topic itself
+  // closes, reopens, gets its first durable entry or leaves the board; a closed
   // topic stands only in the closed section or the gallery. A docked topic
   // keeps its pane when it updates or closes, and the page keeps its last
   // node when the board stops serving it (past the closed-topic cap); after
