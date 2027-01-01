@@ -249,13 +249,12 @@ func TestFullPageHasNoCheckHideToggle(t *testing.T) {
 	wantNone(t, full, `<div class="ckpill">`, `class="btn mini ckhide"`)
 }
 
-func TestOpenCheckRanksAsAnAskNotAnAck(t *testing.T) {
+func TestOpenCheckTopicUsesCreationOrder(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, addXML(ClassAnnounced, "ack", "fyi")+addXML(ClassCheck, "chk", "look"))
-	rank := bumpRank(st, map[string]int{"ack": st.Items[0].Changed, "chk": st.Items[1].Changed})
-	if rank["chk"] != bumpPolicy || rank["ack"] != bumpAck {
-		t.Fatalf("ranks = %v", rank)
-	}
+	wantTopicOrder(t, st, "chk", "ack")
+	mustApply(t, st, addXML(ClassAnnounced, "newest", "fyi"))
+	wantTopicOrder(t, st, "newest", "chk", "ack")
 }
 
 // TestCheckRowClassIsTheBoardsOwn: the check row's class is not .crow,

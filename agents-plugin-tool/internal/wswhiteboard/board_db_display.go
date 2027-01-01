@@ -22,7 +22,8 @@ const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir T
 // drops format 6's latest logs: every log folds ((8405)), so none is selected.
 // Format 9 adds each topic's entry-derived last activity time (ActivityAt).
 // Format 10 adds the canonical whole-history latest-message entry target.
-const summaryFormat = 10
+// Format 11 adds immutable whole-history creation/reopen order coordinates.
+const summaryFormat = 11
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection

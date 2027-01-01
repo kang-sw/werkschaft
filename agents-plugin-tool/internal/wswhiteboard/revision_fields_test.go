@@ -11,7 +11,7 @@ import (
 // Explicit accounting is intentional: discovering fields automatically would
 // let a new hashing input pass without adding an oracle exercise for its shape.
 var revisionJSONShapes = map[string]string{
-	"TopicView": "Name Label Anchor Dependencies WaitingReady WaitingDropped Waiters Doc DocMarks BodyUpdatedAt DocStale Recap RecapAt RecapMs RecapClock RecapStamp LatestAgent LatestMessageEntry Head Stream Older PanelRecaps Timeline Asks Policy Acks Checks Expanded Collapsed Quiet State StateDiagnostic Closed RubberStamp UpdatedAt UpdatedStamp UpdatedMs UpdatedClock RelatedTopics Agents Tickets Live HasOpenTickets",
+	"TopicView": "Name Label Anchor OrderSeq OrderMs Dependencies WaitingReady WaitingDropped Waiters Doc DocMarks BodyUpdatedAt DocStale Recap RecapAt RecapMs RecapClock RecapStamp LatestAgent LatestMessageEntry Head Stream Older PanelRecaps Timeline Asks Policy Acks Checks Expanded Collapsed Quiet State StateDiagnostic Closed RubberStamp UpdatedAt UpdatedStamp UpdatedMs UpdatedClock RelatedTopics Agents Tickets Live HasOpenTickets",
 	"Entry":     "ID Kind PanelID PanelName LegacyContent ItemID Recap Text Role About ForPanel ForEntry At Imported TopicState TopicRelation AgentEvent BoardNotice WaitingOn UnblockedReceipt Inputs InputsFloor Seq AnswerSentAt Mockup",
 	// EntryView's promoted Entry.MarshalJSON hides all its display extras.
 	"EntryView":             "Entry",
@@ -251,7 +251,7 @@ func TestRevisionJSONFieldCoverage(t *testing.T) {
 		}{}, "Context Kind Data References"},
 	}
 	anonymous := map[string]string{
-		"topic":   "Name Anchor LatestMessageEntry Quiet Closed Asks Acks Tickets Ready State Diagnostic",
+		"topic":   "Name Anchor LatestMessageEntry OrderSeq OrderMs Quiet Closed Asks Acks Tickets Ready State Diagnostic",
 		"history": "Name Total Versions Panels Lines",
 		"treply":  "Name Label",
 		"doc":     "Name At Class Doc Recap Fold RecapFold Summary Head RecapAt RecapStamp RecapClock RecapMs",

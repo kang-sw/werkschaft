@@ -180,10 +180,12 @@ func (p *pageData) nodeDependencies(name string, data any) (any, []string) {
 		case "topic":
 			return struct {
 				Name, Anchor, LatestMessageEntry          string
+				OrderSeq                                  int
+				OrderMs                                   int64
 				Quiet, Closed, Asks, Acks, Tickets, Ready bool
 				State                                     *TopicState
 				Diagnostic                                *StateDiagnostic
-			}{t.Name, t.Anchor, t.LatestMessageEntry, t.Quiet, t.Closed, t.AskCount() > 0, len(t.Acks) > 0, t.HasOpenTickets, t.WaitingReady, t.State, t.StateDiagnostic}, nil
+			}{t.Name, t.Anchor, t.LatestMessageEntry, t.OrderSeq, t.OrderMs, t.Quiet, t.Closed, t.AskCount() > 0, len(t.Acks) > 0, t.HasOpenTickets, t.WaitingReady, t.State, t.StateDiagnostic}, nil
 		case "stream", "live":
 			return name, nil
 		case "history":

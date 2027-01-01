@@ -187,10 +187,12 @@ func (h *revisionHasher) entryPointer(v *Entry) {
 func (h *revisionHasher) topic(v *TopicView) {
 	h.literal(`{`)
 	h.fields(&struct {
-		Name   string
-		Label  string
-		Anchor string
-	}{v.Name, v.Label, v.Anchor}, false)
+		Name     string
+		Label    string
+		Anchor   string
+		OrderSeq int
+		OrderMs  int64
+	}{v.Name, v.Label, v.Anchor, v.OrderSeq, v.OrderMs}, false)
 	h.literal(`,"Dependencies":`)
 	revisionValues(h, v.Dependencies)
 	h.fields(&struct {

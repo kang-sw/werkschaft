@@ -139,8 +139,12 @@ type TopicView struct {
 	// Name is the topic's key (its stem, else its label), which page-to-lead
 	// lines carry (data-topic) so the lead can address the topic with it;
 	// Label is the name the page shows.
-	Name, Label  string
-	Anchor       string
+	Name, Label string
+	Anchor      string
+	// OrderSeq is the durable creation/reopen entry ID; OrderMs is its UTC
+	// time in Unix milliseconds, independent of mutable recency metadata.
+	OrderSeq     int
+	OrderMs      int64
 	Dependencies []DependencyView
 	WaitingReady bool
 	// WaitingDropped is set whenever any waiting target is a dropped ticket,

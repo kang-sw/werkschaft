@@ -18,6 +18,10 @@ type topicFacts struct {
 	Relations []TopicRelation
 	Head      *Entry
 	UpdatedAt string
+	// OrderSeq and OrderAt identify the first retained entry or latest reopen.
+	// They use durable eN IDs and the winning entry's immutable raw time.
+	OrderSeq int
+	OrderAt  string
 	// ActivityAt is the time of the newest entry that records lead or user
 	// work on the topic (topicActivityEntry); "" when none has a valid time.
 	// Item, body and recap change times live in the board metadata instead.
@@ -401,7 +405,17 @@ func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicSt
 		hidden := pairedReplies(f.Stream)
 		var all []EntryView
 		var latest, active time.Time
+		var firstSeq int
+		var firstAt string
 		for _, e := range doc.Entries {
+			if seq := folderNumber(e.ID, "e"); seq > 0 {
+				if firstSeq == 0 || seq < firstSeq {
+					firstSeq, firstAt = seq, e.At
+				}
+				if e.Kind == EntrySystem && e.Text == topicReopenedText && seq > f.OrderSeq {
+					f.OrderSeq, f.OrderAt = seq, e.At
+				}
+			}
 			if !staleReceipt(e) && !internalRevisionMarker(e) {
 				if at, err := time.Parse(time.RFC3339, e.At); err == nil && at.After(latest) {
 					latest = at
@@ -424,6 +438,9 @@ func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicSt
 					f.Stream.Transitions[item.ID] = e.ID
 				}
 			}
+		}
+		if firstSeq > f.OrderSeq {
+			f.OrderSeq, f.OrderAt = firstSeq, firstAt
 		}
 		for id, item := range byID {
 			if item.Status != StatusOpen && f.Stream.Transitions[id] == "" {
