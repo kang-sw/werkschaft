@@ -742,6 +742,9 @@
     "270101-refactor-wsagent-spawn-events-prealloc-scratch": {
       "registered_at": "2027-01-01T11:32:15Z"
     },
+    "270101-refactor-wslock-darwin-sysctl-kinfo-buffer-reuse": {
+      "registered_at": "2027-01-01T11:37:55Z"
+    },
     "270101-refactor-wsmailbox-ring-encode-buffer-release": {
       "registered_at": "2027-01-01T11:31:13Z"
     }
