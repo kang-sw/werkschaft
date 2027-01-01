@@ -20,3 +20,36 @@ type HostedInventory struct {
 type coldOutputInventory interface {
 	retainedColdBytes() int64
 }
+
+// Inventory returns an O(1) read-only snapshot without pruning metadata or
+// sweeping output. Nil runners and unavailable cold accounting report zero.
+func (h *Hosted) Inventory() HostedInventory {
+	if h == nil {
+		return HostedInventory{}
+	}
+
+	h.mu.Lock()
+	inventory := HostedInventory{
+		ResidentJobs:  len(h.jobs),
+		RunningJobs:   len(h.jobs) - h.retention.finished,
+		FinishedJobs:  h.retention.finished,
+		TombstoneJobs: len(h.deleting),
+		RetiringJobs:  len(h.retiring),
+		MetadataBytes: h.retention.bytes,
+	}
+	cold, _ := h.opts.ColdStore.(coldOutputInventory)
+	if h.rings != nil {
+		h.rings.mu.Lock()
+		inventory.RingRAMBytes = h.rings.used
+		inventory.RingJobs = len(h.rings.jobs)
+		h.rings.mu.Unlock()
+	}
+	h.mu.Unlock()
+
+	// Cold-store calls stay outside both locks, including atomic inventory
+	// publication reads; cold bytes can advance independently of RAM counts.
+	if cold != nil {
+		inventory.RingColdBytes = cold.retainedColdBytes()
+	}
+	return inventory
+}
