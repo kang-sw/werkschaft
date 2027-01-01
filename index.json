@@ -677,7 +677,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T11:19:07Z"
+        "touched_at": "2027-01-01T11:20:45Z",
+        "impl": {
+          "branch": "impl/develop/gush-tusk-nervy"
+        }
       }
     },
     "270101-feat-wb-topic-order-stable-no-auto-bump": {
