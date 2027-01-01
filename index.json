@@ -674,7 +674,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T11:23:24Z"
+        "touched_at": "2027-01-01T11:26:17Z",
+        "impl": {
+          "branch": "impl/develop/drown-flap-gusty"
+        }
       }
     },
     "270101-feat-self-metrics-runtime-footprint-and-inventory-gauges": {
