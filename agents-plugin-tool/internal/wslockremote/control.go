@@ -24,6 +24,8 @@ const (
 	FeatureSyncSftp      = "sync_sftp"
 	FeatureProbe         = "probe"
 	FeaturePrune         = "prune"
+	// FeatureDiskGuard enables optional per-profile disk policy on start.
+	FeatureDiskGuard = "disk_guard"
 	// FeatureSyncLazyHash: serveSftpPush honors syncMessage.LazyHash, omitting
 	// upfront remote SHA-256 and hashing only controller-named candidates.
 	FeatureSyncLazyHash = "sync_lazy_hash"
@@ -165,6 +167,22 @@ type TransferStats struct {
 	StreamNs  int64 `json:"stream_ns"`
 }
 
+// DiskGuardsConfigKey stays separate from the strictly written profile map.
+const DiskGuardsConfigKey = "exec.lock_profile_disk_guards"
+
+// DiskGuard is one profile's policy. An absent root floor is independent
+// of the explicit floor on each backing mount.
+type DiskGuard struct {
+	MinFreeBytes  *int64         `json:"min_free_bytes,omitempty"`
+	BackingMounts []BackingMount `json:"backing_mounts,omitempty"`
+	RequireGuard  bool           `json:"require_guard,omitempty"`
+}
+
+type BackingMount struct {
+	Path         string `json:"path"`
+	MinFreeBytes int64  `json:"min_free_bytes"`
+}
+
 // Control is the version-1 message envelope. JSON decoding deliberately ignores
 // unknown fields and preserves unknown Type values for the caller to handle.
 // Code holds a string for error messages and an integer for exit messages.
@@ -277,6 +295,13 @@ type Control struct {
 	// (queued and phase transitions) so the Locks view can size idle and
 	// shrunk lanes without waiting for history to expire.
 	DeclaredLanes map[string]DeclaredLane `json:"declared_lanes,omitempty"` // state
+
+	// DiskGuard travels on start. On refusal, Path identifies the target
+	// and a nil FreeBytes distinguishes query failure from zero bytes free.
+	DiskGuard    *DiskGuard `json:"disk_guard,omitempty"`
+	DiskStage    string     `json:"disk_stage,omitempty"`
+	FreeBytes    *int64     `json:"free_bytes,omitempty"`
+	MinFreeBytes int64      `json:"min_free_bytes,omitempty"`
 
 	// Remote storage watermark, job-entry free-space warning, and idle-workspace
 	// build-cache subpath budget (T0 additive; older workers ignore them and
