@@ -338,6 +338,7 @@ function buildDialContext(cardSpecs, opts = {}) {
     region: name => (name === 'board' ? board : null),
     wsT: k => k,
     anchorSized: { bounded: opts.bounded !== false },
+    anchorRailInset: () => opts.railInset || 0,
     // Snap-deck (non-free) boards: the dial follows the anchor card, not the model.
     BoardViewport: { free: () => false },
     anchorCards: () => cards.slice(),
@@ -664,9 +665,9 @@ test('leaving before the opening frame cancels it', () => {
   assert.equal(w.dom.stats.reads, 0);
 });
 
-for (const [n, height, active] of [[6, 800, 2], [18, 800, 17], [30, 800, 0], [30, 800, 15], [30, 800, 29], [18, 200, 4], [30, 150, 12]]) {
-  test(`every dot and its row share one slot inside the pane: ${n} items, ${height}px pane, active ${active}`, () => {
-    const w = legend(n, { active });
+for (const [n, height, active, railInset = 0] of [[6, 800, 2], [18, 800, 17], [30, 800, 0], [30, 800, 15], [30, 800, 29], [18, 200, 4], [30, 150, 12], [30, 240, 12, 42]]) {
+  test(`every dot and its row share one slot inside the pane: ${n} items, ${height}px pane, active ${active}, ${railInset}px toolbar`, () => {
+    const w = legend(n, { active, railInset });
     w.place(50, height);
     w.open();
     const count = Math.min(18, n), pitch = parseFloat(w.dial.style.getPropertyValue('--dial-pitch'));
@@ -678,7 +679,7 @@ for (const [n, height, active] of [[6, 800, 2], [18, 800, 17], [30, 800, 0], [30
       assert.ok(Math.abs(rowCenter(w, k) - want) < 0.05, `row ${k}`);
     }
     assert.ok(Math.abs(parseFloat(w.dial.style.getPropertyValue('--dial-active')) - dotCenter(w, w.idx(w.dots).indexOf(active))) < 0.05);
-    assert.ok(count * pitch / 2 + 28 <= height / 2, 'strip and cues fit the pane');
+    assert.ok(count * pitch / 2 + 28 <= height / 2 - railInset, 'strip and cues fit the pane below the toolbar');
     if (height === 800) assert.equal(pitch, 16);
     else assert.ok(pitch < 11);
     assert.ok(parseFloat(w.dial.style.getPropertyValue('--dial-font')) * 1.1 <= pitch + 0.01, 'a text line fits its slot');

@@ -630,7 +630,8 @@
     if (!col || !dialEl || dialEl.hidden || !dialCards.length) { dialQueued = dialOpening = false; return; }
     var nav = dialEl.getBoundingClientRect(), pane = col.getBoundingClientRect();
     var center = nav.top + nav.height / 2;
-    var half = Math.min(center - pane.top, pane.top + pane.height - center);
+    // The floating board toolbar covers the top of the pane.
+    var half = Math.min(center - pane.top - anchorRailInset(), pane.top + pane.height - center);
     var geo = { center: center, half: half, left: nav.left, right: nav.left + nav.width, top: nav.top, bottom: nav.top + nav.height,
       over: dialClamp(half - nav.height / 2, 0, DIAL_OVERHANG) };
     if (sc && !isNaN(sc.y)) {

@@ -142,11 +142,11 @@
 .d-board-dial[data-open] > .d-board-dial-fly { visibility: inherit; opacity: 1; transition: opacity .1s ease, visibility 0s; }
 /* Opaque from above the up cue to below the footer cue (band / 2 + 32px), then a 34px feather. */
 .d-board-dial-fly-mist {
-  position: absolute; left: 0; right: 0; z-index: -1;
-  top: calc(50% - var(--dial-band, 0px) / 2 - 66px); height: calc(var(--dial-band, 0px) + 132px);
+  --dial-veil: calc(var(--dial-band, 0px) / 2 + 32px);
+  position: absolute; inset: 0; z-index: -1;
   background: linear-gradient(to left, color-mix(in srgb, var(--wb-bg) 93%, transparent) 0, color-mix(in srgb, var(--wb-bg) 91%, transparent) 200px, color-mix(in srgb, var(--wb-bg) 68%, transparent) 270px, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 34px, #000 calc(100% - 34px), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 34px, #000 calc(100% - 34px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent calc(50% - var(--dial-veil) - 34px), #000 calc(50% - var(--dial-veil)), #000 calc(50% + var(--dial-veil)), transparent calc(50% + var(--dial-veil) + 34px));
+  mask-image: linear-gradient(to bottom, transparent calc(50% - var(--dial-veil) - 34px), #000 calc(50% - var(--dial-veil)), #000 calc(50% + var(--dial-veil)), transparent calc(50% + var(--dial-veil) + 34px));
 }
 .d-board-dial-fly-rows { position: absolute; inset: 0; overflow: hidden; }
 .d-board-dial-fly-row {
