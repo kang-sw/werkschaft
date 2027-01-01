@@ -717,7 +717,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T12:12:30Z"
+        "touched_at": "2027-01-01T12:13:41Z",
+        "impl": {
+          "branch": "impl/develop/saga-mower-decal"
+        }
       }
     },
     "270101-feat-wb-board-dial-hover-option-a": {
