@@ -665,7 +665,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T11:32:58Z"
+        "touched_at": "2027-01-01T11:34:25Z",
+        "impl": {
+          "branch": "impl/develop/from-wife-share"
+        }
       }
     },
     "270101-bug-wslive-resident-idle-append-fd-expiry": {
