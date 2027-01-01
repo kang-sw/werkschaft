@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 38a1a3465c83ce88
 sage-review-completeness-reviewed: 38a1a3465c83ce88
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Release Oversized Encode Buffer Capacity After Append, Rotate, Error, and Close in wsmailbox Ring
@@ -96,3 +97,13 @@ The lead's 2027-01-01 11:35:04Z mailbox reply supplied the Track C scope manifes
      - `close()` releases all retained buffer capacity, including small buffers and resource-error exits, and stays idempotent on repeated calls.
      - Store-level concurrent append/rotate/close tests exercise the existing synchronization under targeted `-race`; join work before fixture cleanup.
   2. Run from `agents-plugin-tool/` through `exec.locked`: `go test -count=1 ./internal/wsmailbox`, plus `go test -race -count=1 -run '^TestRingBuffer' ./internal/wsmailbox` for the new focused tests (name all new tests with that prefix). Existing crash/reopen, torn-tail, rotation/oversize-state and rollback tests remain unchanged.
+
+### Result (3c86f24c1c) - 2027-01-01
+
+- Implemented in `e1a3497843`, repaired in `3c86f24c1c`: retain reusable encode-buffer capacity through 64 KiB, release larger backing arrays after append/rotation on every exit, and release all scratch on close. Deferred cleanup follows byte consumers and accounting; JSONL, HTML escaping, newline framing, one-write operations, atomic rotation, rollback, close-error precedence, and caller synchronization remain strict T0 versus `v0.57.1`.
+- Added deterministic tests only in `ring_buffer_test.go`: persistent/transient append and snapshot replay, exact JSONL and counters, threshold/backing-array reuse, zero warm buffer allocations, every specified error exit, transaction rollback, rotation recovery, close/unlock precedence and idempotence, and joined concurrent append/rotate/close.
+- Private rotation file seams follow the approved pattern. An additional nil-default encode-error hook and unlock method seam make otherwise unreachable error paths deterministic. Round 1 performance review caught an encoder heap escape from an initial method-variable seam; the repair restores direct `enc.Encode`. Compiler comparison confirmed the original escape, and final `go build -gcflags=-m=2 ./internal/wsmailbox` confirms the local encoder does not escape.
+- Allocation measurement isolates buffer operations (Reset-only: 0 allocations; cleanup: 0), complemented by real warm-append backing-array identity. Whole-append allocation sampling was replaced after race-instrumented `sync.Pool` random drops made the JSON encoder allocation totals unstable; no production behavior was changed to satisfy that harness issue.
+- Final verification from `agents-plugin-tool/`, through `exec.locked` with isolated HOME/XDG/TMPDIR and preserved Go caches: compiler/build PASS; `go test -count=1 ./internal/wsmailbox` PASS (42.497s); `go test -race -count=1 -run '^TestRingBuffer' ./internal/wsmailbox` PASS (1.616s); `GOMAXPROCS=2 go test -race -count=5 -run '^TestRingBuffer' ./internal/wsmailbox` PASS (2.952s); `go test -count=1 -run '^(TestWindowsTestStaticGuards|TestTestwaitRatchet)$' ./internal/wstestutil` PASS (7.467s). Final batch exit 0; warnings: 1 existing SSH transport warning, 0 Go warnings. No new ratchet rows. `git diff --check` PASS.
+- Completed lead-selected full independent four-lens large review in two rounds. Final reviewed code range: `3ba55e6d5aa3bfd164862cda688466fa94d69f93..3c86f24c1cf1aa866ab1d46d151979611403f0d5`; clean same-daemon read-only receipts recorded for every final lens. Final findings artifact filenames under the clone-local review-paths store: correctness `594c8275-01-findings.md`, fit `35603839-01-findings.md`, test `5d8cb3d4-01-findings.md`, performance `81310a95-01-findings.md`. No Critical/Important findings remain and no escalation was emitted. One optional fit minor remains: `ringOpenAppend` names a seam used only by rotation reopen; unchanged to keep the final reviewed code stable.
+- Broader integration/browser/backend race suites omitted: this bounded mailbox leaf uses its package suite, targeted concurrency checks, and required static guards. No visual surface or document build applies. Retain the implementation branch for lead integration; no merge or push performed.
