@@ -40,6 +40,8 @@ const (
 	// SegmentCount is the number of segments kept.
 	SegmentCount = 10
 	ringLockName = "lock"
+	// ringBufferRetainBytes bounds reusable encoding scratch after each operation.
+	ringBufferRetainBytes = 64 * 1024
 )
 
 // persistentLockWait bounds how long a persistent instance waits for the
@@ -58,6 +60,18 @@ var maxSegmentBytes int64 = 16 << 20
 var ringWarn = func(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "ws-mcp mailbox: "+format+"\n", args...)
 }
+
+// File-operation and encoder seams keep failure cleanup tests deterministic.
+// Defaults preserve the concrete operations and local-per-call encoder.
+var (
+	ringWriteSnapshot = (*os.File).Write
+	ringCloseSnapshot = (*os.File).Close
+	ringOpenAppend    = func(path string) (*os.File, error) {
+		return os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+	}
+	ringEncodeRecord = (*json.Encoder).Encode
+	ringUnlock       = (*flock.Flock).Unlock
+)
 
 var segmentNamePattern = regexp.MustCompile(`^[0-9]{16}\.jsonl$`)
 
@@ -298,11 +312,22 @@ func (r *ring) encode(rec *record) error {
 	r.buf.Reset()
 	enc := json.NewEncoder(&r.buf)
 	enc.SetEscapeHTML(false)
-	return enc.Encode(rec)
+	return ringEncodeRecord(enc, rec)
+}
+
+// releaseBuffer runs only after the encoded bytes and their length have been
+// consumed. Reset retains ordinary scratch; oversized arrays become collectible.
+func (r *ring) releaseBuffer() {
+	if r.buf.Cap() > ringBufferRetainBytes {
+		r.buf = bytes.Buffer{}
+	} else {
+		r.buf.Reset()
+	}
 }
 
 // append writes rec as one line in one write() to the newest segment.
 func (r *ring) append(rec *record) error {
+	defer r.releaseBuffer()
 	if err := r.encode(rec); err != nil {
 		return fmt.Errorf("encode mailbox ring record: %w", err)
 	}
@@ -330,6 +355,7 @@ func (r *ring) append(rec *record) error {
 // rotate starts the next segment with a snapshot of st, renamed in whole,
 // switches appends to it, and deletes segments past SegmentCount.
 func (r *ring) rotate(st *state) error {
+	defer r.releaseBuffer()
 	if err := r.encode(&record{Kind: recordSnapshot, At: storeNow().Format(time.RFC3339Nano), State: st}); err != nil {
 		return fmt.Errorf("encode mailbox ring snapshot: %w", err)
 	}
@@ -340,12 +366,12 @@ func (r *ring) rotate(st *state) error {
 	if err != nil {
 		return fmt.Errorf("create mailbox ring segment: %w", err)
 	}
-	if _, err := tmp.Write(r.buf.Bytes()); err != nil {
+	if _, err := ringWriteSnapshot(tmp, r.buf.Bytes()); err != nil {
 		tmp.Close()
 		os.Remove(tmp.Name())
 		return fmt.Errorf("write mailbox ring snapshot: %w", err)
 	}
-	if err := tmp.Close(); err != nil {
+	if err := ringCloseSnapshot(tmp); err != nil {
 		os.Remove(tmp.Name())
 		return fmt.Errorf("write mailbox ring snapshot: %w", err)
 	}
@@ -357,7 +383,7 @@ func (r *ring) rotate(st *state) error {
 		return fmt.Errorf("commit mailbox ring segment: %w", err)
 	}
 	if r.persistent {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+		f, err := ringOpenAppend(path)
 		if err != nil {
 			// Appends stay on the current segment, so the new one must not
 			// be the newest a restore reads.
@@ -380,13 +406,14 @@ func (r *ring) rotate(st *state) error {
 }
 
 func (r *ring) close() error {
+	r.buf = bytes.Buffer{}
 	var err error
 	if r.file != nil {
 		err = r.file.Close()
 		r.file = nil
 	}
 	if r.lock != nil {
-		if uerr := r.lock.Unlock(); err == nil {
+		if uerr := ringUnlock(r.lock); err == nil {
 			err = uerr
 		}
 		r.lock = nil
