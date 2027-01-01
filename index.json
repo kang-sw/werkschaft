@@ -657,6 +657,9 @@
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
+    },
+    "270101-feat-wb-topic-order-stable-no-auto-bump": {
+      "registered_at": "2027-01-01T08:59:08Z"
     }
   }
 }
