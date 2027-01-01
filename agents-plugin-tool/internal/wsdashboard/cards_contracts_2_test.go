@@ -327,6 +327,22 @@ check("old writer preserves companion byte for byte",store["cards.convo"],compan
 check("old board contains no companion card",page.W.list().some(function(c){return c.id==="cv-card";}),false);
 boot(store,servedConvo,{convo:true});
 check("new reopen recovers companion card/topic", [page.W.list().filter(function(c){return c.convo;}).map(function(c){return c.id;}),page.W.convo.holds(page.cvPages.querySelector('section.topic[data-topic="cv-topic"]'))], [["cv-card"],true]);
+// A hand move does not cross builds: this one records the order key, the old
+// one the bar time. Each lapses it once and keeps the pins and the card's time.
+function keyed() { return [topic("a", 300, false, {seq:3}), topic("b", 200, false, {seq:2}), topic("c", 100, false, {seq:1}), reply()]; }
+function sec(name) { return page.doc.body.querySelector('section.topic[data-topic="' + name + '"]'); }
+function onBoard() { return names(page.board).filter(function (n) { return n !== "DIV"; }); }
+function kept() { var r = JSON.parse(store.cards); return [r.topics.map(function (x) { return [x.n, !!x.p, !!x.a]; }).sort(), r.cards.map(function (c) { return c.at; })]; }
+store = { cards: JSON.stringify({ cards: [{ id: "c1", kind: "k", pinned: 0, at: 50, data: { name: "K" } }], topics: [{ n: "b", p: 1, a: 0, b: 0 }] }) };
+boot(store, keyed);
+page.W.move(sec("c"), { pin: false, after: null, before: sec("a") });
+check("a hand move before the rollback", [onBoard(), kept()], [["TOOLBAR", "c", "a", "K", "reply"], [[["b", true, false], ["c", false, true]], [50]]]);
+bootOld(store, keyed);
+check("the rollback lapses it", onBoard(), ["TOOLBAR", "a", "c", "K", "reply"]);
+page.W.move(sec("c"), { pin: false, after: null, before: sec("a") });
+check("the rollback keeps the pin and the card", kept(), [[["b", true, false], ["c", false, true]], [50]]);
+boot(store, keyed);
+check("the upgrade lapses its move in turn", [onBoard(), pinsOf(), page.W.list()[0].at], [["TOOLBAR", "a", "c", "K", "reply"], ["b"], 50]);
 process.stdout.write(bad.join("\n"));
 `)
 }

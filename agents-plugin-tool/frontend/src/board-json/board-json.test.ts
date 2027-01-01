@@ -780,6 +780,21 @@ test("lazy transport captures keep immutable topic bytes after canonical replace
 });
 
 
+test("a topic shell is its root fragment alone", async () => {
+  const { createBoardJson } = await import("../board-json.ts");
+  const ctrl = createBoardJson({ wsT: (key) => key });
+  assert.equal(ctrl.topicShell("alpha"), null);
+  const snapshot = makeBaselineSnapshot();
+  const alpha = snapshot.topics.alpha;
+  assert.ok(alpha);
+  const ref = alpha.nodes[alpha.root]?.ref;
+  assert.ok(ref);
+  assert.equal(ctrl.applySnapshot(snapshot).ok, true);
+  assert.equal(ctrl.topicShell("alpha"), snapshot.content_dict[ref]?.html);
+  assert.match(ctrl.topicShell("alpha") ?? "", /^<section\b[^>]*>/);
+  assert.equal(ctrl.topicShell("missing"), null);
+});
+
 test("topic-removal churn releases applied pins and bounds entry and byte retention", () => {
   for (const size of [32, 12_000]) {
     const state = createBoardJsonState();

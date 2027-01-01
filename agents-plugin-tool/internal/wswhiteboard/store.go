@@ -150,8 +150,7 @@ type Item struct {
 	ReaskedAt string `json:"reasked_at,omitempty"`
 	// Asked is the render sequence of the update that last asked the item:
 	// its add or its latest re-ask (the patches that stamp ReaskedAt). Zero
-	// on an item stored before the field. The view ranks topics that rose in
-	// the same update by it (bumpRank).
+	// on an item stored before the field.
 	Asked int `json:"asked,omitempty"`
 }
 

@@ -74,10 +74,10 @@ exports.order = async env => {
   async function promote(name) {
     const receipt = await update(name, 'label', true);
     assert.equal(await section(name).locator('.tophead .tname').first().textContent(), receipt.label);
-    assert.equal(receipt.order[0], name, 'server promotes the edited topic');
+    assert.equal(receipt.order[0], name, 'a reopen puts the topic first');
     return receipt.order;
   }
-  await promote('T01');
+  await update('T01', 'label');
   await unchanged();
   const canonical = await promote('T02');
   await unchanged();
@@ -115,6 +115,163 @@ exports.order = async env => {
   await frozenAgain();
   await leave(env, pair);
   assert.deepEqual(await orderOf(page), next, 'passive scroll releases the incompatible order');
+};
+
+// The order key and time a topic carries, and the last update its bar shows.
+const placeOf = (section, name) => section(name).evaluate(n => ({
+  seq: n.getAttribute('data-order-seq'), at: n.getAttribute('data-order-at'),
+  closed: n.classList.contains('closed'),
+  updated: +n.querySelector('.tbar time.tago[data-at]')?.getAttribute('data-at') || 0,
+}));
+
+// Only a creation, a reopen, a close or a legacy topic's first entry changes
+// the order. The subject stays below the view, where no reading hold could
+// keep a wrong order from showing.
+exports.stable = async ({page, update, section}) => {
+  const place = name => placeOf(section, name);
+  const initial = ['T01', 'T02', 'T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T10', 'T09'];
+  const without = (order, ...names) => order.filter(name => !names.includes(name));
+  async function ordered(name, op, want) {
+    const receipt = await update(name, op);
+    assert.deepEqual(receipt.order, want, `${op} ${name}: served order`);
+    assert.deepEqual(await orderOf(page), want, `${op} ${name}: live order`);
+  }
+  assert.deepEqual(await orderOf(page), initial);
+  const origin = await place('T08');
+  assert(+origin.seq > 0 && +origin.at > 0, JSON.stringify(origin));
+  let updated = origin.updated;
+  for (const op of ['ask', 'patch', 'answer', 'reply', 'panel', 'log', 'body', 'recap', 'state', 'waiting_on', 'relate', 'nudge']) {
+    await ordered('T08', op, initial);
+    const now = await place('T08');
+    assert.deepEqual([now.seq, now.at, now.closed], [origin.seq, origin.at, false], op + ' keeps the order coordinates');
+    // A nudge receipt is hidden; everything else shows as a later update.
+    if (op !== 'nudge') assert(now.updated > updated, op + ' reaches the live bar');
+    updated = now.updated;
+  }
+
+  let order = ['NEW', ...initial];
+  await ordered('NEW', 'log', order);
+  const created = await place('NEW');
+  assert(+created.seq > +origin.seq);
+  order = [...without(order, 'T08'), 'T08'];
+  await ordered('T08', 'close', order);
+  assert((await place('T08')).closed);
+  order = [...without(order, 'T06', 'T08'), 'T06', 'T08'];
+  await ordered('T06', 'close', order);
+  order = ['T08', ...without(order, 'T08')];
+  await ordered('T08', 'log', order);
+  const reopened = await place('T08');
+  assert(!reopened.closed && +reopened.seq > +created.seq && +reopened.at > +created.at, JSON.stringify(reopened));
+  await ordered('T08', 'reply', order);
+  await ordered('NEW', 'log', order);
+  assert.deepEqual([(await place('T08')).seq, (await place('NEW')).seq], [reopened.seq, created.seq]);
+
+  // A topic from before durable entries has no key. Its first entry is the one
+  // ordinary update that moves a topic, and it does so once.
+  await ordered('T09', 'recap', order);
+  const legacy = await place('T09');
+  assert.deepEqual([legacy.seq, legacy.at], [null, null]);
+  order = ['T09', ...without(order, 'T09')];
+  await ordered('T09', 'log', order);
+  const entered = await place('T09');
+  assert(+entered.seq > +reopened.seq && +entered.at > 0, JSON.stringify(entered));
+  for (const op of ['log', 'reply', 'recap']) await ordered('T09', op, order);
+  await ordered('T08', 'log', order);
+  assert.equal((await place('T09')).seq, entered.seq);
+  assert.equal((await place('T10')).seq, null, 'an untouched legacy topic keeps its place');
+};
+
+// The reader's own placement over the same live updates: docking, dragging
+// back, and a hand move, which only its topic's close or reopen ends.
+exports.placement = async ({page, update, section, idle}) => {
+  const docked = name => section(name).evaluate(n => !document.querySelector('#r-board').contains(n) && !!n.closest('#bgal'));
+  async function pin(name, on) {
+    await section(name).locator('.tophead .tpin').evaluate(n => n.click());
+    await idle();
+    assert.equal(await docked(name), on);
+  }
+  const move = async (name, after, before) => {
+    await page.evaluate(([name, after, before]) => {
+      WsCards.move(__topic(name), {pin: false, after: after && __topic(after), before: before && __topic(before)});
+    }, [name, after, before]);
+    await idle();
+  };
+  const without = (order, name) => order.filter(n => n !== name);
+
+  // Wide enough for the gallery to stand beside the board, not over it.
+  await page.setViewportSize({width: 2560, height: 900});
+  await idle();
+  const node = await section('T05').elementHandle();
+  await pin('T05', true);
+  await update('T05');
+  let {order} = await update('NEW');
+  assert(await docked('T05'), 'a docked topic stays docked through updates');
+  assert.match(await section('T05').textContent(), /Live review update/);
+  assert.deepEqual(await orderOf(page), without(order, 'T05'));
+  // Drag the docked header back with the real pointer.
+  const from = await section('T05').locator('.tophead .tbar').evaluate(bar => {
+    const r = bar.getBoundingClientRect(), y = r.top + r.height / 2;
+    for (let x = r.left + 4; x < r.right - 4; x += 4) {
+      const hit = document.elementFromPoint(x, y);
+      if (hit && bar.contains(hit) && !hit.closest('button, a, input, textarea, select, summary, label, [role="button"]')) return {x, y};
+    }
+    throw Error('no header grip');
+  });
+  const column = await page.locator('#bcol').boundingBox();
+  const pane = await section('T05').boundingBox();
+  assert(column.x + column.width <= pane.x || pane.x + pane.width <= column.x, 'the board column is in view beside the pane');
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 14, from.y + 14, {steps: 4});
+  await page.mouse.move(column.x + column.width / 2, column.y + column.height / 2, {steps: 8});
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector('#r-board').contains(__topic('T05')));
+  await idle();
+  assert.deepEqual(await orderOf(page), order, 'a dragged-out topic returns to its served place, not its update time');
+  assert(await section('T05').evaluate((n, old) => n === old, node));
+  await pin('T05', true);
+  await pin('T05', false);
+  assert.deepEqual(await orderOf(page), order, 'the pin button seats it the same way');
+
+  // A move downward, below the last open topic, lands there and stays.
+  assert.equal(await section(order.at(-1)).evaluate(n => n.classList.contains('closed')), false);
+  await move('T07', order.at(-1), null);
+  const lowered = [...without(order, 'T07'), 'T07'];
+  assert.deepEqual(await orderOf(page), lowered, 'a downward hand move lands below the last open topic');
+  assert.deepEqual((await update('T07', 'log')).order, order);
+  assert.deepEqual(await orderOf(page), lowered, 'an ordinary edit keeps the downward move');
+
+  // Ordinary updates keep a hand move; a close ends it.
+  await move('T07', null, 'NEW');
+  const moved = ['T07', ...without(order, 'T07')];
+  assert.deepEqual(await orderOf(page), moved);
+  for (const [name, op] of [['T07', 'log'], ['T07', 'reply'], ['T08', 'log'], ['T07', 'recap']]) {
+    assert.deepEqual((await update(name, op)).order, order);
+    assert.deepEqual(await orderOf(page), moved, `${op} ${name} keeps the hand move`);
+  }
+  ({order} = await update('T07', 'close'));
+  assert.equal(order.at(-1), 'T07');
+  assert.deepEqual(await orderOf(page), order, 'a close ends the hand move');
+
+  // A reopen can leave the served order as it was, and must still end a move:
+  // NEW then stands by its reopen time, below a card opened after it.
+  const flow = () => page.evaluate(() => [...document.querySelectorAll('#r-board > section.topic, #r-board > .bcard')]
+    .slice(0, 2).map(n => n.dataset.topic || 'card'));
+  await page.evaluate(() => {
+    WsCards.register('order-probe', {open(card) { card.title('Probe'); }});
+    WsCards.open('order-probe', {});
+  });
+  await idle();
+  assert.deepEqual(await flow(), ['card', 'NEW']);
+  await page.evaluate(() => WsCards.move(__topic('NEW'), {pin: false, after: null, before: document.querySelector('#r-board > .bcard')}));
+  await idle();
+  await update('NEW');
+  assert.deepEqual(await flow(), ['NEW', 'card'], 'an ordinary update keeps the topic above the card');
+  const before = await placeOf(section, 'NEW');
+  assert.deepEqual((await update('NEW', 'log', true)).order, order, 'the reopened topic was already first');
+  assert(+(await placeOf(section, 'NEW')).seq > +before.seq);
+  assert.deepEqual(await flow(), ['card', 'NEW'], 'a reopen at the same index ends the hand move');
+  assert.deepEqual(await orderOf(page), order);
 };
 
 exports.departure = async env => {

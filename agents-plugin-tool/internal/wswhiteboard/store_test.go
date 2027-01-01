@@ -813,10 +813,9 @@ func TestBuildViewTopicOrder(t *testing.T) {
 	for _, topic := range view.Topics {
 		names = append(names, topic.Name)
 	}
-	// One batch gives every topic the same activity, so the topics order by
-	// why they rose: the new policy question, the new ack, then the settled
-	// ones in first-appearance order.
-	if strings.Join(names, ",") != "policy,acks,settled,assumed" {
+	// One batch shares its activity mark, but durable entry IDs retain
+	// creation order independently of class and same-batch answers.
+	if strings.Join(names, ",") != "policy,assumed,acks,settled" {
 		t.Fatalf("topic order = %v", names)
 	}
 	if !view.BulkAck || !view.Answerable {

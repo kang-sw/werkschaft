@@ -88,9 +88,10 @@ exports.badges = async ({page, section, scroll, update, idle}) => {
   await change('T21', 'unhold', 1, 1, 4);
   for (const name of ['T03', 'T21']) {
     await change(name, 'close', +(name !== 'T03'), +(name !== 'T21'), 3);
-    await change(name, 'ask', 1, 1, 4); // Adding a new ask reopens a closed topic.
+    // A new ask reopens a closed topic at the top, so T21 joins T03 above.
+    await change(name, 'ask', name === 'T21' ? 2 : 1, +(name !== 'T21'), 4);
   }
-  await change('T03', 'answer', 0, 1, 3);
+  await change('T03', 'answer', 1, 0, 3);
   await change('T21', 'answer', 0, 0, 2);
   await change('T12', 'ask', 0, 0, 3);
   await change('T12', 'answer', 0, 0, 2);

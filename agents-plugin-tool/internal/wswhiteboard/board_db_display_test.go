@@ -182,9 +182,20 @@ func TestBoardDBDisplayColdBoundedAndWarmCached(t *testing.T) {
 }
 
 func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
-	for _, mode := range []string{"missing", "generation", "format", "corrupt"} {
+	for _, mode := range []string{"missing", "generation", "format", "format-10", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			s := displayDBFixture(false)
+			// Retain the broad projection fixture and add ordering boundaries far
+			// outside both display tails, including a real reopen.
+			order := topicOrderLongHistoryFixture(t)
+			offset := s.EntrySeq
+			for _, doc := range order.Topics {
+				for i := range doc.Entries {
+					doc.Entries[i].ID = fmt.Sprintf("e%d", offset+folderNumber(doc.Entries[i].ID, "e"))
+				}
+				s.Topics = append(s.Topics, doc)
+			}
+			s.EntrySeq += order.EntrySeq
 			dir := createDisplayDB(t, s)
 			raw, err := openBoardDBHandle(dir, BoardDBOptions{})
 			if err != nil {
@@ -193,6 +204,46 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 			switch mode {
 			case "missing":
 				_, err = raw.db.Exec(`DROP TABLE display_summary`)
+			case "format-10":
+				// Model the previous derived format: no ordering scalars in facts.
+				rows, e := raw.db.Query("SELECT topic_dir,payload FROM display_summary WHERE topic_dir NOT LIKE '$%'")
+				if e != nil {
+					t.Fatal(e)
+				}
+				updates := map[string][]byte{}
+				for rows.Next() {
+					var dir string
+					var payload []byte
+					if e := rows.Scan(&dir, &payload); e != nil {
+						t.Fatal(e)
+					}
+					var summary map[string]json.RawMessage
+					if e := json.Unmarshal(payload, &summary); e != nil {
+						t.Fatal(e)
+					}
+					if facts, ok := summary["Facts"]; ok {
+						var fields map[string]json.RawMessage
+						if e := json.Unmarshal(facts, &fields); e != nil {
+							t.Fatal(e)
+						}
+						delete(fields, "OrderSeq")
+						delete(fields, "OrderAt")
+						summary["Facts"] = folderJSON(fields)
+					}
+					updates[dir] = folderJSON(summary)
+				}
+				if e := rows.Err(); e != nil {
+					t.Fatal(e)
+				}
+				if e := rows.Close(); e != nil {
+					t.Fatal(e)
+				}
+				for dir, payload := range updates {
+					if _, e := raw.db.Exec("UPDATE display_summary SET payload=? WHERE topic_dir=?", payload, dir); e != nil {
+						t.Fatal(e)
+					}
+				}
+				_, err = raw.db.Exec("UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'", folderJSON(boardDisplayStamp{1, 10}))
 			case "format":
 				_, err = raw.db.Exec(`UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'`, folderJSON(boardDisplayStamp{1, summaryFormat + 1}))
 			case "corrupt":
@@ -242,7 +293,17 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertDBProjection(t, p, b.State(), held)
+			state := b.State()
+			assertDBProjection(t, p, state, held)
+			assertTopicOrderProjectionParity(t, b, state)
+			var stampRaw []byte
+			if err := b.db.QueryRow("SELECT payload FROM display_summary WHERE topic_dir='$stamp'").Scan(&stampRaw); err != nil {
+				t.Fatal(err)
+			}
+			var stamp boardDisplayStamp
+			if err := json.Unmarshal(stampRaw, &stamp); err != nil || stamp.Format != 11 {
+				t.Fatalf("ordering summaries did not rebuild to format 11: %+v, %v", stamp, err)
+			}
 			if err := b.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -255,7 +316,16 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertDBProjection(t, p, reopened.State(), held)
+			assertDBProjection(t, p, state, held)
+			assertTopicOrderProjectionParity(t, reopened, state)
+			rows := next.readRows()
+			again, _, _, err := reopened.DisplayProjectionErr()
+			if err != nil || again != p || next.readRows() != rows {
+				t.Fatalf("warm order projection reread/rebuilt: %v", err)
+			}
+			if reopened.full || next.count("entries-full-load") != 0 || next.count("display-summary-rebuild") != 0 {
+				t.Fatal("valid format-11 reopen loaded full history or rebuilt")
+			}
 		})
 	}
 }
@@ -2257,4 +2327,61 @@ func TestBoardDBTimelineCacheByteBudgetWithLargeTopics(t *testing.T) {
 		t.Fatalf("large topics cached %d entries, want 1..2 under the byte budget", len(all))
 	}
 	assertDBProjection(t, p, b.State(), held)
+}
+
+// Compare both builders without State(), which would hide an eager cold load.
+func assertTopicOrderProjectionParity(t *testing.T, b *BoardDB, state *State) {
+	t.Helper()
+	in := ViewInput{ReplyID: "fixture", Location: time.UTC, LazyHistory: true}
+	full := BuildView(state, in)
+	check := func(view View) {
+		t.Helper()
+		if len(view.Topics) != len(full.Topics) {
+			t.Fatal("projection topic count differs")
+		}
+		for i, got := range view.Topics {
+			want := full.Topics[i]
+			if got.Name != want.Name || got.Closed != want.Closed || got.OrderSeq != want.OrderSeq || got.OrderMs != want.OrderMs {
+				t.Fatalf("topic %d: got %s (%d,%d), want %s (%d,%d)", i, got.Name, got.OrderSeq, got.OrderMs, want.Name, want.OrderSeq, want.OrderMs)
+			}
+		}
+	}
+	p, _, _, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(BuildProjectedView(p, in))
+	var names []string
+	for _, topic := range full.Topics {
+		names = append(names, topic.Name)
+	}
+	slices.Reverse(names)
+	for _, tail := range []int{0, 1} {
+		history, _, _, err := b.HistoryTopics(names, tail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(BuildProjectedView(history, in))
+	}
+}
+
+func TestBoardDBTopicOrderColdWarm(t *testing.T) {
+	s := topicOrderLongHistoryFixture(t)
+	dir := createDisplayDB(t, s)
+	var observer displayObserver
+	b := openTestBoardDB(t, dir, nil, observer.options())
+	assertTopicOrderProjectionParity(t, b, &s)
+	p, _, held, err := b.DisplayProjectionErr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDBProjection(t, p, &s, held)
+	rows := observer.readRows()
+	again, _, _, err := b.DisplayProjectionErr()
+	if err != nil || again != p || observer.readRows() != rows {
+		t.Fatalf("warm ordering projection reread: %v", err)
+	}
+	if b.full || observer.count("display-summary-rebuild") != 0 || observer.count("entries-full-load") != 0 {
+		t.Fatal("cold/warm ordering projection hydrated full history")
+	}
 }

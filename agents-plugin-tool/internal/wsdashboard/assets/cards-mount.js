@@ -714,8 +714,9 @@
     // docked nodes in their panes and settles the board around the cards.
     // A permutation of connected topics cannot change the gallery layout.
     // Still honor pinned and hand-moved topics and the toolbar/card slots.
-    weave: function (base, orderOnly) {
-      return orderOnly ? split(claim(base)) : weave(base);
+    // names, when given, is the server's whole topic order, pinned included.
+    weave: function (base, orderOnly, names) {
+      return orderOnly ? split(claim(base, names)) : weave(base, names);
     },
     settle: function (el, p, orderOnly) {
       var fixed = p.fixed ? function (n) { return fixedNode(n) || p.fixed.has(n); } : fixedNode;

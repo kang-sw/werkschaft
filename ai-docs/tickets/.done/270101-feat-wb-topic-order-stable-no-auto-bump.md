@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 5f4d3a76c1c3cb60
 sage-review-completeness-reviewed: 5f4d3a76c1c3cb60
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Stabilize Whiteboard Open Topic Order (Remove Auto-Bump; Top on Creation or Reopen Only)
@@ -116,3 +117,49 @@ When multiple topics are active in parallel, constant auto-bumping causes topics
      - Card interleaving stays on the epoch-ms axis with sequence-canonical topics under equal times/backward clock skew; pre-upgrade unpinned hand-moves lapse once on upgrade/rollback while pins/folds/gallery/cards[].at remain preserved.
      - Full-history order fact survives a tail that omits the original creation/reopen entry; shell dependency hashes, revision hashes, cold/warm cache rebuilding, and mounted-root recovery refresh every settled ordering attribute.
    - Confirm orthogonal regression suites stay green (`recap_topic_test.go`, `topic_tickets_test.go`, `board-order.test.cjs`, `board-snap-deck-p4.browser.cjs`, `board-json-anchor.browser.cjs`, plus `go test -race ./internal/wswhiteboard/...`, targeted `./internal/wsdashboard` Go + browser tests, and frontend/package asset checks if applicable).
+
+### Result (f90795cc4b) - 2027-01-01
+
+Open topics keep their place through ordinary activity. Live and history views
+use the later of the first durable entry and the latest reopen by numeric entry
+ID. Closed topics retain reverse close order. Display age still tracks activity.
+The full-history fold supplies the sequence and winning entry time to format-11
+display summaries, shell and revision hashes, and JSON recovery. Undocking and
+hand moves use sequence, while cards and drag interpolation use epoch milliseconds.
+A live test exposed a downward move lost to whitespace nodes. Placement now skips
+those nodes when counting positions.
+
+Compatibility remains T0 against v0.57.1. Durable data and browser storage shapes
+are unchanged. A legacy topic joins the ordered group on its first durable entry.
+An unpinned hand move can lapse once on that transition or on upgrade or rollback.
+Pins, folds, gallery pages and card times survive.
+
+#### Verification
+
+- Frontend build (111 bundles), typecheck and package asset regeneration and check passed.
+  Frontend tests passed 5,889 cases and the Node suites passed 6,154. Each run
+  skipped three browser-only cases. All 25 targeted headless Chromium cases passed
+  with no skips, including live order, held reading, pins and mounted recovery.
+- Whiteboard race tests passed with 1,260 pass events and six gated skips.
+  All 17 targeted dashboard race tests passed. Normal and browser-tagged vet
+  passed on Darwin, Linux and Windows. All 10 static guard checks passed.
+  No build or test warnings were reported.
+
+#### Full review
+
+Four independent large reviewers covered `9f02b309301223a58fbad123191e092d3086e4a1..f90795cc4b7d4e535b6fb0007dc955cce122aaa3`.
+No Critical findings or escalation requests were recorded. Findings paths are
+relative to the ws project cache.
+
+- Correctness (`review-paths/79a901b7-01-findings.md`) was non-clean with one
+  Important finding at `cards-toolbar-swap.js:219`. A programmatic
+  `WsCards.move` of an unpinned durable topic between two adjacent entry-less
+  legacy topics computes zero time, which also means no saved move. The lead
+  accepted deferral to follow-up. There are no production callers of this
+  placement, pointer reordering within the board is retired, and changing the
+  zero sentinel would affect storage compatibility.
+- Fit (`review-paths/4db6ac55-01-findings.md`) was clean with two Minor
+  suggestions. The lead deferred moving the `claim` and `seat` comments next
+  to their functions and reusing `frag` to parse the topic shell.
+- Test (`review-paths/905b5337-01-findings.md`) and Performance
+  (`review-paths/a7a05efa-01-findings.md`) were clean with no findings.

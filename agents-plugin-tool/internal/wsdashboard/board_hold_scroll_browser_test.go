@@ -34,7 +34,10 @@ func TestBoardHoldScrollBrowser(t *testing.T) {
 	wsdevassets.Revert()
 
 	var cmds strings.Builder
-	for i := 1; i <= 8; i++ {
+	// Topic creation entries sort newest-first on the board. Build the batch in
+	// reverse label order so the rendered geometry stays t1 through t8, keeping
+	// the tall t3/t4, tall t5, and short t6 in the below-anchor scroll region.
+	for i := 8; i >= 1; i-- {
 		var body strings.Builder
 		fmt.Fprintf(&body, "# Topic %d body\n\n", i)
 		// t6 is short, so its asks show while t5 is still the anchor.

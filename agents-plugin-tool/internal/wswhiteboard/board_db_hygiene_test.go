@@ -805,7 +805,7 @@ func TestHygieneRebuildsFormatNineSummary(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = raw.Close() })
 	for _, q := range []string{
-		`UPDATE display_summary SET payload=CAST(json_remove(CAST(payload AS TEXT),'$.Facts.Stream.LatestMessageEntry') AS BLOB) WHERE topic_dir IN (SELECT topic_dir FROM topics)`,
+		`UPDATE display_summary SET payload=CAST(json_remove(CAST(payload AS TEXT),'$.Facts.Stream.LatestMessageEntry','$.Facts.OrderSeq','$.Facts.OrderAt') AS BLOB) WHERE topic_dir IN (SELECT topic_dir FROM topics)`,
 		`UPDATE display_summary SET payload=json_set(CAST(payload AS TEXT),'$.Format',9) WHERE topic_dir='$stamp'`,
 	} {
 		if _, err := raw.db.Exec(q); err != nil {
@@ -824,8 +824,12 @@ func TestHygieneRebuildsFormatNineSummary(t *testing.T) {
 	if err := raw.db.QueryRow(`SELECT count(*) FROM display_summary WHERE topic_dir IN (SELECT topic_dir FROM topics) AND json_type(CAST(payload AS TEXT),'$.Facts.Stream.LatestMessageEntry') IS NULL`).Scan(&missing); err != nil {
 		t.Fatal(err)
 	}
-	if oldStamp.Format != 9 || missing != 1 {
-		t.Fatalf("fixture stamp=%+v, summaries without latest-message field=%d", oldStamp, missing)
+	var missingOrder int
+	if err := raw.db.QueryRow(`SELECT count(*) FROM display_summary WHERE topic_dir IN (SELECT topic_dir FROM topics) AND json_type(CAST(payload AS TEXT),'$.Facts.OrderSeq') IS NULL AND json_type(CAST(payload AS TEXT),'$.Facts.OrderAt') IS NULL`).Scan(&missingOrder); err != nil {
+		t.Fatal(err)
+	}
+	if oldStamp.Format != 9 || missing != 1 || missingOrder != 1 {
+		t.Fatalf("fixture stamp=%+v, summaries without latest-message field=%d, summaries without order fields=%d", oldStamp, missing, missingOrder)
 	}
 	// Compare immutable authored bytes as well as the generation: rebuilding
 	// derived facts must work before any board write repairs the old cache.
@@ -857,8 +861,8 @@ func TestHygieneRebuildsFormatNineSummary(t *testing.T) {
 	if err := json.Unmarshal(payload, &stamp); err != nil {
 		t.Fatal(err)
 	}
-	if stamp.Format != 10 || stamp.Generation != oldStamp.Generation {
-		t.Fatalf("rebuilt stamp = %+v, want format 10 at generation %d", stamp, oldStamp.Generation)
+	if stamp.Format != summaryFormat || stamp.Generation != oldStamp.Generation {
+		t.Fatalf("rebuilt stamp = %+v, want format %d at generation %d", stamp, summaryFormat, oldStamp.Generation)
 	}
 	if err := b.db.QueryRow(`SELECT payload FROM display_summary WHERE topic_dir IN (SELECT topic_dir FROM topics)`).Scan(&payload); err != nil {
 		t.Fatal(err)

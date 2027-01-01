@@ -13,7 +13,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -34,6 +33,23 @@ func TestBoardLiveOrderBrowser(t *testing.T) { runBoardPillBrowser(t, "order") }
 func TestBoardLiveEditorsBrowser(t *testing.T) { runBoardPillBrowser(t, "editors") }
 
 func TestBoardLiveDepartureBrowser(t *testing.T) { runBoardPillBrowser(t, "departure") }
+
+func TestBoardLiveStableOrderBrowser(t *testing.T) { runBoardPillBrowser(t, "stable") }
+
+func TestBoardLivePlacementBrowser(t *testing.T) { runBoardPillBrowser(t, "placement") }
+
+// boardLiveOperations are the ordinary topic updates: each is accepted by the
+// store and none may move its topic. %[1]s is the topic, %[2]d its first item.
+var boardLiveOperations = map[string]string{
+	"patch":      `<wb:patch id="%[2]d"><wb:title>Reworded choice</wb:title></wb:patch>`,
+	"reply":      `<wb:topic name="%[1]s"><wb:reply>Live reply</wb:reply></wb:topic>`,
+	"panel":      `<wb:topic name="%[1]s"><wb:panel recap="Live panel"><p>Live panel document.</p></wb:panel></wb:topic>`,
+	"body":       `<wb:topic name="%[1]s"><wb:body>Live body</wb:body></wb:topic>`,
+	"recap":      `<wb:topic name="%[1]s" recap="Live recap"/>`,
+	"state":      `<wb:topic name="%[1]s"><wb:state value="waiting"/></wb:topic>`,
+	"waiting_on": `<wb:topic name="%[1]s"><wb:state value="waiting" on="topic:T02"/></wb:topic>`,
+	"relate":     `<wb:topic name="%[1]s"><wb:relate topic="related-topic" role="context"/><wb:relate agent="id:child"/></wb:topic>`,
+}
 
 // The pill matrix still exercises guarded HTML delivery. The other cases use
 // real JSON snapshots and deltas over the same private WebSocket.
@@ -62,26 +78,42 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 	var projection boardJSONState
 	var removed map[string]bool
 	var held []int
+	var now time.Time
 	keyed := scenario != "pill"
 	module, data := boardJSONAsset()
 	if keyed && len(data) == 0 {
 		t.Fatal("board-json module missing")
 	}
 	apply := func(command string) error {
-		now := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
-		if scenario == "latest" && strings.Contains(command, `name="T01"`) {
-			// Gallery undock seats topics by activity time. A tie would
-			// put T01 after the virtualized tail instead of above T02.
-			now = now.Add(time.Minute)
-		}
-		_, problems := wswhiteboard.Apply(st, command, wswhiteboard.Env{Now: now})
+		_, problems := wswhiteboard.Apply(st, command, wswhiteboard.Env{Now: now, RelatableAgent: func(id string) bool { return id == "child" }})
 		if len(problems) != 0 {
 			return fmt.Errorf("fixture Apply: %v", problems)
 		}
 		return nil
 	}
+	// nudge sends the lead's notice through a real board store, which leaves
+	// its receipt in the waiting topic.
+	nudge := func() error {
+		db, err := wswhiteboard.CreateBoardDB(filepath.Join(t.TempDir(), "board"), st, wswhiteboard.BoardDBOptions{})
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		now = now.Add(2 * time.Hour)
+		before, sent := st.EntrySeq, false
+		if _, err := db.Notify("holdpill", now, func() bool { return true }, func(string) error { sent = true; return nil }, func() {}); err != nil {
+			return err
+		}
+		next := db.State()
+		if !sent || next == nil || next.EntrySeq <= before {
+			return fmt.Errorf("the nudge left no receipt")
+		}
+		st = next
+		return nil
+	}
 	reset := func(count int) error {
 		st = &wswhiteboard.State{}
+		now = time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 		topics = boardTopicState{}
 		projection = boardJSONState{}
 		removed = make(map[string]bool)
@@ -101,17 +133,24 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 					command += fmt.Sprintf(`<wb:topic name="T01"><wb:reply>Reading note %d with enough detail to keep the discussion taller than the preview and the gallery pane.</wb:reply></wb:topic>`, j)
 				}
 			}
-			if i <= 2 {
+			// Reopening withdraws a topic's open questions, and their history rows
+			// land above the reading line. The order case measures positions there.
+			if i <= 2 && scenario != "order" {
 				command += fmt.Sprintf(`<wb:topic name="T%02d"><wb:add class="policy"><wb:title>Review choice %d</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`, i, i)
 			}
 			if err := apply(command); err != nil {
 				return err
 			}
 		}
-		for i := range st.Topics {
-			var number int
-			fmt.Sscanf(st.Topics[i].Name, "T%d", &number)
-			st.Topics[i].Changed = 1000 - number
+		if scenario == "stable" {
+			// Item-only topics stored before durable entries existed. (A stored
+			// body would be imported as an entry by the next command.)
+			for _, name := range []string{"T10", "T09"} {
+				if err := apply(fmt.Sprintf(`<wb:topic name="%s"><wb:add class="technical"><wb:title>Legacy note</wb:title></wb:add></wb:topic>`, name)); err != nil {
+					return err
+				}
+				st.Topics[slices.IndexFunc(st.Topics, func(topic wswhiteboard.TopicDoc) bool { return topic.Name == name })].Entries = nil
+			}
 		}
 		if scenario == "badges" {
 			for _, item := range st.Items {
@@ -146,7 +185,8 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 				return "", err
 			}
 			var resumed []string
-			if sent, ok := projection.send(&wsSink{ws: conn}, next, "", &resumed); !ok || !sent {
+			// An update no reader can see, such as a nudge receipt, sends nothing.
+			if sent, ok := projection.send(&wsSink{ws: conn}, next, "", &resumed); !ok || !sent && projection.previous.Rev != next.Rev {
 				return "", fmt.Errorf("board projection %s was not sent", next.Rev)
 			}
 			return next.Rev, nil
@@ -224,21 +264,41 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 			http.Error(w, "no private stream", 400)
 			return
 		}
-		name := r.URL.Query().Get("topic")
-		var changed int
-		for _, topic := range st.Topics {
-			if topic.Name == name {
-				changed = topic.Changed
+		query := r.URL.Query()
+		name := query.Get("topic")
+		now = now.Add(time.Minute)
+		if query.Has("rise") && slices.ContainsFunc(st.Topics, func(topic wswhiteboard.TopicDoc) bool { return topic.Name == name }) {
+			// Reopen the topic through accepted commands; an unknown one is
+			// created by its own operation below.
+			for _, activity := range []string{`<wb:close/>`, `<wb:log>Reopened for review.</wb:log>`} {
+				if err := apply(fmt.Sprintf(`<wb:topic name="%s">%s</wb:topic>`, name, activity)); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
 			}
 		}
-		query := r.URL.Query()
-		switch query.Get("op") {
+		switch op := query.Get("op"); op {
 		case "disconnect":
 			conn.Close()
 			conn = nil
 			return
 		case "remove":
 			removed[name] = true
+		case "nudge":
+			if err := nudge(); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+		case "patch", "reply", "panel", "body", "recap", "state", "waiting_on", "relate":
+			item := slices.IndexFunc(st.Items, func(item wswhiteboard.Item) bool { return item.Topic == name })
+			id := 0
+			if item >= 0 {
+				id = st.Items[item].ID
+			}
+			if err := apply(fmt.Sprintf(boardLiveOperations[op], name, id)); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
 		case "ask":
 			if err := apply(fmt.Sprintf(`<wb:topic name="%s"><wb:add class="policy"><wb:title>Inline choice %d</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`, name, st.Seq)); err != nil {
 				http.Error(w, err.Error(), 500)
@@ -279,14 +339,6 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 			if err := apply(command); err != nil {
 				http.Error(w, err.Error(), 500)
 				return
-			}
-		}
-		for i := range st.Topics {
-			if st.Topics[i].Name == name {
-				st.Topics[i].Changed = changed
-				if query.Has("rise") {
-					st.Topics[i].Changed = 2000 + st.Seq
-				}
 			}
 		}
 		hash, err := publish()

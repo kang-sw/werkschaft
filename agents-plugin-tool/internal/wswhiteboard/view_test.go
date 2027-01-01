@@ -37,59 +37,54 @@ func topicView(t *testing.T, st *State, layout Layout, name string) TopicView {
 	return TopicView{}
 }
 
-// The topic with the most recent activity comes first, whatever waits on the
-// user; a quiet topic is ordered the same way.
-func TestTopicsOrderByRecency(t *testing.T) {
+// Creation order remains stable across ordinary activity, including when a
+// topic has nothing waiting on the user.
+func TestTopicsKeepCreationOrderAcrossUpdates(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, addXML(ClassPolicy, "older", "a1", "x", "y")+addXML(ClassPolicy, "older", "a2", "x", "y"))
 	mustApply(t, st, addXML(ClassPolicy, "newer", "b1", "x", "y"))
 	wantTopicOrder(t, st, "newer", "older")
 
-	// Answering an item in the older topic is activity; it rises above the
-	// newer one.
+	// Answering an item in the older topic leaves its position unchanged.
 	mustApply(t, st, `<wb:answer id="1" value="a">go with a</wb:answer>`)
-	wantTopicOrder(t, st, "older", "newer")
+	wantTopicOrder(t, st, "newer", "older")
 
-	// A patch counts as activity too.
+	// Patches update recency without changing order.
 	mustApply(t, st, `<wb:patch id="3"><wb:title>b1 reworded</wb:title></wb:patch>`)
 	wantTopicOrder(t, st, "newer", "older")
 
-	// So does a change to a topic's body: a new body, an edit of it.
+	// Body additions and edits preserve the same creation boundary.
 	mustApply(t, st, topicXML("older", "notes"))
-	wantTopicOrder(t, st, "older", "newer")
+	wantTopicOrder(t, st, "newer", "older")
 	mustApply(t, st, `<wb:patch id="3"><wb:title>b1 again</wb:title></wb:patch>`)
 	wantTopicOrder(t, st, "newer", "older")
 	mustApply(t, st, `<wb:topic name="older"><wb:edit><wb:old>notes</wb:old><wb:new>more notes</wb:new></wb:edit></wb:topic>`)
-	wantTopicOrder(t, st, "older", "newer")
+	wantTopicOrder(t, st, "newer", "older")
 	// The same body again is no activity.
 	mustApply(t, st, `<wb:patch id="3"><wb:title>b1 third</wb:title></wb:patch>`)
 	mustApply(t, st, topicXML("older", "more notes"))
 	wantTopicOrder(t, st, "newer", "older")
 
-	// A quiet topic that changed last leads the open ones.
+	// A newly created topic leads even after its item is answered.
 	mustApply(t, st, addXML(ClassTechnical, "quiet", "c1"))
 	mustApply(t, st, `<wb:answer id="4" value="ok">fine</wb:answer>`)
 	wantTopicOrder(t, st, "quiet", "newer", "older")
 }
 
-// An open policy item does not float its topic: a topic changed more recently
-// with nothing waiting sits above it.
-func TestOpenPolicyItemDoesNotOutrankRecentTopic(t *testing.T) {
+// A newer topic with nothing waiting sits above an older open policy item.
+func TestOpenPolicyItemDoesNotOutrankNewTopic(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, addXML(ClassPolicy, "waiting", "p", "x", "y"))
 	mustApply(t, st, topicXML("notes", "a body"))
 	wantTopicOrder(t, st, "notes", "waiting")
 }
 
-// Topics that rose in the same update order by why they rose: a new policy
-// question, then a new acknowledgement item, then a body or recap change,
-// then anything else. A topic ranks by its strongest reason, equal ranks keep
-// first-appearance order, and a later update still outranks an earlier one.
-func TestSameUpdateTopicsOrderByBumpReason(t *testing.T) {
+// Durable entry IDs order topics created in one update independently of class
+// and later answers, even though every entry shares a render batch sequence.
+func TestSameUpdateTopicsOrderByCreation(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, addXML(ClassTechnical, "answered", "a")+addXML(ClassTechnical, "mixed", "m"))
-	// Written in the reverse of the wanted order; the item topics appear
-	// before the body-only ones.
+	// Mix body-only and item topics with different classes in one batch.
 	mustApply(t, st, `<wb:answer id="1" value="ok">ok</wb:answer><wb:answer id="2" value="ok">ok</wb:answer>`+
 		topicXML("mixed", "mixed body")+
 		addXML(ClassTechnical, "ack", "k")+
@@ -98,21 +93,21 @@ func TestSameUpdateTopicsOrderByBumpReason(t *testing.T) {
 		`<wb:answer id="5" value="a" assumed="true">fine</wb:answer>`+
 		topicXML("doc", "a body")+
 		topicXML("recapped", "another body"))
-	// mixed ranks by its body over its answer; an item asked and settled in
-	// the same update asks nothing, so assumed ranks with the answered one.
-	wantTopicOrder(t, st, "policy", "ack", "mixed", "doc", "recapped", "answered", "assumed")
+	// The first durable entry establishes each topic's creation boundary.
+	wantTopicOrder(t, st, "recapped", "doc", "assumed", "policy", "ack", "mixed", "answered")
 
-	// An answer in a later update outranks every reason of an earlier one.
+	// An answer in a later update preserves every creation boundary.
 	mustApply(t, st, `<wb:answer id="3" value="ok">ok</wb:answer>`)
-	wantTopicOrder(t, st, "ack", "policy", "mixed", "doc", "recapped", "answered", "assumed")
+	wantTopicOrder(t, st, "recapped", "doc", "assumed", "policy", "ack", "mixed", "answered")
 }
 
-// A re-ask counts as its class's add; an edit that asks nothing does not.
-func TestSameUpdateReaskRanksAsItsClassAdd(t *testing.T) {
+// Re-asks and edits retain the same creation order regardless of item class.
+func TestSameUpdateReaskKeepsCreationOrder(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, addXML(ClassTechnical, "edited", "e")+
 		addXML(ClassTechnical, "reacked", "k")+
 		addXML(ClassPolicy, "reasked", "p", "x", "y"))
+	wantTopicOrder(t, st, "reasked", "reacked", "edited")
 	mustApply(t, st, `<wb:answer id="2" value="ok">ok</wb:answer>`)
 	mustApply(t, st, `<wb:patch id="1"><wb:why>more context</wb:why></wb:patch>`+
 		`<wb:patch id="2" status="open"/>`+
@@ -120,7 +115,7 @@ func TestSameUpdateReaskRanksAsItsClassAdd(t *testing.T) {
 	wantTopicOrder(t, st, "reasked", "reacked", "edited")
 }
 
-// A topic with an open body is not Quiet; topics order by recency alone.
+// A topic with an open body is not Quiet; body updates preserve topic order.
 func TestTopicWithABodyIsNotQuiet(t *testing.T) {
 	st := &State{}
 	settleItems(t, st, "quiet", 1)
@@ -140,7 +135,7 @@ func TestTopicWithABodyIsNotQuiet(t *testing.T) {
 	if quiet := topicView(t, st, LayoutFull, "quiet"); quiet.Quiet || quiet.Doc != "" || !fixedContentView(t, quiet).Open {
 		t.Fatalf("a quiet topic that gains an open body is not quiet: %+v", quiet)
 	}
-	wantTopicOrder(t, st, "quiet", "policy", "acks", "notes", "filler")
+	wantTopicOrder(t, st, "policy", "acks", "notes", "filler", "quiet")
 }
 
 // A board stored before AnswerSeq existed derives the answer point from its

@@ -129,6 +129,11 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 			if !block.Closed {
 				_, block.RubberStamp = slices.BinarySearch(in.RubberStamps, topic)
 			}
+			f := facts[topic]
+			block.OrderSeq = f.OrderSeq
+			if at, err := time.Parse(time.RFC3339Nano, f.OrderAt); err == nil {
+				block.OrderMs = at.UTC().UnixMilli()
+			}
 			blocks[topic] = block
 			order = append(order, topic)
 		}
@@ -234,42 +239,8 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 			view.Answerable = true
 		}
 	}
-	// The topic touched most recently rises, whatever waits on the user;
-	// topics that rose in the same update order by why they rose (bumpRank),
-	// and equal ranks keep first-appearance order (the stable sort).
-	activity := map[string]int{}
-	for _, item := range state.Items {
-		activity[item.Topic] = max(activity[item.Topic], item.Changed)
-	}
-	for _, doc := range state.Topics {
-		activity[doc.Name] = max(activity[doc.Name], doc.Recency())
-	}
-	rank := bumpRank(state, activity)
-	sort.SliceStable(order, func(i, j int) bool {
-		a, b := order[i], order[j]
-		if blocks[a].UpdatedMs != blocks[b].UpdatedMs {
-			return blocks[a].UpdatedMs > blocks[b].UpdatedMs
-		}
-		if activity[a] != activity[b] {
-			return activity[a] > activity[b]
-		}
-		return rank[a] < rank[b]
-	})
-	// A closed topic with nothing waiting goes last, the most recently
-	// closed first, and only a window of them renders (ClosedCap).
-	closedAt := map[string]int{}
-	for i, topic := range state.ClosedTopics {
-		closedAt[topic] = i
-	}
-	var shown, capped []string
-	for _, name := range order {
-		if blocks[name].Closed && !blocks[name].waiting() {
-			capped = append(capped, name)
-		} else {
-			shown = append(shown, name)
-		}
-	}
-	sort.SliceStable(capped, func(i, j int) bool { return closedAt[capped[i]] > closedAt[capped[j]] })
+	shown, capped := orderTopics(order, global, facts)
+	order = append(slices.Clone(shown), capped...)
 	from, n := 0, ClosedCap
 	if in.Closed != nil {
 		shown = nil
@@ -411,50 +382,6 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 			tlCache.storeWarmedTimeline(loc, missed)
 		}
 	}
-}
-
-// Why a topic rose at its latest activity mark, strongest first.
-const (
-	bumpPolicy = iota // a policy or check item asked (added or re-asked) and still open
-	bumpAck           // a technical or announced item asked and still open
-	bumpDoc           // the topic body or recap changed
-	bumpOther         // anything else: an answer, a close, an edit that asks nothing
-)
-
-// bumpRank maps each topic to the strongest reason it rose at its activity
-// mark (the latest update that touched it). A topic with no reason recorded
-// at that mark ranks bumpOther.
-func bumpRank(state *State, activity map[string]int) map[string]int {
-	rank := map[string]int{}
-	bump := func(topic string, r int) {
-		if cur, ok := rank[topic]; !ok || r < cur {
-			rank[topic] = r
-		}
-	}
-	for _, item := range state.Items {
-		if item.Changed != activity[item.Topic] {
-			continue
-		}
-		switch {
-		case item.Asked == 0 || item.Asked != item.Changed || item.Status != StatusOpen:
-			bump(item.Topic, bumpOther)
-		case item.Class == ClassPolicy || item.Class == ClassCheck:
-			bump(item.Topic, bumpPolicy)
-		default:
-			bump(item.Topic, bumpAck)
-		}
-	}
-	for _, doc := range state.Topics {
-		if at := activity[doc.Name]; at > 0 && (doc.Changed == at || doc.RecapChanged == at) {
-			bump(doc.Name, bumpDoc)
-		}
-	}
-	for topic := range activity {
-		if _, ok := rank[topic]; !ok {
-			rank[topic] = bumpOther
-		}
-	}
-	return rank
 }
 
 // stampUpdated sets each block's latest change from the change times of its

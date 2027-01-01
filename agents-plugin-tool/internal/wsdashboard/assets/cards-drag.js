@@ -1,6 +1,7 @@
   // --- dropping a moved card or topic -----------------------------------------
   // eff is a flow node's place in time: a card's open time, a hand-moved
-  // topic's time, another open topic's bar time; null for anything else.
+  // topic's time, another open topic's creation or reopen time; null for
+  // anything else.
   function eff(n) {
     var u = unitOf(n);
     return u && !u.loose && !docked(u) && (u.at || isCard(n)) ? u.at : topicAt(n);
@@ -25,7 +26,9 @@
       else {
         var ta = to.after ? eff(to.after) : null, tb = to.before ? eff(to.before) : null;
         u.at = ta === null ? Math.max(headTime(), tb === null ? 0 : tb + 1) : tb === null ? ta - 1 : ta > tb ? (ta + tb) / 2 : ta;
-        if (topic) u.bar = topicAt(u.el);
+        // Topics created in one update share a time: a rank tells them apart.
+        if (ta !== null && ta === tb && to.before.parentNode === board) u.rank = rankBefore(to.before, u.el, ta);
+        if (topic) u.bar = topicMark(u.el);
       }
     }
     galSet(g, u, !!to.pin);

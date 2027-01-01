@@ -217,10 +217,10 @@ func TestStemmedTopicPageNamesItsKey(t *testing.T) {
 	for _, layout := range layouts() {
 		out := render(t, BuildView(st, ViewInput{Layout: layout, ReplyID: "r"}))
 		wantAll(t, out,
-			`<section class="topic" id="`+topicAnchor("ship-gate")+`" data-topic="ship-gate" data-latest-message-entry="e2" data-open-asks="true" data-state="discussing"`,
+			`<section class="topic" id="`+topicAnchor("ship-gate")+`" data-topic="ship-gate" data-order-seq="1" data-order-at="`+fmt.Sprint(testNow.UnixMilli())+`" data-latest-message-entry="e2" data-open-asks="true" data-state="discussing"`,
 			`</span><span class="tlead"><span class="tname" title="출시 게이트">출시 게이트</span>`,
 			`<div class="bpc-pill-slot" data-bpc-key="topic:ship-gate"`,
-			`<section class="topic" id="`+topicAnchor("Plain title")+`" data-topic="Plain title" data-latest-message-entry="e4" data-open-asks="true" data-state="discussing"`,
+			`<section class="topic" id="`+topicAnchor("Plain title")+`" data-topic="Plain title" data-order-seq="3" data-order-at="`+fmt.Sprint(testNow.UnixMilli())+`" data-latest-message-entry="e4" data-open-asks="true" data-state="discussing"`,
 			`</span><span class="tlead"><span class="tname" title="Plain title">Plain title</span>`)
 	}
 	// The note line takes the topic from data-topic, not the visible name.

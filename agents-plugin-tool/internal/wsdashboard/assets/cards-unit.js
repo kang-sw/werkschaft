@@ -271,7 +271,7 @@
     }
     u.at = headTime();
     delete u.rank;
-    if (!isCard(u.el)) u.bar = topicAt(u.el);
+    if (!isCard(u.el)) u.bar = topicMark(u.el);
     arrange(u);
     persist();
   }
@@ -307,23 +307,28 @@
     // Fetched closed topics may be nested in a closed-page. Adopt just the
     // origin into the same ordinary flow, leaving its pagination slot intact.
     if (n.parentNode !== board) {
-      u = topicUnit(n); u.at = -1; u.bar = topicAt(n);
+      u = topicUnit(n); u.at = -1; u.bar = topicMark(n);
       arrange(u);
     }
     c.at = eff(n);
     if (c.at === null) c.at = -1;
+    c.rank = rankBefore(n, c.el, c.at);
+  }
+  // rankBefore is the tie rank just above n among the board's nodes of its
+  // time at; el is the node being placed, which does not count.
+  function rankBefore(n, el, at) {
     var target = 0, prev = null, count = 0;
     Array.prototype.some.call(board.children, function (peer) {
       var other = unitOf(peer), placed = other && !other.loose && other.at;
       if (peer === n) { target = placed ? rank(other) : count; return true; }
-      if (peer === c.el || peer === toolbar) return false;
+      if (peer === el || peer === toolbar) return false;
       var time = eff(peer);
       if (time === null) time = -1;
-      if (time !== c.at) return false;
+      if (time !== at) return false;
       prev = placed ? rank(other) : count++;
       return false;
     });
-    c.rank = prev === null ? target - 1 : (prev + target) / 2;
+    return prev === null ? target - 1 : (prev + target) / 2;
   }
 
   // --- storage ----------------------------------------------------------------

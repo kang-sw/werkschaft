@@ -15,7 +15,7 @@
     var placeholder = overview && overview.placeholderNode ? overview.placeholderNode() : null;
     var liveIndex = live && placeholder && live.isConnected && placeholder.isConnected ? slots.indexOf(placeholder) : -1;
     if (liveIndex >= 0) slots[liveIndex] = live;
-    var plan = cards.weave(slots, !membership);
+    var plan = cards.weave(slots, !membership, order);
     if (live && placeholder?.isConnected) {
       var planIndex = plan.board.indexOf(live);
       if (planIndex >= 0) {
@@ -105,6 +105,23 @@
       (section.getAttribute("data-open-tickets") === "true" ? "t" : "-") +
       (section.getAttribute("data-state") || "");
   }
+  // A close, a reopen or a first entry can move a topic among the cards, and
+  // ends its hand move, even where the topic order stays the same. Read the
+  // next opening tag only when the topic's own shell changed.
+  function boardJsonReplaced(name, input, previous) {
+    var next = input.projections?.[name], prior = previous?.projections?.[name];
+    var ref = next?.nodes?.[next.root]?.ref;
+    if (!ref || prior?.nodes?.[prior.root]?.ref === ref) return false;
+    var section = boardJsonSection(name);
+    if (!section || section.getAttribute("data-th") === input.hashes[name]) return false;
+    var tag = /<section\b[^>]*>/.exec(boardJsonCtrl.topicShell(name) || "")?.[0];
+    if (!tag) return false;
+    // Walk whole attributes, so a topic name cannot pass for one.
+    var attrs = Object.create(null);
+    tag.replace(/\s([\w-]+)="([^"]*)"/g, function (_, name, value) { attrs[name] = value; });
+    return /(^|\s)closed(\s|$)/.test(attrs.class || "") !== section.classList.contains("closed") ||
+      ["data-order-seq", "data-order-at"].some(function (attr) { return (attrs[attr] ?? null) !== section.getAttribute(attr); });
+  }
   function boardJsonPrepare(hash, input, still, blocked, reconcileOrder) {
     if (!boardJsonActive || !input?.boardJson) return null;
     if (input !== boardJsonInput) {
@@ -128,6 +145,7 @@
     });
     var reorder = pending?.reorder || !!pending?.paged.size || priorOrder.length !== input.order.length || (boardJsonOrderDirty &&
       input.order.some(function (name, i) { return name !== priorOrder[i]; }));
+    if (!reorder) reorder = Array.from(changes).some(function (name) { return boardJsonReplaced(name, input, previous); });
     var shell = boardJsonAppliedShell;
     if (previous && !previous.boardJson) {
       shell = (previous.before || []).concat(previous.after || []).filter(function (n) {
