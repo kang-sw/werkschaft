@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 89d4170c2ec919cd
 sage-review-completeness-reviewed: 89d4170c2ec919cd
 promoted: 2027-01-01
+completed: 2027-01-02
 ---
 
 # Remote exec.locked Permanent Disk Guard, Backing-Mount Admission Gate, and Prune Observability
@@ -180,3 +181,11 @@ A source audit of `agents-plugin-tool/internal/wslockremote/` and `agents-plugin
 **Verification:**
 - Integration tests covering `post_fetch_cleanup` default false; successful-acknowledgement cleanup only after transfer join and no active hold/reuse; preservation with diagnostics on failed/cancelled/skipped/absent fetch or missing acknowledgement; queued/active sibling reuse protected under admission lock plus claim; and explicit/promoted ephemeral regression parity.
 - Cover positive cache caps, absent/empty-root native marker enrollment, nonempty unmarked-root preservation with opt-in diagnostics, regular link-free/no-reparse sentinel validation and non-eviction, managed-root ownership admission, rejection of filesystem/workspace/control paths and overlaps, shared-use/exclusive-trim lease safety, busy/unmanaged-root skips with diagnostics, per-root safety-failure isolation with visible notices, and symlink/reparse/identity confinement. Retain full regression parity with `cmd/ws-mcp/lock_remote_prune*_test.go`.
+
+### Result (304abce53f) - 2027-01-02
+
+- Implemented opt-in `post_fetch_cleanup`. A controller confirms a complete retrieval in the `fetch_succeeded` field of `ControlFinish`. The worker checks successful joined `tar_pull` results, claim and payload locks, workspace identity and the live queue across lanes under the admission lock. It quarantines the workspace before releasing the gate for removal. Missing or uncertain retrieval preserves the workspace. Explicit and promoted ephemeral paths keep their existing lifecycle.
+- Implemented opt-in `shared_cache_budgets`. Each profile using a root must declare it. Undeclared, external, detached or breakaway consumers make it ineligible. Admission checks declared paths only, with up to 64 roots. Only newly created or empty roots can acquire the native two-line `.ws-managed-cache` marker automatically. Consumers and transfers hold shared leases. Detached trim takes a nonblocking exclusive lease, checks identities without following links, and skips unsafe roots independently. A sweep scans up to 100,000 entries per root and removes at most 1,024 oldest regular files. Confirmed removals contribute logical bytes to the existing diagnostic. The workspace TTL default remains 168 hours.
+- Documented the operator contract and Row 162, T0/T1 progressive against `v0.57.1`. Updated 11 locales. Package assets, configuration and compatibility tests, i18n, protocol, dashboard invalidation, Windows static guards, wait ratchet, 171 worker regressions and 52 targeted race tests passed locally. Windows and Linux test binaries cross-compiled. Frontend build, type checks, tests and contracts passed on the final run. Zero diagnostic warnings in integrated checks.
+- Local verification used fixtures only. The rsync subcase skipped because local rsync lacks `--protect-args`. Three browser-conditional tests skipped in each of the two frontend runs. No native Windows, live host, SSH or GUI run.
+- Four independent large reviewers recorded clean receipts for `c76c29309745..304abce53f1b` covering both phases and Row 162. Fit noted six optional refactoring and comment improvements. No Critical or Important findings and no escalation.
