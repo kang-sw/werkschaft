@@ -188,6 +188,7 @@ func TestColdOutputStoreGCOrphansTTL(t *testing.T) {
 	for _, job := range []string{"orphan", "terminal", "running", "fresh"} {
 		coldCheck(t, s.PutChunks([]ColdChunk{coldTestChunk(job, 0, []byte("x"))}))
 	}
+	coldInventoryCheck(t, s, 4)
 	coldCheck(t, s.TouchJobs([]string{"fresh"}, now.Add(2*time.Hour).UnixMilli()))
 	live := map[string]struct{}{"terminal": {}, "running": {}, "fresh": {}}
 	result, e := s.GC(ColdGCPolicy{Live: live})
@@ -195,11 +196,13 @@ func TestColdOutputStoreGCOrphansTTL(t *testing.T) {
 	if !reflect.DeepEqual(result.DroppedJobs, []string{"orphan"}) {
 		t.Fatal(result)
 	}
+	coldInventoryCheck(t, s, 3)
 	result, e = s.GC(ColdGCPolicy{Running: map[string]struct{}{"running": {}}, Now: now.Add(2 * time.Hour), TTL: time.Hour})
 	coldCheck(t, e)
 	if !reflect.DeepEqual(result.DroppedJobs, []string{"terminal"}) {
 		t.Fatal(result)
 	}
+	coldInventoryCheck(t, s, 2)
 	for _, job := range []string{"running", "fresh"} {
 		m, e := s.ChunkMetas(job)
 		coldCheck(t, e)
@@ -212,6 +215,7 @@ func TestColdOutputStoreGCOrphansTTL(t *testing.T) {
 	if len(result.DroppedJobs) != 2 {
 		t.Fatal(result)
 	}
+	coldInventoryCheck(t, s, 0)
 }
 func coldNoise() []byte {
 	b := make([]byte, coldChunkBytes)
@@ -224,6 +228,7 @@ func TestColdOutputStoreGCCapacityOrder(t *testing.T) {
 	for _, job := range []string{"a", "b", "running"} {
 		coldCheck(t, s.PutChunks([]ColdChunk{coldTestChunk(job, 0, noise)}))
 	}
+	coldInventoryCheck(t, s, 3*int64(len(noise)))
 	coldCheck(t, s.TouchJobs([]string{"a"}, 10))
 	coldCheck(t, s.TouchJobs([]string{"b"}, 20))
 	coldCheck(t, s.TouchJobs([]string{"running"}, 1))
@@ -234,11 +239,13 @@ func TestColdOutputStoreGCCapacityOrder(t *testing.T) {
 	if !reflect.DeepEqual(result.DroppedJobs, []string{"a"}) || len(result.DroppedChunks) != 0 || result.Footprint > before.Footprint-64*1024 {
 		t.Fatal(result)
 	}
+	coldInventoryCheck(t, s, 2*int64(len(noise)))
 }
 func TestColdOutputStoreGCRunningRolling(t *testing.T) {
 	s, _, _ := coldFixture(t)
 	noise := coldNoise()
 	coldCheck(t, s.PutChunks([]ColdChunk{coldTestChunk("running", 0, noise), coldTestChunk("running", 2*coldChunkBytes, noise), coldTestChunk("running", coldChunkBytes, noise)}))
+	coldInventoryCheck(t, s, 3*int64(len(noise)))
 	before, e := s.GC(ColdGCPolicy{})
 	coldCheck(t, e)
 	result, e := s.GC(ColdGCPolicy{Running: map[string]struct{}{"running": {}}, Cap: before.Footprint - 4096, LowWater: before.Footprint - 64*1024})
@@ -246,11 +253,13 @@ func TestColdOutputStoreGCRunningRolling(t *testing.T) {
 	if len(result.DroppedJobs) != 0 || !reflect.DeepEqual(result.DroppedChunks, []ChunkKey{{"running", coldChunkBytes}}) || result.Footprint > before.Footprint-64*1024 {
 		t.Fatal(result)
 	}
+	coldInventoryCheck(t, s, 2*int64(len(noise)))
 	result, e = s.GC(ColdGCPolicy{Running: map[string]struct{}{"running": {}}, Cap: 1, LowWater: 1})
 	coldCheck(t, e)
 	if !result.OverCap || !reflect.DeepEqual(result.DroppedChunks, []ChunkKey{{"running", 2 * coldChunkBytes}}) {
 		t.Fatal(result)
 	}
+	coldInventoryCheck(t, s, int64(len(noise)))
 	m, e := s.ChunkMetas("running")
 	coldCheck(t, e)
 	if len(m) != 1 || !m[0].PinnedHead {

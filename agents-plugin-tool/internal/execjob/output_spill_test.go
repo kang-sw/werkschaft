@@ -252,3 +252,59 @@ func TestOutputSpillReuseAndGC(t *testing.T) {
 		t.Fatal(fmt.Sprint(result))
 	}
 }
+
+func TestColdInventoryStalePuts(t *testing.T) {
+	for _, detached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("detached=%t", detached), func(t *testing.T) {
+			s, _, _ := coldFixture(t)
+			gate := &spillGateStore{ColdOutputStore: s, entered: make(chan struct{}), gate: make(chan struct{})}
+			r := spillRings(t, gate, RingOptions{ChunkBytes: 8, RAMBytes: -1})
+			var once sync.Once
+			release := func() { once.Do(func() { close(gate.gate) }) }
+			t.Cleanup(release)
+			j := r.NewJob("job")
+			r.Append(j, StreamStdout, []byte("ab"))
+			r.Seal(j)
+			wstestutil.WaitSignal(t, "first snapshot in flight", gate.entered)
+			coldInventoryCheck(t, s, 0)
+			r.mu.Lock()
+			first := j.open
+			r.mu.Unlock()
+			if detached {
+				r.Release(j)
+			} else {
+				r.Append(j, StreamStdout, []byte("cd"))
+				r.Seal(j)
+			}
+			r.mu.Lock()
+			// The pending put's completion must take a stale-generation branch.
+			stale := first.detached || first.putGeneration == 2
+			r.mu.Unlock()
+			if !stale {
+				t.Fatal("first snapshot remained current")
+			}
+			release()
+			r.Flush()
+			wantRetained, wantCommitted := int64(4), int64(6)
+			if detached {
+				wantRetained, wantCommitted = 0, 2
+			}
+			coldInventoryCheck(t, s, wantRetained)
+			r.mu.Lock()
+			committed := r.committedBytes
+			r.mu.Unlock()
+			if committed != wantCommitted {
+				t.Fatalf("cumulative successful puts=%d, want %d", committed, wantCommitted)
+			}
+			r.DeleteCold("job")
+			r.Flush()
+			coldInventoryCheck(t, s, 0)
+			r.mu.Lock()
+			committed = r.committedBytes
+			r.mu.Unlock()
+			if committed != wantCommitted {
+				t.Fatalf("cold deletion changed cumulative puts to %d", committed)
+			}
+		})
+	}
+}
