@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 808d237dfa1c58df
 sage-review-design-reviewed: 808d237dfa1c58df
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Reuse Bounded Exclusive Raw Buffer for Darwin wslock kern.proc.all Sysctl Captures
@@ -100,3 +101,11 @@ Each successful nonempty capture allocates a fresh typed `[]unix.KinfoProc` back
      - Release/CI parity: require `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go test -c ./internal/wslock` and `CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go test -c ./internal/wslock` (use distinct temporary output paths) to compile/link the libSystem route with `proc_sysctl_darwin.s` and unchanged dependencies. Verify the package-unique imported symbol does not collide with x/sys and pointer liveness survives GC during capture; run native Darwin live parity against `unix.SysctlKinfoProcSlice`. Local development builds do not force CGO off.
      - Live Darwin parity: captured process inventory matches `unix.SysctlKinfoProcSlice("kern.proc.all")` invariants (including current PID/PPID presence).
   2. Run local Darwin `go test -race ./internal/wslock` via local `exec.locked` (Darwin-only tests stay local) plus `GOOS=linux go vet ./internal/wslock` and `GOOS=windows go vet ./internal/wslock`.
+
+### Result (9c1d142699) - 2027-01-01
+
+- Added a Darwin libSystem sysctl bridge and a nonblocking pool with two idle slots. Each slot retains at most 8 MiB of typed KinfoProc storage. Release clears retained records or drops oversized storage. Active callers can allocate independently.
+- Watcher refreshes hold scratch through index construction. Each proof window captures S1 and S2 afresh, reusing storage only after S1 derivation and getsid finish. Provider signatures, cache timing, fail-closed errors and the unbounded read-ENOMEM retry remain unchanged. Strict T0 against v0.57.1.
+- Ten new focused Darwin tests passed, including native PID/PPID parity with x/sys under GC. Controlled 64-record captures fell from one allocation to zero after warm-up, including under the race detector.
+- Local `go test -race -count=1 ./internal/wslock` passed with 641 test and subtest passes and one Linux-only binfmt skip. Five targeted race repetitions with GOMAXPROCS=2 passed with 195 test and subtest passes. Both CGO-free Darwin test binaries linked (arm64 and amd64) with distinct wslock and x/sys trampolines. Vet passed for Darwin, Linux and Windows. TestTestwaitRatchet, TestWindowsTestStaticGuards and TestConvRecStaticGuard passed. Zero warnings.
+- Full independent correctness, fit, test and performance reviews cleared `0e6cd995d9..9c1d142699` with four authenticated read-only receipts and no Critical, Important or escalation findings. One optional fit note remains about documenting that an injected watcher provider takes precedence over the production pool.
