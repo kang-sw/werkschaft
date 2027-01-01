@@ -63,6 +63,7 @@ type ringMem struct {
 	legacyNames []string            // legacy .json files seen on disk
 	legacySet   map[string]struct{} // fast membership check for SyncExternalRing
 	file        *os.File
+	idle        appendIdleHandle
 	segSeq      uint64
 	segEntries  int
 	segBytes    int64
@@ -159,16 +160,16 @@ func pathUnderRoot(dir, root string) bool {
 }
 
 // PinRing pins the conversation ring at dir into daemon RAM and enables
-// held-open append-only JSONL segment writes for it while a HostedSlot owns
-// the session. Calls are reference-counted per dir; the returned release
-// function is idempotent.
+// append-only JSONL segment writes for it while a HostedSlot owns the session.
+// Active writers retain their handles; idle expiry releases only the handle.
+// Calls are reference-counted per dir; the returned release is idempotent.
 func PinRing(dir string) func() error {
 	clean := filepath.Clean(dir)
 	key := normPathKey(clean)
 	ringPinsMu.Lock()
 	rm := ringPins[key]
 	if rm == nil {
-		rm = &ringMem{dir: clean, legacySet: map[string]struct{}{}}
+		rm = &ringMem{dir: clean, legacySet: map[string]struct{}{}, idle: appendIdleHandle{queue: &liveAppendHandles}}
 		ringPins[key] = rm
 	}
 	rm.refs++
@@ -269,10 +270,5 @@ func (rm *ringMem) close() error {
 	defer rm.mu.Unlock()
 	rm.closed = true
 	dropCtxBreakdown(rm.dir, rm.ctx)
-	if rm.file != nil {
-		err := rm.file.Close()
-		rm.file = nil
-		return err
-	}
-	return nil
+	return rm.closeAppendLocked()
 }

@@ -462,7 +462,20 @@ func (rm *ringMem) openSegmentLocked(seq uint64) error {
 	}
 	rm.file = f
 	rm.segSeq = seq
+	rm.idle.opened(&rm.mu, rm.closeAppendLocked)
 	return nil
+}
+
+// closeAppendLocked releases only the append handle, preserving RAM, context,
+// pins and segment recovery state so the next append can reopen lazily.
+func (rm *ringMem) closeAppendLocked() error {
+	var err error
+	if rm.file != nil {
+		err = rm.file.Close()
+		rm.file = nil
+	}
+	rm.idle.closed()
+	return err
 }
 
 func (rm *ringMem) ensureWriterLocked() error {
@@ -498,10 +511,7 @@ func (rm *ringMem) ensureWriterLocked() error {
 }
 
 func (rm *ringMem) rotateLocked(openNew bool) error {
-	if rm.file != nil {
-		_ = rm.file.Close()
-		rm.file = nil
-	}
+	_ = rm.closeAppendLocked()
 	nextSeq := rm.segSeq + 1
 	if openNew {
 		if err := rm.openSegmentLocked(nextSeq); err != nil {
@@ -609,14 +619,14 @@ func (rm *ringMem) appendRecordsNLocked(records []RingRecord) (int, []string, er
 			return pos, evicted, err
 		}
 		n, werr := rm.file.Write(raw)
+		rm.idle.noteUse()
 		if werr != nil {
 			if n > 0 {
 				if terr := rm.file.Truncate(rm.segBytes); terr != nil {
 					rm.tornTail = true
 				}
 			}
-			_ = rm.file.Close()
-			rm.file = nil
+			_ = rm.closeAppendLocked()
 			return pos, evicted, fmt.Errorf("write conversation ring segment: %w", werr)
 		}
 		rm.segEntries += len(chunk)
