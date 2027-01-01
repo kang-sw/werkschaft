@@ -76,7 +76,14 @@ const SIZE_TOLERANCE_PX = 1, LOCK_TOLERANCE_M = 1e-6, MIN_MOVE_M = 1e-4;
   };
   try {
     await page.goto(base + '/companion/studio?pack=' + pack);
-    await page.waitForFunction(() => window.WsRigStudio?.getStageDebug()?.ready && document.querySelector('#vpLoading').hidden);
+    // The spinner clears before authoring boot selects the clip and replaces the deck.
+    await page.waitForFunction(() => {
+      const S = window.WsCompanion?._rigStudio, d = window.WsRigStudio?.getStageDebug();
+      return d?.ready && document.querySelector('#vpLoading')?.hidden &&
+        S?.state.selectedKey === 'limb_fk' && S.getSelectedItem()?.v2Asset?.document.key === 'limb_fk' &&
+        document.querySelector('[data-deck-key="limb_fk"].rs-sel') &&
+        d.calibration?.framesPending === 0 && !d.rafActive;
+    });
     await openClip('limb_fk');
     await page.evaluate(() => { const l = window.WsCompanion._rigStudio.author.limbs; l.handFocus(null); l.focus(null); l.setFingers(false); });
     await waitHandles(() => window.WsRigStudio.getStageDebug().limbHandles.handles.length === 2);
