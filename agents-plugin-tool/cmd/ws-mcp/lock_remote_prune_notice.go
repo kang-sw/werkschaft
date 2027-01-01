@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofrs/flock"
+	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
@@ -194,4 +196,66 @@ func remoteClearPruneNotice(root string) error {
 		return nil
 	}
 	return err
+}
+
+// A detached call can fail before it enters the sweep lock. Remember both
+// sidecars and the root identity; the fallback may publish only while all are
+// unchanged. Successful sweeps advance the timestamp, and failed sweeps replace
+// the notice, so either outcome supersedes an earlier pre-sweep failure.
+type remotePruneResultState [3]struct {
+	info os.FileInfo
+	id   remotePruneFileID
+}
+
+func remotePruneResultSnapshot(root string) (state remotePruneResultState, err error) {
+	if err := remotePruneSafeRoot(root); err != nil {
+		return state, err
+	}
+	for i, path := range []string{root, filepath.Join(root, ".ws-prune-last"), filepath.Join(root, ".ws-prune-notice")} {
+		info, id, err := remotePruneLstatIdentity(path)
+		if i > 0 && os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return state, err
+		}
+		state[i].info, state[i].id = info, id
+	}
+	return state, nil
+}
+
+func remotePublishPruneFailure(root string, before remotePruneResultState, failure error) error {
+	if err := remotePruneSafeRoot(root); err != nil {
+		return err
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !remotePruneSameIdentity(root, info, before[0].id) {
+		return nil
+	}
+	lock := flock.New(filepath.Join(root, ".ws-prune.lock"))
+	defer lock.Close()
+	if ok, err := lock.TryLock(); err != nil || !ok {
+		return err
+	}
+	after, err := remotePruneResultSnapshot(root)
+	if err != nil {
+		return err
+	}
+	for i, old := range before {
+		fresh := after[i]
+		if (old.info == nil) != (fresh.info == nil) || old.id != fresh.id {
+			return nil
+		}
+		// Creating the lock may change the root's mtime, but its identity must
+		// remain pinned. Sidecar mtimes also detect in-place legacy updates.
+		if i > 0 && old.info != nil && (!old.info.ModTime().Equal(fresh.info.ModTime()) || old.info.Size() != fresh.info.Size()) {
+			return nil
+		}
+	}
+	return remotePublishPruneNotice(root, remotePruneNotice{
+		Timestamp: time.Now(), SweepID: uuid.NewString(), Failure: failure.Error(),
+	})
 }

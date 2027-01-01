@@ -57,7 +57,7 @@ func waitRemotePruneWorkers() {
 // the goroutine launches) so test shutdown can join it without production
 // ever blocking on prune completion.
 func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Writer) {
-	startRemotePruneWith(s, lockRoot, diagnostic, func(cmd *exec.Cmd) error {
+	startRemotePruneAt(s, lockRoot, diagnostic, func(cmd *exec.Cmd) error {
 		configureRemotePrune(cmd)
 		if err := cmd.Start(); err != nil {
 			return err
@@ -68,18 +68,20 @@ func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Wri
 			_ = cmd.Wait()
 		}()
 		return nil
-	})
+	}, time.Now())
 }
 
-func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io.Writer, launch func(*exec.Cmd) error) {
-	startRemotePruneAt(s, lockRoot, diagnostic, launch, time.Now())
-}
-
-// Both launcher and sweeper use the same clock-controlled retry policy.
+// Both production launcher and sweeper use the same clock-controlled retry
+// policy. The injected launcher below remains unconditional for payload and
+// launch-error fixtures.
 func startRemotePruneAt(s wslockremote.Control, lockRoot string, diagnostic io.Writer, launch func(*exec.Cmd) error, now time.Time) {
 	if recent, _ := remotePruneRecent(s.RemoteRoot, now); recent {
 		return
 	}
+	startRemotePruneWith(s, lockRoot, diagnostic, launch)
+}
+
+func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io.Writer, launch func(*exec.Cmd) error) {
 	self, err := os.Executable()
 	if err == nil {
 		raw, e := json.Marshal(remotePrunePayload{
@@ -115,9 +117,13 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 	}
 	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardProcessGlobs: values.GuardProcessGlobs, GuardOverrideFile: values.GuardOverrideFile,
 		MinFreeBytes: values.MinFreeBytes, CacheSubpaths: values.CacheSubpaths, CacheMaxBytes: values.CacheMaxBytes}
-	// The sweep owns notice publication under its single-flight lock. A nil
-	// result may mean a skip, so the detached adapter must never clear it.
-	_ = prune(o)
+	// The sweep owns publication after acquiring its lock. Capture its inputs
+	// so an earlier failure can be reported without repeating that publication
+	// or replacing a newer sweep's result. Nil may mean a quiet skip.
+	before, snapshotErr := remotePruneResultSnapshot(o.Root)
+	if err := prune(o); err != nil && snapshotErr == nil {
+		_ = remotePublishPruneFailure(o.Root, before, err)
+	}
 	return 0
 }
 
