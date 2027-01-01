@@ -32,6 +32,7 @@ type remoteRun struct {
 	protocolErr               error
 	prepare                   func() error
 	preSyncCheck              func() error
+	postSyncCheck             func() error
 	guardReason, guardProcess string
 	active                    sync.WaitGroup
 	routerDone                chan struct{}
@@ -353,6 +354,14 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			}
 			if err := r.window(ctx, "syncing", nil, "", r.run); err != nil {
 				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if r.postSyncCheck != nil {
+				if err := r.postSyncCheck(); err != nil {
+					return err
+				}
 			}
 			if r.prepare != nil {
 				if err := r.prepare(); err != nil {

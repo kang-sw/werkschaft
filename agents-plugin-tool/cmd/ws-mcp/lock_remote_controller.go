@@ -608,6 +608,14 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if err := checkWave2dRemoteFeatures(m, profile, start); err != nil {
 					return lockError(opts.Stderr, 3, err)
 				}
+				notice, err := negotiateRemoteDiskGuard(m.Features, &start)
+				if err != nil {
+					return lockError(opts.Stderr, 3, err)
+				}
+				if notice != "" {
+					wakes.notice(notice)
+					fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+notice)
+				}
 				helloFeatures = append([]string(nil), m.Features...)
 				if start.Mode != wslockremote.ModeHold && len(profile.RemoteEnv) > 0 {
 					callerEnv, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)

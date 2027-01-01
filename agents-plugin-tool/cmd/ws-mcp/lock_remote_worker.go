@@ -43,12 +43,19 @@ func (e remoteWorkerError) Error() string { return e.err.Error() }
 func (e remoteWorkerError) Unwrap() error { return e.err }
 
 func remoteError(c *wslockremote.Conn, code string, err error) {
-	// Keep diagnostic controls below the frame bound even for noisy OS errors.
-	text := err.Error()
-	if len(text) > 8000 {
-		text = text[:8000]
+	control := wslockremote.Control{Type: wslockremote.ControlError, Code: code, Text: err.Error()}
+	var disk remoteDiskGuardError
+	if errors.As(err, &disk) {
+		control = disk.control
 	}
-	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlError, Code: code, Text: text})
+	// Keep diagnostic controls below the frame bound even for noisy OS errors.
+	if len(control.Text) > 8000 {
+		control.Text = control.Text[:8000]
+	}
+	if len(control.Error) > 8000 {
+		control.Error = control.Error[:8000]
+	}
+	_ = c.SendControl(control)
 }
 
 func lockRemoteWorkerMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -165,7 +172,11 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			remoteError(c, "protocol", err)
 			return 1
 		}
-		sendNotice(remoteEntryFreeSpaceNotice(start.RemoteRoot, start.WarnFreeBytes, remoteAvailableBytes))
+		sendNotice(remoteEntryFreeSpaceNotice(start.RemoteRoot, start.WarnFreeBytes, guard.availableBytes()))
+		if err := checkRemoteDiskGuard(start, "entry", guard.availableBytes()); err != nil {
+			remoteError(c, "disk_guard", err)
+			return 1
+		}
 	}
 	if start.Type == wslockremote.ControlStart {
 		if start.KeepaliveSec > 0 {
@@ -309,6 +320,15 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	}
 	go pump(outReader, wslockremote.ChanStdout)
 	go pump(errReader, wslockremote.ChanStderr)
+	var failure error
+	checkDisk := func(stage string) error {
+		err := checkRemoteDiskGuard(start, stage, guard.availableBytes())
+		if err != nil && failure == nil {
+			// Keep the admission refusal even if watchdog/fence cleanup also fails.
+			failure = err
+		}
+		return err
+	}
 	session := newRemoteRun(ctx, c, start, work, cancel, root)
 	session.preSyncCheck = func() error {
 		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guard)
@@ -322,7 +342,10 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			_ = c.SendControl(guardNoticeControl(wslock.GuardReasonBlocked, matched))
 			return remoteGuardBlockedError{process: matched}
 		}
-		return nil
+		return checkDisk("post-queue")
+	}
+	session.postSyncCheck = func() error {
+		return checkDisk("post-sync")
 	}
 	session.claimWorkspace = func() error {
 		// Hold and probe return above; explicit ephemeral never touches claims.
@@ -370,7 +393,6 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	defer session.close()
 	opts := lockControllerOptions{DisableLaneFallback: !wslockremote.HasFeature(start.Features, wslockremote.FeatureLaneFallback), MaxCPUCount: start.MaxCPUCount, Workspace: remoteWorkspaceIdentity(start), Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Owner: start.Owner, Exclusive: start.Exclusive, JobBreakaway: start.JobBreakaway, LockRoot: root, ProfileFile: profile, Executable: self,
 		clock: clock, Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
-	var failure error
 	hooks := session.hooks()
 	hooks.RetainResult = wslockremote.HasFeature(start.Features, wslockremote.FeatureResultRetained)
 	var retainedCause error

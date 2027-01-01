@@ -35,10 +35,12 @@ func guardDomainDeps(deps remoteGuardDeps, domain any) remoteGuardDeps {
 }
 
 type remoteGuardDeps struct {
-	SelfPIDs func() ([]uint32, error)
-	Snapshot func() ([]guardProcess, error)
-	Lister   ProcessLister
-	Clock    wslockremote.Clock
+	// AvailableBytes overrides the native filesystem query for worker tests.
+	AvailableBytes func(string) (int64, error)
+	SelfPIDs       func() ([]uint32, error)
+	Snapshot       func() ([]guardProcess, error)
+	Lister         ProcessLister
+	Clock          wslockremote.Clock
 }
 type remoteGuardBlockedError struct{ process string }
 

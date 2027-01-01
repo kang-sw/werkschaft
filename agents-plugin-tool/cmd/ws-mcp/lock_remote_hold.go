@@ -34,8 +34,12 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 			event(e)
 		}
 	}
-	failed := false
-	hooks.Fail = func(_ int, err error) { failed = true; remoteError(c, remoteLockCode(err), err) }
+	var failure error
+	hooks.Fail = func(_ int, err error) {
+		if failure == nil {
+			failure = err
+		}
+	}
 	hooks.Notice = func(text string) {
 		if text == "" {
 			return
@@ -46,8 +50,7 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guard)
 		hooks.Notice(notice)
 		if err != nil {
-			failed = true
-			remoteError(c, "guard", err)
+			failure = remoteWorkerError{"guard", err}
 			return 1, wslock.OutcomeFail
 		}
 		if matched != "" {
@@ -55,6 +58,10 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 			r.setGuard(wslock.GuardReasonBlocked, matched)
 			_ = c.SendControl(guardNoticeControl(wslock.GuardReasonBlocked, matched))
 			return wslock.GuardBlockedExitCode, wslock.OutcomeFail
+		}
+		if err := checkRemoteDiskGuard(start, "post-queue", guard.availableBytes()); err != nil {
+			failure = err
+			return 1, wslock.OutcomeFail
 		}
 		defer func() {
 			if err := remoteWorkspaceTouch(start, time.Now()); err != nil {
@@ -111,7 +118,16 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 		LockRoot: root, ProfileFile: profile, Stdout: io.Discard, Stderr: diagnostic,
 		clock: clock,
 	}, nil, hooks)
-	if failed || r.hasProtocolFailure() {
+	if failure != nil {
+		name := remoteLockCode(failure)
+		var typed remoteWorkerError
+		if errors.As(failure, &typed) {
+			name = typed.code
+		}
+		remoteError(c, name, failure)
+		return 1
+	}
+	if r.hasProtocolFailure() {
 		return 1
 	}
 	if ctx.Err() != nil {
