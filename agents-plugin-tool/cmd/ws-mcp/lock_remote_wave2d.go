@@ -80,7 +80,7 @@ func negotiateRemoteDiskGuard(features []string, start *wslockremote.Control) (s
 		return "", fmt.Errorf("disk guard require_guard is enabled: %w", requireRemoteFeature(features, wslockremote.FeatureDiskGuard))
 	}
 	start.DiskGuard = nil
-	if policy.MinFreeBytes == nil && len(policy.BackingMounts) == 0 {
+	if policy.MinFreeBytes == nil && len(policy.BackingMounts) == 0 && !policy.PostFetchCleanup && len(policy.SharedCacheBudgets) == 0 {
 		return "", nil
 	}
 	return "disk guard configured but unsupported/not enforced by legacy remote worker (missing disk_guard); upgrade remote_bin_path to enforce this policy", nil

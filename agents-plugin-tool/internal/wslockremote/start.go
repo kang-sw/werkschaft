@@ -49,6 +49,13 @@ func ValidateStart(s *Control) error {
 			return fmt.Errorf("remote_root contains traversal")
 		}
 	}
+	if s.DiskGuard != nil {
+		for i, budget := range s.DiskGuard.SharedCacheBudgets {
+			if err := ValidateSharedCacheRoot(budget.Path, s.RemoteRoot, ""); err != nil {
+				return fmt.Errorf("%s shared_cache_budgets[%d]: %w", DiskGuardsConfigKey, i, err)
+			}
+		}
+	}
 	switch s.Mode {
 	case "", ModeRun:
 	case ModeProbe:
