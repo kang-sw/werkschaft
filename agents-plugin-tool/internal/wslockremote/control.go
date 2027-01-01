@@ -174,9 +174,17 @@ const DiskGuardsConfigKey = "exec.lock_profile_disk_guards"
 // DiskGuard is one profile's policy. An absent root floor is independent
 // of the explicit floor on each backing mount.
 type DiskGuard struct {
-	MinFreeBytes  *int64         `json:"min_free_bytes,omitempty"`
-	BackingMounts []BackingMount `json:"backing_mounts,omitempty"`
-	RequireGuard  bool           `json:"require_guard,omitempty"`
+	MinFreeBytes       *int64              `json:"min_free_bytes,omitempty"`
+	BackingMounts      []BackingMount      `json:"backing_mounts,omitempty"`
+	RequireGuard       bool                `json:"require_guard,omitempty"`
+	PostFetchCleanup   bool                `json:"post_fetch_cleanup,omitempty"`
+	SharedCacheBudgets []SharedCacheBudget `json:"shared_cache_budgets,omitempty"`
+}
+
+// SharedCacheBudget applies only to a dedicated, managed cache directory.
+type SharedCacheBudget struct {
+	Path     string `json:"path"`
+	MaxBytes int64  `json:"max_bytes"`
 }
 
 type BackingMount struct {
@@ -296,6 +304,10 @@ type Control struct {
 	// (queued and phase transitions) so the Locks view can size idle and
 	// shrunk lanes without waiting for history to expire.
 	DeclaredLanes map[string]DeclaredLane `json:"declared_lanes,omitempty"` // state
+
+	// FetchSucceeded is an explicit controller acknowledgement on finish.
+	// A bare finish, including one from an older peer, never grants cleanup.
+	FetchSucceeded bool `json:"fetch_succeeded,omitempty"`
 
 	// DiskGuard travels on start. On refusal, Path identifies the target
 	// and a nil FreeBytes distinguishes query failure from zero bytes free.
