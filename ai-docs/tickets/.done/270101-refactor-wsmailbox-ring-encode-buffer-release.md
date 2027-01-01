@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 38a1a3465c83ce88
 sage-review-completeness-reviewed: 38a1a3465c83ce88
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Release Oversized Encode Buffer Capacity After Append, Rotate, Error, and Close in wsmailbox Ring
