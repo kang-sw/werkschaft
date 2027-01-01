@@ -25,21 +25,22 @@ const (
 // false capability leaves its fields zero; IOBytesKind is "" when OSIOBytes
 // is false.
 type SelfCapabilities struct {
-	OSCPU       bool   // CPU
-	OSIOOps     bool   // ReadOps, WriteOps
-	OSIOOther   bool   // OtherOps, OtherBytes
-	OSIOBytes   bool   // ReadBytes, WriteBytes
-	IOBytesKind string // IOBytesTransfer, IOBytesStorage, or ""
-	RSS         bool   // RSSBytes
+	OSCPU         bool   // CPU
+	OSIOOps       bool   // ReadOps, WriteOps
+	OSIOOther     bool   // OtherOps, OtherBytes
+	OSIOBytes     bool   // ReadBytes, WriteBytes
+	IOBytesKind   string // IOBytesTransfer, IOBytesStorage, or ""
+	RSS           bool   // RSSBytes
+	PhysFootprint bool   // PhysFootprintBytes
 }
 
-// SelfReading is one reading of the current process. Every field except
-// RSSBytes is cumulative since process start; RSSBytes is a gauge.
+// SelfReading is one reading of the current process. RSSBytes and
+// PhysFootprintBytes are gauges. Other fields are cumulative since start.
 type SelfReading struct {
 	CPU                               time.Duration // user + kernel
 	ReadOps, WriteOps, OtherOps       uint64
 	ReadBytes, WriteBytes, OtherBytes uint64
-	RSSBytes                          uint64
+	RSSBytes, PhysFootprintBytes      uint64
 }
 
 // SelfCollector reads the current process's OS counters. Construction
@@ -66,6 +67,11 @@ type SelfCounters struct {
 // SelfRuntime are Go runtime gauges at one sample, read STW-free from
 // runtime/metrics. Unavailable metrics read as 0.
 type SelfRuntime struct {
+	// Raw GC settings. Zero can mean either a configured zero or a metric
+	// unavailable as a uint64 on this runtime.
+	GOGCPercent     uint64 // /gc/gogc:percent
+	GOMEMLIMITBytes uint64 // /gc/gomemlimit:bytes
+
 	HeapAllocBytes    uint64 // /memory/classes/heap/objects:bytes
 	HeapInuseBytes    uint64 // heap objects + /memory/classes/heap/unused:bytes
 	HeapIdleBytes     uint64 // /memory/classes/heap/free:bytes + released
@@ -103,6 +109,7 @@ type SelfSample struct {
 	IOReadOpsS, IOWriteOpsS, IOOtherOpsS       float64
 	IOReadBytesS, IOWriteBytesS, IOOtherBytesS float64
 	RSSBytes, HeapAllocBytes, Goroutines       uint64
+	PhysFootprintBytes                         uint64 // newest sample only
 	WSFileIOOpsS                               float64
 	AuditRetentionPasses, AuditRingReloads     uint64
 	AllocBytesDelta                            uint64
