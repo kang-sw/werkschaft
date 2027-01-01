@@ -77,8 +77,13 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           }
           await page.waitForFunction(() => foldProbe.visible);
           assert.equal(await page.evaluate(() => window.wbHistory.capture(foldProbe.section)[0].loaded.includes(foldProbe.row.dataset.row)), true, 'the guarded row is eligible for refold');
-          await page.evaluate(() => window.WsBoardAnchor.select(document.querySelector('section[data-topic="unrelated"]'), { smooth: false }));
-          await page.locator('#bcol').evaluate(col => { col.scrollTop = col.scrollHeight; });
+          await page.evaluate(() => {
+            const other = document.querySelector('section[data-topic="unrelated"]');
+            window.WsBoardAnchor.select(other, { smooth: false });
+            const below = foldProbe.section.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING;
+            const col = document.querySelector('#bcol');
+            col.scrollTop = below ? col.scrollHeight : 0;
+          });
           await page.waitForFunction(() => foldProbe.exits === 1).catch(async e => {
             console.error('scroll exit', await page.evaluate(() => ({ top: document.querySelector('#bcol').scrollTop, height: document.querySelector('#bcol').scrollHeight,
               source: foldProbe.section.getBoundingClientRect().toJSON(), visible: foldProbe.visible, exits: foldProbe.exits }))); throw e;
@@ -98,8 +103,13 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           assert.equal(await page.evaluate(() => foldProbe.row.parentElement.matches('.history-live') && !foldProbe.folded), true, 'close does not retry the consumed exit');
           await page.evaluate(() => window.WsBoardAnchor.select(foldProbe.section, { smooth: false }));
           await page.waitForFunction(() => foldProbe.visible);
-          await page.evaluate(() => window.WsBoardAnchor.select(document.querySelector('section[data-topic="unrelated"]'), { smooth: false }));
-          await page.locator('#bcol').evaluate(col => { col.scrollTop = col.scrollHeight; });
+          await page.evaluate(() => {
+            const other = document.querySelector('section[data-topic="unrelated"]');
+            window.WsBoardAnchor.select(other, { smooth: false });
+            const below = foldProbe.section.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING;
+            const col = document.querySelector('#bcol');
+            col.scrollTop = below ? col.scrollHeight : 0;
+          });
           await page.waitForFunction(() => foldProbe.exits >= 2 && !foldProbe.row.isConnected).catch(async e => {
             console.error('later exit', await page.evaluate(() => ({ exits: foldProbe.exits, visible: foldProbe.visible,
               connected: foldProbe.row.isConnected, folded: foldProbe.folded, foldKind: foldProbe.foldKind,
