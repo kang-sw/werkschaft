@@ -98,6 +98,7 @@ async function openFixture(browser, { count = 30, height = 900, theme = 'light',
     await page.evaluate(i => window.WsBoardAnchor.select(document.querySelectorAll('#r-board > section')[i]), active);
   }
   await settled(page);
+  await page.evaluate(() => { window.__expectedDialTitles = window.WsBoardAnchor.cards().map(card => ({ title: card.querySelector('.tname, .bc-nm').textContent, key: card.getAttribute('data-topic') || card.getAttribute('data-card') })); });
   return { ctx, page, errors };
 }
 
@@ -137,7 +138,7 @@ async function geometry(page, count) {
     const overflow = e => ({ x: e.scrollWidth - e.clientWidth, y: e.scrollHeight - e.clientHeight, mode: getComputedStyle(e).overflow });
     return {
       nav: box(nav), tight: nav.hasAttribute('data-tight'), height: window.innerHeight, pane: box(document.getElementById('bcol')), fly: box(fly), toolbar: box(window.WsCards.toolbar()),
-      rows: rows.map((row, i) => ({ ...box(row), idx: row.dataset.idx, dot: box(dots[i]), hit: document.elementFromPoint(dots[i].getBoundingClientRect().left + dots[i].getBoundingClientRect().width / 2, box(dots[i]).cy)?.closest('.d-board-dial-dot') === dots[i], dotIdx: dots[i].dataset.idx, title: row.textContent, label: dots[i].getAttribute('aria-label'), text: box(row.firstChild) })),
+      rows: rows.map((row, i) => ({ ...box(row), idx: row.dataset.idx, expectedTitle: window.__expectedDialTitles[+row.dataset.idx].title, dot: box(dots[i]), hit: document.elementFromPoint(dots[i].getBoundingClientRect().left + dots[i].getBoundingClientRect().width / 2, box(dots[i]).cy)?.closest('.d-board-dial-dot') === dots[i], dotIdx: dots[i].dataset.idx, title: row.textContent, label: dots[i].getAttribute('aria-label'), text: box(row.firstChild) })),
       cues: [...nav.querySelectorAll('.d-board-dial-fly-cue')].filter(e => e.textContent && getComputedStyle(e).display !== 'none').map(e => ({ ...box(e), text: e.textContent })),
       overflow: [fly, fly.querySelector('.d-board-dial-fly-rows')].map(overflow),
       decorative: fly.getAttribute('aria-hidden') === 'true' && [fly, ...fly.querySelectorAll('*')].every(e => getComputedStyle(e).pointerEvents === 'none'),
@@ -154,6 +155,7 @@ async function geometry(page, count) {
     assert.equal(row.hit, true, 'dot centre hit-tests to the same dot: ' + JSON.stringify(row));
     assert.equal(row.idx, row.dotIdx);
     assert.equal(row.title, row.label);
+    assert.equal(row.title, row.expectedTitle, 'row title matches independent fixture source by ordinal');
     assert.ok(Math.abs(row.cy - row.dot.cy) <= 1, `dot/row alignment: ${JSON.stringify(row)}`);
     for (const bounds of [g.fly, g.pane]) {
       assert.ok(row.top >= bounds.top - 0.1 && row.bottom <= bounds.bottom + 0.1, `row clipped: ${JSON.stringify({ row, bounds })}`);
@@ -264,10 +266,12 @@ if (require.main === module) test('Option A board dial legend: browser contracts
       assert.equal(styles.mask, 'none'); assert.equal(styles.icons, true); assert.equal(styles.legacy, true);
       // Inspect the resolved mask's opaque stops and the footer coordinates;
       // the veil gradient itself is translucent by design, its vertical mask is not.
-      assert.match(styles.mist.mask, /rgb\(0, 0, 0\) calc\(50% - /);
-      assert.match(styles.mist.mask, /rgb\(0, 0, 0\) calc\(50% \+ /);
-      assert.ok(styles.mist.footerTop >= styles.mist.centre - styles.mist.band / 2 - 32 && styles.mist.footerBottom <= styles.mist.centre + styles.mist.band / 2 + 32, JSON.stringify(styles.mist));
-      for (const box of [g.rows[0], g.rows.at(-1), down, more, ...g.cues]) assert.ok(box.top >= styles.mist.centre - styles.mist.band / 2 - 32 && box.bottom <= styles.mist.centre + styles.mist.band / 2 + 32, 'rows/cues inside opaque mask');
+      const stops = [...styles.mist.mask.matchAll(/rgb\(0, 0, 0\) calc\(50% ([+-]) ([\d.]+)px\)/g)];
+      assert.equal(stops.length, 2, 'resolved mask has two opaque black stops');
+      const opaqueTop = styles.mist.centre - Number(stops[0][2]);
+      const opaqueBottom = styles.mist.centre + Number(stops[1][2]);
+      assert.equal(stops[0][1], '-'); assert.equal(stops[1][1], '+');
+      for (const box of [g.rows[0], g.rows.at(-1), down, more, ...g.cues]) assert.ok(box.top >= opaqueTop && box.bottom <= opaqueBottom, 'rows/cues inside actual resolved opaque mask: ' + JSON.stringify({box, opaqueTop, opaqueBottom, mask:styles.mist.mask}));
       assert.match(styles.mist.background, /200px/); assert.match(styles.mist.background, /270px/);
       assert.deepEqual(await idleFrames(page), { frames: 12, requests: 0 }, 'open dial is idle');
       await leave(page);
