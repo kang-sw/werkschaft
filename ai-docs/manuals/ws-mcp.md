@@ -200,6 +200,120 @@ Authoritative range: `runtime.json.required_mcp`.
 
 Contract and arguments: `ws/doc` for `exec.locked` and `ws-mcp lock --help`.
 
+### Remote Disk Guards And Prune Observability
+
+- **Opt-in schema (`exec.lock_profile_disk_guards`):** global-only,
+  machine-local (non-portable) JSON object mapping remote profile names to
+  policy objects, kept separate from `exec.lock_profiles` for patch
+  compatibility. Writes reject unknown fields; runtime reads ignore unknown
+  fields inside valid objects and fail closed on malformed JSON. Per-profile
+  fields:
+  - `min_free_bytes`: optional positive-integer floor for `remote_root`
+    (omitted disables the root hard check; no inheritance).
+  - `backing_mounts`: optional `[{"path": "<abs>", "min_free_bytes": <int>}]`
+    with clean absolute target paths and explicit positive-integer byte floors.
+    Configured targets that cannot be queried refuse admission; entry `ENOENT`
+    ancestor resolution applies only to `remote_root`, never to
+    `backing_mounts`.
+  - `require_guard`: boolean, default `false`.
+  - `post_fetch_cleanup`: boolean, default `false`.
+  - `shared_cache_budgets`: optional `[{"path": "<abs>", "max_bytes": <int>}]`
+    with positive byte caps, at most `64` roots per profile.
+- **Boundaries and advisory parity:** `run` enforces hard floors at `entry`,
+  `post-queue` (pre-sync), and `post-sync` (pre-launch); `hold` enforces
+  `entry` and `post-queue` before `held`; `probe` stays advisory-only.
+  Advisory `warn_free_bytes` remains non-blocking.
+- **Worker upgrade warning:** legacy remote workers omitting `disk_guard` in
+  protocol-1 `hello` cannot enforce disk guards, post-fetch cleanup, or
+  shared-cache budgets. By default (`require_guard: false`), the controller
+  omits `start.disk_guard`, emits a visible notice warning that the policy is
+  not enforced and recommending a `remote_bin_path` upgrade, and lets the job
+  continue. Set `require_guard: true` to fail closed pre-start until
+  `remote_bin_path` is upgraded.
+- **Prune defaults and notices:** compiled default `prune_ttl_hours` stays
+  `168` (`168h`). Detached sweeps stay single-flight under `.ws-prune.lock`
+  without blocking job admission, space clean sweeps at `1h` (removing
+  `.ws-prune-notice`), and retry after unresolved failures/warnings at `15m`
+  at both launcher and sweeper `.ws-prune-last` gates. Unresolved notices
+  (`<= 8000` B `.ws-prune-notice` recording timestamp, `sweep_id`,
+  `reclaimed_bytes`, and failure summary; no TTL expiry) are emitted via
+  `ControlNotice` after `ValidateStart` on subsequent jobs until a clean sweep
+  clears them.
+
+### Post-Fetch Workspace Cleanup
+
+- Opt-in `post_fetch_cleanup: true` (default `false`) reclaims an incremental
+  workspace only after explicit confirmation:
+  1. Controller sends `fetch_succeeded: true` on `ControlFinish` (a bare
+     `ControlFinish`, including from an older controller, never grants
+     cleanup).
+  2. All declared `tar_pull` transfers complete and join with an eligible run
+     outcome (`pass` or `fail`, uncancelled and certain).
+  3. The worker holds the workspace claim, payload lock, and
+     `.ws-prune-admission.lock` while proving no active hold or queued/active
+     sibling references the workspace, then quarantines it under
+     `.ws-prune-trash` before removal.
+- Absent, skipped, failed, cancelled, or unacknowledged fetches preserve the
+  workspace with a diagnostic notice. Explicit and promoted ephemeral
+  lifecycles retain their existing contracts.
+
+### Managed Shared-Cache Budgets
+
+- **Root cap and lexical safety:** at most `64` declared roots per profile.
+  Each path must be a clean absolute non-filesystem root that does not contain
+  `remote_root` or overlap another declared root (case-/separator-folded),
+  `lockRoot`, `remote_root/Projects`, `remote_root/Common`, `/storage` (or
+  `/storage/<name>`), or protected control/lock namespaces (`.ws`, `.ws-*`
+  outside `remote_root` ancestors, `.werkschaft`, `ws@*`).
+- **Declared-only consumers and unmanaged exclusion:** every profile accessing
+  the same managed root **must** declare that root in its own
+  `shared_cache_budgets` with the same cache path and its own per-profile
+  `max_bytes` cap. There is zero ambient discovery from environment variables,
+  `PATH`, or `remote_links` by design; jobs without `shared_cache_budgets`
+  acquire no cache leases. Any undeclared profile, external tool, or
+  detached/breakaway consumer—including Unix `close_fds` subprocesses that
+  drop inherited lease descriptors or Windows `job_breakaway` processes
+  (Windows `job_breakaway` is refused while managed cache leases are held)—is
+  unmanaged and makes the root unsafe and ineligible.
+- **`.ws-managed-cache`, ownership, and safe enrollment:** each managed root
+  requires a regular, link-free/no-reparse (`Nlink == 1`)
+  `<cache-root>/.ws-managed-cache` sentinel that also acts as the shared-use /
+  exclusive-trim lease file and is never evicted or counted toward `max_bytes`.
+  Current-user exclusive ownership is required on the root and sentinel (Unix
+  `uid == euid`, no `0022` write bits, ancestors owned by current user or root
+  with no non-sticky `0022`; Windows current-user SID, `FILE_TYPE_DISK`, no
+  reparse/device attributes, no `DELETE` sharing while held). Exact sentinel
+  contents for an idle root (two lines with a single trailing LF newline):
+
+  ```text
+  ws-managed-cache-v1
+  native-inherited-leases-only
+  ```
+
+  Native `run`/`hold` workers auto-enroll only an absent root whose link-free
+  parent ancestry already exists (never `MkdirAll`) or an already-empty
+  directory (`probe` and trim never enroll). Existing nonempty unmarked
+  directories are never auto-enrolled; they stay unmanaged and are skipped
+  with a diagnostic naming `.ws-managed-cache`. To enroll an existing
+  directory, verify the root is idle and has no unmanaged consumers, then
+  either point to a fresh empty root or write the exact two-line `0600`
+  regular `.ws-managed-cache` file with trailing newline once idle (avoid
+  destructive wipe commands).
+- **Lease constraints and trim limits:** native workers, transfers, and
+  payloads hold non-blocking shared leases throughout use (inherited on Unix;
+  held inside a no-breakaway Job on Windows). Detached trimming takes a
+  non-blocking exclusive lease, skips busy or unmanaged roots without blocking
+  admission (no age-based override of live leases), scans at most `100000`
+  entries per root (including `.ws-managed-cache`) to depth `256`, and unlinks
+  at most `1024` oldest-mtime regular files (non-zero size, tie-broken by
+  path) per sweep after per-file confinement and identity rechecks. Protected
+  contents—symlinks/reparse points, hardlinks or non-regular entries, nested
+  `.ws-managed-cache`, protected names (`.ws`, `.ws-*`, `.werkschaft`, `ws@*`,
+  `lock`, `locks`, `lockfile`, `*.lock`, `*.lck`), ownership/identity drift,
+  or scan-limit exhaustion—cause a visible preserve notice for that root with
+  zero mutation there while unrelated safe roots and workspace/Go-cache passes
+  continue.
+
 ## Development Verification
 
 - CI parity: strip inherited `WS_*`; set `CI=1`, `WS_TEST_EMBEDDED_PACKAGES=1`,
