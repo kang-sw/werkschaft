@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -108,11 +109,15 @@ type OutputRateLog struct {
 	bytes    int64
 	prepared bool
 	maxBytes int64 // test seam; zero uses outputRateSegmentBytes
+	idle     appendIdleHandle
+	idleLog  appendIdleLog
 }
 
 // NewOutputRateLog returns a lazy log: construction performs no file I/O, and
 // the first eligible recovery flush opens the file for the log's lifetime.
-func NewOutputRateLog(dir string) *OutputRateLog { return &OutputRateLog{dir: dir} }
+func NewOutputRateLog(dir string) *OutputRateLog {
+	return &OutputRateLog{dir: dir, idle: appendIdleHandle{queue: &liveAppendHandles}}
+}
 
 // Append writes one complete delta. A leading newline isolates this record
 // from a torn prior tail, and the next append does the same if this write tears.
@@ -146,6 +151,7 @@ func (l *OutputRateLog) Append(rate *OutputRate) error {
 	}
 	wsstate.CountFileIO("write")
 	n, err := l.file.Write(line)
+	l.idle.noteUse()
 	l.bytes += int64(n)
 	return err
 }
@@ -166,6 +172,16 @@ func (l *OutputRateLog) ensureOpen() error {
 		return err
 	}
 	l.file = f
+	l.idle.opened(&l.mu, l.expireIdleLocked)
+	if l.idleLog.stamp != nil {
+		stamp, changed, err := l.idleLog.reopened(f)
+		if err != nil {
+			return errors.Join(err, l.closeHandle())
+		}
+		if changed {
+			l.bytes = stamp.Size
+		}
+	}
 	if firstOpen {
 		wsstate.CountFileIO("stat")
 		if info, statErr := f.Stat(); statErr == nil {
@@ -179,11 +195,9 @@ func (l *OutputRateLog) ensureOpen() error {
 // rotate retains one prior whole segment. Every record is a full latest-value
 // snapshot, so either segment alone is sufficient for recovery.
 func (l *OutputRateLog) rotate() error {
-	wsstate.CountFileIO("close")
-	if err := l.file.Close(); err != nil {
+	if err := l.closeHandle(); err != nil {
 		return err
 	}
-	l.file = nil
 	active := OutputRatePath(l.dir)
 	previous := filepath.Join(l.dir, outputRatePreviousName)
 	if err := wsstate.AtomicReplaceFile(active, previous); err != nil {
@@ -200,15 +214,41 @@ func (l *OutputRateLog) Close() error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	err := l.closeHandle()
+	l.bytes = 0
+	l.prepared = false
+	if err == nil {
+		l.idleLog.stamp = nil
+	}
+	return err
+}
+
+func (l *OutputRateLog) closeHandle() error {
 	if l.file == nil {
 		return nil
 	}
 	wsstate.CountFileIO("close")
 	err := l.file.Close()
 	l.file = nil
-	l.bytes = 0
-	l.prepared = false
+	l.idle.closed()
 	return err
+}
+
+func (l *OutputRateLog) expireIdleLocked() error {
+	if l.file == nil {
+		return nil
+	}
+	if err := l.idleLog.capture(l.file); err != nil {
+		return fmt.Errorf("output rate log: %w", err)
+	}
+	wsstate.CountFileIO("close")
+	err := l.idleLog.close(l.file)
+	l.file = nil
+	l.idle.closed()
+	if err != nil {
+		return fmt.Errorf("close idle output rate log: %w", err)
+	}
+	return nil
 }
 
 // WriteOutputRate is the one-shot fixture/maintenance form of OutputRateLog.

@@ -2,6 +2,8 @@ package wslive
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -68,6 +70,8 @@ type ObservedLog struct {
 	checkedAt   time.Time
 	staleDue    bool
 	retryAt     int64
+	idle        appendIdleHandle
+	idleLog     appendIdleLog
 
 	// Test seams; set before the first Append.
 	maxBytes  int64
@@ -79,7 +83,9 @@ type ObservedLog struct {
 }
 
 // NewObservedLog constructs a lazy log without file I/O.
-func NewObservedLog(dir string) *ObservedLog { return &ObservedLog{dir: dir} }
+func NewObservedLog(dir string) *ObservedLog {
+	return &ObservedLog{dir: dir, idle: appendIdleHandle{queue: &liveAppendHandles}}
+}
 
 // ObservedLogPath names the active session evidence segment.
 func ObservedLogPath(dir string) string { return filepath.Join(dir, ObservedLogName) }
@@ -172,6 +178,19 @@ func (l *ObservedLog) ensureOpen(now time.Time) error {
 		return err
 	}
 	l.file = f
+	l.idle.opened(&l.mu, l.expireIdleLocked)
+	if l.idleLog.stamp != nil {
+		_, changed, err := l.idleLog.reopened(f)
+		if err != nil {
+			return errors.Join(err, l.closeHandle())
+		}
+		if changed {
+			// Match stale-path reopen: recovery snapshots do not contribute
+			// to this writer's trigger, and this append cannot rotate.
+			l.bytes, l.retryAt = 0, 0
+			l.staleDue = false
+		}
+	}
 	if !l.initialized {
 		info, err := wsstate.StatHandle(f)
 		if err != nil {
@@ -196,6 +215,7 @@ func (l *ObservedLog) write(batch []byte) (int, error) {
 	} else {
 		n, err = l.file.Write(batch)
 	}
+	l.idle.noteUse()
 	if err == nil && n != len(batch) {
 		err = io.ErrShortWrite
 	}
@@ -209,7 +229,25 @@ func (l *ObservedLog) closeHandle() error {
 	wsstate.CountFileIO("close")
 	err := l.file.Close()
 	l.file = nil
+	l.idle.closed()
 	return err
+}
+
+func (l *ObservedLog) expireIdleLocked() error {
+	if l.file == nil {
+		return nil
+	}
+	if err := l.idleLog.capture(l.file); err != nil {
+		return fmt.Errorf("observed log: %w", err)
+	}
+	wsstate.CountFileIO("close")
+	err := l.idleLog.close(l.file)
+	l.file = nil
+	l.idle.closed()
+	if err != nil {
+		return fmt.Errorf("close idle observed log: %w", err)
+	}
+	return nil
 }
 
 func (l *ObservedLog) rotationFailed(limit int64) {

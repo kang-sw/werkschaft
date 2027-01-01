@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // runner_park.go keeps waiting spawned children out of memory.
@@ -977,7 +978,18 @@ func (r *Runner) sweepParkedExpiry() {
 	r.sweepHistoricalExpiry()
 }
 
-// parkSweeper ticks the parked expiry sweep.
+// parkSweepTick runs shared maintenance without holding Runner locks. Append
+// handle expiry also serves writers with no resident conversation, so it must
+// run independently of startup readiness and child parking.
+func (r *Runner) parkSweepTick(now time.Time, expire func(time.Time) error) {
+	if err := expire(now); err != nil {
+		r.logf("live append handle idle expiry: %.512s\n", err.Error())
+	}
+	r.flushChildMailCleanup()
+	r.sweepParkedExpiry()
+}
+
+// startParkSweeper ticks shared maintenance and the parked expiry sweep.
 func (r *Runner) startParkSweeper() {
 	r.wg.Add(1)
 	go func() {
@@ -992,9 +1004,8 @@ func (r *Runner) startParkSweeper() {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ticker.C:
-				r.flushChildMailCleanup()
-				r.sweepParkedExpiry()
+			case now := <-ticker.C:
+				r.parkSweepTick(now, wslive.ExpireIdleAppendHandles)
 			case <-r.quit:
 				return
 			}
