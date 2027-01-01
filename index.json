@@ -671,19 +671,6 @@
         }
       }
     },
-    "270101-bug-wslive-resident-idle-append-fd-expiry": {
-      "registered_at": "2027-01-01T11:14:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T11:33:33Z",
-        "impl": {
-          "branch": "impl/develop/stoic-envy-clad"
-        }
-      }
-    },
     "270101-feat-remote-lock-disk-guard-and-prune-observability": {
       "registered_at": "2027-01-01T10:53:40Z",
       "lease": {
@@ -742,7 +729,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2027-01-01T13:11:09Z",
         "impl": {
           "branch": "impl/develop/thee-blunt-doily"
@@ -754,19 +741,6 @@
     },
     "270101-refactor-wslock-darwin-sysctl-kinfo-buffer-reuse": {
       "registered_at": "2027-01-01T11:37:55Z"
-    },
-    "270101-refactor-wsmailbox-ring-encode-buffer-release": {
-      "registered_at": "2027-01-01T11:31:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T12:44:25Z",
-        "impl": {
-          "branch": "impl/develop/sheet-fifth-snout"
-        }
-      }
     }
   }
 }
