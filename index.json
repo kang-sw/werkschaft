@@ -670,19 +670,6 @@
           "branch": "impl/develop/drown-flap-gusty"
         }
       }
-    },
-    "270101-refactor-wslock-darwin-sysctl-kinfo-buffer-reuse": {
-      "registered_at": "2027-01-01T11:37:55Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T14:07:09Z",
-        "impl": {
-          "branch": "impl/develop/thing-dose-gonad"
-        }
-      }
     }
   }
 }
