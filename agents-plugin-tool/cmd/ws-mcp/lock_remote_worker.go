@@ -121,7 +121,8 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			return 1
 		}
 	}
-	c := wslockremote.NewConn(controlInput, controlOutput, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
+	fetchWire := &remoteFetchWire{w: controlOutput}
+	c := wslockremote.NewConn(controlInput, fetchWire, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
 	defer c.Close()
 	if err = c.Start(context.Background()); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -331,6 +332,11 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		return err
 	}
 	session := newRemoteRun(ctx, c, start, work, cancel, root)
+	session.mu.Lock()
+	session.postFetch.wire = fetchWire
+	session.mu.Unlock()
+	var postFetchWorkspace remotePostFetchWorkspace
+	var postFetchCaptureErr error
 	session.preSyncCheck = func() error {
 		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guard)
 		sendNotice(notice)
@@ -359,6 +365,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		var notice string
 		claim, notice = acquireRemoteWorkspaceClaim(start, breakaway)
 		if notice == "" {
+			if remotePostFetchEnabled(start) {
+				postFetchWorkspace, postFetchCaptureErr = captureRemotePostFetchWorkspace(start, work, claim)
+			}
 			return nil
 		}
 		promoted := start
@@ -475,6 +484,19 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	code := runLockControllerCore(ctx, opts, nil, hooks)
+	if remotePostFetchEnabled(start) && start.SyncMode != wslockremote.SyncModeEphemeral && promotedWork == "" {
+		preserve := errors.Join(postFetchCaptureErr, session.postFetchPreserveReason(failure, retainedCause))
+		if preserve == nil {
+			preserve = cleanupRemotePostFetch(ctx, start, root, claim, postFetchWorkspace, remotePostFetchDeps{
+				Check: func() error { return session.postFetchPreserveReason(failure, retainedCause) },
+			})
+		}
+		if preserve != nil {
+			text := "post-fetch cleanup preserved workspace: " + preserve.Error()
+			sendNotice(text)
+			fmt.Fprintln(stderr, text)
+		}
+	}
 	if failure != nil {
 		name := remoteLockCode(failure)
 		var typed remoteWorkerError

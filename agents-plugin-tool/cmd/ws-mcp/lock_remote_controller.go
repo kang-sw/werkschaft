@@ -304,6 +304,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if m.Type == wslockremote.ControlRun && ctx.Err() != nil {
 					continue
 				}
+				if m.Type == wslockremote.ControlFinish && ctx.Err() != nil {
+					m.FetchSucceeded = false
+				}
 				if err := sendControl(c, m); err != nil {
 					select {
 					case writeErrs <- err:
@@ -476,7 +479,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					wakes.notice(fetchStatus.Error)
 					lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
 				}
-				send(wslockremote.Control{Type: result.next})
+				send(wslockremote.Control{Type: result.next, FetchSucceeded: result.next == wslockremote.ControlFinish &&
+					!stopped && !remoteCancelled && ctx.Err() == nil && result.err == nil && remoteFetchSucceeded(start.Fetch, fetchStatus)})
 				continue
 			}
 			var lostRace raceLostError
