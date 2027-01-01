@@ -262,18 +262,27 @@ func TestManifestPatternCachePendingCapacityAndErrors(t *testing.T) {
 				}(pattern)
 			}
 			go func() { wg.Wait(); close(joined) }()
-			// Hold both reservations in each wave before advancing compilation.
-			// Capacity waiters may choose either current flight, so release both
-			// before expecting the next wave; no waiter fairness is promised.
-			for i := 0; i < count; i += 2 {
-				active := []string{
-					manifestCacheReceive(t, "first pending compile in wave", entered),
-					manifestCacheReceive(t, "second pending compile in wave", entered),
-				}
+			// Hold the initial pair together to prove both capacity reservations.
+			active := []string{
+				manifestCacheReceive(t, "first pending compile", entered),
+				manifestCacheReceive(t, "second pending compile", entered),
+			}
+			cache.mu.Lock()
+			initialPending, initialBytes := len(cache.pending), cache.pendingBytes
+			cache.mu.Unlock()
+			if active[0] == active[1] || initialPending != 2 || initialBytes != 2*charge || peak.Load() != 2 {
+				t.Fatalf("initial compiles=%v pending=%d bytes=%d peak=%d", active, initialPending, initialBytes, peak.Load())
+			}
+			checkManifestPatternAccounting(t, cache)
+			for _, pattern := range active {
+				close(releases[pattern])
+			}
+			// A waiter can follow a newly admitted flight before the other old
+			// flight publishes. Release each later entry without assuming waves.
+			for i := len(active); i < count; i++ {
+				pattern := manifestCacheReceive(t, "next pending compile", entered)
 				checkManifestPatternAccounting(t, cache)
-				for _, pattern := range active {
-					close(releases[pattern])
-				}
+				close(releases[pattern])
 			}
 			wstestutil.WaitSignal(t, "all pending calls finished", joined)
 			failures := 0
