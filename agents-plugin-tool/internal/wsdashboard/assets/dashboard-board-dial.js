@@ -12,6 +12,7 @@
   var DIAL_SLOT = 22;
   var DIAL_OPEN_SLOT = 16; // open pitch; a short pane shrinks it further
   var DIAL_CLEAR = 30;     // room for the cues above and below the open strip
+  var DIAL_MARGIN = 8;     // the nav's own gap to the pane's edge
   var DIAL_OVERHANG = 72;  // how far the legend box may reach past the nav
   var DIAL_SVG_NS = "http://www.w3.org/2000/svg";
   var dialEl = null, dialMask = null, dialTrack = null, dialTip = null;
@@ -304,7 +305,7 @@
   function dialApplyTrack(pos) {
     if (!dialTrack) return;
     var q;
-    if (dialOpen) q = (dialWinStart + (dialWinEnd - dialWinStart - 1) / 2) * dialPitch;
+    if (dialOpen) q = (dialWinStart + (dialWinEnd - dialWinStart - 1) / 2) * dialPitch - dialGeo.shift;
     else q = Math.round(dialClamp(pos, 0, Math.max(0, dialCards.length - 1)) * 100) / 100 * DIAL_SLOT;
     dialSetStyle(dialTrack, "transform", "translate3d(0, " + (-q).toFixed(2) + "px, 0)");
   }
@@ -359,11 +360,13 @@
   }
 
   // --- open geometry --------------------------------------------------------
-  // Offsets from the nav's vertical centre. Dots, rows, reticle and pointer
-  // mapping all use the same slots.
+  // Offsets from the open strip's centre. Dots, rows, reticle and pointer
+  // mapping all use the same slots. Without room for 1px slots and the cues,
+  // the cues go: every slot has to stay inside the pane.
+  function dialTight(half, count) { return 2 * (half - DIAL_CLEAR) < count; }
   function dialPitchFor(half, count) {
-    var pitch = 2 * (half - DIAL_CLEAR) / Math.max(1, count);
-    return Math.floor(dialClamp(pitch, 1, DIAL_OPEN_SLOT) * 100) / 100;
+    var pitch = 2 * (dialTight(half, count) ? half : half - DIAL_CLEAR) / Math.max(1, count);
+    return Math.floor(dialClamp(pitch, 0.1, DIAL_OPEN_SLOT) * 100) / 100;
   }
   function dialSlotY(k, count, pitch) { return (k - (count - 1) / 2) * pitch; }
   function dialSlotAt(y, geo, count, pitch) {
@@ -395,6 +398,7 @@
       dialRows.push(row);
     }
     while (dialRows.length > count) dialRowBox.removeChild(dialRows.pop());
+    dialSetAttr(dialEl, "data-tight", dialTight(dialGeo.half, count) ? "1" : null);
     dialSetVar("--dial-pitch", dialPx(dialPitch));
     dialSetVar("--dial-band", dialPx(count * dialPitch));
     dialSetVar("--dial-font", dialPx(Math.min(10.5, dialPitch / 1.1)));
@@ -629,11 +633,15 @@
     dialFrameRan = true;
     if (!col || !dialEl || dialEl.hidden || !dialCards.length) { dialQueued = dialOpening = false; return; }
     var nav = dialEl.getBoundingClientRect(), pane = col.getBoundingClientRect();
-    var center = nav.top + nav.height / 2;
-    // The floating board toolbar covers the top of the pane.
-    var half = Math.min(center - pane.top - anchorRailInset(), pane.top + pane.height - center);
-    var geo = { center: center, half: half, left: nav.left, right: nav.left + nav.width, top: nav.top, bottom: nav.top + nav.height,
-      over: dialClamp(half - nav.height / 2, 0, DIAL_OVERHANG) };
+    // Free space around the nav's centre, below the floating board toolbar. A
+    // short pane moves the open strip down, towards the middle of that space,
+    // as far as the nav still holds every slot.
+    var reach = nav.height / 2, mid = nav.top + reach;
+    var up = mid - pane.top - anchorRailInset(), down = pane.top + pane.height - DIAL_MARGIN - mid;
+    var shift = dialClamp(DIAL_MAX * DIAL_OPEN_SLOT / 2 + DIAL_CLEAR - up, 0, Math.max(0, (Math.min(down, reach + DIAL_CLEAR) - up) / 2));
+    var space = Math.min(up + shift, down - shift), half = Math.min(space, reach + DIAL_CLEAR - shift);
+    var geo = { center: mid + shift, shift: shift, half: half, left: nav.left, right: nav.left + nav.width, top: nav.top, bottom: nav.top + nav.height,
+      over: Math.min(space - reach, DIAL_OVERHANG) };
     if (sc && !isNaN(sc.y)) {
       var count = dialVisible();
       sc.target = dialWinClamp(sc.frozenStart) + dialClamp(dialSlotAt(sc.y, geo, count, dialPitchFor(half, count)), 0, count - 1);
@@ -653,6 +661,7 @@
     if (opens) dialOpen = true;
     if (!dialOpen) { if (sc) dialRepaint(); return; }
     dialSetVar("--dial-over", dialPx(geo.over));
+    dialSetVar("--dial-shift", dialPx(geo.shift));
     dialPaintMore(unloaded);
     dialRepaint();
     if (!opens) return;

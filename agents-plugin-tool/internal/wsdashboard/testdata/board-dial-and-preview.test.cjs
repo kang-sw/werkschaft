@@ -665,23 +665,28 @@ test('leaving before the opening frame cancels it', () => {
   assert.equal(w.dom.stats.reads, 0);
 });
 
-for (const [n, height, active, railInset = 0] of [[6, 800, 2], [18, 800, 17], [30, 800, 0], [30, 800, 15], [30, 800, 29], [18, 200, 4], [30, 150, 12], [30, 240, 12, 42]]) {
+for (const [n, height, active, railInset = 0] of [[6, 800, 2], [18, 800, 17], [30, 800, 0], [30, 800, 15], [30, 800, 29], [18, 200, 4], [30, 150, 12], [30, 400, 12, 42], [30, 240, 12, 42], [30, 160, 12, 42], [30, 100, 12, 42]]) {
   test(`every dot and its row share one slot inside the pane: ${n} items, ${height}px pane, active ${active}, ${railInset}px toolbar`, () => {
     const w = legend(n, { active, railInset });
     w.place(50, height);
     w.open();
-    const count = Math.min(18, n), pitch = parseFloat(w.dial.style.getPropertyValue('--dial-pitch'));
+    const px = name => parseFloat(w.dial.style.getPropertyValue(name));
+    const count = Math.min(18, n), pitch = px('--dial-pitch'), shift = px('--dial-shift');
     assert.deepEqual([w.dots.length, w.rows.length], [count, count]);
     assert.deepEqual(w.idx(w.rows), w.idx(w.dots));
     for (let k = 0; k < count; k++) {
       const want = (k - (count - 1) / 2) * pitch;
-      assert.ok(Math.abs(dotCenter(w, k) - want) < 0.05, `dot ${k}`);
+      assert.ok(Math.abs(dotCenter(w, k) - shift - want) < 0.05, `dot ${k}`);
       assert.ok(Math.abs(rowCenter(w, k) - want) < 0.05, `row ${k}`);
     }
-    assert.ok(Math.abs(parseFloat(w.dial.style.getPropertyValue('--dial-active')) - dotCenter(w, w.idx(w.dots).indexOf(active))) < 0.05);
-    assert.ok(count * pitch / 2 + 28 <= height / 2 - railInset, 'strip and cues fit the pane below the toolbar');
-    if (height === 800) assert.equal(pitch, 16);
-    else assert.ok(pitch < 11);
+    assert.ok(Math.abs(parseFloat(w.dial.style.getPropertyValue('--dial-active')) - dotCenter(w, w.idx(w.dots).indexOf(active)) + shift) < 0.05);
+    const reach = count * pitch / 2 + (w.dial.hasAttribute('data-tight') ? 0 : 28);
+    assert.equal(w.dial.hasAttribute('data-tight'), height === 100, 'cues go only when they cannot fit');
+    assert.ok(height / 2 + shift - reach >= railInset - 0.05, 'clear of the toolbar');
+    assert.ok(height / 2 + shift + reach <= height - 8 + 0.05, 'inside the pane');
+    assert.ok(count * pitch / 2 + shift <= Math.min(292, height - 16) / 2 + 0.05, 'every dot stays inside the nav');
+    if (height === 800) assert.deepEqual([pitch, shift], [16, 0]);
+    else assert.ok(pitch < (height === 400 ? 16 : 11));
     assert.ok(parseFloat(w.dial.style.getPropertyValue('--dial-font')) * 1.1 <= pitch + 0.01, 'a text line fits its slot');
   });
 }
@@ -765,7 +770,7 @@ test('a scrub shares one queued frame with opening and resize', () => {
 for (const height of [800, 150]) test(`a pointerup before the first frame resolves on fresh open geometry, ${height}px pane`, () => {
   const w = legend(30, { active: 15 }), { dom } = w;
   w.place(20, height);
-  const pitch = height === 800 ? 16 : 5; // 2 * (75 - 30) / 18
+  const pitch = height === 800 ? 16 : 4.11; // 2 * (75 - 8 - 30) / 18
   w.slots(20 + height / 2, pitch);
   const first = w.idx(w.dots)[0];
   w.down(9);

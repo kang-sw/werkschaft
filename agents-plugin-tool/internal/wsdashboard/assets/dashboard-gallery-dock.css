@@ -127,13 +127,14 @@
 /* ----- Open dial: a title legend left of the strip, one row per visible dot -----
    dashboard-board-dial.js sets [data-open] and the --dial-* geometry: --dial-pitch
    (slot height), --dial-band (all slots), --dial-active (active slot, from the
-   centre), --dial-over (reach past the nav, inside the pane), --dial-font and
-   --dial-icon. The legend is read-only: it never takes pointer events, so the
+   centre), --dial-over (reach past the nav, inside the pane; negative in a short
+   one), --dial-shift (down from the nav's centre, clear of the board toolbar),
+   --dial-font and --dial-icon. [data-tight]: no room for the cues. The legend is read-only: it never takes pointer events, so the
    board under it stays clickable and scrollable, and it never scrolls. It
    inherits visibility when open, so every hide state above hides it too. */
 .d-board-dial-fly {
   --dial-amb: .46;
-  position: absolute; right: 100%; top: calc(-1 * var(--dial-over, 0px)); bottom: calc(-1 * var(--dial-over, 0px));
+  position: absolute; right: 100%; top: calc(var(--dial-shift, 0px) - var(--dial-over, 0px)); bottom: calc(-1 * var(--dial-shift, 0px) - var(--dial-over, 0px));
   width: min(340px, calc(100vw - 48px)); overflow: hidden; isolation: isolate;
   visibility: hidden; opacity: 0; transition: opacity .1s ease, visibility 0s linear .1s;
 }
@@ -161,6 +162,7 @@
 .d-board-dial-fly-row[data-hover] { font-weight: 700; opacity: .97; }
 .d-board-dial-fly-row[data-hover]::after { content: ""; position: absolute; right: 0; top: 50%; width: 10px; height: min(1px, var(--dial-pitch, 16px) / 4); background: var(--wb-primary); }
 .d-board-dial-fly-cue { position: absolute; right: 13px; color: var(--wb-muted-fg); font: 600 9.5px/11px var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; opacity: .75; text-shadow: 0 0 3px var(--wb-bg), 0 0 6px var(--wb-bg); }
+.d-board-dial[data-tight] .d-board-dial-fly-cue { display: none; }
 .d-board-dial-fly-cue.up { bottom: calc(50% + var(--dial-band, 0px) / 2 + 3px); }
 .d-board-dial-fly-cue.down { top: calc(50% + var(--dial-band, 0px) / 2 + 3px); }
 .d-board-dial-fly-cue.more { top: calc(50% + var(--dial-band, 0px) / 2 + 17px); }
@@ -174,7 +176,7 @@
 .d-board-dial[data-open] .d-board-dial-dot[data-hover] { color: var(--wb-fg); opacity: 1; }
 .d-board-dial[data-open] .d-board-dial-dot[data-hover][aria-current="true"] { color: var(--wb-primary); }
 .d-board-dial[data-open] .d-board-dial-dot[data-hover] .d-board-dial-ic { transform: scale(calc(1.08 * var(--dial-icon, 1))); }
-.d-board-dial[data-open] .d-board-dial-reticle { top: calc(50% + var(--dial-active, 0px)); height: var(--dial-pitch, 16px); }
+.d-board-dial[data-open] .d-board-dial-reticle { top: calc(50% + var(--dial-shift, 0px) + var(--dial-active, 0px)); height: var(--dial-pitch, 16px); }
 .d-board-dial[data-open] .d-board-dial-reticle::before { top: 0; bottom: 0; }
 .d-board-dial[data-open] .d-board-dial-reticle::after { height: min(12px, var(--dial-pitch, 16px)); }
 .d-board-dial[data-active-out] .d-board-dial-reticle { display: none; }
