@@ -277,7 +277,7 @@ test('Phase 2 Playwright: dial layout, rings, hide states and 3b bottom landing'
       assert.equal(info.vtier0, '0');
       assert.equal(info.vtier3, '3');
 
-      // Hover dot 0 blooms capsule leftward (18->28px, right pinned at +4px) and shows #index + human title + state badge
+      // Hover blooms leftward (18->28px, right pinned at +4px), opening the legend and suppressing the legacy tooltip.
       await page.locator('#bdial .d-board-dial-dot').nth(0).hover();
       await page.waitForTimeout(200);
       const tipInfo = await page.evaluate(() => {
@@ -290,17 +290,17 @@ test('Phase 2 Playwright: dial layout, rings, hide states and 3b bottom landing'
           bloomWidth: Math.round(dr.width),
           bloomOverhang: Math.round(dr.right - br.right),
           hidden: tip ? tip.hidden : true,
-          idx: tip && tip.querySelector('.d-board-dial-tip-idx') ? tip.querySelector('.d-board-dial-tip-idx').textContent : '',
-          title: tip && tip.querySelector('.d-board-dial-tip-title') ? tip.querySelector('.d-board-dial-tip-title').textContent : '',
-          state: tip && tip.querySelector('.d-board-dial-tip-state') ? tip.querySelector('.d-board-dial-tip-state').textContent : ''
+          open: dial.hasAttribute('data-open'),
+          legend: getComputedStyle(dial.querySelector('.d-board-dial-fly')).visibility,
+          titles: Array.from(dial.querySelectorAll('.d-board-dial-fly-row-title'), row => row.textContent)
         };
       });
       assert.equal(tipInfo.bloomWidth, 28, 'dial blooms leftward to 28px on hover');
       assert.ok(Math.abs(tipInfo.bloomOverhang - 4) <= 1, `dial right edge stays pinned at +4px on bloom, got ${tipInfo.bloomOverhang}`);
-      assert.equal(tipInfo.hidden, false);
-      assert.equal(tipInfo.idx, '#01');
-      assert.equal(tipInfo.title, 'Topic 1');
-      assert.equal(tipInfo.state, '논의 중');
+      assert.equal(tipInfo.hidden, true, 'legacy tooltip is suppressed');
+      assert.equal(tipInfo.open, true);
+      assert.equal(tipInfo.legend, 'visible');
+      assert.deepEqual(tipInfo.titles, Array.from({ length: 6 }, (_, i) => `Topic ${i + 1}`));
 
       // Hide states toggle #bdial visibility ONLY (keeping #bcol paddingRight === 4) and hide .d-board-dial-tip
       for (const attr of ['data-overview', 'data-gal-away', 'data-file-preview', 'data-board-max']) {

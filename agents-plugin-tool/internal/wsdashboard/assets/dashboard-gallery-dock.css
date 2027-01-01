@@ -57,18 +57,19 @@
 /* ===== Center-locked rotary vernier board dial (dashboard-board-dial.js) =====
    Straddles #bcol's right edge at right: -4px (18px wide, transparent at rest)
    so #bcol keeps its base 4px right padding and cards keep their own margins.
-   On hover, focus-within, or pointer scrub, the capsule blooms leftward to 28px
+   On hover, keyboard focus, or pointer scrub, the capsule blooms leftward to 28px
    while staying pinned at right: -4px. Hide states toggle visibility on #bdial
    and display on .d-board-dial-tip without shifting board layout.
    At rest a static tonal scrim (::before, behind the dots, never hit-tested)
    fades inward from the right edge so the dots read over any card surface;
-   it yields to the bloom on hover, focus-within and scrub. */
+   it yields to the bloom on hover, keyboard focus and scrub. A mouse click
+   leaves focus on a dot, so the bloom follows :focus-visible only. */
 .d-board-dial { position: relative; right: -4px; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 18px; height: 292px; max-height: calc(100% - 16px); border-radius: 9px; background: transparent; box-sizing: border-box; cursor: ns-resize; touch-action: none; -webkit-user-select: none; user-select: none; transition: width .16s cubic-bezier(.22, 1, .36, 1), border-radius .16s ease, background-color .16s ease, box-shadow .16s ease; }
 .d-board-dial[hidden] { display: none !important; }
 .d-board-dial::before { content: ""; position: absolute; inset: 0 0 0 -12px; z-index: -1; pointer-events: none; border-radius: 9px; background: linear-gradient(to left, color-mix(in srgb, color-mix(in srgb, var(--wb-card) 70%, var(--wb-bg)) 64%, transparent), transparent); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent); transition: opacity .16s ease; }
-.d-board-dial:is(:hover, :focus-within, [data-scrub])::before { opacity: 0; }
+.d-board-dial:is(:hover, :has(:focus-visible), [data-scrub])::before { opacity: 0; }
 .d-board-dial:hover,
-.d-board-dial:focus-within,
+.d-board-dial:has(:focus-visible),
 .d-board-dial[data-scrub] { width: 28px; border-radius: 13px; background: color-mix(in srgb, var(--wb-card) 94%, var(--wb-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 13%, transparent), var(--wb-shadow-hi); }
 :root[data-overview] .d-board-dial,
 :root[data-gal-away] .d-board-dial,
@@ -81,8 +82,8 @@
 .d-board-dial-reticle { position: absolute; left: 0; right: 0; top: 50%; height: 22px; transform: translateY(-50%); pointer-events: none; z-index: 3; }
 .d-board-dial-reticle::before { content: ""; position: absolute; inset: 2px 1px; border-radius: 6px; background: color-mix(in srgb, var(--wb-primary) 17%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 46%, transparent); transition: inset .16s ease, border-radius .16s ease; }
 .d-board-dial-reticle::after { content: ""; position: absolute; right: -1px; top: 50%; width: 2.5px; height: 11px; transform: translateY(-50%); border-radius: 999px; background: var(--wb-primary); box-shadow: 0 0 8px color-mix(in srgb, var(--wb-primary) 72%, transparent); transition: right .16s ease, width .16s ease, height .16s ease; }
-.d-board-dial:is(:hover, :focus-within, [data-scrub]) .d-board-dial-reticle::before { inset: 1px 3px; border-radius: 7px; }
-.d-board-dial:is(:hover, :focus-within, [data-scrub]) .d-board-dial-reticle::after { right: 0; width: 3px; height: 12px; }
+.d-board-dial:is(:hover, :has(:focus-visible), [data-scrub]) .d-board-dial-reticle::before { inset: 1px 3px; border-radius: 7px; }
+.d-board-dial:is(:hover, :has(:focus-visible), [data-scrub]) .d-board-dial-reticle::after { right: 0; width: 3px; height: 12px; }
 .d-board-dial-mask { position: absolute; inset: 4px 0; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%); }
 .d-board-dial-track { position: absolute; left: 0; right: 0; top: 50%; }
 .d-board-dial-dot { position: absolute; left: 0; right: 0; height: 22px; margin-top: -11px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); display: flex; align-items: center; justify-content: center; cursor: pointer; outline: none; }
@@ -122,6 +123,63 @@
 .d-board-dial-tip-state[data-state="wait"] { --dial-st: light-dark(#596172, #b9bdc6); }
 .d-board-dial-tip-state[data-state="card"] { --dial-st: var(--wb-primary); }
 .d-board-dial-tip-ask { background: color-mix(in srgb, var(--wb-warn) 22%, transparent); color: var(--wb-warn-ink); }
+
+/* ----- Open dial: a title legend left of the strip, one row per visible dot -----
+   dashboard-board-dial.js sets [data-open] and the --dial-* geometry: --dial-pitch
+   (slot height), --dial-band (all slots), --dial-active (active slot, from the
+   centre), --dial-over (reach past the nav, inside the pane; negative in a short
+   one), --dial-shift (down from the nav's centre, clear of the board toolbar),
+   --dial-font and --dial-icon. [data-tight]: no room for the cues. The legend is read-only: it never takes pointer events, so the
+   board under it stays clickable and scrollable, and it never scrolls. It
+   inherits visibility when open, so every hide state above hides it too. */
+.d-board-dial-fly {
+  --dial-amb: .46;
+  position: absolute; right: 100%; top: calc(var(--dial-shift, 0px) - var(--dial-over, 0px)); bottom: calc(-1 * var(--dial-shift, 0px) - var(--dial-over, 0px));
+  width: min(340px, calc(100vw - 48px)); overflow: hidden; isolation: isolate;
+  visibility: hidden; opacity: 0; transition: opacity .1s ease, visibility 0s linear .1s;
+}
+:root:not([data-theme="light"]) .d-board-dial-fly { --dial-amb: .42; }
+.d-board-dial-fly, .d-board-dial-fly * { pointer-events: none; -webkit-user-select: none; user-select: none; }
+.d-board-dial[data-open] > .d-board-dial-fly { visibility: inherit; opacity: 1; transition: opacity .1s ease, visibility 0s; }
+/* Opaque from above the up cue to below the footer cue (band / 2 + 32px), then a 34px feather. */
+.d-board-dial-fly-mist {
+  --dial-veil: calc(var(--dial-band, 0px) / 2 + 32px);
+  position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(to left, color-mix(in srgb, var(--wb-bg) 93%, transparent) 0, color-mix(in srgb, var(--wb-bg) 91%, transparent) 200px, color-mix(in srgb, var(--wb-bg) 68%, transparent) 270px, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent calc(50% - var(--dial-veil) - 34px), #000 calc(50% - var(--dial-veil)), #000 calc(50% + var(--dial-veil)), transparent calc(50% + var(--dial-veil) + 34px));
+  mask-image: linear-gradient(to bottom, transparent calc(50% - var(--dial-veil) - 34px), #000 calc(50% - var(--dial-veil)), #000 calc(50% + var(--dial-veil)), transparent calc(50% + var(--dial-veil) + 34px));
+}
+.d-board-dial-fly-rows { position: absolute; inset: 0; overflow: hidden; }
+.d-board-dial-fly-row {
+  position: absolute; right: 0; box-sizing: border-box; width: 250px; max-width: 100%; height: var(--dial-pitch, 16px); padding-right: 13px;
+  display: flex; align-items: center; justify-content: flex-end; color: var(--wb-fg); font: 500 var(--dial-font, 10.5px)/1.1 var(--wb-sans);
+  white-space: nowrap; opacity: var(--dial-amb); transition: opacity .08s ease;
+  text-shadow: 0 0 3px var(--wb-bg), 0 0 3px var(--wb-bg), 0 0 7px var(--wb-bg);
+}
+.d-board-dial-fly-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.d-board-dial-fly-row[data-closed] { font-style: italic; }
+.d-board-dial-fly-row[aria-current="true"] { color: var(--wb-primary); font-weight: 700; opacity: .82; }
+.d-board-dial-fly-row[data-hover] { font-weight: 700; opacity: .97; }
+.d-board-dial-fly-row[data-hover]::after { content: ""; position: absolute; right: 0; top: 50%; width: 10px; height: min(1px, var(--dial-pitch, 16px) / 4); background: var(--wb-primary); }
+.d-board-dial-fly-cue { position: absolute; right: 13px; color: var(--wb-muted-fg); font: 600 9.5px/11px var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; opacity: .75; text-shadow: 0 0 3px var(--wb-bg), 0 0 6px var(--wb-bg); }
+.d-board-dial[data-tight] .d-board-dial-fly-cue { display: none; }
+.d-board-dial-fly-cue.up { bottom: calc(50% + var(--dial-band, 0px) / 2 + 3px); }
+.d-board-dial-fly-cue.down { top: calc(50% + var(--dial-band, 0px) / 2 + 3px); }
+.d-board-dial-fly-cue.more { top: calc(50% + var(--dial-band, 0px) / 2 + 17px); }
+/* The open strip shows every dot of the window as an icon, at the legend's pitch. */
+.d-board-dial[data-open] .d-board-dial-mask { inset: 0; -webkit-mask-image: none; mask-image: none; }
+.d-board-dial[data-open] .d-board-dial-dot { height: var(--dial-pitch, 16px); margin-top: calc(var(--dial-pitch, 16px) / -2); color: var(--wb-muted-fg); opacity: .7; }
+.d-board-dial[data-open] .d-board-dial-dot .d-board-dial-ic { display: inline-flex; flex: none; transform: scale(calc(.84 * var(--dial-icon, 1))); }
+.d-board-dial[data-open] .d-board-dial-dot .d-board-dial-tick { display: none; }
+.d-board-dial[data-open] .d-board-dial-dot[data-closed="1"] { opacity: .45; }
+.d-board-dial[data-open] .d-board-dial-dot[aria-current="true"] { color: var(--wb-primary); opacity: 1; }
+.d-board-dial[data-open] .d-board-dial-dot[data-hover] { color: var(--wb-fg); opacity: 1; }
+.d-board-dial[data-open] .d-board-dial-dot[data-hover][aria-current="true"] { color: var(--wb-primary); }
+.d-board-dial[data-open] .d-board-dial-dot[data-hover] .d-board-dial-ic { transform: scale(calc(1.08 * var(--dial-icon, 1))); }
+.d-board-dial[data-open] .d-board-dial-reticle { top: calc(50% + var(--dial-shift, 0px) + var(--dial-active, 0px)); height: var(--dial-pitch, 16px); }
+.d-board-dial[data-open] .d-board-dial-reticle::before { top: 0; bottom: 0; }
+.d-board-dial[data-open] .d-board-dial-reticle::after { height: min(12px, var(--dial-pitch, 16px)); }
+.d-board-dial[data-active-out] .d-board-dial-reticle { display: none; }
 
 /* ===== .gal-rail hover & drag-hover preview popover (gal-rail-preview.js) =====
    Single reused fixed popover (z-index 42: above narrow/drag .bgal 35/40, below
@@ -171,5 +229,8 @@
   .d-board-dial::before,
   .d-board-dial-ic,
   .d-board-dial-reticle::before,
-  .d-board-dial-reticle::after { transition: none; }
+  .d-board-dial-reticle::after,
+  .d-board-dial-fly,
+  .d-board-dial[data-open] > .d-board-dial-fly,
+  .d-board-dial-fly-row { transition: none; }
 }

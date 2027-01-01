@@ -16,14 +16,17 @@ const anchorSrc = [
   'dashboard-board-anchor.js',
 ].map(f => readAssetSource('wsdashboard', f)).join('');
 const dialSrc = readAssetSource('wsdashboard', 'dashboard-board-dial.js');
+const schedulerSrc = require('./scheduler-source.cjs')();
 
 function makeFakeDom() {
   const stats = { writes: 0, reads: 0, rafs: 0, cancels: 0, flushes: 0, selects: [] };
   const rafQueue = [];
+  const focusVisible = new Set();
 
   function simpleMatch(el, sel) {
     sel = sel.trim();
     if (!sel) return false;
+    if (sel.endsWith(':focus-visible')) return focusVisible.has(el) && simpleMatch(el, sel.slice(0, -':focus-visible'.length));
     if (sel.startsWith(':scope > ')) {
       // Handled by caller or simplified for direct child checks
       return false;
@@ -238,7 +241,7 @@ function makeFakeDom() {
     items.forEach(x => { if (!x.cancelled) x.fn(); });
   }
 
-  return { El, root, html, body, doc, stats, requestAnimationFrame, cancelAnimationFrame, flushRaf, rafQueue };
+  return { El, root, html, body, doc, stats, requestAnimationFrame, cancelAnimationFrame, flushRaf, rafQueue, focusVisible };
 }
 
 function buildDialContext(cardSpecs, opts = {}) {
@@ -303,6 +306,12 @@ function buildDialContext(cardSpecs, opts = {}) {
 
   let curCard = cards[opts.active || 0] || null;
   const boardPending = opts.pending ? { 't:1': true } : {};
+  const observers = [];
+  class Observer {
+    constructor(cb) { this.cb = cb; this.targets = []; observers.push(this); }
+    observe(el, opt) { this.targets.push({ el, opt }); }
+    disconnect() { this.targets = []; }
+  }
 
   const ctx = vm.createContext({
     console,
@@ -319,11 +328,17 @@ function buildDialContext(cardSpecs, opts = {}) {
     requestAnimationFrame: dom.requestAnimationFrame,
     cancelAnimationFrame: dom.cancelAnimationFrame,
     doc: dom.doc,
-    window: { innerWidth: 1200, innerHeight: 800, WsGallery: G },
+    window: {
+      innerWidth: 1200, innerHeight: 800, WsGallery: G,
+      requestAnimationFrame: dom.requestAnimationFrame, cancelAnimationFrame: dom.cancelAnimationFrame,
+    },
+    MutationObserver: Observer,
+    ResizeObserver: Observer,
     $: id => (id === 'bcol' ? bcol : null),
     region: name => (name === 'board' ? board : null),
     wsT: k => k,
     anchorSized: { bounded: opts.bounded !== false },
+    anchorRailInset: () => opts.railInset || 0,
     // Snap-deck (non-free) boards: the dial follows the anchor card, not the model.
     BoardViewport: { free: () => false },
     anchorCards: () => cards.slice(),
@@ -339,9 +354,18 @@ function buildDialContext(cardSpecs, opts = {}) {
   });
 
   vm.runInContext(anchorSrc.slice(anchorSrc.indexOf('function anchorPick('), anchorSrc.indexOf('function anchorSettle(')), ctx);
+  vm.runInContext(schedulerSrc, ctx);
   vm.runInContext(dialSrc, ctx);
   ctx.boardDialInit();
-  return { dom, grid, bcol, board, cards, ctx, setCur: c => { curCard = c; } };
+  // The nav is centred in its pane, as the grid lays it out.
+  const place = (top, height) => {
+    const rect = (t, h, left, width) => ({ top: t, bottom: t + h, left, right: left + width, width, height: h });
+    const navH = Math.min(292, height - 16);
+    bcol._rect = rect(top, height, 200, 800);
+    grid.children[1]._rect = rect(top + (height - navH) / 2, navH, 972, 28);
+  };
+  if (grid.children[1]) place(0, 800);
+  return { dom, grid, bcol, board, cards, ctx, place, observers, setCur: c => { curCard = c; } };
 }
 
 test('dial sliding window, tier, and vernier vtier math for <=18 and >18 cards', () => {
@@ -524,7 +548,8 @@ test('dial scrub >18 freezes window, throttles aligns to 1 rAF/frame, never flus
 });
 
 test('dial click, keys, step and scrub only bottom-align topic picks', () => {
-  const { ctx, dom, grid, cards } = buildDialContext([{ topic: 'a' }, { card: 'web', kind: 'web' }, { topic: 'b' }]);
+  const { ctx, dom, grid, cards, place } = buildDialContext([{ topic: 'a' }, { card: 'web', kind: 'web' }, { topic: 'b' }]);
+  place(-117, 300); // the scrub below ends on the middle slot
   const dial = grid.children[1], dots = dial.querySelector('.d-board-dial-track').children;
   const focused = [];
   dots.forEach((dot, i) => {
@@ -556,6 +581,403 @@ test('dial wheel uses WsGallery.RailWheel and calls preventDefault', () => {
   assert.equal(dom.stats.selects.length, 1);
   assert.equal(dom.stats.selects[0].card.getAttribute('data-topic'), 'b');
   assert.equal(dom.stats.selects[0].opt.alignBottom, true);
+});
+
+// --- title legend -----------------------------------------------------------
+const topics = (n, more = {}) => Array.from({ length: n }, (_, i) => ({ topic: 't' + i, title: 'Title ' + i, ...more[i] }));
+
+// A dial whose pane is 800px high: centre 400, 16px slots unless placed again.
+function legend(n, opts = {}) {
+  const w = buildDialContext(opts.specs || topics(n), opts);
+  const { dom, grid } = w, dial = grid.children[1], root = dom.html;
+  const track = dial.querySelector('.d-board-dial-track');
+  const count = () => track.children.length;
+  let center = 400, pitch = 16;
+  Object.assign(w, {
+    dial,
+    fly: dial.querySelector('.d-board-dial-fly'),
+    dots: track.children,
+    rows: dial.querySelector('.d-board-dial-fly-rows').children,
+    isOpen: () => dial.hasAttribute('data-open'),
+    idx: list => list.map(el => Number(el.getAttribute('data-idx'))),
+    current: list => list.filter(el => el.getAttribute('aria-current') === 'true').map(el => Number(el.getAttribute('data-idx'))),
+    cue: name => dial.querySelector('.d-board-dial-fly-cue.' + name).textContent,
+    y: slot => center + (slot - (count() - 1) / 2) * pitch,
+    slots(c, p) { center = c; pitch = p; },
+    enter(slot) { dial.dispatch('pointerenter', { clientY: w.y(slot) }); },
+    open(slot = 0) { w.enter(slot); dom.flushRaf(); assert.ok(w.isOpen()); },
+    leave() { dial.dispatch('pointerleave', {}); },
+    down(slot) { dial.dispatch('pointerdown', { pointerId: 1, button: 0, clientY: w.y(slot), target: w.dots[slot] }); },
+    move(y, x = 986) { dom.doc.dispatch('pointermove', { pointerId: 1, clientX: x, clientY: y }); },
+    up(y, x = 986) { dom.doc.dispatch('pointerup', { pointerId: 1, clientX: x, clientY: y }); },
+    picks: () => dom.stats.selects.map(s => w.cards.indexOf(s.card)),
+    live: () => w.observers.filter(o => o.targets.length),
+    mutate(attr, on = '') {
+      if (on === null) delete root.attrs[attr]; else root.attrs[attr] = on;
+      for (const o of w.live()) if (o.targets.some(t => t.el === root && t.opt.attributeFilter.includes(attr))) o.cb([]);
+    },
+  });
+  return w;
+}
+// Centre of a dot and of its row, from the nav's centre, out of the written styles.
+function dotCenter(w, k) {
+  return parseFloat(w.dots[k].style.top) + Number(w.dial.querySelector('.d-board-dial-track').style.transform.match(/, (-?[\d.]+)px/)[1]);
+}
+function rowCenter(w, k) {
+  return Number(w.rows[k].style.top.match(/([-\d.]+)px/)[1]) + parseFloat(w.dial.style.getPropertyValue('--dial-pitch')) / 2;
+}
+
+test('legend opens in one scheduled frame on pointerenter and replaces the tooltip', () => {
+  const w = legend(6, { specs: topics(6, { 2: { closed: true } }) }), { dom, dial } = w;
+  dial.dispatch('pointerover', { target: w.dots[1] });
+  const tip = dom.body.children.find(ch => ch.cls.has('d-board-dial-tip'));
+  assert.equal(tip.hidden, false);
+  dom.stats.reads = dom.stats.rafs = 0;
+  w.enter(1);
+  assert.equal(tip.hidden, true, 'hidden before the legend paints');
+  dial.dispatch('pointerover', { target: w.dots[2] });
+  assert.equal(tip.hidden, true, 'suppressed while opening');
+  assert.equal(w.isOpen(), false);
+  assert.deepEqual([dom.stats.reads, dom.stats.rafs], [0, 1], 'the listener only queues');
+  dom.flushRaf();
+  assert.ok(w.isOpen());
+  assert.equal(dom.stats.reads, 2, 'nav and pane are read once each');
+  dial.dispatch('pointerover', { target: w.dots[3] });
+  assert.equal(tip.hidden, true, 'suppressed while open');
+  assert.equal(w.fly.getAttribute('aria-hidden'), 'true');
+  assert.deepEqual(w.rows.map(r => r.firstChild.textContent), w.dots.map(d => d.getAttribute('aria-label')));
+  assert.deepEqual(w.rows.map(r => r.hasAttribute('data-closed')), [false, false, true, false, false, false]);
+  assert.deepEqual([w.current(w.rows), w.current(w.dots)], [[0], [0]]);
+  w.leave();
+  assert.equal(w.isOpen(), false, 'closed in the listener');
+  assert.equal(dom.rafQueue.length, 0);
+  assert.equal(w.dots[3].style.top, '66px');
+  assert.equal(dial.querySelector('.d-board-dial-track').style.transform, 'translate3d(0, 0.00px, 0)');
+});
+
+test('leaving before the opening frame cancels it', () => {
+  const w = legend(4);
+  w.enter(0);
+  w.leave();
+  w.dom.stats.reads = 0;
+  w.dom.flushRaf();
+  assert.equal(w.isOpen(), false);
+  assert.equal(w.dom.stats.reads, 0);
+});
+
+for (const [n, height, active, railInset = 0] of [[6, 800, 2], [18, 800, 17], [30, 800, 0], [30, 800, 15], [30, 800, 29], [18, 200, 4], [30, 150, 12], [30, 400, 12, 42], [30, 240, 12, 42], [30, 160, 12, 42], [30, 100, 12, 42]]) {
+  test(`every dot and its row share one slot inside the pane: ${n} items, ${height}px pane, active ${active}, ${railInset}px toolbar`, () => {
+    const w = legend(n, { active, railInset });
+    w.place(50, height);
+    w.open();
+    const px = name => parseFloat(w.dial.style.getPropertyValue(name));
+    const count = Math.min(18, n), pitch = px('--dial-pitch'), shift = px('--dial-shift');
+    assert.deepEqual([w.dots.length, w.rows.length], [count, count]);
+    assert.deepEqual(w.idx(w.rows), w.idx(w.dots));
+    for (let k = 0; k < count; k++) {
+      const want = (k - (count - 1) / 2) * pitch;
+      assert.ok(Math.abs(dotCenter(w, k) - shift - want) < 0.05, `dot ${k}`);
+      assert.ok(Math.abs(rowCenter(w, k) - want) < 0.05, `row ${k}`);
+    }
+    assert.ok(Math.abs(parseFloat(w.dial.style.getPropertyValue('--dial-active')) - dotCenter(w, w.idx(w.dots).indexOf(active)) + shift) < 0.05);
+    const reach = count * pitch / 2 + (w.dial.hasAttribute('data-tight') ? 0 : 28);
+    assert.equal(w.dial.hasAttribute('data-tight'), height === 100, 'cues go only when they cannot fit');
+    assert.ok(height / 2 + shift - reach >= railInset - 0.05, 'clear of the toolbar');
+    assert.ok(height / 2 + shift + reach <= height - 8 + 0.05, 'inside the pane');
+    assert.ok(count * pitch / 2 + shift <= Math.min(292, height - 16) / 2 + 0.05, 'every dot stays inside the nav');
+    if (height === 800) assert.deepEqual([pitch, shift], [16, 0]);
+    else assert.ok(pitch < (height === 400 ? 16 : 11));
+    assert.ok(parseFloat(w.dial.style.getPropertyValue('--dial-font')) * 1.1 <= pitch + 0.01, 'a text line fits its slot');
+  });
+}
+
+test('the pointer highlights its own row, without reads or repeated writes', () => {
+  const w = legend(10);
+  w.open(3);
+  const hot = list => w.idx(list.filter(el => el.hasAttribute('data-hover')));
+  assert.deepEqual([hot(w.rows), hot(w.dots)], [[3], [3]]);
+  w.dom.stats.reads = 0;
+  w.dial.dispatch('pointermove', { clientY: w.y(7) });
+  assert.deepEqual([hot(w.rows), hot(w.dots)], [[7], [7]]);
+  w.dom.stats.writes = 0;
+  w.dial.dispatch('pointermove', { clientY: w.y(7) + 3 });
+  assert.deepEqual([w.dom.stats.writes, w.dom.stats.reads, w.dom.rafQueue.length], [0, 0, 0]);
+  w.dial.dispatch('pointermove', { clientY: w.y(9) + 30 });
+  assert.deepEqual(hot(w.rows), [], 'past the last slot');
+});
+
+test('Escape closes a hover-only legend until the pointer enters again', () => {
+  const w = legend(5), { dom } = w;
+  const event = { key: 'Escape', preventDefault() { assert.fail(); }, stopPropagation() { assert.fail(); } };
+  w.open();
+  dom.doc.dispatch('keydown', event);
+  assert.equal(w.isOpen(), false);
+  w.dial.dispatch('pointermove', { clientY: w.y(2) });
+  dom.flushRaf();
+  assert.equal(w.isOpen(), false);
+  w.leave();
+  w.enter(1);
+  dom.doc.dispatch('keydown', event);
+  dom.flushRaf();
+  assert.equal(w.isOpen(), false, 'also while opening');
+  w.leave();
+  w.open();
+});
+
+test('keyboard focus opens the legend, mouse focus does not keep it open', () => {
+  const w = legend(6), { dom, dial } = w;
+  const focus = k => { dom.focusVisible.clear(); dom.focusVisible.add(w.dots[k]); dial.dispatch('focusin', { target: w.dots[k] }); };
+  w.dots.forEach((d, k) => { d.focus = () => focus(k); });
+  focus(0);
+  dom.flushRaf();
+  assert.ok(w.isOpen());
+  dial.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.deepEqual(w.picks(), [1]);
+  assert.deepEqual(w.idx(w.rows.filter(r => r.hasAttribute('data-hover'))), [1], 'the focused dot names the row');
+  dom.focusVisible.clear();
+  dial.dispatch('focusout', { relatedTarget: null });
+  assert.equal(w.isOpen(), false);
+
+  w.open(4);
+  dial.dispatch('focusin', { target: w.dots[4] });
+  dial.dispatch('click', { target: w.dots[4] });
+  assert.ok(w.isOpen());
+  w.leave();
+  assert.equal(w.isOpen(), false);
+});
+
+test('a scrub shares one queued frame with opening and resize', () => {
+  const w = legend(24, { active: 10 }), { dom } = w;
+  dom.stats.rafs = 0;
+  w.enter(9);
+  w.down(9);
+  w.move(w.y(12));
+  w.move(w.y(14));
+  const resize = () => w.live().filter(o => o.targets.some(t => t.el === w.bcol)).forEach(o => o.cb([{ contentRect: { width: 1, height: Math.random() } }]));
+  assert.equal(dom.rafQueue.filter(f => !f.cancelled).length, 1);
+  dom.flushRaf();
+  assert.ok(w.isOpen());
+  assert.deepEqual(w.picks(), [w.idx(w.dots)[14]]);
+  w.move(w.y(15));
+  resize();
+  resize();
+  assert.equal(dom.rafQueue.filter(f => !f.cancelled).length, 1);
+  w.up(w.y(15));
+  assert.deepEqual(w.picks().slice(1), [w.idx(w.dots)[15]], 'one commit');
+  assert.equal(dom.rafQueue.filter(f => !f.cancelled).length, 0);
+});
+
+for (const height of [800, 150]) test(`a pointerup before the first frame resolves on fresh open geometry, ${height}px pane`, () => {
+  const w = legend(30, { active: 15 }), { dom } = w;
+  w.place(20, height);
+  const pitch = height === 800 ? 16 : 4.11; // 2 * (75 - 8 - 30) / 18
+  w.slots(20 + height / 2, pitch);
+  const first = w.idx(w.dots)[0];
+  w.down(9);
+  w.move(w.y(16));
+  w.up(w.y(3));
+  assert.deepEqual(w.picks(), [first + 3]);
+  assert.equal(dom.rafQueue.filter(f => !f.cancelled).length, 0);
+  assert.equal(w.isOpen(), false, 'a scrub alone does not keep it open');
+});
+
+test('pointercancel commits nothing and drops the queued frame', () => {
+  const w = legend(8);
+  w.down(1);
+  w.move(w.y(5));
+  w.dom.doc.dispatch('pointercancel', { pointerId: 1 });
+  w.dom.flushRaf();
+  assert.deepEqual(w.picks(), []);
+  assert.equal(w.isOpen(), false);
+});
+
+test('the scrub window stays frozen and clamps to its ends; an active item outside it is not marked', () => {
+  const w = legend(40, { active: 20 }), { dom, ctx } = w;
+  w.open(9);
+  const window = w.idx(w.dots);
+  w.down(9);
+  w.move(w.y(17) + 200);
+  dom.flushRaf();
+  assert.deepEqual(w.idx(w.dots), window);
+  assert.deepEqual(w.picks(), [window[17]]);
+  w.move(w.y(0) - 200);
+  dom.flushRaf();
+  assert.deepEqual(w.picks(), [window[17], window[0]]);
+  ctx.boardDialMark(w.cards[39]);
+  assert.deepEqual(w.idx(w.dots), window);
+  assert.deepEqual([w.current(w.rows), w.current(w.dots)], [[], []]);
+  assert.ok(w.dial.hasAttribute('data-active-out'));
+  w.move(w.y(4));
+  dom.flushRaf();
+  assert.deepEqual([w.current(w.rows), w.current(w.dots)], [[window[4]], [window[4]]]);
+  assert.equal(w.dial.hasAttribute('data-active-out'), false);
+});
+
+test('a drag released outside the dial closes the legend, one released inside holds it', () => {
+  for (const inside of [true, false]) {
+    const w = legend(40, { active: 20 });
+    w.open(9);
+    const window = w.idx(w.dots);
+    w.down(9);
+    w.move(w.y(15));
+    w.up(w.y(15), inside ? 986 : 600);
+    assert.equal(w.isOpen(), inside);
+    assert.equal(w.picks().at(-1), window[15]);
+    if (inside) assert.deepEqual(w.idx(w.dots), window, 'the window stays under the pointer');
+    else assert.ok(w.idx(w.dots)[0] > window[0], 'recentred');
+  }
+});
+
+// After a bottom-aligned pick the reading position names an earlier card.
+function held(pick = 15) {
+  const w = legend(40, { active: 20 });
+  w.ctx.boardDialScroll(20);
+  w.open(pick);
+  w.window = w.idx(w.dots);
+  w.picked = w.window[pick];
+  w.dial.dispatch('click', { target: w.dots[pick] });
+  w.ctx.boardDialScroll(w.picked - 2.3);
+  w.ctx.boardDialScroll(w.picked - 1.7);
+  return w;
+}
+
+test('a picked item stays active, in place, while its own scroll settles', () => {
+  const w = held();
+  assert.deepEqual(w.idx(w.dots), w.window);
+  assert.deepEqual([w.current(w.rows), w.current(w.dots)], [[w.picked], [w.picked]]);
+  w.ctx.boardDialSync();
+  assert.deepEqual(w.idx(w.dots), w.window);
+  assert.deepEqual(w.current(w.dots), [w.picked]);
+  // A jump from elsewhere moves the highlight, and the window only if it must.
+  w.setCur(w.cards[w.window[17] + 2]);
+  w.ctx.boardDialScroll(w.window[17] + 1);
+  assert.deepEqual(w.current(w.rows), [w.window[17] + 2]);
+  assert.equal(w.idx(w.dots)[17], w.window[17] + 2);
+});
+
+for (const [name, release] of Object.entries({
+  pointerleave: w => w.leave(),
+  wheel: w => w.dom.doc.dispatch('wheel', { target: w.cards[3] }),
+  pointerdown: w => w.dom.doc.dispatch('pointerdown', { target: w.cards[3] }),
+  touchstart: w => w.dom.doc.dispatch('touchstart', { target: w.cards[3] }),
+})) test(`${name} releases the hold without a layout read and follows the reading position`, () => {
+  const w = held();
+  w.dom.doc.dispatch('wheel', { target: w.dom.body });
+  assert.deepEqual(w.idx(w.dots), w.window, 'input outside the board keeps it');
+  w.dom.stats.reads = w.dom.stats.rafs = 0;
+  release(w);
+  assert.deepEqual([w.dom.stats.reads, w.dom.stats.rafs], [0, 0]);
+  const active = Math.round(w.picked - 1.7);
+  assert.deepEqual(w.current(w.dots), [active]);
+  assert.equal(w.idx(w.dots)[0], active - 9, 'recentred');
+});
+
+test('keys and the dial wheel release the hold and step from the picked item', () => {
+  for (const [type, event] of [['keydown', { key: 'ArrowDown' }], ['wheel', { deltaY: 120, deltaMode: 0 }]]) {
+    const w = held();
+    w.dial.dispatch(type, { ...event, preventDefault() {} });
+    assert.equal(w.picks().at(-1), w.picked + 1);
+    const at = w.picked + 1;
+    w.ctx.boardDialScroll(at);
+    assert.equal(w.idx(w.dots)[0], at - 9, type + ' recentres');
+    w.ctx.boardDialScroll(at - 3);
+    assert.deepEqual(w.current(w.dots), [at - 3], type + ' follows again');
+  }
+});
+
+test('cues count the hidden neighbours and the closed topics not loaded yet', () => {
+  const w = legend(40, { active: 20 }), { dom, ctx, board } = w;
+  const more = new dom.El('button', ['btn', 'closed-more']);
+  more.attrs['data-closed-more'] = '7';
+  board.appendChild(more);
+  more.click = () => assert.fail('the cue is not a control');
+  const refresh = () => {
+    w.live().filter(o => o.targets.some(t => t.el === board)).forEach(o => o.cb([]));
+    dom.flushRaf();
+    return w.cue('more');
+  };
+  w.open();
+  assert.deepEqual([w.cue('up'), w.cue('down'), w.cue('more')], ['▲ 11', '▼ 11', '+7']);
+  ctx.wsT = k => k === 'js.board.filter.closed' ? 'Closed' : k;
+  assert.equal(refresh(), '+7 Closed');
+  more.attrs['data-state-filtered'] = '';
+  assert.equal(refresh(), '');
+  delete more.attrs['data-state-filtered'];
+  more._hidden = true;
+  assert.equal(refresh(), '');
+  more._hidden = false;
+  more.attrs['data-closed-more'] = '0';
+  assert.equal(refresh(), '');
+  more.attrs['data-closed-more'] = '3';
+  assert.equal(refresh(), '+3 Closed');
+  board.removeChild(more);
+  assert.equal(refresh(), '');
+  ctx.boardDialScroll(0);
+  assert.deepEqual([w.cue('up'), w.cue('down')], ['', '▼ 22']);
+  ctx.boardDialScroll(39);
+  assert.deepEqual([w.cue('up'), w.cue('down')], ['▲ 22', '']);
+});
+
+test('an unchanged open legend writes nothing; a closed one neither reads nor schedules', () => {
+  const w = legend(24, { active: 12 }), { dom, ctx } = w;
+  w.open(5);
+  const quiet = (...keys) => keys.forEach(k => assert.equal(dom.stats[k], 0, k));
+  dom.stats.writes = dom.stats.reads = dom.stats.rafs = 0;
+  ctx.boardDialSync();
+  ctx.boardDialScroll(12.3);
+  ctx.boardDialScroll(11.8);
+  quiet('writes', 'reads', 'rafs');
+  const pane = w.live().find(o => o.targets.some(t => t.el === w.bcol));
+  pane.cb([{ contentRect: { width: 800, height: 800 } }]);
+  pane.cb([{ contentRect: { width: 800, height: 800 } }]);
+  quiet('rafs');
+  pane.cb([{ contentRect: { width: 800, height: 700 } }]);
+  assert.equal(dom.stats.rafs, 1);
+  dom.flushRaf();
+  w.leave();
+  assert.equal(w.live().length, 0, 'nothing is observed while closed');
+  dom.stats.reads = dom.stats.rafs = 0;
+  w.dial.dispatch('pointermove', { clientY: 400 });
+  ctx.boardDialScroll(14.5);
+  ctx.boardDialSync();
+  dom.doc.dispatch('keydown', { key: 'Escape' });
+  quiet('reads', 'rafs');
+});
+
+for (const attr of ['data-overview', 'data-gal-away', 'data-file-preview', 'data-board-max', 'data-compact']) test(`${attr} closes an open legend and abandons its scrub`, () => {
+  const w = legend(12);
+  w.open(2);
+  w.down(2);
+  w.move(w.y(6));
+  w.mutate(attr, '1');
+  assert.equal(w.isOpen(), false);
+  assert.equal(w.dial.hasAttribute('data-scrub'), false);
+  w.up(w.y(6));
+  w.dom.flushRaf();
+  assert.deepEqual(w.picks(), []);
+  w.enter(2);
+  w.dom.flushRaf();
+  assert.equal(w.isOpen(), false, 'and it cannot open while hidden');
+});
+
+test('hiding the dial or moving it to another parent closes the legend', () => {
+  const w = legend(12), { dom, ctx } = w;
+  w.open(2);
+  ctx.anchorSized.bounded = false;
+  ctx.boardDialSync();
+  assert.ok(w.dial.hidden && !w.isOpen());
+  ctx.anchorSized.bounded = true;
+  ctx.boardDialSync();
+  dom.flushRaf();
+  assert.equal(w.isOpen(), false, 'the old hover does not reopen it');
+  assert.equal(w.dots[2].style.top, '44px');
+  w.open(2);
+  const next = new dom.El('main', ['dgrid', 'history']);
+  dom.body.appendChild(next);
+  next.appendChild(w.bcol);
+  ctx.boardDialSync();
+  assert.equal(w.dial.parentNode, next);
+  assert.equal(w.isOpen(), false);
 });
 
 test('gal-rail-preview hover, drag-hover, spring WAAPI, Escape, and 0-write unchanged dragOver', () => {
@@ -764,7 +1186,7 @@ test('dial resting scrim is a hit-test-free tonal gradient that yields to the bl
   assert.match(scrim, /linear-gradient\(to left,/, 'fades inward from the right edge');
   assert.match(scrim, /color-mix\(in srgb,[^;]*var\(--wb-card\)[^;]*var\(--wb-bg\)/, 'tonal tokens, no hard-coded colours');
   assert.doesNotMatch(scrim, /border:|box-shadow|will-change/, 'borderless, static, no compositing hints');
-  assert.match(rule('.d-board-dial:is(:hover, :focus-within, [data-scrub])::before'), /opacity:\s*0/, 'yields on hover/focus/scrub');
+  assert.match(rule('.d-board-dial:is(:hover, :has(:focus-visible), [data-scrub])::before'), /opacity:\s*0/, 'yields on hover/focus/scrub');
   const dial = rule('.d-board-dial');
   assert.match(dial, /width:\s*18px/);
   assert.match(dial, /right:\s*-4px/);

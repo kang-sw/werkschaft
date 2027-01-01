@@ -2,7 +2,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { createWorld, fn } = require('./board-scroll-update-harness.cjs');
+const { createWorld } = require('./board-scroll-update-harness.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 
 function world() {
   const w = createWorld(24), c = w.c;
@@ -32,7 +33,6 @@ function frozenPair(json) {
   const first = w.input(), next = w.input();
   [next.order[0], next.order[1]] = ['t1', 't0'];
   if (json) {
-    const { readAssetSource } = require('./asset-source.cjs');
     c.shell = false;
     vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c);
     c.boardJsonActive = true;
@@ -102,16 +102,14 @@ for (const json of [false, true]) for (const home of [false, true]) {
 
 for (const action of ['click', 'Home', 'ArrowDown', 'wheel', 'drag']) test('dial ' + action + ' respects the order gate', () => {
   const w = frozenPair(false), { c, nodes } = w;
-  const dial = w.el('div'), dot = w.el('button', { cls: ['d-board-dial-dot'], attrs: { 'data-idx': '1' } });
-  const handlers = {};
-  dial.addEventListener = (name, handler) => { handlers[name] = handler; };
-  Object.assign(c, { dialCards: c.anchorCards(), dialActive: 0, dialSwallowClick: false, dialWheel: null,
-    dialDots: [], dialWinStart: 0, dialScrub: null, dialEl: dial, DIAL_MAX: 18, DIAL_SCRUB_STEP: 16,
-    boardDialMark() {}, boardDialSync() {}, dialHideTip() {}, virtualReconcile() {} });
-  for (const name of ['dialBindEvents', 'dialFlushScrubFrame', 'dialEndScrub']) {
-    vm.runInContext(fn('dashboard-board-dial.js', name), c);
-  }
-  c.dialBindEvents(dial);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-dial.js'), c);
+  c.document.createElementNS = (_, tag) => w.el(tag);
+  c.boardDialInit();
+  const dial = c.dialEl, dot = c.dialDots[1];
+  // The drag below starts and ends inside the second open slot.
+  dial.getBoundingClientRect = () => ({ top: -122, bottom: 170, left: 972, right: 1000, width: 28, height: 292 });
+  w.bcol.getBoundingClientRect = () => ({ top: -376, bottom: 424, left: 0, right: 1000, width: 1000, height: 800 });
+  const handlers = new Proxy({}, { get: (_, type) => e => dial.listeners.get(type).forEach(f => f(e)) });
   const event = { target: dot, key: action, deltaY: 120, pointerId: 7, clientY: 0, preventDefault() {} };
   if (action === 'drag') {
     handlers.pointerdown({ ...event, target: dial });
