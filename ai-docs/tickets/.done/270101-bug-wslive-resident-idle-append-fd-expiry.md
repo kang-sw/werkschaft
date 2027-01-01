@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e9e1801e97225ec1
 sage-review-completeness-reviewed: e9e1801e97225ec1
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Expire Idle Resident wslive Append File Descriptors While Preserving Pins and RAM
@@ -102,3 +103,12 @@ Lead-supplied Canary #144 FD telemetry on Home Mac (`0.57.3-dev @ eabdff54c418`)
      - A causally stalled writer cannot block the sweep or another session; cover busy-handle skipping, last-use recheck and registry lifecycle across concurrent append/close/reopen. Inject idle-close and reopen-stat failures and verify cleanup, returned errors/diagnostic visibility, no write under unverified accounting, and later retry. Cover pre-close capture-stat failure retaining the handle/registry entry with cursor progress, and equal-identity/smaller-size reopen using replacement accounting per (10969).
      - `wsagent/observed_writer_log_test.go` `closeSlot` idempotence and concurrent sweep/append/close under `-race`.
   2. Existing `wslive` (`ring_test.go`, `ring_pinned_tail_test.go`, `observed_log_test.go`, `observed_log_concurrent_test.go`, `output_rate_test.go`) and targeted `wsagent` tests pass under `-race`.
+
+### Result (5a348868f6) - 2027-01-01
+
+- `d8ee48f8c8` added the shared registry and pinned-ring cleanup. Each Runner tick inspects up to 32 registrations, including busy or stale entries. A writer becomes eligible two minutes after its last open or write attempt. The sweep releases the registry mutex before trying writer locks and rechecks registration identity and last use under the writer lock. The lead approved the `ring_store_mem.go` field, initialization and shutdown cleanup. Private archive writers stay outside the registry.
+- `14ead340c2` added handle-only log expiry. The logs retain file identity and size across idle closure and reconcile replacements or truncation before writing. Failed capture retains the open handle. Failed reopen checks close the new handle and preserve evidence for retry. Observed recovery snapshots remain excluded from logical rotation bytes.
+- `4a37a4e159` wired expiry and diagnostics into the existing Runner park tick. Registration at open covers both MCP and wsagent holders without changing per-conversation heartbeats or `closeSlot`. Strict T0 against `v0.57.1` preserves durable formats, paths, retention, hosted pins, RAM records and context.
+- `140c29234d`, `2c1f2639e1` and `5a348868f6` added deterministic registry, writer and Runner tests. The full wslive suite passed on Linux. Targeted race runs passed five times with `GOMAXPROCS=2` for both packages, including rotation, concurrent append/close, takeover and failure recovery. Darwin descriptor and I/O tests passed. Warm log appends still cost one counted write and pinned tail reads cost zero counted file operations.
+- `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestCommonCodeHasNoHarnessNameBranch`, `gofmt -l` and `git diff --check` passed. No Go warnings. The two remote test jobs each emitted one SSH transport warning.
+- Full independent review of `55930e1f48..5a348868f6` recorded clean correctness, fit, test and performance receipts. Two minor fit notes remain about the constructor comment at `output_rate.go:117` and the similar log expiry helpers.
