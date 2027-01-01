@@ -668,7 +668,14 @@
       "registered_at": "2027-01-01T11:18:38Z"
     },
     "270101-feat-remote-lock-disk-guard-and-prune-observability": {
-      "registered_at": "2027-01-01T10:53:40Z"
+      "registered_at": "2027-01-01T10:53:40Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-01T11:23:24Z"
+      }
     },
     "270101-feat-self-metrics-runtime-footprint-and-inventory-gauges": {
       "registered_at": "2027-01-01T11:22:15Z"
