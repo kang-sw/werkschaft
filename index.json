@@ -743,7 +743,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T13:08:42Z"
+        "touched_at": "2027-01-01T13:11:09Z",
+        "impl": {
+          "branch": "impl/develop/thee-blunt-doily"
+        }
       }
     },
     "270101-refactor-wsagent-spawn-events-prealloc-scratch": {
