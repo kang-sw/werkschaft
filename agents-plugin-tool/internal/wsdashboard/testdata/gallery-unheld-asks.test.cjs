@@ -400,7 +400,11 @@ function mountCards(env, initialData, initialCv) {
 
 test('CSS defines static 5-6px amber indicator strictly for the 5 targets and moves board tdot bottom-right', () => {
   assert(convoGalleryCSS.length < 40960, `dashboard-convo-gallery.css size ${convoGalleryCSS.length} >= 40960`);
-  assert(galleryCSS.length < 40960, `dashboard-gallery.css size ${galleryCSS.length} >= 40960`);
+  // galleryCSS joins two shipped files; the ceiling is per file.
+  for (const name of ['dashboard-gallery.css', 'dashboard-gallery-dock.css']) {
+    const { size } = fs.statSync(path.join(__dirname, '..', 'assets', name));
+    assert(size < 40960, `${name} size ${size} >= 40960`);
+  }
   assert.doesNotMatch(convoGalleryCSS, /--wb-amber/);
   assert.match(convoGalleryCSS, /\.conv-strip\s+\.gal-dot\[data-cv-right="board"\]\s*>\s*\.tdot\s*\{\s*top:\s*auto;\s*bottom:\s*-2px;\s*\}/);
   assert.match(galleryCSS, /#bgal\s+\.gal-dots\s+\.gal-dot\.page,\s*\n#bgal\s+\.gal-dot\.main\s*\{\s*position:\s*relative;\s*\}/);
