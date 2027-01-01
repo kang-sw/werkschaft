@@ -49,7 +49,11 @@ func TestBoardTopicMaximizeBrowser(t *testing.T) {
 		}
 		if i == 10 {
 			topic.Entries = []wswhiteboard.Entry{
-				{ID: "e1", Kind: wswhiteboard.EntryPanel, PanelID: "p-mid", Recap: "Mid-topic panel", Text: "<p>Mid-topic panel body content</p>"},
+				{ID: fmt.Sprintf("e%d", 24-i), Kind: wswhiteboard.EntryPanel, PanelID: "p-mid", Recap: "Mid-topic panel", Text: "<p>Mid-topic panel body content</p>"},
+			}
+		} else {
+			topic.Entries = []wswhiteboard.Entry{
+				{ID: fmt.Sprintf("e%d", 24-i), Kind: wswhiteboard.EntrySystem, Text: "Dashboard answer received: order-seed"},
 			}
 		}
 		st.Topics = append(st.Topics, topic)

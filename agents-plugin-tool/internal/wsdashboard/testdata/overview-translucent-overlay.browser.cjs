@@ -32,7 +32,7 @@ function buildTopicHtml(idx, opts = {}) {
   const historyHtml = Array.isArray(opts.history) && opts.history.length
     ? `<div class="wb-history">${opts.history.map(text => `<div class="wb-entry"><span class="entry-recap">${text}</span></div>`).join('')}</div>`
     : '';
-  return `<section class="topic" id="${id}" data-topic="${id}" data-state="${state}" data-th="${rev}" data-size="open"${stubAttrs}>
+  return `<section class="topic" id="${id}" data-topic="${id}" data-order-seq="${100 - idx}" data-order-at="${10000 - idx * 100}" data-state="${state}" data-th="${rev}" data-size="open"${stubAttrs}>
     <div class="tophead">
       <div class="tbar">
         <span class="tname">${title}</span><time class="tago" data-at="${10000 - idx * 100}"></time>
