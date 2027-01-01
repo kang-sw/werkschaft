@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 09b977d58da849ce
 sage-review-completeness-reviewed: 09b977d58da849ce
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Share Immutable Manifest Validator Regexps and Clear Declarations on Server.Close
@@ -94,3 +95,19 @@ Canary #144 memory profiling on Home Mac (`0.57.3-dev @ eabdff54c418`) showed `r
      - `Server.Close` clears `declared.keys` and `declared.rejected` after readers quiesce, including an early ServeStdio write-error path with an in-flight config reader; verify admission closes without cancelling active requests, other cleanup precedes the final wait, and repeated Close / Close after Drain remain safe (`server_close_test.go:15-51`).
   2. Existing `agents-plugin-tool/internal/mcp/config_manifest_test.go` passes unchanged (and `internal/regexcache` tests remain untouched/passing).
   3. Run targeted `-race` tests on `./internal/mcp` and full package suite via `exec.locked` (remote `wsl-build` with `sync_dirs: ["agents-plugin-tool", "agents-plugin-wsflow", "ai-docs/manuals"]` or local `exec.locked`).
+
+### Result (74bfd3f4521a) - 2027-01-01
+
+The manifest loader shares immutable validators by exact anchored expression. The LRU retains up to 256 entries and 4 MiB of estimated storage. The cache separately limits pending entries and bytes, coalesces admitted misses per key and compiles outside its mutex. Invalid or over-budget expressions take the original compiler path. Each server still reads and validates the manifests afresh. This preserves T0 compatibility with `v0.57.1` and leaves the generic search cache unchanged.
+
+`Server.Close` stops request admission without cancelling active work, finishes resource cleanup, then waits for admitted readers before clearing both declaration fields. Tests cover normal EOF, early write failure, concurrent and repeated close, and close after drain.
+
+The capacity test now holds the first two compilers together to verify the peak and reserved bytes, then releases later compilers individually. Waiters can all choose the same replacement flight, so waiting for another pair could stall the test. The injected failure still has to release its reservation and allow a retry.
+
+#### Verification
+
+- Across three shipped manifests, the first load retained 10 distinct validators charged at 1,778,778 of 4,194,304 estimated bytes. A second server reused every pointer with zero additional compilations or evictions.
+- The capacity test passed 50 race repetitions. With `GOMAXPROCS=2`, five targeted race repetitions passed 120 top-level cases and 265 subtests with no skips or races.
+- All 12 generic cache tests passed. The initial MCP run hit the 20-minute package deadline, which clamped the last router waits to 100 ms or less. The three router cases passed separately and the full package passed unchanged with `-timeout 60m` in 1,188.746 s. MCP passed 4,163 tests and 6,668 subtests. The 16 test and two subtest skips covered platform requirements, optional fixtures and unavailable TypeScript tooling.
+- `go vet ./...` passed on Linux/amd64, Darwin/arm64 and Windows/amd64 targets. `TestTestwaitRatchet`, `TestWindowsTestStaticGuards` and `TestConvRecStaticGuard` passed. Go emitted no warnings. Three remote runs each reported one SSH transport warning. Formatting, whitespace and added-line PII checks passed.
+- Full independent correctness, fit, test and performance review covered `55930e1f48f2da70d57e5f5b8e3a8e74d9603046..74bfd3f4521ac337abbb4ca62c36e8ae4d38e70b`. All four reviewers recorded clean receipts. Fit noted four optional improvements to test overlap, helper reuse and code comments. No Critical or Important findings remained.

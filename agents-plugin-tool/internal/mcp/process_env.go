@@ -810,6 +810,24 @@ func (s *Server) requestStarted() (done func(), ok bool) {
 	}, true
 }
 
+// stopRequestAdmission closes admission without canceling active requests.
+// inflightMu owns both the idle channel and the transition to draining. The
+// constructor supplies the channel; skeletal servers may need it initialized.
+func (s *Server) stopRequestAdmission() <-chan struct{} {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	if s.inflightDone == nil {
+		s.inflightDone = make(chan struct{})
+	}
+	s.draining = true
+	if s.inflight == 0 {
+		s.signalIdle()
+	}
+	return s.inflightDone
+}
+
+// signalIdle requires inflightMu and an initialized inflightDone. Drain,
+// Close, and the last admitted request may all signal the same idle state.
 func (s *Server) signalIdle() {
 	select {
 	case <-s.inflightDone:
@@ -837,14 +855,9 @@ func (s *Server) Drain(ctx context.Context) bool {
 	if s.drainCancel != nil {
 		s.drainCancel()
 	}
-	s.inflightMu.Lock()
-	s.draining = true
-	if s.inflight == 0 {
-		s.signalIdle()
-	}
-	s.inflightMu.Unlock()
+	done := s.stopRequestAdmission()
 	select {
-	case <-s.inflightDone:
+	case <-done:
 		return true
 	case <-ctx.Done():
 		return false
@@ -858,6 +871,10 @@ func (s *Server) Drain(ctx context.Context) bool {
 // must release them itself, or every ended session keeps its Server alive
 // for the daemon's lifetime. Call it after ServeStdio has returned.
 func (s *Server) Close() {
+	// ServeStdio joins its background declaration readers on every return,
+	// but an early write error can leave admitted handlers running. Closing
+	// admission here keeps their startup snapshot alive without drainCancel.
+	done := s.stopRequestAdmission()
 	s.doStatesMu.Lock()
 	var stores *wsdostate.DoStateStores
 	if s.doStatesOwned && s.doStates != nil {
@@ -887,6 +904,15 @@ func (s *Server) Close() {
 		_ = host.Close()
 	}
 	s.closeMetaHTTPClient()
+
+	// Complete resource cleanup before waiting: handlers can depend on it to
+	// finish. requestStarted's finish runs after handler/post-write readers;
+	// only then may we drop their snapshot. inflightMu serializes repeated or
+	// concurrent Close writes; no new handler can enter after admission stops.
+	<-done
+	s.inflightMu.Lock()
+	s.declared = declaredConfig{}
+	s.inflightMu.Unlock()
 }
 
 // debugRing is one server's recent debug events, mirrored to a log file
