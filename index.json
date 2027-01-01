@@ -746,7 +746,14 @@
       "registered_at": "2027-01-01T11:37:55Z"
     },
     "270101-refactor-wsmailbox-ring-encode-buffer-release": {
-      "registered_at": "2027-01-01T11:31:13Z"
+      "registered_at": "2027-01-01T11:31:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-01T12:42:19Z"
+      }
     }
   }
 }
