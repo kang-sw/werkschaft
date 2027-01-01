@@ -664,6 +664,9 @@
     "270101-bug-wslive-resident-idle-append-fd-expiry": {
       "registered_at": "2027-01-01T11:14:32Z"
     },
+    "270101-bug-wslockview-projector-removed-lane-observer-cleanup": {
+      "registered_at": "2027-01-01T11:18:38Z"
+    },
     "270101-feat-remote-lock-disk-guard-and-prune-observability": {
       "registered_at": "2027-01-01T10:53:40Z"
     },
