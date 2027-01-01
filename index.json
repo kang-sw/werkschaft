@@ -671,7 +671,14 @@
       "registered_at": "2027-01-01T10:53:40Z"
     },
     "270101-feat-wb-board-dial-hover-option-a": {
-      "registered_at": "2027-01-01T10:56:51Z"
+      "registered_at": "2027-01-01T10:56:51Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-01T11:19:07Z"
+      }
     },
     "270101-feat-wb-topic-order-stable-no-auto-bump": {
       "registered_at": "2027-01-01T08:59:08Z",
