@@ -300,19 +300,25 @@ Contract and arguments: `ws/doc` for `exec.locked` and `ws-mcp lock --help`.
   regular `.ws-managed-cache` file with trailing newline once idle (avoid
   destructive wipe commands).
 - **Lease constraints and trim limits:** native workers, transfers, and
-  payloads hold non-blocking shared leases throughout use (inherited on Unix;
-  held inside a no-breakaway Job on Windows). Detached trimming takes a
-  non-blocking exclusive lease, skips busy or unmanaged roots without blocking
-  admission (no age-based override of live leases), scans at most `100000`
-  entries per root (including `.ws-managed-cache`) to depth `256`, and unlinks
-  at most `1024` oldest-mtime regular files (non-zero size, tie-broken by
-  path) per sweep after per-file confinement and identity rechecks. Protected
-  contents—symlinks/reparse points, hardlinks or non-regular entries, nested
+  payloads take non-blocking shared leases throughout use (inherited on Unix;
+  held inside a no-breakaway Job on Windows); if an active trimmer holds the
+  exclusive lease at admission, the managed consumer fails closed without
+  waiting. Detached trimming takes a non-blocking exclusive lease, skips busy
+  or unmanaged roots without waiting (no age-based override of live leases),
+  scans at most `100000` entries per root (including `.ws-managed-cache`) to
+  depth `256`, and unlinks at most `1024` oldest-mtime regular files (non-zero
+  size, tie-broken by path) per sweep after per-file confinement and identity
+  rechecks; `reclaimed_bytes` counts the logical sizes of confirmed removed
+  files, not physical free space. Hardlinks are rejected on the
+  `.ws-managed-cache` sentinel only (not regular cache data files). A failed
+  pre-scan—symlinks/reparse points, non-regular entries, nested
   `.ws-managed-cache`, protected names (`.ws`, `.ws-*`, `.werkschaft`, `ws@*`,
   `lock`, `locks`, `lockfile`, `*.lock`, `*.lck`), ownership/identity drift,
-  or scan-limit exhaustion—cause a visible preserve notice for that root with
-  zero mutation there while unrelated safe roots and workspace/Go-cache passes
-  continue.
+  or scan-limit exhaustion—preserves that root with zero mutation and a
+  visible notice; a later identity, confinement, or removal failure during
+  eviction stops further removals in that root with a visible notice while
+  earlier confirmed unlinks remain. In either case, unrelated safe roots and
+  workspace/Go-cache passes continue.
 
 ## Development Verification
 
