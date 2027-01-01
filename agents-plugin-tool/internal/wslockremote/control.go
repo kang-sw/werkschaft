@@ -2,6 +2,7 @@ package wslockremote
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -313,16 +314,24 @@ type Control struct {
 }
 
 // UnmarshalJSON keeps unknown fields forward-compatible while rejecting null
-// or non-string guard_process_globs values that encoding/json would otherwise
-// coerce to zero values.
+// or invalid disk_guard and guard_process_globs values that encoding/json
+// would otherwise coerce to zero values.
 func (c *Control) UnmarshalJSON(data []byte) error {
 	type controlAlias Control
 	aux := struct {
 		*controlAlias
 		GuardProcessGlobs json.RawMessage `json:"guard_process_globs,omitempty"`
+		DiskGuard         json.RawMessage `json:"disk_guard,omitempty"`
 	}{controlAlias: (*controlAlias)(c)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
+	}
+	if aux.DiskGuard != nil {
+		guard, err := decodeDiskGuard(aux.DiskGuard, false)
+		if err != nil {
+			return fmt.Errorf("%s disk_guard: %w", DiskGuardsConfigKey, err)
+		}
+		c.DiskGuard = &guard
 	}
 	if aux.GuardProcessGlobs == nil {
 		return nil

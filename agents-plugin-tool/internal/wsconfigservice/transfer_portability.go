@@ -187,7 +187,7 @@ func transferExcludedKey(key string) bool {
 	case "code_index.grammar_mirror_url", "code_index.grammar_local_dir":
 		// Grammar mirrors and local blob directories belong to this machine.
 		return true
-	case "exec.lock_profiles", "exec.lock_sync_excludes":
+	case "exec.lock_profiles", "exec.lock_profile_disk_guards", "exec.lock_sync_excludes":
 		// SSH destinations and workspace paths belong to this machine.
 		return true
 	case "agent.werk_endpoints":

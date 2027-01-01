@@ -107,6 +107,16 @@ var configRegistryEntriesTail = []configKeyEntry{
 		Normalize:             func(value string) (string, error) { return value, wslockremote.ValidateProfilesJSON(value) },
 	},
 	{
+		Key:                   wslockremote.DiskGuardsConfigKey,
+		WriterTool:            "config.tune",
+		ResetTool:             "config.tune",
+		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to disk guard policy: optional positive-integer min_free_bytes for remote_root, backing_mounts [{path, min_free_bytes}] with absolute target paths and explicit positive-integer floors, and require_guard (default false). Omitted floors disable those checks. Configured but unqueryable targets refuse admission. Legacy workers warn and continue unless require_guard is true. Global-only; machine-local and excluded from transfers."}},
+		NoAgentVisible:        true,
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+		Normalize:             func(value string) (string, error) { return value, wslockremote.ValidateDiskGuardsJSON(value) },
+	},
+	{
 		Key:        wsconfig.ItemWerkEndpoints,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",

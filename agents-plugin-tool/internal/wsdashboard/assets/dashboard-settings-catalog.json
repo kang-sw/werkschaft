@@ -13,6 +13,7 @@
     "description": "js.settings.key.exec.lock_profiles.description",
     "selectors": []
   },
+  {"key": "exec.lock_profile_disk_guards", "section": "execution", "control": "textarea", "label": "js.settings.key.exec.lock_profile_disk_guards.label", "description": "js.settings.key.exec.lock_profile_disk_guards.description", "selectors": []},
   {"key": "computer_use.gotto_hando_path", "section": "execution", "control": "text", "label": "js.settings.key.computer_use.gotto_hando_path.label", "description": "js.settings.key.computer_use.gotto_hando_path.description", "selectors": []},
   {"key": "computer_use.gotto_hando_mirror_url", "section": "execution", "control": "text", "label": "js.settings.key.computer_use.gotto_hando_mirror_url.label", "description": "js.settings.key.computer_use.gotto_hando_mirror_url.description", "selectors": []},
   {"key": "code_index.enabled", "section": "execution", "control": "toggle", "label": "js.settings.key.code_index.enabled.label", "description": "js.settings.key.code_index.enabled.description", "selectors": []},
