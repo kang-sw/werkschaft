@@ -422,7 +422,7 @@ export function patchTopicDOM(
         const skip = new Set(["data-th", "open", "style", "data-size", "data-max"]);
         for (let i = 0; i < liveEl.attributes.length; i++) {
           const name = liveEl.attributes[i]!.name;
-          if (!/^(class|title|data-state.*|data-open-asks|data-open-tickets|data-waiting-ready|data-latest-message-entry)$/.test(name)) skip.add(name);
+          if (!/^(class|title|data-state.*|data-open-asks|data-open-tickets|data-waiting-ready|data-latest-message-entry|data-order-seq|data-order-at)$/.test(name)) skip.add(name);
         }
         // A mounted root can also carry client layout and docking classes.
         skip.add("class");

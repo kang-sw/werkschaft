@@ -134,6 +134,7 @@ export interface BoardJsonController {
   assembleShell(): string;
   captureTopic(name: string): (() => string) | null;
   assembleTopic(name: string): string | null;
+  topicShell(name: string): string | null;
   virtualHeader(section: Element, prev: TopicProjection): Element | null;
   adopt(section: Element): boolean;
   patchTopic(section: Element, name: string): PatchResult;
@@ -327,6 +328,14 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       const t = state.topic(name);
       if (!t) return null;
       return assembleTopicHTML(t, state.dict());
+    },
+
+    // The topic's own shell fragment, its descendants still markers: enough to
+    // read the section's attributes without assembling its history.
+    topicShell(name: string): string | null {
+      const t = state.topic(name);
+      const ref = t?.nodes[t.root]?.ref;
+      return ref === undefined ? null : state.dict().get(ref)?.html ?? null;
     },
 
     virtualHeader(section, prev) {

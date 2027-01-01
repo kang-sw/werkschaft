@@ -108,10 +108,15 @@ function mk(spec, attrs, kids) {
   return e;
 }
 // topic builds a topic section as the board serves it, its bar in its head:
-// open with its bar time, or closed.
-function topic(name, at, closed) {
-  var bar = mk("div.tbar", {}, [mk("button.btn.mini.topic-state.wb-topic-fold", { "aria-expanded": "true", "aria-label": "js.card.fold" }), mk("span.tlead", {}, [mk("span.tname")])].concat(closed ? [] : [mk("time.tago", { "data-at": at })]).concat([mk("button.btn.mini.tnote-toggle")]));
-  var t = mk("section.topic" + (closed ? ".closed" : ""), { "data-topic": name }, [mk("div.tophead", {}, [bar])]);
+// open since at (0: no durable entry, so no order attributes), or closed.
+// o.seq is its order key (at by default, so a later time is a reopen), and
+// o.updated its bar time, which an ordinary update alone changes.
+function topic(name, at, closed, o) {
+  o = o || {};
+  var seq = o.seq !== undefined ? o.seq : at ? at : null, attrs = { "data-topic": name };
+  if (seq !== null) { attrs["data-order-seq"] = seq; attrs["data-order-at"] = at; }
+  var bar = mk("div.tbar", {}, [mk("button.btn.mini.topic-state.wb-topic-fold", { "aria-expanded": "true", "aria-label": "js.card.fold" }), mk("span.tlead", {}, [mk("span.tname")])].concat(closed ? [] : [mk("time.tago", { "data-at": o.updated || at })]).concat([mk("button.btn.mini.tnote-toggle")]));
+  var t = mk("section.topic" + (closed ? ".closed" : ""), attrs, [mk("div.tophead", {}, [bar])]);
   t.label = name + (closed ? "/c" : "");
   return t;
 }
@@ -205,9 +210,9 @@ function paneOf(n) { return n.parentNode && n.parentNode.classList.contains("gal
 // minimal DOM when node is installed: a topic's title bar carries a pin
 // button; a pinned topic stands in the pin list among the pinned cards, in
 // pin order, atop the board or, where the page shows it, in the pinned
-// column; an unpinned topic moved by hand stands where it was dropped until
-// a topic updated later rises above it, and its own update ends the move;
-// an updated, closed, or no longer served pinned topic keeps its index (the
+// column; an unpinned topic moved by hand stands where it was dropped through
+// ordinary updates, until a topic created or reopened later rises above it,
+// and its own close or reopen ends the move; an updated, closed, or no longer served pinned topic keeps its index (the
 // update mark is the board's own); a topic updated through the frame graft
 // keeps its pin button pressed; after a reload pins and moves come back
 // from storage, a pinned topic the board lacks is fetched through the
@@ -250,26 +255,28 @@ cb.pin(false);
 check("an undocked card enters the flow at its open time, its emptied page gone", [names(page.board), pagesOf()], [["TOOLBAR", "Cb", "a", "c", "x/c", "more31", "reply"], [["Ca"], ["b"]]]);
 cb.close();
 
-// An unpinned hand move is undone by a later bump above it.
+// An unpinned hand move outlasts ordinary updates; a later reopen stands above it.
 now = 2000;
 page.W.move(C, { pin: false, after: null, before: A });
 check("a topic moved by hand stands where it was dropped", names(page.board), ["TOOLBAR", "c", "a", "x/c", "more31", "reply"]);
+swap([topic("a", 300, false, { updated: 2400 }), topic("b", 200), C = topic("c", 100, false, { updated: 2450 }), topic("x", 0, true), more(31), reply()]);
+check("ordinary updates move nothing", names(page.board), ["TOOLBAR", "c", "a", "x/c", "more31", "reply"]);
 var A2 = topic("a", 2500);
 swap([A2, C, topic("x", 0, true), more(31), reply()]);
-check("a topic updated later rises above it", names(page.board), ["TOOLBAR", "a", "c", "x/c", "more31", "reply"]);
+check("a topic reopened later rises above it", names(page.board), ["TOOLBAR", "a", "c", "x/c", "more31", "reply"]);
 var stash = JSON.parse(store.cards);
-check("the move is kept with its bar time", stash.topics.filter(function (r) { return r.n === "c"; }).map(function (r) { return [r.a > 2000 - 1, r.b]; }), [[true, 100]]);
+check("the move is kept with its order key", stash.topics.filter(function (r) { return r.n === "c"; }).map(function (r) { return [r.a > 2000 - 1, r.b]; }), [[true, 100]]);
 
 // An updated docked topic keeps its pane and gains the update mark.
 now = 2600; clickPin(A2);
 check("pins before the update", pinsOf(), ["Ca", "b", "a"]);
-var B2 = topic("b", 2700, false, true);
+var B2 = topic("b", 2700);
 swap([B2, A2, C, topic("x", 0, true), more(31), reply()]);
 check("an updated docked topic keeps its index", [pinsOf(), pagesOf()], [["Ca", "b", "a"], [["Ca"], ["b"], ["a"]]]);
 check("its new bar carries the pressed pin", pinBtn(B2).getAttribute("aria-pressed"), "true");
 
 // A docked topic updated through the frame graft keeps its pin pressed.
-var oldHead = A2.querySelector(".tophead"), A3 = topic("a", 2800, false, true), paneA = paneOf(A2);
+var oldHead = A2.querySelector(".tophead"), A3 = topic("a", 2800), paneA = paneOf(A2);
 swap([B2, A3, C, topic("x", 0, true), more(31), reply()], function (p) {
   // The morph keeps the old section and gives it the new head's content.
   A2.removeChild(oldHead); A2.insertBefore(A3.querySelector(".tophead"), A2.firstChild);
@@ -299,8 +306,8 @@ check("pins, pages and their order survive the reload, the gallery a column", [p
 check("the board column holds the rest, the hand-moved topic where it stood",
   names(page.board), ["TOOLBAR", "c", "x/c", "more31", "reply"]);
 check("the docked topic has its pin pressed", pinBtn(page.W.docked()[2]).getAttribute("aria-pressed"), "true");
-// Undocking the last ones keeps the always-open column; an open topic goes back by
-// recency, a closed one to the head of the closed section.
+// Undocking the last ones keeps the always-open column; an open topic goes back in
+// the server's order, a closed one to the head of the closed section.
 page.W.list("k")[0].close();
 clickPin(page.W.docked()[0]);
 clickPin(page.W.docked()[0]);
@@ -347,6 +354,145 @@ page.W.move(page.board.querySelector('section.topic[data-topic="a"]'), { pin: tr
 check("a unit docked while a docked topic is fetched docks after it",
   [pinsOf(), JSON.parse(store.cards).topics.map(function (r) { return [r.n, r.p]; }).sort(), JSON.parse(store.cards).cards[0].pinned, galOf().pages.map(function (p) { return page.G.leaves(p.root); })],
   [["Old", "a"], [["a", 3], ["b", 1]], 2, [["t:b"], ["c:c1"], ["t:a"]]]);
+process.stdout.write(bad.join("\n"));
+`)
+}
+
+// TestBoardTopicOrderCoordinates pins the two coordinates a topic carries: the
+// server's order key, which seats an undocked topic and ends a hand move, and
+// its creation or reopen time, which places the cards. Neither follows the
+// topic's last update, and a missing or malformed key keeps the server's order.
+func TestBoardTopicOrderCoordinates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	data, err := dashboardTestAsset("assets/cards.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := json.Marshal(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNode(t, "board topic order coordinates", "var CARDS = "+string(src)+";\n"+cardsDOM+`
+var store;
+function T(name, at, seq, updated) { return topic(name, at, false, { seq: seq, updated: updated }); }
+function find(name) { return page.doc.body.querySelector('section[data-topic="' + name + '"]'); }
+function rec(name) { return (store.cards ? JSON.parse(store.cards).topics : []).filter(function (r) { return r.n === name; })[0] || null; }
+function start(nodes) { store = {}; boot(store, nodes); }
+function top(name) { page.W.move(find(name), { pin: false, after: null, before: page.board.children[1] }); }
+function topics() { return names(page.board).filter(function (n) { return n !== "TOOLBAR" && n !== "reply"; }); }
+
+// A hand move ends with its topic's close, reopen or removal, and nothing else.
+function moved() { start(function () { return [T("a", 300, 3), T("b", 200, 2), T("c", 100, 1), reply()]; }); top("c"); }
+moved();
+check("a hand move records the order key", [topics(), rec("c").b], [["c", "a", "b"], 1]);
+swap([T("a", 300, 3, 5000), T("b", 200, 2, 6000), T("c", 100, 1, 7000), reply()]);
+check("updates keep the hand move", [topics(), rec("c").b], [["c", "a", "b"], 1]);
+swap([T("a", 300, 3), T("b", 200, 2), T("c", 100, "1x"), reply()]);
+check("a malformed key is no evidence of a reopen", [topics(), rec("c").b], [["c", "a", "b"], 1]);
+swap([T("a", 300, 3), T("b", 200, 2), T("c", 100, 1), reply()]);
+check("nor is its return", topics(), ["c", "a", "b"]);
+boot(store, function () { return [T("a", 300, 3), T("b", 200, 2), T("c", 100, 1, 9000), reply()]; });
+check("the move survives a reload", topics(), ["c", "a", "b"]);
+swap([T("d", 9000, 4), T("a", 300, 3), T("b", 200, 2), T("c", 100, 1), reply()]);
+check("a new topic stands above it", topics(), ["d", "c", "a", "b"]);
+moved();
+swap([T("a", 300, 3), T("b", 200, 2), topic("c", 100, true, { seq: 1 }), reply()]);
+check("a close ends the move", [topics(), rec("c")], [["a", "b", "c/c"], null]);
+moved();
+swap([T("a", 300, 3), T("b", 200, 2), reply()]); swap([T("a", 300, 3), T("b", 200, 2), T("c", 100, 1), reply()]);
+check("a removal ends the move", [topics(), rec("c")], [["a", "b", "c"], null]);
+start(function () { return [T("a", 300, 3), T("b", 200, 2), reply()]; });
+page.W.move(find("a"), { pin: false, after: find("b"), before: null });
+check("the first topic moves last", topics(), ["b", "a"]);
+var plan = page.W.weave([T("a", 400, 4), find("b"), page.board.children[3]], true, ["a", "b"]);
+page.W.settle(page.board, plan, true);
+check("a reopen at the same index ends the move", topics(), ["a", "b"]);
+
+// A topic without a durable entry has no key: its move lasts until the first one.
+start(function () { return [T("a", 300, 3), topic("old", 0), topic("older", 0), reply()]; });
+top("older");
+check("an entry-less move records null", [topics(), rec("older").b], [["older", "a", "old"], null]);
+swap([T("a", 300, 3), topic("old", 0), topic("older", 0, false, { updated: 8000 }), reply()]);
+boot(store, function () { return [T("a", 300, 3), topic("old", 0), topic("older", 0), reply()]; });
+check("it outlasts updates and a reload", topics(), ["older", "a", "old"]);
+swap([T("older", 500, 5), T("a", 300, 3), topic("old", 0), reply()]);
+check("the first entry ends it", [topics(), rec("older")], [["older", "a", "old"], null]);
+page.W.move(find("older"), { pin: false, after: find("a"), before: find("old") });
+swap([T("older", 500, 5, 9000), T("a", 300, 3), topic("old", 0), reply()]);
+check("a later move then stands", [topics(), rec("older").b], [["a", "older", "old"], 5]);
+
+// A record from before the order key held the bar time: the move lapses once,
+// while the pin, the fold and the card's own time stay.
+store = { cards: JSON.stringify({ cards: [{ id: "c1", kind: "k", pinned: 0, at: 250, data: { name: "K" } }], topics: [
+  { n: "a", p: 1, a: 0, b: 1700000000000 }, { n: "b", p: 0, a: 0, b: 0, f: true }, { n: "c", p: 0, a: 900, b: 1700000000000 }] }) };
+function upgraded() { return [T("a", 300, 3), T("b", 200, 2), T("c", 100, 1), reply()]; }
+boot(store, upgraded);
+check("the upgrade lapses only the hand move", [topics(), pinsOf(), find("b").getAttribute("data-size"), page.W.list()[0].at], [["K", "b", "c"], ["a"], "fold", 250]);
+top("c"); swap(upgraded()); boot(store, upgraded);
+check("a move after the upgrade stays", [topics(), rec("c").b], [["c", "K", "b"], 1]);
+
+// An undocked topic returns to its place by key, whatever the times say.
+function cycle(name) { clickPin(find(name)); clickPin(find(name)); return topics(); }
+[["skewed", 100, 300, 200], ["equal", 100, 100, 100]].forEach(function (c) {
+  start(function () { return [T("a", c[1], 3), T("b", c[2], 2), T("c", c[3], 1), reply()]; });
+  ["a", "b", "c"].forEach(function (name) { check(c[0] + " times seat " + name + " by key", cycle(name), ["a", "b", "c"]); });
+});
+// Without a readable key the server's own order stands, docked topics included.
+[null, "", "0", "-4", "1.5", "2x", "99999999999999999999"].forEach(function (seq) {
+  start(function () { return [T("a", 300, 3), T("b", 200, seq), T("c", 100, 1), topic("x", 0, true), reply()]; });
+  ["a", "b", "c"].forEach(function (name) { check("key " + JSON.stringify(seq) + " seats " + name, cycle(name), ["a", "b", "c", "x/c"]); });
+});
+// A reorder of the connected topics alone still learns where the docked one is.
+start(function () { return [topic("a", 0), topic("b", 0), topic("c", 0), reply()]; });
+clickPin(find("b"));
+plan = page.W.weave([find("c"), find("a"), page.board.children[3]], true, ["c", "b", "a"]);
+page.W.settle(page.board, plan, true);
+clickPin(find("b"));
+check("an undocked topic follows the served order the board lacked", topics(), ["c", "b", "a"]);
+start(function () { return [topic("a", 0), topic("b", 0), topic("x", 0, true), reply()]; });
+clickPin(find("a")); page.W.settle(page.board, page.W.weave([find("b"), topic("x", 0, true), reply()]));
+clickPin(find("a"));
+check("one with no known place passes no open topic", topics(), ["b", "a", "x/c"]);
+
+[[["a", "b"], ["a", "b", "p"]], [["b", "q"], ["a", "p", "b", "q"]]].forEach(function (c) {
+  var q = c[0][1] === "q";
+  start(function () { return [topic("a", 0), topic("b", 0), topic("p", 0)].concat(q ? [topic("q", 0)] : [], [topic("x", 0, true), reply()]); });
+  clickPin(find("b"));
+  var rest = page.board.children.slice(1).filter(function (n) { return n !== find("b"); });
+  page.W.settle(page.board, page.W.weave(rest, true, c[0]), true);
+  clickPin(find("b"));
+  check("peers missing from the served order " + c[0], topics(), c[1].concat("x/c"));
+});
+
+// Cards stand by time. A drop between topics created together stays there.
+start(function () { return [T("a", 500, 5), T("b", 500, 4), T("c", 500, 3), reply()]; });
+var card = page.W.open("k", { name: "K" });
+check("a card opens above them", topics(), ["K", "a", "b", "c"]);
+page.W.move(card.el, { pin: false, after: find("a"), before: find("b") });
+check("a card drops between equal times", topics(), ["a", "K", "b", "c"]);
+page.W.move(find("c"), { pin: false, after: find("a"), before: card.el });
+check("a topic drops between an equal time and a card", topics(), ["a", "c", "K", "b"]);
+function again() { return [T("a", 500, 5, 9000), T("b", 500, 4, 9100), T("c", 500, 3, 9200), reply()]; }
+swap(again());
+check("updates keep both", topics(), ["a", "c", "K", "b"]);
+boot(store, again);
+check("and a reload", topics(), ["a", "c", "K", "b"]);
+
+// A closed topic adopted from a fetched page keeps its place until it reopens.
+function adopt() {
+  var far;
+  start(function () { far = topic("y", 50, true, { seq: 1 }); return [T("a", 300, 3), topic("x", 100, true, { seq: 2 }), mk("div.closed-page", {}, [far]), reply()]; });
+  page.W.open("k", { name: "K" }, undefined, far);
+}
+adopt();
+check("an adopted closed topic stands below its card", [topics().slice(0, 3), rec("y").a, rec("y").b], [["a", "K", "y/c"], -1, -2]);
+swap([T("a", 300, 3), topic("x", 100, true, { seq: 2 }), topic("y", 50, true, { seq: 1 }), reply()]);
+check("and stays there", topics(), ["a", "K", "y/c", "x/c"]);
+swap([T("y", 400, 4), T("a", 300, 3), topic("x", 100, true, { seq: 2 }), reply()]);
+check("until it reopens", [topics(), rec("y")], [["y", "a", "K", "x/c"], null]);
 process.stdout.write(bad.join("\n"));
 `)
 }

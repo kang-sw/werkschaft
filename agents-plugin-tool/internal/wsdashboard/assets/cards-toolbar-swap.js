@@ -210,13 +210,32 @@
     return n && n.nodeType === 1 && n.tagName === "SECTION" && n.classList.contains("topic") && n.hasAttribute("data-topic") ? n.getAttribute("data-topic") : null;
   }
 
-  // topicAt is an open topic's last update (epoch ms), the time in its bar
-  // (a recap line carries a time of its own), or null for any other node: a
-  // closed topic, the closed-topic control, the reply bar.
+  // topicAt is when an open topic was created or last reopened (epoch ms; 0
+  // when the server knows no such time), which places cards among topics, or
+  // null for any other node: a closed topic, the closed-topic control, the
+  // reply bar. The time in a topic's bar is its last update and orders nothing.
   function topicAt(n) {
     if (n.nodeType !== 1 || !n.hasAttribute("data-topic") || n.classList.contains("closed")) return null;
-    var t = n.querySelector(".tbar time.tago[data-at]");
-    return t ? +t.getAttribute("data-at") || 0 : 0;
+    return +n.getAttribute("data-order-at") || 0;
+  }
+  // topicOrderSeq is the server's order key for a topic (higher stands first),
+  // or null when it is missing or malformed: never a made-up zero.
+  function topicOrderSeq(n) {
+    var s = n.nodeType === 1 && n.hasAttribute("data-topic") ? n.getAttribute("data-order-seq") : null;
+    return s !== null && /^[1-9]\d*$/.test(s) && Number.isSafeInteger(+s) ? +s : null;
+  }
+  // topicMark is what a hand move records to notice its topic changing place:
+  // the order key of an open topic (null while it has none), or a negative
+  // form of it for a closed one.
+  function topicMark(n) {
+    var s = topicOrderSeq(n);
+    return topicAt(n) === null ? -1 - (s || 0) : s;
+  }
+  // markHolds tells whether n still has the place mark was taken at. Closing
+  // or reopening always ends it; an unreadable order key is no evidence.
+  function markHolds(n, mark) {
+    if ((topicAt(n) === null) !== (mark !== null && mark < 0)) return false;
+    return topicOrderSeq(n) === null || topicMark(n) === mark;
   }
   // order weaves the cards in list into base, the board's own nodes in
   // order, by the placement rule; at reads a node's topicAt.
@@ -279,8 +298,8 @@
 
   // --- topics among the units ---------------------------------------------------
   // A topic's record: name, pinned (pin order, 0 when unpinned), at (a
-  // hand-moved topic's place in the flow, 0 for none), bar (its bar time when
-  // moved, so its own update ends the move), el (its last served node).
+  // hand-moved topic's place in the flow, 0 for none), bar (its topicMark when
+  // moved, so its own close or reopen ends the move), el (its last served node).
   function topicRec(name) { return topics[name] || (topics[name] = { name: name, pinned: 0, at: 0, bar: 0, el: null }); }
   function tidy(r) { if (!docked(r) && !r.at && !r.folded && topics[r.name] === r) delete topics[r.name]; }
   function units() {
@@ -310,17 +329,21 @@
 
   // claim reads the board's own nodes (a board update's): each pinned or
   // hand-moved topic takes its node from them, a hand move whose topic
-  // updated, closed or left the board lapses, and the rest stay in the
+  // reopened, closed or left the board lapses, and the rest stay in the
   // board's order. A pinned topic the board no longer serves keeps its node.
-  function claim(base) {
+  // names is the server's whole topic order where base leaves out the pinned.
+  var servedOrder = new Map();
+  function claim(base, names) {
     var seen = {};
+    servedOrder = new Map();
+    (names || base.map(topicName)).forEach(function (name, i) { if (name !== null) servedOrder.set(name, i); });
     var rest = base.filter(function (n) {
       var name = topicName(n), r = name !== null ? topics[name] : null;
       if (!r) return true;
       seen[name] = true;
       r.el = n;
       if (docked(r)) return false;
-      if (r.at && topicAt(n) === r.bar) return false;
+      if (r.at && markHolds(n, r.bar)) return false;
       r.at = 0;
       tidy(r);
       return true;
@@ -339,25 +362,38 @@
     out = out.filter(function (n) { return leading.indexOf(n) < 0; });
     return { pins: pinned().map(function (u) { return u.el; }), board: [toolbar].concat(leading, out) };
   }
-  function weave(base) {
-    var rest = claim(base);
+  function weave(base, names) {
+    var rest = claim(base, names);
     cvReconcile();
     relayout();
     return split(rest);
   }
   // seat puts a topic that leaves the gallery without a place of its own
-  // back among the board's nodes: an open one above the first open topic
-  // older than it, a closed one at the head of the closed section (the next
-  // board update puts it where the board keeps it).
+  // back among the board's nodes: an open one above the first open topic the
+  // server orders after it, a closed one at the head of the closed section
+  // (the next board update puts it where the board keeps it). With no open
+  // topic known to follow, it stands right below the last one known to precede
+  // it, or below every open topic when none is.
+  // servedCompare is negative where the server orders a before b, positive
+  // where after, and 0 where nothing tells.
+  function servedCompare(a, b) {
+    var x = topicOrderSeq(a), y = topicOrderSeq(b);
+    if (x !== null && y !== null) return y - x;
+    var i = servedOrder.get(topicName(a)), j = servedOrder.get(topicName(b));
+    return i === undefined || j === undefined ? 0 : i - j;
+  }
   function seat(base, n) {
     var i = base.indexOf(n);
     if (i >= 0) base.splice(i, 1);
-    var t = topicAt(n);
+    var open = topicAt(n) !== null, below = 0;
     for (i = 0; i < base.length; i++) {
       if (base[i].nodeType !== 1) continue;
-      var a = topicAt(base[i]);
-      if (a === null || (t !== null && a < t)) break;
+      var side = topicAt(base[i]) === null ? null : open ? servedCompare(n, base[i]) : 0;
+      if (side === null) { i = below || i; break; }
+      if (side < 0) break;
+      if (side > 0) below = i + 1;
     }
+    if (i === base.length) i = below || i;
     base.splice(i, 0, n);
   }
   // put moves n before ref in el: with Element.moveBefore where the browser

@@ -346,3 +346,43 @@ check("reload does not remember extension", widthBtn(restored.el).getAttribute("
 process.stdout.write(bad.join("\n"));
 `)
 }
+
+// TestBoardJSONReplacedTopic pins when a board JSON update must place its topics
+// again although their order stands: a topic closed, reopened or gained its
+// first entry. Any other change of the topic's shell leaves the cards alone.
+func TestBoardJSONReplacedTopic(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	src := dashboardFuncs(t, "boardJsonReplaced")
+	runNode(t, "board JSON replaced topic", cardsDOM+src+`
+page = { doc: new Doc() };
+var live, next, reads;
+function boardJsonSection() { return live; }
+var boardJsonCtrl = { topicShell: function () { reads++; return next; } };
+function projection(ref) { return { root: "topic", nodes: { topic: { ref: ref } } }; }
+function html(cls, attrs) { return '<section class="' + cls + '" id="t" data-topic="a &#34; data-order-seq="' + attrs + '><div data-order-seq="99"></div></section>'; }
+function replaced(cls, attrs, o) {
+  o = o || {};
+  reads = 0; next = html(cls, attrs);
+  return boardJsonReplaced("a", { projections: { a: projection(o.ref || "new") }, hashes: { a: o.th || "2" } }, { projections: { a: projection("old") } });
+}
+live = topic("a", 300, false, { seq: 3 }); live.setAttribute("data-th", "1");
+var same = ' data-order-seq="3" data-order-at="300"';
+check("a state change stays", replaced("topic quiet", same + ' data-state="researching"'), false);
+check("a reopen", replaced("topic", ' data-order-seq="4" data-order-at="400"'), true);
+check("a reopen at the same time", replaced("topic", ' data-order-seq="4" data-order-at="300"'), true);
+check("a corrected time", replaced("topic", ' data-order-seq="3" data-order-at="301"'), true);
+check("a close", replaced("topic closed", same), true);
+check("lost attributes", replaced("topic", ""), true);
+check("an unchanged shell is not read", [replaced("topic", "", { ref: "old" }), reads], [false, 0]);
+check("nor is a topic already shown", [replaced("topic", "", { th: "1" }), reads], [false, 0]);
+live = topic("a", 0); live.setAttribute("data-th", "1");
+check("a first entry", replaced("topic", same), true);
+check("still no entry", replaced("topic", ""), false);
+live = null;
+check("a topic not mounted yet", replaced("topic", same), false);
+process.stdout.write(bad.join("\n"));
+`)
+}

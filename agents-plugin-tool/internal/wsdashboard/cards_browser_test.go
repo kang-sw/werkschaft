@@ -12,7 +12,7 @@ import (
 // TestBoardCardPlacement pins the card framework's placement (cards.js
 // order and settle), executed under node when it is installed: pinned
 // cards first in pin order; an unpinned card below every open topic
-// updated after it opened and above everything else (older topics, closed
+// created or reopened after it opened and above everything else (older topics, closed
 // topics, the board's own controls); and a board update that settles
 // around the cards without ever moving one, whatever the topics do.
 func TestBoardCardPlacement(t *testing.T) {
@@ -45,7 +45,7 @@ var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 `+docked+order+`function rank(u) { return typeof u.rank === "number" ? u.rank : -1; }
 `+settle+`
-// A node is a name; a topic "T<time>" is open and updated then, "X..." is
+// A node is a name; a topic "T<time>" is open since then, "X..." is
 // closed or a control. A card "C..." carries its record.
 function at(n) { return n.name.charAt(0) === "T" ? +n.name.slice(1) : null; }
 function N(name) { this.name = name; this.parentNode = null; }
@@ -83,6 +83,10 @@ check("two cards opened at the same place keep newest first",
 // never a topic identity. Negative time addresses the ordinary closed tail.
 var tied = card("Ctie", 40); tied.rank = 0.5;
 check("a snapshot can sit between equal-time topics", names(order(nodes("T60 T40 T40 T10"), [tied], at)), ["T60", "T40", "Ctie", "T40", "T10"]);
+// The server's order stands where its clock went backward: a card goes above
+// the first topic no newer than it, and no topic passes another.
+check("a card never reorders topics with skewed times", names(order(nodes("T20 T60 T40 Xclosed"), [card("Cs", 50), card("Cn", 70), card("Co", 10)], at)),
+  ["Cn", "Cs", "T20", "T60", "T40", "Co", "Xclosed"]);
 var tail = card("Ctail", -1); tail.rank = 0.5;
 check("a snapshot can sit between closed topics", names(order(nodes("T40 Xone Xtwo Xreply"), [tail], at)), ["T40", "Xone", "Ctail", "Xtwo", "Xreply"]);
 
@@ -90,10 +94,10 @@ check("a snapshot can sit between closed topics", names(order(nodes("T40 Xone Xt
 function boardOf(list) { var el = new El(); list.forEach(function (n) { el.insertBefore(n, null); }); el.moves = []; return el; }
 var t60 = new N("T60"), t40 = new N("T40"), t10 = new N("T10"), reply = new N("Xreply");
 var el = boardOf([p1.el, a.el, t40, b.el, t10, reply]);
-// T10 is updated (a new node T70) and rises above the card Ca; T40 is kept.
+// T10 is reopened (a new node T70) and rises above the card Ca; T40 is kept.
 var t70 = new N("T70"), reply2 = new N("Xreply");
 settle(el, order([t70, t40, reply2], [a, b, p1], at), isCard);
-check("an updated topic rises above a card", names(el.kids), ["Cp1", "T70", "Ca", "T40", "Cb", "Xreply"]);
+check("a reopened topic rises above a card", names(el.kids), ["Cp1", "T70", "Ca", "T40", "Cb", "Xreply"]);
 check("and nothing kept was moved", el.moves, []);
 check("stale nodes are gone", [t10.parentNode, reply.parentNode], [null, null]);
 // A kept topic that must pass a card moves; the card never does.

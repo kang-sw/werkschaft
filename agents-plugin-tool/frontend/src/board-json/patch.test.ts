@@ -1907,6 +1907,24 @@ test("unadopted docked roots add, replace and clear the latest target without re
   }
 });
 
+test("unadopted docked roots add, replace and clear both order coordinates", () => {
+  const attrs = ["data-order-seq", "data-order-at"] as const;
+  for (const [from, to] of [[null, ["5", "500"]], [["5", "500"], ["9", "900"]], [["5", "500"], ["9", "500"]], [["9", "900"], null]] as const) {
+    const { section, doc, wrapper, next, dict } = mountedTimeline();
+    attrs.forEach((attr, i) => { if (from) section.setAttribute(attr, from[i]!); });
+    section.setAttribute("data-size", "fold");
+    const target = to ? attrs.map((attr, i) => ` ${attr}="${to[i]}"`).join("") : "";
+    putFragment(dict, "root", `<section class="topic" data-topic="alpha"${target}><wb-children></wb-children></section>`);
+
+    const result = patchTopicDOM(section.dom, undefined, next, dict, liveOptions);
+    assert.equal(result.status, "patched");
+    assert.deepEqual(attrs.map(attr => section.getAttribute(attr)), to ?? [null, null]);
+    assert.ok(section.classList.contains("docked"));
+    assert.equal(section.getAttribute("data-size"), "fold");
+    assert.equal(wrapper.parentNode, section);
+  }
+});
+
 test("unadopted duplicate shells fail before insertion or hydration", () => {
   const { section, doc, wrapper, row, next, dict } = mountedTimeline();
   row("e1", '<article data-entry="e1" id="e1"></article>');
