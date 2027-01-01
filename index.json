@@ -684,19 +684,6 @@
         }
       }
     },
-    "270101-feat-self-metrics-runtime-footprint-and-inventory-gauges": {
-      "registered_at": "2027-01-01T11:22:15Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T12:13:41Z",
-        "impl": {
-          "branch": "impl/develop/saga-mower-decal"
-        }
-      }
-    },
     "270101-feat-wb-board-dial-hover-option-a": {
       "registered_at": "2027-01-01T10:56:51Z",
       "lease": {
@@ -737,7 +724,14 @@
       }
     },
     "270101-refactor-wslock-darwin-sysctl-kinfo-buffer-reuse": {
-      "registered_at": "2027-01-01T11:37:55Z"
+      "registered_at": "2027-01-01T11:37:55Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-01T14:06:05Z"
+      }
     }
   }
 }
