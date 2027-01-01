@@ -657,19 +657,6 @@
     },
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
-    },
-    "270101-feat-remote-lock-disk-guard-and-prune-observability": {
-      "registered_at": "2027-01-01T10:53:40Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T11:26:17Z",
-        "impl": {
-          "branch": "impl/develop/drown-flap-gusty"
-        }
-      }
     }
   }
 }
