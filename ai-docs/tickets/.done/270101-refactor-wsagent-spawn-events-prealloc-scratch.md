@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 82afcfdd987f16c5
 sage-review-completeness-reviewed: 82afcfdd987f16c5
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Preallocate SpawnAgentEvents and Reuse Bounded Scratch in seedSpawnRows
