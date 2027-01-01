@@ -730,7 +730,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T14:06:05Z"
+        "touched_at": "2027-01-01T14:07:09Z",
+        "impl": {
+          "branch": "impl/develop/thing-dose-gonad"
+        }
       }
     }
   }
