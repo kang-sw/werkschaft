@@ -634,6 +634,8 @@ type conv struct {
 	spawnDirty bool
 	spawnNext  time.Time
 	spawnTimer *time.Timer
+
+	spawnScratch *spawnSeedScratch // owned only by the conversation loop
 	// spawning is set from the row write that precedes a spawn until the
 	// spawn settled: the row then names no process and is not stopped, so
 	// a terminal login is refused meanwhile (Registration.HostMayRun).
