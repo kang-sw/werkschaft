@@ -691,7 +691,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T11:37:18Z"
+        "touched_at": "2027-01-01T11:38:29Z",
+        "impl": {
+          "branch": "impl/develop/shrug-jiffy-scone"
+        }
       }
     },
     "270101-feat-remote-lock-disk-guard-and-prune-observability": {
