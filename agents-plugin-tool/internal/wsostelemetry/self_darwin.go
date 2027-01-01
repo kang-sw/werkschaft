@@ -51,6 +51,9 @@ func NewSelfCollector() SelfCollector {
 	code, _, _ = machCall(selfProcPIDRusage, s.pid, 2, uintptr(unsafe.Pointer(&s.info)), 0, 0, 0)
 	if code == 0 {
 		s.caps.RSS, s.caps.OSIOBytes = true, true
+		// Probe footprint separately: an unavailable ledger must not disable
+		// RSS, CPU, or storage I/O. Capabilities remain fixed after this probe.
+		s.caps.PhysFootprint = s.info.physFootprint != 0
 		s.caps.IOBytesKind = IOBytesStorage
 	} else {
 		s.caps.OSCPU = false
@@ -72,6 +75,9 @@ func (s *darwinSelfCollector) Read() (SelfReading, error) {
 		return SelfReading{}, fmt.Errorf("proc_pid_rusage: %d", code)
 	}
 	r := SelfReading{RSSBytes: s.info.residentSize, ReadBytes: s.info.diskIOBytesRead, WriteBytes: s.info.diskIOBytesWritten}
+	if s.caps.PhysFootprint {
+		r.PhysFootprintBytes = s.info.physFootprint
+	}
 	if s.caps.OSCPU {
 		r.CPU = selfMachDuration(s.info.userTime+s.info.systemTime, s.numer, s.denom)
 	}

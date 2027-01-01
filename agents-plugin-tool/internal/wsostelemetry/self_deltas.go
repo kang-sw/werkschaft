@@ -39,6 +39,7 @@ func (d *SelfDeltas) Next(now time.Time, os SelfReading, osOK bool, c SelfCounte
 	}
 	if osOK {
 		s.RSSBytes = os.RSSBytes
+		s.PhysFootprintBytes = os.PhysFootprintBytes
 		if d.osValid {
 			if os.CPU >= d.os.CPU {
 				s.CPUPct = float64(os.CPU-d.os.CPU) / float64(wall) * 100

@@ -9,7 +9,7 @@ import (
 
 func TestSelfCollectorDarwin(t *testing.T) {
 	smokeSelfCollector(t, NewSelfCollector(), SelfCapabilities{
-		OSCPU: true, OSIOBytes: true, IOBytesKind: IOBytesStorage, RSS: true,
+		OSCPU: true, OSIOBytes: true, IOBytesKind: IOBytesStorage, RSS: true, PhysFootprint: true,
 	})
 }
 

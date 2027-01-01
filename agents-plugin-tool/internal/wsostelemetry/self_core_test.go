@@ -74,7 +74,7 @@ func TestSelfRuntime(t *testing.T) {
 	if after := r.Read(); after.AllocBytesTotal == 0 || after.GCHeapLiveBytes == 0 {
 		t.Fatalf("after GC %+v", after)
 	}
-	if len(r.samples) != rtSampleCount || rtSampleCount != 19 {
+	if len(r.samples) != rtSampleCount || rtSampleCount != 21 {
 		t.Fatal(len(r.samples))
 	}
 	// Class-sum invariant over the 13 leaves, from one Read snapshot.
