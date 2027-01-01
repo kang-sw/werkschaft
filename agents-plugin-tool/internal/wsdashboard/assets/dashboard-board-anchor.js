@@ -168,7 +168,8 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     // scrollable content, independent of the pinned header outside it.
     var cardTop = pane ? pr.rect(col).top + (col.clientTop || 0) - col.scrollTop : pr.rect(card).top, chain = [];
     const named = n => n !== card && !!(n.id || n.getAttribute?.("data-entry"));
-    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, offset: mid - (n === card ? cardTop : pr.rect(n).top), rel: n === card ? 0 : pr.rect(n).top - cardTop });
+    // `h` lives only in this tab's held anchor (see boardReadingClamp); boardReadingStore drops it.
+    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, offset: mid - (n === card ? cardTop : pr.rect(n).top), rel: n === card ? 0 : pr.rect(n).top - cardTop, h: pr.rect(n).height });
     chain.push(entry(node));
     if (node !== card && !named(node)) for (var p = node.parentElement; p && p !== card; p = p.parentElement) if (named(p)) { chain.push(entry(p)); break; }
     if (node !== card) chain.push(entry(card));
@@ -221,8 +222,15 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
   function boardReadingClamp(a, found) {
     if (!found.fallback) return 0;
     if (found.entry === a.chain[0] && !found.entry.card) return 0;
-    var offset = found.entry.offset;
-    return Math.max(0, Math.min(found.node.getBoundingClientRect().height, offset)) - offset;
+    var offset = found.entry.offset, was = found.entry.h;
+    var h = found.node.getBoundingClientRect().height, lo = 0, hi = h;
+    // A line already in a gap above or below the element at capture keeps that
+    // gap: only a real shrink pulls it in. Restored entries carry no height.
+    if (Number.isFinite(was)) {
+      if (offset > was) hi = h + (offset - was);
+      if (offset < 0) lo = offset;
+    }
+    return Math.min(hi, Math.max(lo, offset)) - offset;
   }
   function boardReadingDelta(a, col) {
     var found = boardReadingResolve(a, col);
