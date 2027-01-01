@@ -172,6 +172,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			remoteError(c, "protocol", err)
 			return 1
 		}
+		sendNotice(remotePriorPruneNotice(start.RemoteRoot))
 		sendNotice(remoteEntryFreeSpaceNotice(start.RemoteRoot, start.WarnFreeBytes, guard.availableBytes()))
 		if err := checkRemoteDiskGuard(start, "entry", guard.availableBytes()); err != nil {
 			remoteError(c, "disk_guard", err)

@@ -57,9 +57,6 @@ func waitRemotePruneWorkers() {
 // the goroutine launches) so test shutdown can join it without production
 // ever blocking on prune completion.
 func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Writer) {
-	if info, err := os.Lstat(filepath.Join(s.RemoteRoot, ".ws-prune-last")); err == nil && time.Since(info.ModTime()) < time.Hour {
-		return
-	}
 	startRemotePruneWith(s, lockRoot, diagnostic, func(cmd *exec.Cmd) error {
 		configureRemotePrune(cmd)
 		if err := cmd.Start(); err != nil {
@@ -75,6 +72,14 @@ func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Wri
 }
 
 func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io.Writer, launch func(*exec.Cmd) error) {
+	startRemotePruneAt(s, lockRoot, diagnostic, launch, time.Now())
+}
+
+// Both launcher and sweeper use the same clock-controlled retry policy.
+func startRemotePruneAt(s wslockremote.Control, lockRoot string, diagnostic io.Writer, launch func(*exec.Cmd) error, now time.Time) {
+	if recent, _ := remotePruneRecent(s.RemoteRoot, now); recent {
+		return
+	}
 	self, err := os.Executable()
 	if err == nil {
 		raw, e := json.Marshal(remotePrunePayload{
@@ -110,26 +115,9 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 	}
 	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardProcessGlobs: values.GuardProcessGlobs, GuardOverrideFile: values.GuardOverrideFile,
 		MinFreeBytes: values.MinFreeBytes, CacheSubpaths: values.CacheSubpaths, CacheMaxBytes: values.CacheMaxBytes}
-	// A single bounded-size diagnostic is replaced once per sweep, outside all
-	// payload/sync roots; no growing log, and no inherited controller pipe.
-	err := prune(o)
-	if err != nil {
-		text := fmt.Sprintf("%s prune notice: %v\n", time.Now().UTC().Format(time.RFC3339), err)
-		if len(text) > 8000 {
-			text = text[:8000]
-		}
-		if remotePruneSafeRoot(o.Root) == nil {
-			if f, e := os.CreateTemp(o.Root, ".ws-prune-notice-*"); e == nil {
-				path := f.Name()
-				_, writeErr := f.WriteString(text)
-				closeErr := f.Close()
-				if writeErr == nil && closeErr == nil {
-					_ = os.Rename(path, filepath.Join(o.Root, ".ws-prune-notice"))
-				}
-				_ = os.Remove(path)
-			}
-		}
-	}
+	// The sweep owns notice publication under its single-flight lock. A nil
+	// result may mean a skip, so the detached adapter must never clear it.
+	_ = prune(o)
 	return 0
 }
 
