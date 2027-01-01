@@ -30,8 +30,10 @@ type remoteRun struct {
 	transferCtx               context.Context
 	transferErr               error
 	protocolErr               error
+	postFetch                 remotePostFetchState
 	prepare                   func() error
 	preSyncCheck              func() error
+	postSyncCheck             func() error
 	guardReason, guardProcess string
 	active                    sync.WaitGroup
 	routerDone                chan struct{}
@@ -103,6 +105,9 @@ func (r *remoteRun) route() {
 				}
 				if allowed {
 					r.active.Add(1)
+					if req.Kind == "tar_pull" && remotePostFetchEnabled(r.start) {
+						r.beginPostFetchLocked(req)
+					}
 				}
 				transferCtx, work := r.transferCtx, r.work
 				r.mu.Unlock()
@@ -112,7 +117,10 @@ func (r *remoteRun) route() {
 				}
 				go func() {
 					defer r.active.Done()
-					err := (wslockremote.Workspace{Root: work, RemoteLinkRoots: wslockremote.RemoteLinkRoots(r.start.RemoteLinks), Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					fetched, err := (wslockremote.Workspace{Root: work, RemoteLinkRoots: wslockremote.RemoteLinkRoots(r.start.RemoteLinks), Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpenWithResult(transferCtx, r.c.Channel(req.Channel), req)
+					if req.Kind == "tar_pull" && remotePostFetchEnabled(r.start) {
+						r.recordPostFetch(req, fetched, err)
+					}
 					if err != nil && req.Kind != "tar_pull" {
 						r.mu.Lock()
 						if r.transferErr == nil {
@@ -138,6 +146,9 @@ func (r *remoteRun) route() {
 				}
 				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && (r.phase == "fetching" || r.phase == "held")
 				if valid {
+					if req.Type == wslockremote.ControlFinish && r.phase == "fetching" {
+						r.postFetch.acknowledged = req.FetchSucceeded
+					}
 					r.phase += "-draining"
 				}
 				r.mu.Unlock()
@@ -278,6 +289,9 @@ func (r *remoteRun) window(ctx context.Context, phase string, code any, outcome 
 	r.active.Wait()
 	r.mu.Lock()
 	err := r.transferErr
+	if phase == "fetching" {
+		r.postFetch.joined = true
+	}
 	r.mu.Unlock()
 	if err != nil {
 		return remoteWorkerError{"layout", err}
@@ -353,6 +367,14 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			}
 			if err := r.window(ctx, "syncing", nil, "", r.run); err != nil {
 				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if r.postSyncCheck != nil {
+				if err := r.postSyncCheck(); err != nil {
+					return err
+				}
 			}
 			if r.prepare != nil {
 				if err := r.prepare(); err != nil {

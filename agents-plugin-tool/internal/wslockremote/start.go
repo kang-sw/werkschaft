@@ -14,6 +14,11 @@ import (
 // ValidateStart canonicalizes lane, relative paths and Windows drive separators.
 // Root components must already be clean on the target OS.
 func ValidateStart(s *Control) error {
+	if s.DiskGuard != nil {
+		if err := validateDiskGuard(*s.DiskGuard, runtime.GOOS); err != nil {
+			return fmt.Errorf("%s disk_guard: %w", DiskGuardsConfigKey, err)
+		}
+	}
 	if strings.ContainsRune(s.Owner, 0) {
 		return fmt.Errorf("owner contains NUL")
 	}
@@ -42,6 +47,13 @@ func ValidateStart(s *Control) error {
 	for _, part := range strings.FieldsFunc(s.RemoteRoot, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if part == ".." {
 			return fmt.Errorf("remote_root contains traversal")
+		}
+	}
+	if s.DiskGuard != nil {
+		for i, budget := range s.DiskGuard.SharedCacheBudgets {
+			if err := ValidateSharedCacheRoot(budget.Path, s.RemoteRoot, ""); err != nil {
+				return fmt.Errorf("%s shared_cache_budgets[%d]: %w", DiskGuardsConfigKey, i, err)
+			}
 		}
 	}
 	switch s.Mode {

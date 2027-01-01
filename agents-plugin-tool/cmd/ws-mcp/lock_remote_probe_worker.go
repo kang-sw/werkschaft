@@ -20,6 +20,7 @@ import (
 )
 
 type remoteProbeDeps struct {
+	LockRoot           string
 	DeadlineClock      wslockremote.Clock
 	Guard              remoteGuardDeps
 	SkipPreflightGuard bool
@@ -112,6 +113,16 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 		remoteError(c, "layout", err)
 		return 1
 	}
+	caches, err := acquireRemoteSharedCaches(s, deps.LockRoot, false, sendNotice)
+	if err != nil {
+		remoteError(c, "shared_cache", err)
+		return 1
+	}
+	defer func() {
+		if err := caches.Release(); err != nil {
+			sendNotice("shared cache release notice: " + err.Error())
+		}
+	}()
 	env := remoteEnv(os.Environ(), s.Env, s.RemoteRoot, common, work)
 	payload := s.Argv
 	if s.Shell != "" {
@@ -133,6 +144,7 @@ func runRemoteProbe(parent context.Context, c *wslockremote.Conn, s wslockremote
 	}
 	cmd := exec.Command(program, payload[1:]...)
 	cmd.Dir, cmd.Env = cwd, env
+	remoteSharedCacheInherit(cmd, caches.leases)
 	// Owned output pipes keep Wait independent of inherited grandchild handles.
 	outR, outW, err := os.Pipe()
 	if err != nil {

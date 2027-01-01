@@ -304,6 +304,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if m.Type == wslockremote.ControlRun && ctx.Err() != nil {
 					continue
 				}
+				if m.Type == wslockremote.ControlFinish && ctx.Err() != nil {
+					m.FetchSucceeded = false
+				}
 				if err := sendControl(c, m); err != nil {
 					select {
 					case writeErrs <- err:
@@ -476,7 +479,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					wakes.notice(fetchStatus.Error)
 					lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
 				}
-				send(wslockremote.Control{Type: result.next})
+				send(wslockremote.Control{Type: result.next, FetchSucceeded: result.next == wslockremote.ControlFinish &&
+					!stopped && !remoteCancelled && ctx.Err() == nil && result.err == nil && remoteFetchSucceeded(start.Fetch, fetchStatus)})
 				continue
 			}
 			var lostRace raceLostError
@@ -607,6 +611,14 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				if err := checkWave2dRemoteFeatures(m, profile, start); err != nil {
 					return lockError(opts.Stderr, 3, err)
+				}
+				notice, err := negotiateRemoteDiskGuard(m.Features, &start)
+				if err != nil {
+					return lockError(opts.Stderr, 3, err)
+				}
+				if notice != "" {
+					wakes.notice(notice)
+					fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+notice)
 				}
 				helloFeatures = append([]string(nil), m.Features...)
 				if start.Mode != wslockremote.ModeHold && len(profile.RemoteEnv) > 0 {

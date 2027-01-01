@@ -63,7 +63,11 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		return wslockremote.Profile{}, s, err
 	}
 	opts.Remote.FetchDest = wslockremote.NormalizeFetchDest(opts.Remote.FetchDest)
-	raw, ok := wsconfig.GlobalOverride(opts.lockRuntime().configOptions(), wslockremote.ProfilesConfigKey)
+	overrides, err := wsconfig.GlobalOverrides(opts.lockRuntime().configOptions())
+	if err != nil {
+		return wslockremote.Profile{}, s, err
+	}
+	raw, ok := overrides[wslockremote.ProfilesConfigKey]
 	if !ok {
 		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
 	}
@@ -74,6 +78,16 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	p, ok := profiles[opts.Remote.Profile]
 	if !ok {
 		return p, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
+	}
+	var diskGuard *wslockremote.DiskGuard
+	if raw, configured := overrides[wslockremote.DiskGuardsConfigKey]; configured {
+		guards, err := wslockremote.ParseDiskGuards(raw)
+		if err != nil {
+			return p, s, err
+		}
+		if policy, ok := guards[opts.Remote.Profile]; ok {
+			diskGuard = &policy
+		}
 	}
 	if opts.Remote.Hold && (len(opts.Remote.Sync) > 0 || len(opts.Remote.SyncExcludes) > 0 || len(opts.Remote.Fetch) > 0 || opts.Remote.SyncMode != "" || opts.JobBreakaway) {
 		return p, s, errors.New("hold rejects sync, fetch, sync_mode, and job_breakaway")
@@ -307,6 +321,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	s.PruneGocacheProtectHours = p.EffectivePruneGocacheProtectHours()
 	// Storage limits travel on every mode: warn_free_bytes is checked at worker
 	// entry for run/hold/probe, and the prune fields ride the detached sweep.
+	s.DiskGuard = diskGuard
 	s.PruneMinFreeBytes = p.PruneMinFreeBytes
 	s.WarnFreeBytes = p.WarnFreeBytes
 	s.PruneCacheSubpaths = append([]string(nil), p.PruneCacheSubpaths...)

@@ -9,7 +9,7 @@ import (
 )
 
 func remoteWorkerFeatures(goos string) []string {
-	features := []string{wslockremote.FeatureLaneFallback, wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash, wslockremote.FeatureSyncFile, wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureGuardWildcards, wslockremote.FeatureFetchFilter, wslockremote.FeatureTransferZstd, wslockremote.FeatureBulkMuxWindow, wslockremote.FeatureTarLazyHash}
+	features := []string{wslockremote.FeatureLaneFallback, wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash, wslockremote.FeatureSyncFile, wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureGuardWildcards, wslockremote.FeatureFetchFilter, wslockremote.FeatureTransferZstd, wslockremote.FeatureBulkMuxWindow, wslockremote.FeatureTarLazyHash, wslockremote.FeatureDiskGuard}
 	if goos == "windows" {
 		features = append(features, wslockremote.FeatureMaxCPU)
 	}
@@ -67,4 +67,21 @@ func mergeLockRemoteEnv(profileEnv, callerEnv map[string]string, caseInsensitive
 		}
 	}
 	return merged
+}
+
+// Legacy workers ignore optional policy fields. Warn visibly and omit the
+// policy unless this profile explicitly requires guard support.
+func negotiateRemoteDiskGuard(features []string, start *wslockremote.Control) (string, error) {
+	policy := start.DiskGuard
+	if policy == nil || wslockremote.HasFeature(features, wslockremote.FeatureDiskGuard) {
+		return "", nil
+	}
+	if policy.RequireGuard {
+		return "", fmt.Errorf("disk guard require_guard is enabled: %w", requireRemoteFeature(features, wslockremote.FeatureDiskGuard))
+	}
+	start.DiskGuard = nil
+	if policy.MinFreeBytes == nil && len(policy.BackingMounts) == 0 && !policy.PostFetchCleanup && len(policy.SharedCacheBudgets) == 0 {
+		return "", nil
+	}
+	return "disk guard configured but unsupported/not enforced by legacy remote worker (missing disk_guard); upgrade remote_bin_path to enforce this policy", nil
 }

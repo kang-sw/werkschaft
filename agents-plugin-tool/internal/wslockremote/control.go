@@ -2,6 +2,7 @@ package wslockremote
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -24,6 +25,8 @@ const (
 	FeatureSyncSftp      = "sync_sftp"
 	FeatureProbe         = "probe"
 	FeaturePrune         = "prune"
+	// FeatureDiskGuard enables optional per-profile disk policy on start.
+	FeatureDiskGuard = "disk_guard"
 	// FeatureSyncLazyHash: serveSftpPush honors syncMessage.LazyHash, omitting
 	// upfront remote SHA-256 and hashing only controller-named candidates.
 	FeatureSyncLazyHash = "sync_lazy_hash"
@@ -165,6 +168,30 @@ type TransferStats struct {
 	StreamNs  int64 `json:"stream_ns"`
 }
 
+// DiskGuardsConfigKey stays separate from the strictly written profile map.
+const DiskGuardsConfigKey = "exec.lock_profile_disk_guards"
+
+// DiskGuard is one profile's policy. An absent root floor is independent
+// of the explicit floor on each backing mount.
+type DiskGuard struct {
+	MinFreeBytes       *int64              `json:"min_free_bytes,omitempty"`
+	BackingMounts      []BackingMount      `json:"backing_mounts,omitempty"`
+	RequireGuard       bool                `json:"require_guard,omitempty"`
+	PostFetchCleanup   bool                `json:"post_fetch_cleanup,omitempty"`
+	SharedCacheBudgets []SharedCacheBudget `json:"shared_cache_budgets,omitempty"`
+}
+
+// SharedCacheBudget applies only to a dedicated, managed cache directory.
+type SharedCacheBudget struct {
+	Path     string `json:"path"`
+	MaxBytes int64  `json:"max_bytes"`
+}
+
+type BackingMount struct {
+	Path         string `json:"path"`
+	MinFreeBytes int64  `json:"min_free_bytes"`
+}
+
 // Control is the version-1 message envelope. JSON decoding deliberately ignores
 // unknown fields and preserves unknown Type values for the caller to handle.
 // Code holds a string for error messages and an integer for exit messages.
@@ -278,6 +305,17 @@ type Control struct {
 	// shrunk lanes without waiting for history to expire.
 	DeclaredLanes map[string]DeclaredLane `json:"declared_lanes,omitempty"` // state
 
+	// FetchSucceeded is an explicit controller acknowledgement on finish.
+	// A bare finish, including one from an older peer, never grants cleanup.
+	FetchSucceeded bool `json:"fetch_succeeded,omitempty"`
+
+	// DiskGuard travels on start. On refusal, Path identifies the target
+	// and a nil FreeBytes distinguishes query failure from zero bytes free.
+	DiskGuard    *DiskGuard `json:"disk_guard,omitempty"`
+	DiskStage    string     `json:"disk_stage,omitempty"`
+	FreeBytes    *int64     `json:"free_bytes,omitempty"`
+	MinFreeBytes int64      `json:"min_free_bytes,omitempty"`
+
 	// Remote storage watermark, job-entry free-space warning, and idle-workspace
 	// build-cache subpath budget (T0 additive; older workers ignore them and
 	// zero/empty disables each). Validated by ValidateStart.
@@ -288,16 +326,24 @@ type Control struct {
 }
 
 // UnmarshalJSON keeps unknown fields forward-compatible while rejecting null
-// or non-string guard_process_globs values that encoding/json would otherwise
-// coerce to zero values.
+// or invalid disk_guard and guard_process_globs values that encoding/json
+// would otherwise coerce to zero values.
 func (c *Control) UnmarshalJSON(data []byte) error {
 	type controlAlias Control
 	aux := struct {
 		*controlAlias
 		GuardProcessGlobs json.RawMessage `json:"guard_process_globs,omitempty"`
+		DiskGuard         json.RawMessage `json:"disk_guard,omitempty"`
 	}{controlAlias: (*controlAlias)(c)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
+	}
+	if aux.DiskGuard != nil {
+		guard, err := decodeDiskGuard(aux.DiskGuard, false)
+		if err != nil {
+			return fmt.Errorf("%s disk_guard: %w", DiskGuardsConfigKey, err)
+		}
+		c.DiskGuard = &guard
 	}
 	if aux.GuardProcessGlobs == nil {
 		return nil

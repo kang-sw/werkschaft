@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -36,11 +37,24 @@ func remotePruneGoCache(o remotePruneOptions, now time.Time) error {
 	if remotePruneProtected(cacheRoot) {
 		return fmt.Errorf("protected go cache path: %q", cacheRoot)
 	}
+	remove := o.RemoveFile
+	if remove == nil {
+		remove = os.Remove
+	}
 	_, err := wsgocache.Trim(cacheRoot, wsgocache.Options{
-		MaxBytes:   o.GocacheMaxBytes,
-		Protect:    time.Duration(o.GocacheProtectHours) * time.Hour,
-		Now:        now,
-		RemoveFile: o.RemoveFile,
+		MaxBytes: o.GocacheMaxBytes,
+		Protect:  time.Duration(o.GocacheProtectHours) * time.Hour,
+		Now:      now,
+		RemoveFile: func(path string) error {
+			info, statErr := os.Lstat(path)
+			err := remove(path)
+			if err == nil && statErr == nil && info.Mode().IsRegular() {
+				if _, checkErr := os.Lstat(path); os.IsNotExist(checkErr) {
+					o.Accounting.removed(info.Size())
+				}
+			}
+			return err
+		},
 		ConfineDir: func(cacheRoot, resolvedRoot, dir string) (wsgocache.FileID, error) {
 			return remotePruneGoCacheDirConfined(root, cacheRoot, resolvedRoot, dir)
 		},

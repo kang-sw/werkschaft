@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 89d4170c2ec919cd
 sage-review-completeness-reviewed: 89d4170c2ec919cd
 promoted: 2027-01-01
+completed: 2027-01-02
 ---
 
 # Remote exec.locked Permanent Disk Guard, Backing-Mount Admission Gate, and Prune Observability
@@ -22,6 +23,8 @@ A source audit of `agents-plugin-tool/internal/wslockremote/` and `agents-plugin
 5. **Strict-map compatibility trap on `exec.lock_profiles`:** `v0.57.1` strictly decodes `exec.lock_profiles` on writes (`internal/wsconfig/lock_profiles_test.go`), so adding new nested fields inside `exec.lock_profiles` triggers a T3 whole-map write refusal for older binaries.
 
 ## Decisions
+
+- **Declared managed-cache consumers (`(10947)=A`, `(10950)=A`, clarified by the lead on 2027-01-01):** Every profile using the same managed root must list its path in `shared_cache_budgets` with a per-profile byte cap. The `.ws-managed-cache` assertion `native-inherited-leases-only` excludes undeclared profiles, detached or breakaway processes, and external consumers. Any such user makes the root ineligible. Acquire shared leases only for declared roots. Jobs without budgets perform no cache discovery. Scanning environment values, `PATH` or `remote_links` could stall admission on unrelated mounts and cannot establish who uses a cache.
 
 - **Admission mode scope (`(10949)=A`, confirmed by lead on 2027-01-01):** `probe` remains advisory-only and is exempt from hard disk refusal so diagnostic inspection works on full hosts. `run` enforces entry, post-queue/pre-sync, and post-sync/pre-launch; `hold` enforces entry and post-queue before `held`, with no sync/payload check. Reject hard-gating probe and exempting hold.
 - **Managed-cache enrollment (`(10950)=A`, confirmed by lead on 2027-01-01):** Document `.ws-managed-cache` as a regular link-free/no-reparse sentinel that is never evicted. Native initialization may create it only for an absent configured root it creates or an empty directory it initializes. Existing nonempty unmarked roots remain unmanaged and are skipped with an explicit operator-opt-in diagnostic naming `.ws-managed-cache`. Reject mandatory manual marking for brand-new/empty roots; never silently enroll a nonempty unmarked directory.
@@ -155,6 +158,15 @@ A source audit of `agents-plugin-tool/internal/wslockremote/` and `agents-plugin
   - Root-only entry `ENOENT` ancestor resolution, backing-mount `ENOENT` refusal without ancestor fallback, malformed-runtime-JSON visible refusal, and unknown valid-object field tolerance.
   - Parity checks per `config-settings-ui.md`: `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, plus `internal/mcp`, `internal/wsi18n`, and `internal/wspackage` Settings/Manifest/i18n tests.
 
+### Result (41920ab7c7) - 2027-01-01
+
+- Added the global, non-portable `exec.lock_profile_disk_guards` scalar, strict writes, forward-compatible reads, daemon reload, tuning and settings parity. All 11 translations live in a separate supplemental file because the existing profile file is within 232 bytes of its limit.
+- Protocol 1 advertises `disk_guard`. A single global snapshot supplies policy and profiles. Run checks entry, pre-sync and pre-launch, hold checks entry and post-queue, and probe keeps advisory access. Older workers warn by default or fail before start when required. Structured refusals distinguish zero from unknown free bytes.
+- Workers report bounded, dated prior sweep failures after start validation. Both retry gates use 15 minutes for unresolved failures and one hour for clean completion. A skipped pass preserves the prior notice. Detached cleanup retains its zero-exit contract and does not hold up the job.
+- Local asset parity, Settings/Manifest, all wsi18n tests, config and frozen v0.57.1 scalar/profile edits, wire tests, worker and prune regressions, targeted race tests, Windows static guards and test-wait ratchet passed with zero diagnostic warnings. Worker tests used local helpers and fake transports. Darwin covers probe preflight only. No remote or live-daemon run.
+- Frontend build and verify passed once. Two repeat Node runs each reported one failure. The first filtered log omitted the test name. The second hit the unchanged whiteboard timer (`wbupdate-virtualstore-perf.test.cjs:391`, 210.878 ms against 200 ms, board-only inputs at lines 5–23). That test passed alone in 73.49 ms.
+- The lead skipped intermediate review only. Cumulative review after Phase 2 will cover both phases and compatibility Row 162.
+
 ### Phase 2: Opt-In Post-Fetch Workspace Cleanup and Confined Shared-Cache Budgets
 
 **Depends on:** Phase 1 landed Result (extends `exec.lock_profile_disk_guards`, protocol-1 `disk_guard` capability/start payloads, and prune diagnostic reporting).
@@ -169,3 +181,11 @@ A source audit of `agents-plugin-tool/internal/wslockremote/` and `agents-plugin
 **Verification:**
 - Integration tests covering `post_fetch_cleanup` default false; successful-acknowledgement cleanup only after transfer join and no active hold/reuse; preservation with diagnostics on failed/cancelled/skipped/absent fetch or missing acknowledgement; queued/active sibling reuse protected under admission lock plus claim; and explicit/promoted ephemeral regression parity.
 - Cover positive cache caps, absent/empty-root native marker enrollment, nonempty unmarked-root preservation with opt-in diagnostics, regular link-free/no-reparse sentinel validation and non-eviction, managed-root ownership admission, rejection of filesystem/workspace/control paths and overlaps, shared-use/exclusive-trim lease safety, busy/unmanaged-root skips with diagnostics, per-root safety-failure isolation with visible notices, and symlink/reparse/identity confinement. Retain full regression parity with `cmd/ws-mcp/lock_remote_prune*_test.go`.
+
+### Result (304abce53f) - 2027-01-02
+
+- Implemented opt-in `post_fetch_cleanup`. A controller confirms a complete retrieval in the `fetch_succeeded` field of `ControlFinish`. The worker checks successful joined `tar_pull` results, claim and payload locks, workspace identity and the live queue across lanes under the admission lock. It quarantines the workspace before releasing the gate for removal. Missing or uncertain retrieval preserves the workspace. Explicit and promoted ephemeral paths keep their existing lifecycle.
+- Implemented opt-in `shared_cache_budgets`. Each profile using a root must declare it. Undeclared, external, detached or breakaway consumers make it ineligible. Admission checks declared paths only, with up to 64 roots. Only newly created or empty roots can acquire the native two-line `.ws-managed-cache` marker automatically. Consumers and transfers hold shared leases. Detached trim takes a nonblocking exclusive lease, checks identities without following links, and skips unsafe roots independently. A sweep scans up to 100,000 entries per root and removes at most 1,024 oldest regular files. Confirmed removals contribute logical bytes to the existing diagnostic. The workspace TTL default remains 168 hours.
+- Documented the operator contract and Row 162, T0/T1 progressive against `v0.57.1`. Updated 11 locales. Package assets, configuration and compatibility tests, i18n, protocol, dashboard invalidation, Windows static guards, wait ratchet, 171 worker regressions and 52 targeted race tests passed locally. Windows and Linux test binaries cross-compiled. Frontend build, type checks, tests and contracts passed on the final run. Zero diagnostic warnings in integrated checks.
+- Local verification used fixtures only. The rsync subcase skipped because local rsync lacks `--protect-args`. Three browser-conditional tests skipped in each of the two frontend runs. No native Windows, live host, SSH or GUI run.
+- Four independent large reviewers recorded clean receipts for `c76c29309745..304abce53f1b` covering both phases and Row 162. Fit noted six optional refactoring and comment improvements. No Critical or Important findings and no escalation.

@@ -25,12 +25,31 @@ type Workspace struct {
 // This handler owns opened, reset, and the successful response half-close.
 // Cancellation resets this channel. A sync guard can also break a frozen
 // transport if the reset itself cannot drain.
-func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err error) {
+func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) error {
+	return w.serveOpen(ctx, ch, req, nil)
+}
+
+// ServeOpenWithResult handles the same transfers as ServeOpen. fetched is true
+// only after a tar_pull archive and its response half-close succeed without a
+// reset or cancellation. A typed missing reply returns false and nil.
+func (w Workspace) ServeOpenWithResult(ctx context.Context, ch *Channel, req Control) (fetched bool, err error) {
+	err = w.serveOpen(ctx, ch, req, &fetched)
+	return
+}
+
+func (w Workspace) serveOpen(ctx context.Context, ch *Channel, req Control, fetched *bool) (err error) {
 	defer func() {
 		if err != nil {
 			ch.Reset(err.Error())
 		} else {
 			err = ch.CloseWrite()
+		}
+		if fetched != nil && *fetched {
+			// CloseWrite does not reject a reset channel, so success needs
+			// the channel's reset state as well as the close result.
+			ch.mu.Lock()
+			*fetched = err == nil && ctx.Err() == nil && ch.reset == nil
+			ch.mu.Unlock()
 		}
 	}()
 	if req.Kind == "tar_pull" {
@@ -182,7 +201,11 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	case "rsync_prepare":
 		return serveRsyncPrepare(ctx, ch, target, rel, workerExcludes, policy)
 	case "tar_pull":
-		return serveTarPull(ctx, ch, root, fetchEntries, codec, tier, req.WantStats)
+		err = serveTarPull(ctx, ch, root, fetchEntries, codec, tier, req.WantStats)
+		if fetched != nil {
+			*fetched = err == nil
+		}
+		return err
 	}
 	return nil
 }

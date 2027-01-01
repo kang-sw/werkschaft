@@ -57,10 +57,7 @@ func waitRemotePruneWorkers() {
 // the goroutine launches) so test shutdown can join it without production
 // ever blocking on prune completion.
 func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Writer) {
-	if info, err := os.Lstat(filepath.Join(s.RemoteRoot, ".ws-prune-last")); err == nil && time.Since(info.ModTime()) < time.Hour {
-		return
-	}
-	startRemotePruneWith(s, lockRoot, diagnostic, func(cmd *exec.Cmd) error {
+	startRemotePruneAt(s, lockRoot, diagnostic, func(cmd *exec.Cmd) error {
 		configureRemotePrune(cmd)
 		if err := cmd.Start(); err != nil {
 			return err
@@ -71,17 +68,32 @@ func startRemotePrune(s wslockremote.Control, lockRoot string, diagnostic io.Wri
 			_ = cmd.Wait()
 		}()
 		return nil
-	})
+	}, time.Now())
+}
+
+// Both production launcher and sweeper use the same clock-controlled retry
+// policy. The injected launcher below remains unconditional for payload and
+// launch-error fixtures.
+func startRemotePruneAt(s wslockremote.Control, lockRoot string, diagnostic io.Writer, launch func(*exec.Cmd) error, now time.Time) {
+	if recent, _ := remotePruneRecent(s.RemoteRoot, now); recent {
+		return
+	}
+	startRemotePruneWith(s, lockRoot, diagnostic, launch)
 }
 
 func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io.Writer, launch func(*exec.Cmd) error) {
 	self, err := os.Executable()
 	if err == nil {
+		var budgets []wslockremote.SharedCacheBudget
+		if s.DiskGuard != nil {
+			budgets = s.DiskGuard.SharedCacheBudgets
+		}
 		raw, e := json.Marshal(remotePrunePayload{
 			Root: s.RemoteRoot, LockRoot: lockRoot, TTLHours: s.PruneTTLHours, MaxBytes: s.PruneMaxBytes,
 			GocacheMaxBytes: s.PruneGocacheMaxBytes, GocacheProtectHours: s.PruneGocacheProtectHours,
 			GuardProcesses: s.GuardProcesses, GuardProcessGlobs: s.GuardProcessGlobs, GuardOverrideFile: s.GuardOverrideFile,
 			MinFreeBytes: s.PruneMinFreeBytes, CacheSubpaths: s.PruneCacheSubpaths, CacheMaxBytes: s.PruneCacheMaxBytes,
+			SharedCacheBudgets: budgets,
 		})
 		if e != nil {
 			err = e
@@ -109,26 +121,14 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 		return 0
 	}
 	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardProcessGlobs: values.GuardProcessGlobs, GuardOverrideFile: values.GuardOverrideFile,
-		MinFreeBytes: values.MinFreeBytes, CacheSubpaths: values.CacheSubpaths, CacheMaxBytes: values.CacheMaxBytes}
-	// A single bounded-size diagnostic is replaced once per sweep, outside all
-	// payload/sync roots; no growing log, and no inherited controller pipe.
-	err := prune(o)
-	if err != nil {
-		text := fmt.Sprintf("%s prune notice: %v\n", time.Now().UTC().Format(time.RFC3339), err)
-		if len(text) > 8000 {
-			text = text[:8000]
-		}
-		if remotePruneSafeRoot(o.Root) == nil {
-			if f, e := os.CreateTemp(o.Root, ".ws-prune-notice-*"); e == nil {
-				path := f.Name()
-				_, writeErr := f.WriteString(text)
-				closeErr := f.Close()
-				if writeErr == nil && closeErr == nil {
-					_ = os.Rename(path, filepath.Join(o.Root, ".ws-prune-notice"))
-				}
-				_ = os.Remove(path)
-			}
-		}
+		MinFreeBytes: values.MinFreeBytes, CacheSubpaths: values.CacheSubpaths, CacheMaxBytes: values.CacheMaxBytes,
+		SharedCacheBudgets: values.SharedCacheBudgets, sharedCachePayloadError: values.sharedCachePayloadError}
+	// The sweep owns publication after acquiring its lock. Capture its inputs
+	// so an earlier failure can be reported without repeating that publication
+	// or replacing a newer sweep's result. Nil may mean a quiet skip.
+	before, snapshotErr := remotePruneResultSnapshot(o.Root)
+	if err := prune(o); err != nil && snapshotErr == nil {
+		_ = remotePublishPruneFailure(o.Root, before, err)
 	}
 	return 0
 }
@@ -144,9 +144,11 @@ type remotePrunePayload struct {
 	GocacheProtectHours int   `json:",omitempty"`
 	// Storage watermark and cache-subpath budget (omitted when disabled, so a
 	// payload from an older worker binary decodes to the disabled defaults).
-	MinFreeBytes  int64    `json:",omitempty"`
-	CacheSubpaths []string `json:",omitempty"`
-	CacheMaxBytes int64    `json:",omitempty"`
+	MinFreeBytes            int64                            `json:",omitempty"`
+	CacheSubpaths           []string                         `json:",omitempty"`
+	CacheMaxBytes           int64                            `json:",omitempty"`
+	SharedCacheBudgets      []wslockremote.SharedCacheBudget `json:",omitempty"`
+	sharedCachePayloadError error
 }
 
 // UnmarshalJSON rejects null or mistyped GuardProcessGlobs values instead of
@@ -155,11 +157,15 @@ func (p *remotePrunePayload) UnmarshalJSON(data []byte) error {
 	type payloadAlias remotePrunePayload
 	aux := struct {
 		*payloadAlias
-		GuardProcessGlobs json.RawMessage `json:"GuardProcessGlobs,omitempty"`
+		GuardProcessGlobs  json.RawMessage `json:"GuardProcessGlobs,omitempty"`
+		SharedCacheBudgets json.RawMessage `json:"SharedCacheBudgets,omitempty"`
 	}{payloadAlias: (*payloadAlias)(p)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
+	// A malformed cache section withdraws its deletion permission, while the
+	// detached sweep still diagnoses it and runs the independent legacy passes.
+	p.SharedCacheBudgets, p.sharedCachePayloadError = remoteDecodePruneSharedCaches(aux.SharedCacheBudgets)
 	if aux.GuardProcessGlobs == nil {
 		p.GuardProcessGlobs = nil
 		return nil

@@ -382,6 +382,7 @@ const (
 
 func init() {
 	RegisterGlobalOnly(wslockremote.ProfilesConfigKey)
+	RegisterGlobalOnly(wslockremote.DiskGuardsConfigKey)
 	// The exec.locked race_group sibling cap is a machine-wide fan-out policy.
 	RegisterGlobalOnly(wsracegroup.ConfigKey)
 	RegisterDefaultScope(wslockremote.SyncExcludesConfigKey, ScopeProject)

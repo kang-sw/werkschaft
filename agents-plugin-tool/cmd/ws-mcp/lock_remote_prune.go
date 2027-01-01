@@ -44,9 +44,13 @@ type remotePruneOptions struct {
 	MinFreeBytes  int64
 	CacheSubpaths []string
 	CacheMaxBytes int64
+	// Explicit managed roots only; their failures never suppress other passes.
+	SharedCacheBudgets      []wslockremote.SharedCacheBudget
+	sharedCachePayloadError error
 	// FreeBytes reports filesystem bytes available to this user at a path;
 	// nil uses remoteAvailableBytes. Deterministic injection for tests.
-	FreeBytes func(string) (int64, error)
+	FreeBytes  func(string) (int64, error)
+	Accounting *remotePruneAccounting
 }
 
 type remotePruneCandidate struct {
@@ -225,7 +229,7 @@ func remotePruneCandidates(o remotePruneOptions, notices *remotePruneNotices) ([
 // live-set refresh and renames; recursive size walks and removal run outside it.
 // A start with omitted fields (including Wave 2a controllers) prunes with 168h/0:
 // the worker owns its disk, independently of controller feature negotiation.
-func remotePrune(o remotePruneOptions) error {
+func remotePrune(o remotePruneOptions) (result error) {
 	if len(o.GuardProcesses) > 0 || len(o.GuardProcessGlobs) > 0 {
 		matched, _, err := checkRemoteGuard(o.Root, o.GuardProcesses, o.GuardProcessGlobs, o.GuardOverrideFile, o.Guard)
 		if err != nil {
@@ -289,19 +293,30 @@ func remotePrune(o remotePruneOptions) error {
 	defer lock.Close()
 	now := o.Now()
 	stamp := filepath.Join(o.Root, ".ws-prune-last")
-	info, err := os.Lstat(stamp)
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("unsafe prune timestamp")
-		}
-		if now.Sub(info.ModTime()) < time.Hour {
-			return nil
-		}
-	} else if !os.IsNotExist(err) {
+	if recent, err := remotePruneRecent(o.Root, now); err != nil {
+		// Timestamp errors are visible but still do not advance the gate.
+		_ = remotePublishPruneNotice(o.Root, remotePruneNotice{Timestamp: now, SweepID: uuid.NewString(), Failure: err.Error()})
 		return err
+	} else if recent {
+		return nil
 	}
+	if o.Accounting == nil {
+		o.Accounting = &remotePruneAccounting{}
+	} else {
+		*o.Accounting = remotePruneAccounting{}
+	}
+	sweepID := uuid.NewString()
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, remotePublishPruneNotice(o.Root, remotePruneNotice{
+				Timestamp: now, SweepID: sweepID, ReclaimedBytes: o.Accounting.ReclaimedBytes, Failure: result.Error(),
+			}))
+		} else if !o.Accounting.Skipped {
+			result = remoteClearPruneNotice(o.Root)
+		}
+	}()
 	// The stamp is a type-5 cross-process gate, not a daemon projection. Failed
-	// sweeps also consume the hour, so repeated failures cannot churn the disk.
+	// sweeps consume a 15m backoff; clean completed sweeps consume one hour.
 	f, err := os.OpenFile(stamp, os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -313,8 +328,9 @@ func remotePrune(o remotePruneOptions) error {
 		return err
 	}
 	goCacheErr := remotePruneGoCache(o, now)
+	sharedCacheErr := remotePruneSharedCaches(o)
 	wsErr := remotePruneWorkspaces(o, now)
-	return errors.Join(goCacheErr, wsErr)
+	return errors.Join(goCacheErr, sharedCacheErr, wsErr)
 }
 
 func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
@@ -330,6 +346,9 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 	admission := flock.New(filepath.Join(o.Root, ".ws-prune-admission.lock"))
 	ok, err := admission.TryLock()
 	if err != nil || !ok {
+		if o.Accounting != nil {
+			o.Accounting.Skipped = true
+		}
 		return err
 	}
 	defer admission.Close()
@@ -635,8 +654,16 @@ func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {
 				errs = append(errs, err)
 				continue
 			}
+			// Quarantine is only planned reclamation. Count bytes only after
+			// successful removal, never a rename, restore, or failed deletion.
+			bytes, sizeErr := remotePruneSize(path)
+			notices.add(sizeErr)
 			if err := o.Remove(path); err != nil {
 				errs = append(errs, err)
+			} else if _, err := os.Lstat(path); os.IsNotExist(err) {
+				o.Accounting.removed(bytes)
+			} else {
+				errs = append(errs, fmt.Errorf("prune removal unconfirmed: %s", path))
 			}
 		}
 	}

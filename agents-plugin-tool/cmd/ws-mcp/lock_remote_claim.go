@@ -53,7 +53,7 @@ const (
 	remotePayloadLockEnv = "WS_LOCK_REMOTE_PAYLOAD_LOCK"
 )
 
-var remotePayloadPrivateEnv = [...]string{remotePayloadRootEnv, remotePayloadCwdEnv, remotePayloadLockEnv}
+var remotePayloadPrivateEnv = [...]string{remotePayloadRootEnv, remotePayloadCwdEnv, remotePayloadLockEnv, remotePayloadSharedCachesEnv}
 
 // ControlNotice texts surfaced through lock_notice / stderr / wake notices.
 const (

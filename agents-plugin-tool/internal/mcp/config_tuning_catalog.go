@@ -239,15 +239,18 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 		Reset:       &tuningWriter{Tool: excludesEntry.ResetTool, FixedArguments: map[string]string{"key": excludesEntry.Key, "reset": "true"}},
 		ValueFields: excludesEntry.ValueFields, Current: currentWorkflowPreference(resolver, sessionKey, excludesEntry.Key),
 	})
-	remoteEntry := registryEntryByKey(wslockremote.ProfilesConfigKey)
-	appendKnob(remoteEntry, tuningKnob{
-		ID: remoteEntry.Key, Kind: "workflow_preference",
-		Description: remoteEntry.ValueFields[0].Description,
-		Writer:      tuningWriter{Tool: remoteEntry.WriterTool, FixedArguments: map[string]string{"key": remoteEntry.Key}},
-		Reset:       &tuningWriter{Tool: remoteEntry.ResetTool, FixedArguments: map[string]string{"key": remoteEntry.Key, "reset": "true"}},
-		ValueFields: remoteEntry.ValueFields,
-		Current:     currentWorkflowPreference(resolver, sessionKey, remoteEntry.Key),
-	})
+	for _, key := range []string{wslockremote.ProfilesConfigKey, wslockremote.DiskGuardsConfigKey} {
+		remoteEntry := registryEntryByKey(key)
+		appendKnob(remoteEntry, tuningKnob{
+			ID: remoteEntry.Key, Kind: "workflow_preference",
+			Description: remoteEntry.ValueFields[0].Description,
+			Writer:      tuningWriter{Tool: remoteEntry.WriterTool, FixedArguments: map[string]string{"key": remoteEntry.Key}},
+			Reset:       &tuningWriter{Tool: remoteEntry.ResetTool, FixedArguments: map[string]string{"key": remoteEntry.Key, "reset": "true"}},
+			ValueFields: remoteEntry.ValueFields,
+			Current:     currentWorkflowPreference(resolver, sessionKey, remoteEntry.Key),
+		})
+	}
+
 	raceEntry := raceGroupMaxSiblingsKey.entry()
 	appendKnob(raceEntry, tuningKnob{
 		ID: raceEntry.Key, Kind: "workflow_preference", Description: raceGroupMaxSiblingsKey.Description,

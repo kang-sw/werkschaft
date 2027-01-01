@@ -43,12 +43,19 @@ func (e remoteWorkerError) Error() string { return e.err.Error() }
 func (e remoteWorkerError) Unwrap() error { return e.err }
 
 func remoteError(c *wslockremote.Conn, code string, err error) {
-	// Keep diagnostic controls below the frame bound even for noisy OS errors.
-	text := err.Error()
-	if len(text) > 8000 {
-		text = text[:8000]
+	control := wslockremote.Control{Type: wslockremote.ControlError, Code: code, Text: err.Error()}
+	var disk remoteDiskGuardError
+	if errors.As(err, &disk) {
+		control = disk.control
 	}
-	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlError, Code: code, Text: text})
+	// Keep diagnostic controls below the frame bound even for noisy OS errors.
+	if len(control.Text) > 8000 {
+		control.Text = control.Text[:8000]
+	}
+	if len(control.Error) > 8000 {
+		control.Error = control.Error[:8000]
+	}
+	_ = c.SendControl(control)
 }
 
 func lockRemoteWorkerMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -165,7 +172,12 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			remoteError(c, "protocol", err)
 			return 1
 		}
-		sendNotice(remoteEntryFreeSpaceNotice(start.RemoteRoot, start.WarnFreeBytes, remoteAvailableBytes))
+		sendNotice(remotePriorPruneNotice(start.RemoteRoot))
+		sendNotice(remoteEntryFreeSpaceNotice(start.RemoteRoot, start.WarnFreeBytes, guard.availableBytes()))
+		if err := checkRemoteDiskGuard(start, "entry", guard.availableBytes()); err != nil {
+			remoteError(c, "disk_guard", err)
+			return 1
+		}
 	}
 	if start.Type == wslockremote.ControlStart {
 		if start.KeepaliveSec > 0 {
@@ -184,7 +196,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	if start.Type == wslockremote.ControlStart && start.Mode == wslockremote.ModeProbe {
-		return runRemoteProbe(ctx, c, start, remoteProbeDeps{DeadlineClock: clock, Guard: guard, SkipPreflightGuard: true})
+		return runRemoteProbe(ctx, c, start, remoteProbeDeps{DeadlineClock: clock, Guard: guard, SkipPreflightGuard: true, LockRoot: root})
 	}
 	if root == "" {
 		root, err = wslock.Root()
@@ -309,7 +321,25 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	}
 	go pump(outReader, wslockremote.ChanStdout)
 	go pump(errReader, wslockremote.ChanStderr)
+	var failure error
+	checkDisk := func(stage string) error {
+		err := checkRemoteDiskGuard(start, stage, guard.availableBytes())
+		if err != nil && failure == nil {
+			// Keep the admission refusal even if watchdog/fence cleanup also fails.
+			failure = err
+		}
+		return err
+	}
+	var caches *remoteSharedCacheSet
+	var cachePayloadEnv string
+	defer func() {
+		if err := caches.Release(); err != nil {
+			fmt.Fprintf(stderr, "shared cache release notice: %v\n", err)
+		}
+	}()
 	session := newRemoteRun(ctx, c, start, work, cancel, root)
+	var postFetchWorkspace remotePostFetchWorkspace
+	var postFetchCaptureErr error
 	session.preSyncCheck = func() error {
 		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guard)
 		sendNotice(notice)
@@ -322,7 +352,28 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			_ = c.SendControl(guardNoticeControl(wslock.GuardReasonBlocked, matched))
 			return remoteGuardBlockedError{process: matched}
 		}
+		if err := checkDisk("post-queue"); err != nil {
+			return err
+		}
+		var cacheErr error
+		caches, cacheErr = acquireRemoteSharedCaches(start, root, true, sendNotice)
+		if cacheErr != nil {
+			return remoteWorkerError{"shared_cache", cacheErr}
+		}
+		session.mu.Lock()
+		breakaway := session.jobBreakaway || start.JobBreakaway
+		session.mu.Unlock()
+		if err := caches.CheckBreakaway(breakaway); err != nil {
+			return remoteWorkerError{"shared_cache", err}
+		}
+		cachePayloadEnv, cacheErr = caches.PayloadEnv(start.RemoteRoot, root)
+		if cacheErr != nil {
+			return remoteWorkerError{"shared_cache", cacheErr}
+		}
 		return nil
+	}
+	session.postSyncCheck = func() error {
+		return checkDisk("post-sync")
 	}
 	session.claimWorkspace = func() error {
 		// Hold and probe return above; explicit ephemeral never touches claims.
@@ -335,6 +386,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		var notice string
 		claim, notice = acquireRemoteWorkspaceClaim(start, breakaway)
 		if notice == "" {
+			if remotePostFetchEnabled(start) {
+				postFetchWorkspace, postFetchCaptureErr = captureRemotePostFetchWorkspace(start, work, claim)
+			}
 			return nil
 		}
 		promoted := start
@@ -359,6 +413,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			cwd = filepath.Join(work, filepath.FromSlash(start.Cwd))
 		}
 		env := remoteEnv(os.Environ(), start.Env, start.RemoteRoot, common, work)
+		if err := caches.Recheck(); err != nil {
+			return err
+		}
 		if err := setupRemoteLinks(work, start.RemoteLinks); err != nil {
 			return err
 		}
@@ -370,7 +427,6 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	defer session.close()
 	opts := lockControllerOptions{DisableLaneFallback: !wslockremote.HasFeature(start.Features, wslockremote.FeatureLaneFallback), MaxCPUCount: start.MaxCPUCount, Workspace: remoteWorkspaceIdentity(start), Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Owner: start.Owner, Exclusive: start.Exclusive, JobBreakaway: start.JobBreakaway, LockRoot: root, ProfileFile: profile, Executable: self,
 		clock: clock, Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
-	var failure error
 	hooks := session.hooks()
 	hooks.RetainResult = wslockremote.HasFeature(start.Features, wslockremote.FeatureResultRetained)
 	var retainedCause error
@@ -378,6 +434,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	hooks.StartPayload = func(p *wslock.StartGatePayload) {
 		if p.Env == nil {
 			p.Env = make(map[string]string)
+		}
+		if cachePayloadEnv != "" {
+			p.Env[remotePayloadSharedCachesEnv] = cachePayloadEnv
 		}
 		if promotedWork != "" {
 			cwd := promotedWork
@@ -452,6 +511,19 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	code := runLockControllerCore(ctx, opts, nil, hooks)
+	if remotePostFetchEnabled(start) && start.SyncMode != wslockremote.SyncModeEphemeral && promotedWork == "" {
+		preserve := errors.Join(postFetchCaptureErr, session.postFetchPreserveReason(failure, retainedCause))
+		if preserve == nil {
+			preserve = cleanupRemotePostFetch(ctx, start, root, claim, postFetchWorkspace, remotePostFetchDeps{
+				Check: func() error { return session.postFetchPreserveReason(failure, retainedCause) },
+			})
+		}
+		if preserve != nil {
+			text := "post-fetch cleanup preserved workspace: " + preserve.Error()
+			sendNotice(text)
+			fmt.Fprintln(stderr, text)
+		}
+	}
 	if failure != nil {
 		name := remoteLockCode(failure)
 		var typed remoteWorkerError
@@ -563,6 +635,16 @@ func lockRemotePayloadMain(argv []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		defer claim.Close()
 	}
+	caches, cacheErr := remoteSharedCachePayloadLeases(os.Getenv(remotePayloadSharedCachesEnv))
+	if cacheErr != nil {
+		fmt.Fprintln(stderr, cacheErr)
+		return 126
+	}
+	defer func() {
+		if err := caches.Release(); err != nil {
+			fmt.Fprintf(stderr, "shared cache release notice: %v\n", err)
+		}
+	}()
 	if err := remotePayloadCwd(root, cwd); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 126
@@ -573,6 +655,7 @@ func lockRemotePayloadMain(argv []string, stdin io.Reader, stdout, stderr io.Wri
 	if claim != nil {
 		remotePayloadInheritClaim(cmd, claim)
 	}
+	remoteSharedCacheInherit(cmd, caches.leases)
 	err := cmd.Run()
 	if err == nil {
 		return 0
