@@ -238,12 +238,14 @@
     return topicOrderSeq(n) === null || topicMark(n) === mark;
   }
   // order weaves the cards in list into base, the board's own nodes in
-  // order, by the placement rule; at reads a node's topicAt.
+  // order, by the placement rule; at reads a node's topicAt. Nodes that are no
+  // element (the markup's whitespace) keep their place and count for nothing.
   function order(base, list, at) {
     var pins = list.filter(function (c) { return docked(c); }).sort(function (a, b) { return a.pinned - b.pinned; });
     var flow = list.filter(function (c) { return !docked(c); }).sort(function (a, b) { return b.at - a.at || rank(a) - rank(b); });
     var out = pins.map(function (c) { return c.el; }), i = 0, counts = {};
     base.forEach(function (n) {
+      if (n.nodeType !== 1) { out.push(n); return; }
       var t = at(n), time = t === null ? -1 : t, r = counts[time] || 0;
       counts[time] = r + 1;
       // rank is an independent snapshot within a tied timestamp (or the

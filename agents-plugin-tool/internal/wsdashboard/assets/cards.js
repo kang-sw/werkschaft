@@ -57,8 +57,10 @@
   // page; a page's dot: below what that page holds; the narrow view's home
   // dot: undocks), onto a pane of the page shown it docks at that pane's
   // zone (an edge splits the pane; the center, offered to a docked pane
-  // only, swaps the two), into the board's open flow it undocks and stands
-  // where it was dropped (a time between its new neighbours'). A topic moved by
+  // only, swaps the two), into the board's open flow a docked one undocks as
+  // its unpin button does, wherever it is dropped, and one already in the
+  // flow stays put. WsCards.move stands a card or a topic between two
+  // neighbours (a time between theirs). A topic so moved by
   // hand keeps that time through ordinary updates, until the topic itself
   // closes, reopens, gets its first durable entry or leaves the board; a closed
   // topic stands only in the closed section or the gallery. A docked topic

@@ -233,6 +233,14 @@ exports.placement = async ({page, update, section, idle}) => {
   await pin('T05', false);
   assert.deepEqual(await orderOf(page), order, 'the pin button seats it the same way');
 
+  // A move downward, below the last open topic, lands there and stays.
+  assert.equal(await section(order.at(-1)).evaluate(n => n.classList.contains('closed')), false);
+  await move('T07', order.at(-1), null);
+  const lowered = [...without(order, 'T07'), 'T07'];
+  assert.deepEqual(await orderOf(page), lowered, 'a downward hand move lands below the last open topic');
+  assert.deepEqual((await update('T07', 'log')).order, order);
+  assert.deepEqual(await orderOf(page), lowered, 'an ordinary edit keeps the downward move');
+
   // Ordinary updates keep a hand move; a close ends it.
   await move('T07', null, 'NEW');
   const moved = ['T07', ...without(order, 'T07')];

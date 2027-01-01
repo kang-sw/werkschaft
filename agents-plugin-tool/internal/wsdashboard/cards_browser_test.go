@@ -48,7 +48,8 @@ function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(wan
 // A node is a name; a topic "T<time>" is open since then, "X..." is
 // closed or a control. A card "C..." carries its record.
 function at(n) { return n.name.charAt(0) === "T" ? +n.name.slice(1) : null; }
-function N(name) { this.name = name; this.parentNode = null; }
+// "W..." is a text node (the board's markup whitespace), anything else an element.
+function N(name) { this.name = name; this.parentNode = null; this.nodeType = name.charAt(0) === "W" ? 3 : 1; }
 function El() { this.kids = []; this.moves = []; }
 El.prototype = {
   get firstChild() { return this.kids[0] || null; },
@@ -87,6 +88,15 @@ check("a snapshot can sit between equal-time topics", names(order(nodes("T60 T40
 // the first topic no newer than it, and no topic passes another.
 check("a card never reorders topics with skewed times", names(order(nodes("T20 T60 T40 Xclosed"), [card("Cs", 50), card("Cn", 70), card("Co", 10)], at)),
   ["Cn", "Cs", "T20", "T60", "T40", "Co", "Xclosed"]);
+// Whitespace between the board's elements is not a place in the order: it
+// neither ends the open flow nor takes a tie rank, and it keeps its place.
+check("whitespace does not flush older cards ahead of open topics",
+  names(order(nodes("W0 T60 W1 T40 W2 T10 W3 Xclosed W4"), [card("Cm", 5), card("Cn", 20)], at)),
+  ["W0", "T60", "W1", "T40", "W2", "Cn", "T10", "W3", "Cm", "Xclosed", "W4"]);
+var spaced = card("Ctie", 40); spaced.rank = 0.5;
+check("whitespace takes no tie rank", names(order(nodes("T40 W1 T40 W2 T10"), [spaced], at)), ["T40", "W1", "Ctie", "T40", "W2", "T10"]);
+var spacedTail = card("Ctail", -1); spacedTail.rank = 0.5;
+check("whitespace takes no closed-tail rank", names(order(nodes("W0 T40 W1 Xone W2 Xtwo"), [spacedTail], at)), ["W0", "T40", "W1", "Xone", "W2", "Ctail", "Xtwo"]);
 var tail = card("Ctail", -1); tail.rank = 0.5;
 check("a snapshot can sit between closed topics", names(order(nodes("T40 Xone Xtwo Xreply"), [tail], at)), ["T40", "Xone", "Ctail", "Xtwo", "Xreply"]);
 
