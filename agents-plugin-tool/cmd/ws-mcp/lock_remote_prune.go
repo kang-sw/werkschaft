@@ -44,6 +44,9 @@ type remotePruneOptions struct {
 	MinFreeBytes  int64
 	CacheSubpaths []string
 	CacheMaxBytes int64
+	// Explicit managed roots only; their failures never suppress other passes.
+	SharedCacheBudgets      []wslockremote.SharedCacheBudget
+	sharedCachePayloadError error
 	// FreeBytes reports filesystem bytes available to this user at a path;
 	// nil uses remoteAvailableBytes. Deterministic injection for tests.
 	FreeBytes  func(string) (int64, error)
@@ -325,8 +328,9 @@ func remotePrune(o remotePruneOptions) (result error) {
 		return err
 	}
 	goCacheErr := remotePruneGoCache(o, now)
+	sharedCacheErr := remotePruneSharedCaches(o)
 	wsErr := remotePruneWorkspaces(o, now)
-	return errors.Join(goCacheErr, wsErr)
+	return errors.Join(goCacheErr, sharedCacheErr, wsErr)
 }
 
 func remotePruneWorkspaces(o remotePruneOptions, now time.Time) (result error) {

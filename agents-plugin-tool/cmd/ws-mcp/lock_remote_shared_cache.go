@@ -181,8 +181,8 @@ func (l *remoteSharedCacheLease) Release() error {
 // CheckRemoval authorizes only a scanned strict descendant under an exclusive
 // lease. Call immediately before EACH removal and stop that root on failure.
 // The caller still owns candidate selection, budgeting and removal; root and
-// sentinel removal are never authorized. The subtree check is bounded and
-// streaming, protecting nested markers even from a recursive RemoveAll caller.
+// sentinel removal are never authorized. Only individual regular files may be
+// unlinked: authorizing a directory would allow unsafe recursive removal.
 func (l *remoteSharedCacheLease) CheckRemoval(path string, want remotePruneFileID) error {
 	if l == nil || !l.exclusive {
 		return errors.New("exclusive cache trim lease required")
@@ -198,9 +198,12 @@ func (l *remoteSharedCacheLease) CheckRemoval(path string, want remotePruneFileI
 	}
 	cur := l.root
 	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) >= remoteSharedCacheMaxDepth {
+		return fail(errors.New("cache removal ancestry too deep"))
+	}
 	for i, part := range parts {
-		if strings.EqualFold(part, remoteSharedCacheMarker) {
-			return fail(errors.New("managed-cache marker is never removable"))
+		if remoteSharedCacheProtectedName(part) {
+			return fail(errors.New("managed-cache marker, control and lock paths are never removable"))
 		}
 		cur = filepath.Join(cur, part)
 		info, err := os.Lstat(cur)
@@ -210,17 +213,22 @@ func (l *remoteSharedCacheLease) CheckRemoval(path string, want remotePruneFileI
 		if info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(cur, info) {
 			return fail(fmt.Errorf("unsafe removal ancestry %q", cur))
 		}
+		if err := remoteSharedCacheAncestorOwner(cur, info); err != nil {
+			return fail(err)
+		}
 		if i < len(parts)-1 {
 			if !info.IsDir() {
 				return fail(fmt.Errorf("non-directory removal ancestor %q", cur))
 			}
+			if err := remoteSharedCacheNoNestedMarker(cur); err != nil {
+				return fail(err)
+			}
 		} else {
+			if !info.Mode().IsRegular() {
+				return fail(fmt.Errorf("only regular cache files are removable: %q", cur))
+			}
 			if !remotePruneSameIdentity(cur, info, want) {
 				return fail(fmt.Errorf("candidate identity changed: %q", cur))
-			}
-			remaining := 100000
-			if err := remoteSharedCacheRemovalTree(cur, info, 0, &remaining); err != nil {
-				return fail(err)
 			}
 		}
 	}
@@ -234,43 +242,22 @@ func (l *remoteSharedCacheLease) CheckRemoval(path string, want remotePruneFileI
 	return l.Recheck()
 }
 
-func remoteSharedCacheRemovalTree(path string, info os.FileInfo, depth int, remaining *int) error {
-	*remaining--
-	if *remaining < 0 || depth >= remoteSharedCacheMaxDepth {
-		return errors.New("cache removal safety scan limit exceeded")
+func remoteSharedCacheProtectedName(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasPrefix(name, ".ws-") || name == ".ws" || name == ".werkschaft" ||
+		strings.HasPrefix(name, "ws@") || name == "lock" || name == "locks" || name == "lockfile" ||
+		strings.HasSuffix(name, ".lock") || strings.HasSuffix(name, ".lck")
+}
+
+func remoteSharedCacheNoNestedMarker(dir string) error {
+	_, err := os.Lstat(filepath.Join(dir, remoteSharedCacheMarker))
+	if err == nil {
+		return fmt.Errorf("nested managed-cache marker: %q", dir)
 	}
-	if strings.EqualFold(filepath.Base(path), remoteSharedCacheMarker) ||
-		info.Mode()&os.ModeSymlink != 0 || wslockremote.IsReparsePoint(path, info) {
-		return fmt.Errorf("protected marker/link in removal subtree: %q", path)
-	}
-	if !info.IsDir() {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("non-regular cache entry: %q", path)
-		}
-		return nil
-	}
-	dir, err := remoteSharedCacheOpenDir(path)
-	if err != nil {
+	if !os.IsNotExist(err) {
 		return err
 	}
-	defer dir.Close()
-	if err := remoteSharedCacheMatchPath(dir, path, true); err != nil {
-		return err
-	}
-	for {
-		entries, err := dir.Readdir(64)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		for _, entry := range entries {
-			if err := remoteSharedCacheRemovalTree(filepath.Join(path, entry.Name()), entry, depth+1, remaining); err != nil {
-				return err
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-	}
+	return nil
 }
 
 // acquireRemoteSharedCacheTrim never creates/enrolls a root and never waits for
