@@ -1006,6 +1006,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
       const wasCollapsed = t13Before.hasAttribute('data-wb-virtual');
       const wasNear = window.WsBoardVirtual.isNear(t13Before);
       const wasVisible = window.WsBoardAnchor.captureOrder().has('topic-13');
+      const heightBefore = t13Before.style.minHeight;
       // Swap while scrubbing: t13 is collapsed AND near -> virtualStashUpdate returns false -> non-stashed branch!
       window.__p4SwapBoard('h-nonstash', html);
       const t13After = document.getElementById('topic-13');
@@ -1013,6 +1014,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
         wasCollapsed,
         wasNear,
         wasVisible,
+        heightBefore,
         keptNode: t13After === t13Before,
         heldHeight: t13After.style.minHeight,
         collapsedAfter: t13After.hasAttribute('data-wb-virtual'),
@@ -1030,6 +1032,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
     // A still-visible section is morphed in place (boardOrderMorph), so the
     // state taken from its collapsed body must reach the retained node.
     assert.equal(nonStashedCheck.wasVisible, true, '(b) topic-13 was still visible while collapsed');
+    assert.notEqual(nonStashedCheck.heightBefore, '', '(b) collapsed topic-13 held its height before the update');
     assert.equal(nonStashedCheck.keptNode, true, '(b) visible section kept its node');
     assert.equal(nonStashedCheck.collapsedAfter, false, '(b) no stale data-wb-virtual on the retained node');
     assert.equal(nonStashedCheck.heldHeight, '', '(b) no stale collapsed height on the retained node');
