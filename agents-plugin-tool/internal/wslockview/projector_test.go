@@ -2,6 +2,7 @@ package wslockview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -191,6 +192,193 @@ func TestHeldLaneSteadyStateNoOpensOrReads(t *testing.T) {
 	}
 	if _, err = p.State(); err != os.ErrClosed {
 		t.Fatal(err)
+	}
+}
+
+type countingCloseObserver struct {
+	observer
+	closes   int
+	closeErr error
+}
+
+func (o *countingCloseObserver) Close() error {
+	o.closes++
+	return errors.Join(o.observer.Close(), o.closeErr)
+}
+
+func TestRemovedLaneObserverEvictionAndRecreation(t *testing.T) {
+	p, f := fixture(t)
+	removed := &countingCloseObserver{observer: f}
+	p.lanes["build"] = removed
+	if err := os.Mkdir(filepath.Join(p.root, "retained"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	retained := p.lanes["retained"].(*wslock.Lock)
+	before := retained.CountFileIO()
+	if err := os.Remove(filepath.Join(p.root, "build")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := p.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.lanes["build"] != nil || removed.closes != 1 {
+		t.Fatalf("obsolete observer retained or closed repeatedly: cached=%v closes=%d", p.lanes["build"], removed.closes)
+	}
+	if after := retained.CountFileIO(); p.lanes["retained"] != retained || after.Opens != before.Opens || after.Reads != before.Reads {
+		t.Fatalf("retained observer reopened or reread: before=%+v after=%+v", before, after)
+	}
+	if err := os.Mkdir(filepath.Join(p.root, "build"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	fresh, ok := p.lanes["build"].(*wslock.Lock)
+	if !ok {
+		t.Fatalf("recreated lane did not open a fresh observer: %T", p.lanes["build"])
+	}
+	if _, err := fresh.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	recreated := &countingCloseObserver{observer: fresh}
+	p.lanes["build"] = recreated
+	for i := 0; i < 2; i++ {
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed.closes != 1 || recreated.closes != 1 {
+		t.Fatalf("close ownership: removed=%d recreated=%d", removed.closes, recreated.closes)
+	}
+}
+
+func TestRemovedLaneObserverListingFailurePreservesObservers(t *testing.T) {
+	for _, failure := range []string{"seek", "read-dir"} {
+		t.Run(failure, func(t *testing.T) {
+			p, f := fixture(t)
+			cached := &countingCloseObserver{observer: f}
+			p.lanes["build"] = cached
+			if err := p.Refresh(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(p.root, "build")); err != nil {
+				t.Fatal(err)
+			}
+			// A regular file permits Seek but rejects ReadDir on every platform.
+			bad, err := os.CreateTemp(t.TempDir(), "listing")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = bad.Close() })
+			if failure == "seek" {
+				if err := bad.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original := p.directory
+			p.directory = bad
+			t.Cleanup(func() { p.directory = original })
+			listings := p.rootListings
+			if err := p.Refresh(); err == nil {
+				t.Fatal("failed listing returned success")
+			}
+			if failure == "read-dir" && p.rootListings != listings+1 {
+				t.Fatal("fixture did not reach ReadDir")
+			}
+			if p.lanes["build"] != cached || cached.closes != 0 {
+				t.Fatalf("failed listing evicted observer: cached=%v closes=%d", p.lanes["build"], cached.closes)
+			}
+			p.directory = original
+			if err := p.Refresh(); err != nil {
+				t.Fatal(err)
+			}
+			if p.lanes["build"] != nil || cached.closes != 1 {
+				t.Fatal("authoritative retry did not clean up observer")
+			}
+		})
+	}
+}
+
+func TestRemovedLaneObserverCloseErrorsPreserveHealthyProjection(t *testing.T) {
+	p, f := fixture(t)
+	f.attempts = []wslock.Attempt{
+		{ID: "holder", Phase: "held", Liveness: wslock.Alive},
+		{ID: "waiter", Phase: "waiting", Liveness: wslock.Alive, Position: 1},
+	}
+	obsolete := []*countingCloseObserver{}
+	for _, name := range []string{"old-a", "old-b"} {
+		if err := os.Mkdir(filepath.Join(p.root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		o := &countingCloseObserver{observer: &fakeObserver{attempts: []wslock.Attempt{{ID: name, Phase: "held", Liveness: wslock.Alive}}}}
+		p.lanes[name] = o
+		obsolete = append(obsolete, o)
+	}
+	obsolete[0].closeErr = errors.New("cleanup failed")
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	rev, hudRev := p.Revision(), p.HUDLockRevision()
+	for _, name := range []string{"old-a", "old-b"} {
+		if err := os.Remove(filepath.Join(p.root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Refresh(); err != nil || p.lastErr != nil {
+		t.Fatalf("cleanup poisoned refresh: err=%v lastErr=%v", err, p.lastErr)
+	}
+	for _, o := range obsolete {
+		if o.closes != 1 {
+			t.Fatalf("obsolete observer close count=%d", o.closes)
+		}
+	}
+	if len(p.lanes) != 1 || p.lanes["build"] != f || len(p.state.Lanes) != 1 || p.state.Lanes[0].Name != "build" || p.Revision() != rev+1 {
+		t.Fatalf("healthy projection not committed: %+v", p.state)
+	}
+	hudChangesDomains(t, p, hudRev, "old-a", "old-b")
+	hosts := p.CachedLockHosts([]string{"remote"}, p.now)
+	if !hosts[0].Fresh || hosts[0].Running != 1 || hosts[0].Waiting != 1 {
+		t.Fatalf("healthy host observation unavailable: %+v", hosts)
+	}
+	if q := p.CachedLockQueue("", "build", "waiter"); q.State != "queued" || !q.ObservedWaiting || q.Position != 1 {
+		t.Fatalf("healthy queue observation unavailable: %+v", q)
+	}
+	if err := p.Refresh(); err != nil || p.Revision() != rev+1 {
+		t.Fatalf("unchanged refresh changed revision: %v", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range obsolete {
+		if o.closes != 1 {
+			t.Fatal("Projector.Close retried detached observer")
+		}
+	}
+}
+
+func TestRemovedLaneObserverSweepPrecedesSnapshotFailure(t *testing.T) {
+	p, f := fixture(t)
+	removed := &countingCloseObserver{observer: &fakeObserver{}}
+	p.lanes["obsolete"] = removed
+	failure := errors.New("retained snapshot failed")
+	retained := &hudChangesFailObserver{fakeObserver: *f, err: failure}
+	p.lanes["build"] = retained
+	if err := p.Refresh(); !errors.Is(err, failure) || !errors.Is(p.lastErr, failure) {
+		t.Fatalf("retained snapshot failure lost: err=%v lastErr=%v", err, p.lastErr)
+	}
+	if p.lanes["obsolete"] != nil || removed.closes != 1 || p.lanes["build"] != retained {
+		t.Fatalf("snapshot failure bypassed sweep: lanes=%v closes=%d", p.lanes, removed.closes)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if removed.closes != 1 {
+		t.Fatal("Projector.Close retried detached observer")
 	}
 }
 
