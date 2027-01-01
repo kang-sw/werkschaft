@@ -1,74 +1,78 @@
-/* Proposed delta: title list fanning left from the board dial.
-   It is a child of #bdial and a sibling of .d-board-dial-mask, so the mask never clips it
-   and #bdial:hover covers it. right:100% keeps zero gap to the dot rail. */
+/* Proposed delta: a ghost title legend left of the board dial, one row per visible dot.
+   It is a read-only HUD: nothing in it takes pointer events, so only the dot strip opens or keeps
+   it, and clicks and wheel pass through to the board. It never scrolls. */
 .d-bdial-fly {
-  --band: 280px; --fade: 70px; --row: 32px; --list-max: min(620px, calc(100vh - 130px));
-  position: absolute; right: 100%; top: 50%; transform: translateY(-50%);
+  --band: 250px; --fade: 90px; --amb: .46; --size: 10.5px;
+  position: absolute; right: 100%; top: -46px; bottom: -46px;
   width: min(calc(var(--band) + var(--fade)), calc(100vw - 48px));
-  display: flex; flex-direction: column; align-items: flex-end;
-  pointer-events: none; cursor: default; touch-action: pan-y; isolation: isolate;
-  visibility: hidden; opacity: 0;
-  transition: opacity .14s ease .12s, visibility 0s linear .26s; /* .12s close grace */
+  overflow: hidden; isolation: isolate; visibility: hidden; opacity: 0;
+  transition: opacity .1s ease, visibility 0s linear .1s;
 }
-.d-board-dial:is(:hover, :has(:focus-visible), [data-pin], [data-scrub]):not([data-dismissed]) > .d-bdial-fly {
-  visibility: visible; opacity: 1; transition: opacity .14s ease, visibility 0s;
-}
-/* decorative surface only: never takes pointer events */
-.d-bdial-fly::before { content: ""; position: absolute; inset: -22px -2px -22px 0; z-index: -1; pointer-events: none; }
-.d-bdial-scroll, .d-bdial-more { width: var(--band); max-width: 100%; pointer-events: auto; }
-.d-bdial-scroll { position: relative; max-height: var(--list-max); overflow-y: auto; overscroll-behavior: contain; padding: 0 4px 0 0; }
-.d-bdial-row { position: relative; display: flex; align-items: center; gap: 7px; width: 100%; height: var(--row); padding: 0 8px 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--wb-fg); font: 600 12px/1.25 var(--wb-sans); text-align: left; cursor: pointer; outline: none; }
-.d-bdial-row:hover { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
-.d-bdial-row:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
-.d-bdial-row[aria-current="true"] { background: color-mix(in srgb, var(--wb-primary) 15%, transparent); color: var(--wb-primary); font-weight: 750; }
-.d-bdial-row[aria-current="true"]::before { content: ""; position: absolute; left: 2px; top: 22%; bottom: 22%; width: 3px; border-radius: 99px; background: var(--wb-primary); }
-.d-bdial-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.d-bdial-row[data-closed] { color: var(--wb-muted-fg); font-weight: 500; }
-.d-bdial-row[data-closed] :is(.d-bdial-state, .d-bdial-tag) { opacity: .7; }
-.d-bdial-row[data-closed][aria-current="true"] { color: var(--wb-primary); }
-.d-bdial-state { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--st, var(--wb-muted-fg)); }
-.d-bdial-state[data-state="implementing"] { --st: light-dark(#2457c5, #8db8ff); }
-.d-bdial-state[data-state="researching"] { --st: light-dark(#7544ac, #c6a5f7); }
-.d-bdial-state[data-state="discussing"] { --st: light-dark(#a64f08, #ffb36b); }
-.d-bdial-state[data-state="awaiting-confirmation"] { --st: light-dark(#1d7348, #7fd6a8); }
-.d-bdial-state[data-state="card"] { --st: var(--wb-primary); border-radius: 2px; }
-.d-bdial-state[data-state="closed"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg); }
-.d-bdial-tag { flex: none; padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; background: var(--wb-wash); color: var(--wb-muted-fg); }
-.d-bdial-tag.ask { background: color-mix(in srgb, var(--wb-warn) 22%, transparent); color: var(--wb-warn-ink); }
-.d-bdial-more { padding: 5px 12px 0; color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; }
-.d-bdial-group { height: 18px; padding: 4px 8px 0 11px; font-size: 9.5px; font-weight: 700; letter-spacing: .04em; color: var(--wb-muted-fg); }
-/* the single-item tooltip stays off while the full list is up */
-/* (keyboard-focus case is handled in dial.js: :has() cannot nest) */
-:root:has(.d-board-dial:is(:hover, [data-pin], [data-scrub]):not([data-dismissed])) .d-board-dial-tip { display: none; }
+.d-bdial-fly, .d-bdial-fly * { pointer-events: none; cursor: default; -webkit-user-select: none; user-select: none; }
+.d-board-dial[data-open] > .d-bdial-fly { visibility: visible; opacity: 1; transition: opacity .1s ease, visibility 0s; }
+:root[data-theme="dark"] .d-bdial-fly { --amb: .42; }
 
-/* A: edge-fade veil. No box, no border. Opaque enough across the 280px band, clear by ~350px. */
-[data-option="a"] .d-bdial-fly::before {
-  background: linear-gradient(to left, color-mix(in srgb, var(--wb-bg) 96%, transparent) 0, color-mix(in srgb, var(--wb-bg) 93%, transparent) 200px, color-mix(in srgb, var(--wb-bg) 86%, transparent) 280px, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 22px, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+.d-bdial-mist, .d-bdial-spot { position: absolute; right: 0; z-index: -1; }
+.d-bdial-mist {
+  left: 0; top: calc(50% - var(--h) / 2 - 40px); height: calc(var(--h) + 80px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 34px, #000 calc(100% - 34px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 34px, #000 calc(100% - 34px), transparent);
 }
-[data-option="a"] .d-bdial-tag:not(.ask) { background: transparent; padding: 0 2px; font-weight: 600; }
+.d-bdial-spot { display: none; }
+.d-bdial-labels { position: absolute; inset: 0; overflow: hidden; }
+.d-bdial-row {
+  position: absolute; right: 0; width: var(--band); max-width: 100%; height: var(--s);
+  display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding: 0 13px 0 0;
+  color: var(--wb-fg); font: 500 var(--size)/1.1 var(--wb-sans); white-space: nowrap; opacity: var(--amb);
+  text-shadow: 0 0 3px var(--wb-bg), 0 0 3px var(--wb-bg), 0 0 7px var(--wb-bg);
+  transition: opacity .08s ease;
+}
+.d-bdial-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.d-bdial-meta { flex: none; font-size: 9.5px; color: var(--wb-muted-fg); }
+.d-bdial-meta:empty { display: none; }
+.d-bdial-row[data-closed] .d-bdial-title { font-style: italic; }
+.d-bdial-row[aria-current="true"] { color: var(--wb-primary); font-weight: 700; opacity: .82; }
+.d-bdial-row.hov { opacity: .97; font-weight: 700; }
+/* hairline pointing at the dot */
+.d-bdial-row.hov::after { content: ""; position: absolute; right: 0; top: 50%; width: 10px; height: 1px; background: var(--wb-primary); }
+.d-bdial-cue { position: absolute; right: 13px; color: var(--wb-muted-fg); font: 600 9.5px/11px var(--wb-sans); opacity: .75; white-space: nowrap; text-shadow: 0 0 3px var(--wb-bg), 0 0 6px var(--wb-bg); }
+.d-bdial-cue.up { bottom: calc(50% + var(--h) / 2 + 3px); }
+.d-bdial-cue.down { top: calc(50% + var(--h) / 2 + 3px); }
+.d-bdial-cue.more { top: calc(50% + var(--h) / 2 + 17px); }
 
-/* B: frosted glass wing. */
-[data-option="b"] .d-bdial-fly { --band: 310px; --fade: 56px; }
-[data-option="b"] .d-bdial-fly::before {
-  inset: -18px -2px -18px 20px;
-  background: linear-gradient(to left, color-mix(in srgb, var(--wb-card) 55%, var(--hud-glass)), var(--hud-glass));
-  -webkit-backdrop-filter: blur(14px) saturate(1.15); backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 44px), linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 18px), transparent);
-  -webkit-mask-composite: source-in;
-  mask-image: linear-gradient(to right, transparent, #000 44px), linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 18px), transparent);
-  mask-composite: intersect;
-}
-[data-option="b"] .d-bdial-row:hover { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
-[data-option="b"] .d-bdial-row[aria-current="true"] { background: color-mix(in srgb, var(--wb-primary) 22%, transparent); }
+/* open dot strip: every dot of the window is shown as an icon at the legend's pitch */
+.d-board-dial[data-open] .d-board-dial-mask { inset: 0; -webkit-mask-image: none; mask-image: none; }
+.d-board-dial[data-open] .d-board-dial-dot { color: var(--wb-muted-fg); opacity: .7; }
+.d-board-dial[data-open] .d-board-dial-dot .d-board-dial-ic { display: inline-flex; transform: scale(.84); }
+.d-board-dial[data-open] .d-board-dial-dot .d-board-dial-tick { display: none; }
+.d-board-dial[data-open] .d-board-dial-dot[data-closed="1"] { opacity: .45; }
+.d-board-dial[data-open] .d-board-dial-dot[data-vtier="0"] { color: var(--wb-primary); opacity: 1; }
+.d-board-dial[data-open] .d-board-dial-dot.hov { opacity: 1 !important; color: var(--wb-fg); }
+.d-board-dial[data-open] .d-board-dial-dot.hov[data-vtier="0"] { color: var(--wb-primary); }
+.d-board-dial[data-open] .d-board-dial-dot.hov .d-board-dial-ic { transform: scale(1.08); }
+.d-board-dial[data-open] .d-board-dial-reticle::before { top: 0; bottom: 0; }
+:root:has(.d-board-dial[data-open]) .d-board-dial-tip { display: none; }
 
-/* C: ultra-compact adaptive rail. */
-[data-option="c"] .d-bdial-fly { --band: 264px; --fade: 80px; --row: 26px; }
-[data-option="c"] .d-bdial-fly::before {
-  background: linear-gradient(to left, color-mix(in srgb, var(--wb-bg) 97%, transparent) 0, color-mix(in srgb, var(--wb-bg) 94%, transparent) 180px, color-mix(in srgb, var(--wb-bg) 85%, transparent) 264px, color-mix(in srgb, var(--wb-bg) 40%, transparent) 304px, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 22px, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+/* A: ghost whisper veil. A borderless right-to-left feather. */
+[data-option="a"] .d-bdial-mist {
+  background: linear-gradient(to left, color-mix(in srgb, var(--wb-bg) 93%, transparent) 0, color-mix(in srgb, var(--wb-bg) 91%, transparent) 200px, color-mix(in srgb, var(--wb-bg) 68%, transparent) 270px, transparent 100%);
 }
-[data-option="c"] .d-bdial-row { font-size: 11.5px; border-radius: 5px; gap: 6px; }
-[data-option="c"] .d-bdial-tag { font-size: 9.5px; line-height: 14px; }
+
+/* B: spotlight. Almost no ambient mist; a soft halo and an opacity ramp around the pointed row. */
+[data-option="b"] .d-bdial-fly { --amb: .32; }
+:root[data-theme="dark"][data-option="b"] .d-bdial-fly { --amb: .29; }
+[data-option="b"] .d-bdial-mist { background: linear-gradient(to left, color-mix(in srgb, var(--wb-bg) 74%, transparent), color-mix(in srgb, var(--wb-bg) 66%, transparent) 200px, transparent); }
+[data-option="b"] .d-bdial-spot {
+  display: block; width: 100%; height: calc(var(--s) * 8); transform: translateY(-50%);
+  background: radial-gradient(farthest-side at 100% 50%, var(--wb-bg) 0, color-mix(in srgb, var(--wb-bg) 90%, transparent) 55%, transparent 100%);
+}
+[data-option="b"] .d-bdial-row[data-near="2"] { opacity: .54; }
+[data-option="b"] .d-bdial-row[data-near="1"] { opacity: .74; }
+[data-option="b"] .d-bdial-row[aria-current="true"] { opacity: .8; }
+[data-option="b"] .d-bdial-row.hov { opacity: .98; }
+
+/* C: micro-meta whisper. */
+[data-option="c"] .d-bdial-fly { --size: 11px; --band: 264px; }
+[data-option="c"] .d-bdial-mist {
+  background: linear-gradient(to left, color-mix(in srgb, var(--wb-bg) 94%, transparent) 0, color-mix(in srgb, var(--wb-bg) 91%, transparent) 210px, color-mix(in srgb, var(--wb-bg) 68%, transparent) 280px, transparent 100%);
+}

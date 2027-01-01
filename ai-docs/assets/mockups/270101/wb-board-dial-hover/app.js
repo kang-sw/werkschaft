@@ -32,7 +32,7 @@
     if (it.state === "closed") return s;
     if (i % 2 === 0) s.appendChild(h("div", "metrics", "<div class='metric'><b>87ms</b><span>첫 페인트</span></div><div class='metric'><b>18/24</b><span>다이얼 창</span></div><div class='metric'><b>+12</b><span>미로드 종료</span></div><div class='metric'><b>99.2%</b><span>테스트 통과율</span></div>"));
     s.appendChild(h("div", "", table(TABLES[i % TABLES.length])));
-    if (it.openAsks) s.appendChild(h("div", "askcard", "<b>결정 필요 — 펼침 목록의 밀도를 어느 쪽으로 할까요?</b><div class='opts'><span>A 엣지 페이드</span><span>B 글래스 윙</span><span>C 초슬림 (권장 여부는 비교 후)</span></div>"));
+    if (it.openAsks) s.appendChild(h("div", "askcard", "<b>결정 필요 — 제목 잔상의 표현을 어느 쪽으로 할까요?</b><div class='opts'><span>A 고스트 베일 (추천)</span><span>B 스포트라이트</span><span>C 마이크로 메타</span></div>"));
     return s;
   }
   function render() {
@@ -68,7 +68,7 @@
 
   function press(seg, value) { seg.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.v === value)); }); }
   var optSeg = document.getElementById("opts"), themeSeg = document.getElementById("theme");
-  var NOTES = { a: "A: 테두리 없는 우→좌 페이드. 읽기 영역 280px, 약 350px에서 소멸.", b: "B: 블러 + --hud-glass. 310px, 상태/미결/종료 칩.", c: "C: 26px 행 + 묶음 표지. 순서는 다이얼 점과 동일." };
+  var NOTES = { a: "A: 옅은 우→좌 안개, 16px 간격. 가리킨 점의 제목만 또렷해집니다.", b: "B: 가장 옅은 안개. 가리킨 점과 위아래 2개만 밝아집니다.", c: "C: 17px 간격, 제목 옆에 미결 수·도킹·종료 표시." };
   function setOption(o) { root.dataset.option = o; press(optSeg, o); document.getElementById("note").textContent = NOTES[o]; dial.option(o); }
   optSeg.addEventListener("click", function (e) { if (e.target.dataset.v) setOption(e.target.dataset.v); });
   themeSeg.addEventListener("click", function (e) { var v = e.target.dataset.v; if (v) { root.dataset.theme = v; press(themeSeg, v); } });
