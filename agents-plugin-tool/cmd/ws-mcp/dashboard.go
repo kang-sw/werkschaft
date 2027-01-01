@@ -789,6 +789,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		daemon.SetComposerExec(composerExec{hosted: hostedExec, runner: agents})
 		// And the job HUD's reads and stop: the same binding.
 		daemon.SetExecJobs(composerExec{hosted: hostedExec, runner: agents})
+		daemon.SetExecInventory(hostedExec.Inventory)
 	}
 	// The user commands (command slots) open under the lock too, once the
 	// runner knows its conversations: the commands of a conversation it lost

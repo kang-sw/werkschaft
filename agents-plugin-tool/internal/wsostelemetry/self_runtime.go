@@ -23,6 +23,8 @@ const (
 	rtOSStacks
 	rtProfBuckets
 	rtOtherSys
+	rtGOGC
+	rtGOMEMLIMIT
 	rtSampleCount
 )
 
@@ -46,6 +48,8 @@ var runtimeSampleNames = [rtSampleCount]string{
 	rtOSStacks:      "/memory/classes/os-stacks:bytes",
 	rtProfBuckets:   "/memory/classes/profiling/buckets:bytes",
 	rtOtherSys:      "/memory/classes/other:bytes",
+	rtGOGC:          "/gc/gogc:percent",
+	rtGOMEMLIMIT:    "/gc/gomemlimit:bytes",
 }
 
 // RuntimeStats reads Go gauges through preallocated samples in one
@@ -77,6 +81,8 @@ func (r *RuntimeStats) Read() SelfRuntime {
 	inuse := objects + r.u64(rtHeapUnused)
 	idle := r.u64(rtHeapFree) + released
 	return SelfRuntime{
+		GOGCPercent:          r.u64(rtGOGC),
+		GOMEMLIMITBytes:      r.u64(rtGOMEMLIMIT),
 		HeapAllocBytes:       objects,
 		HeapInuseBytes:       inuse,
 		HeapIdleBytes:        idle,

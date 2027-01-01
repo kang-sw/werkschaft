@@ -9,7 +9,7 @@ import (
 
 func TestSelfCollectorDarwin(t *testing.T) {
 	smokeSelfCollector(t, NewSelfCollector(), SelfCapabilities{
-		OSCPU: true, OSIOBytes: true, IOBytesKind: IOBytesStorage, RSS: true,
+		OSCPU: true, OSIOBytes: true, IOBytesKind: IOBytesStorage, RSS: true, PhysFootprint: true,
 	})
 }
 
@@ -46,5 +46,31 @@ func TestSelfMachDuration(t *testing.T) {
 		if got := selfMachDuration(tt.ticks, tt.numer, tt.denom); got != tt.want {
 			t.Fatalf("selfMachDuration(%d, %d, %d) = %v, want %v", tt.ticks, tt.numer, tt.denom, got, tt.want)
 		}
+	}
+}
+
+func TestSelfCollectorDarwinFootprint(t *testing.T) {
+	s := NewSelfCollector().(*darwinSelfCollector)
+	defer s.Close()
+	if !s.Capabilities().PhysFootprint {
+		t.Fatal("physical footprint unavailable")
+	}
+	r, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Compare each gauge to its own field from this exact syscall snapshot;
+	// RSS and physical footprint need not have any particular ordering.
+	if r.PhysFootprintBytes == 0 || r.PhysFootprintBytes != s.info.physFootprint || r.RSSBytes != s.info.residentSize {
+		t.Fatalf("reading %+v, scratch %+v", r, s.info)
+	}
+	// An unavailable footprint leaves the other proc_pid_rusage fields usable.
+	s.caps.PhysFootprint = false
+	r, err = s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.PhysFootprintBytes != 0 || r.RSSBytes == 0 || r.RSSBytes != s.info.residentSize || r.CPU != selfMachDuration(s.info.userTime+s.info.systemTime, s.numer, s.denom) || r.ReadBytes != s.info.diskIOBytesRead || r.WriteBytes != s.info.diskIOBytesWritten {
+		t.Fatalf("reading without footprint %+v, scratch %+v", r, s.info)
 	}
 }

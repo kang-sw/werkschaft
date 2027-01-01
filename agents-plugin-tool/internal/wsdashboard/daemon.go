@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wscatalog"
 	"github.com/kang-sw/devenv/internal/wschat"
@@ -754,6 +755,7 @@ type Daemon struct {
 	// the hosted exec job set the streams send as the opaque execjobs event
 	// (ExecJobsChanged bumps it).
 	execHUD                 atomic.Pointer[ExecJobsService]
+	execInventory           atomic.Pointer[func() execjob.HostedInventory]
 	execRev                 atomic.Int64
 	lockService             atomic.Pointer[LockService]
 	lockServiceMu           sync.Mutex

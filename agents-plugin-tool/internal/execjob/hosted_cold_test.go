@@ -207,15 +207,24 @@ func TestHostedColdIdleSchedulerAndGCThreshold(t *testing.T) {
 	h.rings.Append(out, StreamStdout, []byte("payload"))
 	h.rings.Seal(out)
 	h.rings.Flush()
+	coldInventoryCheck(t, cold, int64(len("payload")))
 	clock.Add(int64((2 * time.Hour) / time.Millisecond))
 	timers.fire(t, 0)
 	wstestutil.Wait(t, "idle sweep rearmed", func() (bool, string) { return timers.count() == 2, fmt.Sprint(timers.count()) })
 	if h.rings.Used() != 0 {
 		t.Fatal("idle output remains resident")
 	}
+	// The untracked ring job is collected, but its successful put still counts
+	// toward the cumulative GC-growth trigger.
+	h.rings.Flush()
+	coldInventoryCheck(t, cold, 0)
 	h.mu.Lock()
 	before := h.lastColdGC
+	beforeBytes := h.lastColdGCBytes
 	h.mu.Unlock()
+	if beforeBytes != int64(len("payload")) {
+		t.Fatalf("GC baseline successful puts=%d", beforeBytes)
+	}
 	h.scheduleColdGC()
 	h.mu.Lock()
 	if h.lastColdGC != before {
@@ -227,7 +236,7 @@ func TestHostedColdIdleSchedulerAndGCThreshold(t *testing.T) {
 	h.rings.mu.Unlock()
 	h.scheduleColdGC()
 	h.mu.Lock()
-	if h.lastColdGCBytes < 64<<20 {
+	if h.lastColdGCBytes != beforeBytes+(64<<20) {
 		t.Error("committed-byte GC threshold ignored")
 	}
 	h.mu.Unlock()

@@ -26,6 +26,9 @@ type SelfRing struct {
 	// sample. It is one value per ring, not per slot, so selfEntry stays 96
 	// bytes; it is written only when newest advances or is replaced.
 	latestRuntime SelfRuntime
+	// Footprint is retained only for current reads, under the same newest-
+	// bucket guards as latestRuntime; historical entries stay unchanged.
+	latestPhysFootprint uint64
 }
 
 func NewSelfRing(bucket time.Duration, capacity int) *SelfRing {
@@ -82,6 +85,7 @@ func (r *SelfRing) PutWithRuntime(s SelfSample, rt SelfRuntime) {
 	r.entries[r.slot(idx)] = e
 	if !r.written || idx >= r.newest {
 		r.latestRuntime = rt
+		r.latestPhysFootprint = s.PhysFootprintBytes
 	}
 	if !r.written || idx > r.newest {
 		r.newest, r.written = idx, true
@@ -100,7 +104,9 @@ func (r *SelfRing) Latest() (SelfSample, bool) {
 	if e.idx != r.newest {
 		return SelfSample{}, false
 	}
-	return r.point(e), true
+	s := r.point(e)
+	s.PhysFootprintBytes = r.latestPhysFootprint
+	return s, true
 }
 
 // LatestWithRuntime is Latest plus the runtime breakdown read on the same
@@ -115,7 +121,9 @@ func (r *SelfRing) LatestWithRuntime() (SelfSample, SelfRuntime, bool) {
 	if e.idx != r.newest {
 		return SelfSample{}, SelfRuntime{}, false
 	}
-	return r.point(e), r.latestRuntime, true
+	s := r.point(e)
+	s.PhysFootprintBytes = r.latestPhysFootprint
+	return s, r.latestRuntime, true
 }
 
 // WindowStep uses the same bucket grouping as Ring.

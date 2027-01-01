@@ -66,6 +66,12 @@ func smokeSelfCollector(t *testing.T, s SelfCollector, want SelfCapabilities) {
 		if want.RSS && r.RSSBytes == 0 {
 			t.Fatal("RSS = 0")
 		}
+		if want.PhysFootprint && r.PhysFootprintBytes == 0 {
+			t.Fatal("physical footprint = 0")
+		}
+		if !want.PhysFootprint && r.PhysFootprintBytes != 0 {
+			t.Fatalf("unsupported physical footprint = %d", r.PhysFootprintBytes)
+		}
 		if !want.OSCPU && r.CPU != 0 {
 			t.Fatalf("unsupported CPU = %v", r.CPU)
 		}

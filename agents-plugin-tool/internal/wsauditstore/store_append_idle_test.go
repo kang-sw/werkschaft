@@ -19,6 +19,7 @@ func TestPinnedAppendIdleExpiryPreservesViewAndReopensFittingTail(t *testing.T) 
 	flush(t, s)
 	r := s.sessions["sess"].view.Load()
 	want := view(t, s, "sess")
+	assertStoreInventory(t, s, Inventory{ResidentRings: 1, PinnedRings: 1, OpenAppendHandles: 1, TrackedSessions: 1})
 	var appendFile *os.File
 	var seq, revision uint64
 	var cached *View
@@ -42,6 +43,7 @@ func TestPinnedAppendIdleExpiryPreservesViewAndReopensFittingTail(t *testing.T) 
 		}
 		return nil
 	})
+	assertStoreInventory(t, s, Inventory{ResidentRings: 1, PinnedRings: 1, OpenAppendHandles: 1, TrackedSessions: 1})
 	clock.Advance(time.Nanosecond)
 	// jobUnloadIdle calls the same evictIdleRings(true, nil) idle turn as the
 	// writer ticker, while the injected clock makes the boundary exact.
@@ -60,6 +62,7 @@ func TestPinnedAppendIdleExpiryPreservesViewAndReopensFittingTail(t *testing.T) 
 		return nil
 	})
 	lazySegmentAssertClosed(t, appendFile)
+	assertStoreInventory(t, s, Inventory{ResidentRings: 1, PinnedRings: 1, TrackedSessions: 1})
 	if !isRingLoaded(t, s, "sess") {
 		t.Fatal("append expiry unloaded a pinned ring")
 	}
@@ -73,6 +76,7 @@ func TestPinnedAppendIdleExpiryPreservesViewAndReopensFittingTail(t *testing.T) 
 	mustAppend(t, s, sourced("sess", 2, wsaudit.KindToolResult))
 	flush(t, s)
 	after = wsstate.FileIOCounters()
+	assertStoreInventory(t, s, Inventory{ResidentRings: 1, PinnedRings: 1, OpenAppendHandles: 1, TrackedSessions: 1})
 	if opens := after["file_io_open_file"] - before["file_io_open_file"]; opens != 1 {
 		t.Fatalf("fitting append opens=%d want one tail reopen", opens)
 	}

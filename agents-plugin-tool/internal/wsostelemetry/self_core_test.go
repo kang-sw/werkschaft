@@ -1,6 +1,7 @@
 package wsostelemetry
 
 import (
+	"encoding/json"
 	"errors"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"math"
@@ -57,6 +58,7 @@ func testRuntime(n uint64) SelfRuntime {
 		MCacheInuseBytes: n + 12, MCacheFreeBytes: n + 13, MetadataOtherBytes: n + 14,
 		OSStacksBytes: n + 15, ProfilingBucketBytes: n + 16, OtherSysBytes: n + 17,
 		GCHeapLiveBytes: n + 18, AllocBytesTotal: n + 19,
+		GOGCPercent: n + 20, GOMEMLIMITBytes: n + 21,
 	}
 }
 
@@ -74,7 +76,7 @@ func TestSelfRuntime(t *testing.T) {
 	if after := r.Read(); after.AllocBytesTotal == 0 || after.GCHeapLiveBytes == 0 {
 		t.Fatalf("after GC %+v", after)
 	}
-	if len(r.samples) != rtSampleCount || rtSampleCount != 19 {
+	if len(r.samples) != rtSampleCount || rtSampleCount != 21 {
 		t.Fatal(len(r.samples))
 	}
 	// Class-sum invariant over the 13 leaves, from one Read snapshot.
@@ -103,6 +105,49 @@ func TestSelfRuntime(t *testing.T) {
 	}
 }
 
+func TestSelfRuntimeGCSettings(t *testing.T) {
+	r := NewRuntimeStats()
+	v := r.Read()
+	for _, metric := range []struct {
+		idx  int
+		name string
+		got  uint64
+	}{
+		{rtGOGC, "/gc/gogc:percent", v.GOGCPercent},
+		{rtGOMEMLIMIT, "/gc/gomemlimit:bytes", v.GOMEMLIMITBytes},
+	} {
+		sample := r.samples[metric.idx]
+		if sample.Name != metric.name || sample.Value.Kind() != metrics.KindUint64 {
+			t.Fatalf("metric %s: %+v", metric.name, sample)
+		}
+		// Compare the same snapshot without assuming or mutating GC settings.
+		if want := sample.Value.Uint64(); metric.got != want {
+			t.Fatalf("%s = %d, runtime supplied %d", metric.name, metric.got, want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		kind metrics.ValueKind
+	}{
+		{"/unsupported", metrics.KindBad},
+		{"/cpu/classes/total:cpu-seconds", metrics.KindFloat64},
+		{"/gc/pauses:seconds", metrics.KindFloat64Histogram},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRuntimeStats()
+			r.samples[rtGOGC].Name = tc.name
+			r.samples[rtGOMEMLIMIT].Name = tc.name
+			v := r.Read()
+			if r.samples[rtGOGC].Value.Kind() != tc.kind || r.samples[rtGOMEMLIMIT].Value.Kind() != tc.kind {
+				t.Fatalf("fixture kind: %v, %v; want %v", r.samples[rtGOGC].Value.Kind(), r.samples[rtGOMEMLIMIT].Value.Kind(), tc.kind)
+			}
+			if v.GOGCPercent != 0 || v.GOMEMLIMITBytes != 0 {
+				t.Fatalf("non-uint64 settings: %+v", v)
+			}
+		})
+	}
+}
+
 func TestSelfRingRuntime(t *testing.T) {
 	if unsafe.Sizeof(selfEntry{}) != 96 {
 		t.Fatal(unsafe.Sizeof(selfEntry{}))
@@ -112,34 +157,47 @@ func TestSelfRingRuntime(t *testing.T) {
 		t.Fatal(s, rt, ok)
 	}
 	rtA := testRuntime(1)
-	r.PutWithRuntime(SelfSample{TS: 3000, CPUPct: 4, HeapAllocBytes: 1, Goroutines: 8}, rtA)
+	// Settings remain raw uint64 values rather than normalized usage gauges.
+	rtA.GOGCPercent, rtA.GOMEMLIMITBytes = math.MaxUint64, math.MaxInt64
+	r.PutWithRuntime(SelfSample{TS: 3000, CPUPct: 4, HeapAllocBytes: 1, Goroutines: 8, PhysFootprintBytes: 101}, rtA)
 	s, rt, ok := r.LatestWithRuntime()
-	if !ok || rt != rtA || s.TS != 3000 || s.CPUPct != 4 || s.HeapAllocBytes != 1 || s.Goroutines != 8 {
+	if !ok || rt != rtA || s.TS != 3000 || s.CPUPct != 4 || s.HeapAllocBytes != 1 || s.Goroutines != 8 || s.PhysFootprintBytes != 101 {
 		t.Fatal(s, rt, ok)
 	}
 	// Same bucket: newest runtime wins.
 	rtB := testRuntime(11)
-	r.PutWithRuntime(SelfSample{TS: 3500, CPUPct: 9}, rtB)
-	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtB || s.TS != 3000 || s.CPUPct != 9 {
+	r.PutWithRuntime(SelfSample{TS: 3500, CPUPct: 9, PhysFootprintBytes: 202}, rtB)
+	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtB || s.TS != 3000 || s.CPUPct != 9 || s.PhysFootprintBytes != 202 {
 		t.Fatal(s, rt, ok)
 	}
 	// Newer bucket advances.
 	rtC := testRuntime(21)
-	r.PutWithRuntime(SelfSample{TS: 5000, CPUPct: 1}, rtC)
+	r.PutWithRuntime(SelfSample{TS: 5000, CPUPct: 1, PhysFootprintBytes: 303}, rtC)
+	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtC || s.PhysFootprintBytes != 303 || s.TS != 5000 {
+		t.Fatal(s, rt, ok)
+	}
 	// Out-of-order but in capacity: runtime unchanged, newest bucket still returned.
-	r.PutWithRuntime(SelfSample{TS: 4000, CPUPct: 50}, SelfRuntime{Goroutines: 99})
-	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtC || s.TS != 5000 || s.CPUPct != 1 {
+	r.PutWithRuntime(SelfSample{TS: 4000, CPUPct: 50, PhysFootprintBytes: 404}, testRuntime(99))
+	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtC || s.TS != 5000 || s.CPUPct != 1 || s.PhysFootprintBytes != 303 {
 		t.Fatal(s, rt, ok)
 	}
 	// Stale (idx <= newest-capacity): ignored.
-	r.PutWithRuntime(SelfSample{TS: 2000, CPUPct: 60}, SelfRuntime{Goroutines: 98})
-	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtC || s.TS != 5000 {
+	r.PutWithRuntime(SelfSample{TS: 2000, CPUPct: 60, PhysFootprintBytes: 505}, testRuntime(98))
+	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtC || s.TS != 5000 || s.PhysFootprintBytes != 303 {
+		t.Fatal(s, rt, ok)
+	}
+	if latest, latestOK := r.Latest(); !latestOK || latest != s {
+		t.Fatal(latest, latestOK, s)
+	}
+	// A valid zero replaces an older nonzero footprint and settings.
+	r.PutWithRuntime(SelfSample{TS: 5500}, SelfRuntime{})
+	if s, rt, ok = r.LatestWithRuntime(); !ok || s.PhysFootprintBytes != 0 || rt != (SelfRuntime{}) {
 		t.Fatal(s, rt, ok)
 	}
 	// Put delegates with rt from the sample.
 	r2 := NewSelfRing(time.Second, 3)
-	r2.Put(SelfSample{TS: 1000, HeapAllocBytes: 77, Goroutines: 5})
-	if _, rt, ok = r2.LatestWithRuntime(); !ok || rt != (SelfRuntime{HeapAllocBytes: 77, Goroutines: 5}) {
+	r2.Put(SelfSample{TS: 1000, HeapAllocBytes: 77, Goroutines: 5, PhysFootprintBytes: 606})
+	if s, rt, ok = r2.LatestWithRuntime(); !ok || s.PhysFootprintBytes != 606 || rt != (SelfRuntime{HeapAllocBytes: 77, Goroutines: 5}) {
 		t.Fatal(rt, ok)
 	}
 	n := 0
@@ -212,10 +270,12 @@ type fakeSelfCollector struct {
 	err           error
 }
 
-func (f *fakeSelfCollector) Capabilities() SelfCapabilities { return SelfCapabilities{OSCPU: true} }
+func (f *fakeSelfCollector) Capabilities() SelfCapabilities {
+	return SelfCapabilities{OSCPU: true, PhysFootprint: true}
+}
 func (f *fakeSelfCollector) Read() (SelfReading, error) {
 	f.reads++
-	return SelfReading{CPU: time.Duration(f.reads) * time.Second}, f.err
+	return SelfReading{CPU: time.Duration(f.reads) * time.Second, PhysFootprintBytes: uint64(f.reads) * 100}, f.err
 }
 func (f *fakeSelfCollector) Close() error { f.closes++; return errors.New("close") }
 func TestSelfSampler(t *testing.T) {
@@ -276,7 +336,7 @@ func TestSelfSamplerRuntime(t *testing.T) {
 		t.Fatal("tick")
 	}
 	want := testRuntime(2)
-	if v, rt, ok := s.LatestWithRuntime(); !ok || rt != want || v.HeapAllocBytes != 2 || v.Goroutines != 9 {
+	if v, rt, ok := s.LatestWithRuntime(); !ok || rt != want || v.HeapAllocBytes != 2 || v.Goroutines != 9 || v.PhysFootprintBytes != 200 {
 		t.Fatal(v, rt, ok)
 	}
 	i := 2
@@ -291,7 +351,10 @@ func TestSelfSamplerRuntime(t *testing.T) {
 func TestSelfSamplerRuntimeCoherent(t *testing.T) {
 	f := &fakeSelfCollector{}
 	var n uint64
-	src := func() SelfRuntime { n++; return SelfRuntime{HeapAllocBytes: n, Goroutines: n} }
+	src := func() SelfRuntime {
+		n++
+		return SelfRuntime{HeapAllocBytes: n, Goroutines: n, GOGCPercent: n + 1, GOMEMLIMITBytes: n + 2}
+	}
 	s := NewSelfSampler(SelfSources{Collector: f, Runtime: src}, time.Second, 10)
 	at := time.Unix(100, 0)
 	bad := make(chan string, 4)
@@ -309,7 +372,7 @@ func TestSelfSamplerRuntimeCoherent(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 500; j++ {
 				v, rt, ok := s.LatestWithRuntime()
-				if ok && (rt.HeapAllocBytes != v.HeapAllocBytes || rt.Goroutines != v.Goroutines) {
+				if ok && (rt.HeapAllocBytes != v.HeapAllocBytes || rt.Goroutines != v.Goroutines || v.PhysFootprintBytes != rt.HeapAllocBytes*100 || rt.GOGCPercent != rt.HeapAllocBytes+1 || rt.GOMEMLIMITBytes != rt.HeapAllocBytes+2) {
 					select {
 					case bad <- "incoherent":
 					default:
@@ -363,16 +426,16 @@ func TestSelfSamplerErrorsAndSources(t *testing.T) {
 	s.Sample(at)
 	f.err = errors.New("read")
 	v, ok := s.Sample(at.Add(time.Second))
-	if !ok || v.CPUPct != 0 || v.WSFileIOOpsS != 1 || v.HeapAllocBytes != 2 {
+	if !ok || v.CPUPct != 0 || v.WSFileIOOpsS != 1 || v.HeapAllocBytes != 2 || v.PhysFootprintBytes != 0 {
 		t.Fatal(v, ok)
 	}
 	f.err = nil
 	v, ok = s.Sample(at.Add(2 * time.Second))
-	if !ok || v.CPUPct != 0 || v.WSFileIOOpsS != 1 {
+	if !ok || v.CPUPct != 0 || v.WSFileIOOpsS != 1 || v.PhysFootprintBytes != 300 {
 		t.Fatal(v, ok)
 	}
 	v, ok = s.Sample(at.Add(3 * time.Second))
-	if !ok || v.CPUPct != 100 {
+	if !ok || v.CPUPct != 100 || v.PhysFootprintBytes != 400 {
 		t.Fatal(v, ok)
 	}
 	tick := 3
@@ -458,5 +521,55 @@ func TestSelfRingGCHistory(t *testing.T) {
 	v = r.Window(time.Unix(3, 0), time.Second, 1)
 	if len(v) != 1 || v[0].GCHeapGoalBytes != 0 || v[0].GCHeapLiveBytes != 0 || v[0].AllocBytesDelta != 1 {
 		t.Fatalf("%+v", v)
+	}
+}
+
+func TestSelfSeriesSchema(t *testing.T) {
+	data, err := json.Marshal(SelfSeriesPoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ts_ms", "cpu_pct", "cpu_pct_max", "io_read_ops_s", "io_write_ops_s", "io_other_ops_s", "io_ops_s_max", "io_read_bytes_s", "io_write_bytes_s", "rss_bytes", "heap_alloc_bytes", "rss_max_bytes", "gc_heap_goal_bytes", "gc_heap_live_bytes", "alloc_bytes_delta", "goroutines", "ws_file_io_ops_s", "ws_file_io_ops_s_max", "audit_retention_passes", "audit_ring_reloads"}
+	if len(fields) != len(want) {
+		t.Fatalf("series fields: %s", data)
+	}
+	for _, key := range want {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("missing series field %s: %s", key, data)
+		}
+	}
+}
+
+func TestSelfDeltasFootprint(t *testing.T) {
+	var d SelfDeltas
+	at := time.Unix(100, 0)
+	d.Next(at, SelfReading{PhysFootprintBytes: 900}, true, SelfCounters{}, SelfRuntime{})
+	for i, tc := range []struct {
+		footprint     uint64
+		osOK          bool
+		wantCPU       float64
+		wantFootprint uint64
+	}{
+		{800, true, 100, 800}, // Gauge is copied, not a counter delta.
+		{0, true, 100, 0},     // Missing footprint leaves CPU, RSS and I/O usable.
+		{700, false, 0, 0},    // Failed OS reading must not leak its footprint.
+		{600, true, 0, 600},   // Gauges recover before a new CPU/I/O baseline.
+		{500, true, 100, 500},
+	} {
+		n := uint64(i + 1)
+		reading := SelfReading{CPU: time.Duration(n) * time.Second, ReadOps: n, ReadBytes: n * 10, RSSBytes: 99, PhysFootprintBytes: tc.footprint}
+		s, ok := d.Next(at.Add(time.Duration(n)*time.Second), reading, tc.osOK, SelfCounters{FileIOTotal: n}, SelfRuntime{HeapAllocBytes: 88, Goroutines: 7})
+		wantRSS := uint64(0)
+		if tc.osOK {
+			wantRSS = 99
+		}
+		wantOps := tc.wantCPU / 100
+		if !ok || s.PhysFootprintBytes != tc.wantFootprint || s.RSSBytes != wantRSS || s.CPUPct != tc.wantCPU || s.IOReadOpsS != wantOps || s.IOReadBytesS != wantOps*10 || s.WSFileIOOpsS != 1 || s.HeapAllocBytes != 88 || s.Goroutines != 7 {
+			t.Fatalf("step %d: %+v", i, s)
+		}
 	}
 }

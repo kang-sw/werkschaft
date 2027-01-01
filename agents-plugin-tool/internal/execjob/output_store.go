@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wssqlite"
@@ -31,9 +32,13 @@ type SQLiteColdOutputStore struct {
 	path   string
 	opts   ColdStoreOptions
 	closed bool
+
+	coldBytes      atomic.Int64
+	coldBytesValid bool // Protected by mu after open; false keeps the zero fallback.
 }
 
 var _ ColdOutputStore = (*SQLiteColdOutputStore)(nil)
+var _ coldOutputInventory = (*SQLiteColdOutputStore)(nil)
 
 const coldMetaColumns = `job_id, start_byte, first_byte, end_byte, out_start, out_end, err_start, err_end, line_start, line_count, out_line_start, out_line_count, err_line_start, err_line_count, jumps, pinned_head, created_at, last_access_at, compressed_size, size`
 const coldSchema = `CREATE TABLE IF NOT EXISTS exec_output_chunks (
@@ -63,7 +68,10 @@ func OpenColdOutputStore(path string, opts ColdStoreOptions) (*SQLiteColdOutputS
 	for attempt := 0; attempt < 2; attempt++ {
 		db, err := openColdDB(path)
 		if err == nil {
-			return &SQLiteColdOutputStore{db: db, path: path, opts: opts}, nil
+			s := &SQLiteColdOutputStore{db: db, path: path, opts: opts}
+			// Seed before a writer can enqueue restored-output deletions.
+			s.seedColdBytes()
+			return s, nil
 		}
 		var se *sqlite.Error
 		corrupt := errors.As(err, &se) && (se.Code()&255 == sqlite3.SQLITE_CORRUPT || se.Code()&255 == sqlite3.SQLITE_NOTADB)
@@ -146,7 +154,7 @@ func quarantineColdDB(path string) error {
 	}
 	return nil
 }
-func (s *SQLiteColdOutputStore) transaction(fn func(*sql.Tx) error) error {
+func (s *SQLiteColdOutputStore) transaction(fn func(*sql.Tx, *coldByteDelta) error) error {
 	if s.closed {
 		return ErrHostedStoreClosed
 	}
@@ -156,16 +164,22 @@ func (s *SQLiteColdOutputStore) transaction(fn func(*sql.Tx) error) error {
 			return err
 		}
 		defer tx.Rollback()
-		if err := fn(tx); err != nil {
+		// Each retry starts over; rolled-back mutations must never be published.
+		delta := coldByteDelta{valid: s.coldBytesValid}
+		if err := fn(tx, &delta); err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		s.publishColdBytes(delta)
+		return nil
 	})
 }
 func (s *SQLiteColdOutputStore) PutChunks(chunks []ColdChunk) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(func(tx *sql.Tx, delta *coldByteDelta) error {
 		now := s.opts.Now().UnixMilli()
 		columns := strings.Split(coldMetaColumns+", payload", ", ")
 		updates := make([]string, 0, len(columns))
@@ -184,6 +198,7 @@ func (s *SQLiteColdOutputStore) PutChunks(chunks []ColdChunk) error {
 			if m.CreatedAt == 0 {
 				m.CreatedAt = now
 			}
+			delta.bytes += m.Size - delta.size(tx, `job_id=? AND start_byte=?`, m.Job, m.Start)
 			_, err = tx.Exec(query, m.Job, m.Start, m.First[0], m.End[0], m.First[1], m.End[1], m.First[2], m.End[2], m.LineStart[0], m.LineCount[0], m.LineStart[1], m.LineCount[1], m.LineStart[2], m.LineCount[2], encodeChunkJumps(m.Jumps), m.PinnedHead, m.CreatedAt, now, len(payload), m.Size, payload)
 			if err != nil {
 				return err
@@ -195,17 +210,16 @@ func (s *SQLiteColdOutputStore) PutChunks(chunks []ColdChunk) error {
 func (s *SQLiteColdOutputStore) DeleteChunk(key ChunkKey) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DELETE FROM exec_output_chunks WHERE job_id=? AND start_byte=?`, key.Job, key.Start)
-		return err
+	return s.transaction(func(tx *sql.Tx, delta *coldByteDelta) error {
+		return deleteColdChunks(tx, delta, `job_id=? AND start_byte=?`, key.Job, key.Start)
 	})
 }
 func (s *SQLiteColdOutputStore) DeleteJobs(jobs []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(func(tx *sql.Tx, delta *coldByteDelta) error {
 		for _, j := range jobs {
-			if _, err := tx.Exec(`DELETE FROM exec_output_chunks WHERE job_id=?`, j); err != nil {
+			if err := deleteColdChunks(tx, delta, `job_id=?`, j); err != nil {
 				return err
 			}
 		}
@@ -215,7 +229,7 @@ func (s *SQLiteColdOutputStore) DeleteJobs(jobs []string) error {
 func (s *SQLiteColdOutputStore) TouchJobs(jobs []string, at int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(func(tx *sql.Tx, delta *coldByteDelta) error {
 		for _, j := range jobs {
 			if _, err := tx.Exec(`UPDATE exec_output_chunks SET last_access_at=? WHERE job_id=?`, at, j); err != nil {
 				return err
@@ -402,9 +416,9 @@ func (s *SQLiteColdOutputStore) GC(p ColdGCPolicy) (ColdGCResult, error) {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return result, err
 	}
-	err = s.transaction(func(tx *sql.Tx) error {
+	err = s.transaction(func(tx *sql.Tx, delta *coldByteDelta) error {
 		for _, job := range drop {
-			if _, e := tx.Exec(`DELETE FROM exec_output_chunks WHERE job_id=?`, job); e != nil {
+			if e := deleteColdChunks(tx, delta, `job_id=?`, job); e != nil {
 				return e
 			}
 		}
@@ -437,13 +451,13 @@ func (s *SQLiteColdOutputStore) GC(p ColdGCPolicy) (ColdGCResult, error) {
 				count++
 			}
 			batch := candidates[:count]
-			err = s.transaction(func(tx *sql.Tx) error {
+			err = s.transaction(func(tx *sql.Tx, delta *coldByteDelta) error {
 				for _, c := range batch {
 					var e error
 					if c.whole {
-						_, e = tx.Exec(`DELETE FROM exec_output_chunks WHERE job_id=?`, c.key.Job)
+						e = deleteColdChunks(tx, delta, `job_id=?`, c.key.Job)
 					} else {
-						_, e = tx.Exec(`DELETE FROM exec_output_chunks WHERE job_id=? AND start_byte=?`, c.key.Job, c.key.Start)
+						e = deleteColdChunks(tx, delta, `job_id=? AND start_byte=?`, c.key.Job, c.key.Start)
 					}
 					if e != nil {
 						return e
