@@ -1,6 +1,23 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, workBase, root] = process.argv.slice(2);
+async function settleBulkLayout(page) {
+ await page.evaluate(() => { window.__bulkQuietFrames = 0; });
+ await page.waitForFunction(() => {
+  const p = window.wsLayoutScheduler?.pending?.();
+  const s = window.WsBoardScroll;
+  if (!p || !s) return false;
+  const idle = (s.ready() || s.state() === 'IDLE') && !s.active() && !s.scrolling() && !s.keeping() &&
+   !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.holds && !p.flushing;
+  const col = document.getElementById('bcol'), c = col.getBoundingClientRect();
+  const measured = Array.from(col.querySelectorAll('.doc-frame[data-srcdoc]')).every(f => {
+   const r = f.getBoundingClientRect();
+   return r.bottom <= c.top || r.top >= c.bottom || parseFloat(f.style.height) > 0;
+  });
+  window.__bulkQuietFrames = idle && measured ? window.__bulkQuietFrames + 1 : 0;
+  return window.__bulkQuietFrames >= 3;
+ });
+}
 (async () => {
  const browser = await chromium.launch({ headless: true });
  try {
@@ -154,19 +171,34 @@ const [base, workBase, root] = process.argv.slice(2);
    console.log(theme + ': per-topic resume/hold and sibling isolation passed');
    // The open-question dock keeps a topic's asks on screen while the topic is in
    // view, so scroll A wholly above the viewport to exercise the real floating capsule.
-   await page.evaluate(() => {
-    const a = document.querySelector('#bcol section.topic[data-topic="A"]');
+   await settleBulkLayout(page);
+   const scrollPlan = await page.evaluate(() => {
+    const a = document.querySelector('#bcol section.topic[data-topic=A]');
+    const g = document.querySelector('#bcol section.topic[data-topic=G]');
     let s = document.getElementById('bcol');
     while (s && s !== document.scrollingElement && !(s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
     s = s || document.scrollingElement;
     window.__bulkScroller = s;
-    s.scrollTop += a.getBoundingClientRect().bottom - (s === document.scrollingElement ? 0 : s.getBoundingClientRect().top) + 1;
-    window.wbPill.update();
+    const ar = a.getBoundingClientRect(), gr = g.getBoundingClientRect();
+    const top = s === document.scrollingElement ? 0 : s.getBoundingClientRect().top;
+    return {
+     aBottom: ar.bottom, gTop: gr.top, gBottom: gr.bottom,
+     target: s.scrollTop + ar.bottom - top + 1,
+     maxScrollTop: Math.max(0, s.scrollHeight - s.clientHeight),
+    };
    });
+   assert(scrollPlan.gTop >= scrollPlan.aBottom - 2, 'G must remain below A before the bulk scroll');
+   assert(scrollPlan.gBottom > scrollPlan.target, 'G must provide trailing scroll extent');
+   assert(scrollPlan.target <= scrollPlan.maxScrollTop, 'A scroll target must fit within the scroller');
+   await page.evaluate(({target}) => {
+    window.__bulkScroller.scrollTop = target;
+    window.wbPill.update();
+   }, scrollPlan);
+   await settleBulkLayout(page);
    await page.waitForFunction(() => {
     const s = window.__bulkScroller, top = s === document.scrollingElement ? 0 : s.getBoundingClientRect().top;
     return document.querySelector('#bcol section.topic[data-topic="A"]').getBoundingClientRect().bottom <= top;
-   });
+    });
    await page.waitForFunction(() => {
     const count = cls => Array.from(document.querySelectorAll('.oq-seg.'+cls+' .n')).some(e => Number(e.textContent) >= (cls === 'ans' ? 1 : 2));
     return count('ans') && count('wb-oq-held');
