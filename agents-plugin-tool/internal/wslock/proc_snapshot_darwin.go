@@ -83,6 +83,7 @@ type darwinSnapshotCall struct {
 // they require fresh process-table visibility.
 type darwinSnapshotCache struct {
 	snapshot func() ([]unix.KinfoProc, error)
+	pool     *darwinProcPool
 	now      func() time.Time
 	ttl      time.Duration
 
@@ -97,11 +98,11 @@ func newDarwinSnapshotCache(snapshot func() ([]unix.KinfoProc, error), now func(
 }
 
 // darwinWatchSnapshots is the production process-wide watcher cache.
-var darwinWatchSnapshots = newDarwinSnapshotCache(
-	func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
-	time.Now,
-	darwinSnapshotTTL,
-)
+var darwinWatchSnapshots = &darwinSnapshotCache{
+	pool: darwinProcBuffers,
+	now:  time.Now,
+	ttl:  darwinSnapshotTTL,
+}
 
 // get returns a snapshot whose capture began at or after notBefore and at
 // most one TTL ago. A cached or in-flight snapshot that began before
@@ -152,7 +153,14 @@ func (c *darwinSnapshotCache) refresh(call *darwinSnapshotCall) {
 		c.mu.Unlock()
 		close(call.done)
 	}()
-	procs, err := c.snapshot()
+	snapshot := c.snapshot
+	if snapshot == nil {
+		lease := c.pool.acquire()
+		defer lease.release()
+		// Keep scratch exclusive through index derivation, before publication.
+		snapshot = lease.snapshot
+	}
+	procs, err := snapshot()
 	if err != nil {
 		call.err = err
 		return
