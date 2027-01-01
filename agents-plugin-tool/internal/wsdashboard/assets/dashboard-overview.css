@@ -72,7 +72,8 @@
 /* 4-column Quick Look preview pane hosted inside #bgal. */
 .overview-preview { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; z-index: 4; display: flex; flex-direction: column; border-radius: var(--wb-radius); background: var(--wb-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-primary) 42%, var(--wb-line)), var(--wb-shadow-hi); overflow: hidden; }
 .overview-preview-stage { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
-.overview-preview-stage > section.topic[data-topic] { flex: 1 1 auto; min-height: 0; height: 100%; max-height: none; margin: 0; overflow-y: auto; overflow-x: clip; overscroll-behavior: contain; contain: none; content-visibility: visible !important; }
+/* After transient follow retires, native anchoring must not pull content under a growing sticky .tophead. */
+.overview-preview-stage > section.topic[data-topic] { flex: 1 1 auto; min-height: 0; height: 100%; max-height: none; margin: 0; overflow-y: auto; overflow-x: clip; overflow-anchor: none; overscroll-behavior: contain; contain: none; content-visibility: visible !important; }
 .overview-preview-stage > section.topic[data-topic] > .tophead { position: sticky; top: 0; z-index: 2; background: var(--wb-card); }
 .overview-preview-stage > section.topic.quiet[data-topic] > .tophead > .tbar { border-top-left-radius: 0; border-top-right-radius: 0; }
 .overview-preview-stage > section.topic[data-topic] > :not(.tophead) { content-visibility: visible !important; contain: none; }

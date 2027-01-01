@@ -792,6 +792,11 @@ function focusedHooks() {
           },name);
           assert(ranges.has(name),'a real history page loaded for '+name);
         }
+        // Wait for explicit preview navigation to settle before setting the reading offset.
+        await frame.waitForFunction(()=>{
+          const p=window.WsOverview.previewNode();
+          return p?.isConnected && p.hasAttribute('data-overview-live') && !window.wbHistory.keeping(p);
+        });
         const initialScroll=await frame.evaluate(()=>{
           window.__ovRefs={
             preview:window.WsOverview.previewNode(),
