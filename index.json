@@ -723,19 +723,6 @@
         }
       }
     },
-    "270101-refactor-topic-history-memo-real-byte-cap": {
-      "registered_at": "2027-01-01T11:31:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T13:11:09Z",
-        "impl": {
-          "branch": "impl/develop/thee-blunt-doily"
-        }
-      }
-    },
     "270101-refactor-wsagent-spawn-events-prealloc-scratch": {
       "registered_at": "2027-01-01T11:32:15Z",
       "lease": {
