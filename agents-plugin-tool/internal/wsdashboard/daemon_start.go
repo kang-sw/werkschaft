@@ -819,10 +819,13 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	d.liveAssetWatcher = wsdevassets.OwnWatcher()
 	d.lockMetrics = newLockMetricsManager(wsostelemetry.NewHostSampler(), realLockMetricsClock())
 	var audit func() wsauditstore.Counters
+	var auditInventory func() wsauditstore.Inventory
 	if s := d.AuditStore(); s != nil {
 		audit = s.Counters
+		auditInventory = s.Inventory
 	}
 	d.selfMetrics = newSelfMetricsManager(wsostelemetry.NewSelfCollector(), audit, realLockMetricsClock())
+	d.selfMetrics.auditInventory = auditInventory
 	if opts.Pprof {
 		d.selfMetrics.capture = newSelfMetricsCapture(d.selfMetrics, opts.Dir, opts.Version, opts.BuildTime, opts.ProfileCalls, logw)
 	}

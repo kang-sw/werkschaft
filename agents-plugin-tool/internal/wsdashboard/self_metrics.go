@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsostelemetry"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -18,14 +19,16 @@ import (
 const SelfMetricsPath = "/api/self/metrics"
 
 type selfMetricsManager struct {
-	mu          sync.Mutex
-	sampler     *wsostelemetry.SelfSampler
-	clock       lockMetricsClock
-	audit       func() wsauditstore.Counters
-	pid, numCPU int
-	startedAt   time.Time
-	done        chan struct{}
-	closed      bool
+	mu      sync.Mutex
+	sampler *wsostelemetry.SelfSampler
+	clock   lockMetricsClock
+	audit   func() wsauditstore.Counters
+	// Bound before publication; Inventory is memory-only and does not sample.
+	auditInventory func() wsauditstore.Inventory
+	pid, numCPU    int
+	startedAt      time.Time
+	done           chan struct{}
+	closed         bool
 	// capture saves heap profiles; nil (profiling off) does nothing. It is set
 	// before run and never changed.
 	capture *selfMetricsCapture
@@ -87,13 +90,14 @@ func (m *selfMetricsManager) close() {
 }
 
 type selfMetricsCapabilities struct {
-	OSCPU       bool   `json:"os_cpu"`
-	OSIOOps     bool   `json:"os_io_ops"`
-	OSIOOther   bool   `json:"os_io_other"`
-	OSIOBytes   bool   `json:"os_io_bytes"`
-	IOBytesKind string `json:"io_bytes_kind"`
-	RSS         bool   `json:"rss"`
-	Audit       bool   `json:"audit"`
+	OSCPU         bool   `json:"os_cpu"`
+	OSIOOps       bool   `json:"os_io_ops"`
+	OSIOOther     bool   `json:"os_io_other"`
+	OSIOBytes     bool   `json:"os_io_bytes"`
+	IOBytesKind   string `json:"io_bytes_kind"`
+	RSS           bool   `json:"rss"`
+	PhysFootprint bool   `json:"phys_footprint"`
+	Audit         bool   `json:"audit"`
 }
 type selfMetricsTotals struct {
 	FileIOTotal          int64  `json:"file_io_total"`
@@ -106,14 +110,32 @@ type selfMetricsSite struct {
 	Site  string `json:"site"`
 	Count int64  `json:"count"`
 }
+
+// Unavailable audit inventory reports zero; capabilities.audit identifies availability.
+// Unbound Hosted inventory also reports zero, indistinguishable from idle inventory.
+// Metadata bytes are retention budget charges; cold bytes are retained uncompressed
+// ChunkMeta.Size bytes, not compressed data or physical database/WAL usage.
 type selfMetricsSubsystems struct {
-	Streams  map[string]int64 `json:"streams"`
-	Sessions map[string]int64 `json:"sessions"`
-	Tracker  map[string]int64 `json:"tracker"`
+	AuditStore wsauditstore.Inventory  `json:"audit_store"`
+	Execjob    execjob.HostedInventory `json:"execjob"`
+	Streams    map[string]int64        `json:"streams"`
+	Sessions   map[string]int64        `json:"sessions"`
+	Tracker    map[string]int64        `json:"tracker"`
 
 	RationaleCorpus map[string]int64 `json:"rationale_corpus"`
 }
+
+// GC settings preserve the runtime-provided uint64 values without normalization.
+// Unsupported or non-uint64 metrics report zero; actual settings may also be zero.
+// These settings and physical footprint are current-only, never history series fields.
+type selfMetricsRuntime struct {
+	GOGCPercent     uint64 `json:"gogc_percent"`
+	GOMEMLIMITBytes uint64 `json:"gomemlimit_bytes"`
+}
+
 type selfMetricsCurrent struct {
+	Runtime              selfMetricsRuntime    `json:"runtime"`
+	PhysFootprintBytes   uint64                `json:"phys_footprint_bytes"`
 	TS                   int64                 `json:"ts_ms"`
 	CPUPct               float64               `json:"cpu_pct"`
 	IOReadOpsS           float64               `json:"io_read_ops_s"`
@@ -234,7 +256,9 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 	files := wsstate.FileIOCounters()
 	current := selfMetricsCurrent{
 		TS: s.TS, CPUPct: tenth(s.CPUPct),
-		IOReadOpsS: tenth(s.IOReadOpsS), IOWriteOpsS: tenth(s.IOWriteOpsS), IOOtherOpsS: tenth(s.IOOtherOpsS),
+		PhysFootprintBytes: s.PhysFootprintBytes,
+		Runtime:            selfMetricsRuntime{GOGCPercent: rt.GOGCPercent, GOMEMLIMITBytes: rt.GOMEMLIMITBytes},
+		IOReadOpsS:         tenth(s.IOReadOpsS), IOWriteOpsS: tenth(s.IOWriteOpsS), IOOtherOpsS: tenth(s.IOOtherOpsS),
 		IOReadBytesS: tenth(s.IOReadBytesS), IOWriteBytesS: tenth(s.IOWriteBytesS), IOOtherBytesS: tenth(s.IOOtherBytesS),
 		RSSBytes: s.RSSBytes, HeapAllocBytes: s.HeapAllocBytes, Goroutines: s.Goroutines, WSFileIOOpsS: tenth(s.WSFileIOOpsS),
 		HeapInuseBytes: rt.HeapInuseBytes, HeapIdleBytes: rt.HeapIdleBytes, HeapReleasedBytes: rt.HeapReleasedBytes,
@@ -258,7 +282,7 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, selfMetricsResponse{
 		PID: m.pid, NumCPU: m.numCPU, StartedAt: m.startedAt.UTC().Format(time.RFC3339),
 		SampleIntervalMS: wsostelemetry.RingBucket.Milliseconds(), Window: name,
-		Capabilities: selfMetricsCapabilities{caps.OSCPU, caps.OSIOOps, caps.OSIOOther, caps.OSIOBytes, caps.IOBytesKind, caps.RSS, m.audit != nil},
+		Capabilities: selfMetricsCapabilities{caps.OSCPU, caps.OSIOOps, caps.OSIOOther, caps.OSIOBytes, caps.IOBytesKind, caps.RSS, caps.PhysFootprint, m.audit != nil},
 		Current:      current, Series: series,
 	})
 }
@@ -284,6 +308,12 @@ func selfMetricsTopSites(counters map[string]int64) []selfMetricsSite {
 
 func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
 	out := selfMetricsSubsystems{Streams: map[string]int64{}, Sessions: map[string]int64{}, Tracker: map[string]int64{}, RationaleCorpus: map[string]int64{}}
+	if m := d.selfMetrics; m != nil && m.auditInventory != nil {
+		out.AuditStore = m.auditInventory()
+	}
+	if inventory := d.execInventory.Load(); inventory != nil {
+		out.Execjob = (*inventory)()
+	}
 	if d.stats != nil {
 		out.Streams = d.stats.snapshot()
 		out.Streams["snapshot_cache_hits"], out.Streams["snapshot_cache_misses"] = d.snapshots.Counts()
@@ -305,4 +335,15 @@ func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
 		}
 	}
 	return out
+}
+
+// SetExecInventory binds an optional O(1), read-only resident inventory provider.
+// Nil clears the binding; providers must not scan, perform I/O or trigger retention.
+// It is independent of the job HUD service and may be replaced concurrently.
+func (d *Daemon) SetExecInventory(inventory func() execjob.HostedInventory) {
+	if inventory == nil {
+		d.execInventory.Store(nil)
+		return
+	}
+	d.execInventory.Store(&inventory)
 }

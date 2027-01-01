@@ -107,11 +107,22 @@ func TestSelfMetricsSchemaAndHead(t *testing.T) {
 	w := selfMetricsRequest(d, "GET", "")
 	selfMetricsHeaders(t, w)
 	root := selfMetricsKeys(t, w.Body.Bytes(), "pid num_cpu started_at sample_interval_ms window capabilities current series")
-	selfMetricsKeys(t, root["capabilities"], "os_cpu os_io_ops os_io_other os_io_bytes io_bytes_kind rss audit")
-	current := selfMetricsKeys(t, root["current"], "ts_ms cpu_pct io_read_ops_s io_write_ops_s io_other_ops_s io_read_bytes_s io_write_bytes_s io_other_bytes_s rss_bytes heap_alloc_bytes heap_inuse_bytes heap_idle_bytes heap_released_bytes heap_stacks_bytes gc_heap_goal_bytes gc_cycles_total gc_heap_live_bytes alloc_bytes_total goroutines runtime_total_bytes heap_sys_bytes mspan_inuse_bytes mspan_free_bytes mcache_inuse_bytes mcache_free_bytes metadata_other_bytes os_stacks_bytes profiling_buckets_bytes other_sys_bytes ws_file_io_ops_s audit_retention_passes audit_ring_reloads totals top_file_io_sites subsystems")
+	selfMetricsKeys(t, root["capabilities"], "os_cpu os_io_ops os_io_other os_io_bytes io_bytes_kind rss phys_footprint audit")
+	current := selfMetricsKeys(t, root["current"], "ts_ms cpu_pct io_read_ops_s io_write_ops_s io_other_ops_s io_read_bytes_s io_write_bytes_s io_other_bytes_s rss_bytes phys_footprint_bytes runtime heap_alloc_bytes heap_inuse_bytes heap_idle_bytes heap_released_bytes heap_stacks_bytes gc_heap_goal_bytes gc_cycles_total gc_heap_live_bytes alloc_bytes_total goroutines runtime_total_bytes heap_sys_bytes mspan_inuse_bytes mspan_free_bytes mcache_inuse_bytes mcache_free_bytes metadata_other_bytes os_stacks_bytes profiling_buckets_bytes other_sys_bytes ws_file_io_ops_s audit_retention_passes audit_ring_reloads totals top_file_io_sites subsystems")
 	selfMetricsKeys(t, current["totals"], "file_io_total audit_retention_passes audit_ring_reloads audit_scan_errors audit_dropped")
-	subs := selfMetricsKeys(t, current["subsystems"], "streams sessions tracker rationale_corpus")
-	for _, v := range subs {
+	subs := selfMetricsKeys(t, current["subsystems"], "streams sessions tracker rationale_corpus audit_store execjob")
+	selfMetricsKeys(t, current["runtime"], "gogc_percent gomemlimit_bytes")
+	auditInventory := selfMetricsKeys(t, subs["audit_store"], "resident_rings pinned_rings open_append_handles tracked_sessions queued_appends")
+	execInventory := selfMetricsKeys(t, subs["execjob"], "resident_jobs running_jobs finished_jobs tombstone_jobs retiring_jobs metadata_bytes ring_ram_bytes ring_cold_bytes ring_jobs")
+	for _, inventory := range []map[string]json.RawMessage{auditInventory, execInventory} {
+		for k, v := range inventory {
+			if string(v) != "0" {
+				t.Fatalf("absent inventory %s=%s", k, v)
+			}
+		}
+	}
+	for _, k := range []string{"streams", "sessions", "tracker", "rationale_corpus"} {
+		v := subs[k]
 		if string(v) != "{}" {
 			t.Fatalf("absent subsystem=%s", v)
 		}
@@ -228,7 +239,7 @@ func TestSelfMetricsRunZeroFileIOAndNilAudit(t *testing.T) {
 			switch value := v.(type) {
 			case map[string]any:
 				for k, child := range value {
-					if strings.HasPrefix(k, "audit_") && child != float64(0) {
+					if (k == "audit_retention_passes" || k == "audit_ring_reloads" || k == "audit_scan_errors" || k == "audit_dropped") && child != float64(0) {
 						t.Fatalf("%s=%v", k, child)
 					}
 					check(child)
