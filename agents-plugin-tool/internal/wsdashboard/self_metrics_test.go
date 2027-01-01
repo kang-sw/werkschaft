@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsostelemetry"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -87,7 +88,7 @@ func TestSelfMetricsSchemaAndHead(t *testing.T) {
 	a := wsauditstore.Counters{RetentionPasses: 7, RingReloads: 3, ScanErrors: 2, Dropped: 1}
 	d, _, c := selfMetricsFixture(t, func() wsauditstore.Counters { return a })
 	cold := selfMetricsAnswer(t, d, "")
-	if cold.Current.TS != 0 || cold.Series == nil || len(cold.Series) != 0 || cold.Current.TopFileIOSites == nil {
+	if cold.Current.TS != 0 || cold.Current.Runtime != (selfMetricsRuntime{}) || cold.Current.PhysFootprintBytes != 0 || cold.Capabilities.PhysFootprint || cold.Series == nil || len(cold.Series) != 0 || cold.Current.TopFileIOSites == nil {
 		t.Fatalf("cold=%+v", cold)
 	}
 	if c := cold.Current; c.HeapInuseBytes != 0 || c.HeapIdleBytes != 0 || c.HeapReleasedBytes != 0 || c.HeapStacksBytes != 0 || c.GCHeapGoalBytes != 0 || c.GCCyclesTotal != 0 || c.GCHeapLiveBytes != 0 || c.AllocBytesTotal != 0 || c.RuntimeTotalBytes != 0 || c.HeapSysBytes != 0 || c.OtherSysBytes != 0 {
@@ -231,6 +232,9 @@ func TestSelfMetricsRunZeroFileIOAndNilAudit(t *testing.T) {
 		raw, _ := json.Marshal(out)
 		var decoded map[string]any
 		_ = json.Unmarshal(raw, &decoded)
+		if out.Current.Subsystems.AuditStore != (wsauditstore.Inventory{}) || out.Current.Subsystems.Execjob != (execjob.HostedInventory{}) {
+			t.Fatalf("unbound inventory=%+v", out.Current.Subsystems)
+		}
 		if out.Capabilities.Audit {
 			t.Fatal("nil audit advertised")
 		}
@@ -498,5 +502,235 @@ func TestSelfMetricsCurrentUsesNewestRuntime(t *testing.T) {
 	}
 	if len(out.Series) != 2 || out.Series[1].GCHeapLiveBytes != 30 || out.Series[1].AllocBytesDelta != 1000 {
 		t.Fatalf("series=%+v", out.Series)
+	}
+}
+
+type selfMetricsFootprintCollector struct {
+	selfMetricsFakeCollector
+	footprint uint64
+}
+
+func (c *selfMetricsFootprintCollector) Capabilities() wsostelemetry.SelfCapabilities {
+	caps := c.selfMetricsFakeCollector.Capabilities()
+	caps.PhysFootprint = true
+	return caps
+}
+
+func (c *selfMetricsFootprintCollector) Read() (wsostelemetry.SelfReading, error) {
+	r, err := c.selfMetricsFakeCollector.Read()
+	r.PhysFootprintBytes = c.footprint
+	return r, err
+}
+
+func TestSelfMetricsNewestGCAndFootprint(t *testing.T) {
+	clock := newMetricsFakeClock()
+	collector := &selfMetricsFootprintCollector{}
+	var rt wsostelemetry.SelfRuntime
+	m := newSelfMetricsManager(collector, nil, clock.clock())
+	// Replace the unused sampler before any reads, retaining the same collector.
+	m.sampler = wsostelemetry.NewSelfSampler(wsostelemetry.SelfSources{
+		Collector: collector,
+		Runtime:   func() wsostelemetry.SelfRuntime { return rt },
+	}, wsostelemetry.RingBucket, wsostelemetry.RingCapacity)
+	d := &Daemon{selfMetrics: m}
+	t.Cleanup(m.close)
+	cold := selfMetricsAnswer(t, d, "")
+	if !cold.Capabilities.PhysFootprint || cold.Current.PhysFootprintBytes != 0 || cold.Current.Runtime != (selfMetricsRuntime{}) {
+		t.Fatalf("cold=%+v", cold)
+	}
+	m.sampler.Sample(clock.now())
+	// Raw uint64 fixtures beyond float64 precision, with no assumption about
+	// runtime-specific sentinels. The second sample replaces the same bucket.
+	for i, tc := range []struct {
+		advance                time.Duration
+		gogc, limit, footprint uint64
+		points                 int
+	}{
+		{wsostelemetry.RingBucket, 125, 123456789, 4096, 1},
+		{time.Millisecond, ^uint64(0), ^uint64(0) - 1, 8192, 1},
+		{wsostelemetry.RingBucket, 0, 0, 0, 2},
+	} {
+		rt = wsostelemetry.SelfRuntime{
+			GOGCPercent: tc.gogc, GOMEMLIMITBytes: tc.limit,
+			GCHeapLiveBytes: uint64(i+1) * 10, AllocBytesTotal: uint64(i+1) * 1000,
+		}
+		collector.footprint = tc.footprint
+		clock.advance(tc.advance)
+		if _, ok := m.sampler.Sample(clock.now()); !ok {
+			t.Fatal("sample rejected")
+		}
+		// A GET must read retained samples, rather than resampling the sources.
+		rt.GOGCPercent, rt.GOMEMLIMITBytes = 7, 8
+		collector.footprint = 9
+		beforeReads := collector.reads
+		for j := 0; j < 2; j++ {
+			out := selfMetricsAnswer(t, d, "?window=15m&max_points=720")
+			if out.Current.Runtime != (selfMetricsRuntime{GOGCPercent: tc.gogc, GOMEMLIMITBytes: tc.limit}) ||
+				out.Current.PhysFootprintBytes != tc.footprint || out.Current.RSSBytes != 1024 ||
+				!out.Capabilities.PhysFootprint || out.Current.GCHeapLiveBytes != uint64(i+1)*10 ||
+				out.Current.AllocBytesTotal != uint64(i+1)*1000 || len(out.Series) != tc.points {
+				t.Fatalf("sample %d: %+v", i, out)
+			}
+			raw := selfMetricsRequest(d, "GET", "").Body.Bytes()
+			var decoded struct {
+				Current struct{ Runtime map[string]json.RawMessage }
+				Series  []map[string]json.RawMessage
+			}
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if string(decoded.Current.Runtime["gogc_percent"]) != fmt.Sprint(tc.gogc) ||
+				string(decoded.Current.Runtime["gomemlimit_bytes"]) != fmt.Sprint(tc.limit) {
+				t.Fatalf("raw GC values=%s", raw)
+			}
+			for _, point := range decoded.Series {
+				for _, key := range []string{"runtime", "gogc_percent", "gomemlimit_bytes", "phys_footprint_bytes", "subsystems"} {
+					if _, present := point[key]; present {
+						t.Fatalf("current-only field %q in history", key)
+					}
+				}
+			}
+		}
+		if collector.reads != beforeReads {
+			t.Fatal("GET sampled the collector")
+		}
+	}
+}
+
+func TestSelfMetricsInventoryLateBindingReadOnly(t *testing.T) {
+	counters := wsauditstore.Counters{RetentionPasses: 17, RingReloads: 19, ScanErrors: 23, Dropped: 29}
+	d, collector, _ := selfMetricsFixture(t, func() wsauditstore.Counters { return counters })
+	worktreeCounts, sessionCounts := map[string]int{"worktree": 31}, map[string]int{"session": 37}
+	hudCalls := 0
+	d.execJobs = func() map[string]int { hudCalls++; return worktreeCounts }
+	d.hostedExecJobs = func() map[string]int { hudCalls++; return sessionCounts }
+	if got := selfMetricsAnswer(t, d, "").Current.Subsystems; got.Execjob != (execjob.HostedInventory{}) || got.AuditStore != (wsauditstore.Inventory{}) {
+		t.Fatalf("unbound=%+v", got)
+	}
+	audit := wsauditstore.Inventory{ResidentRings: 5, PinnedRings: 2, OpenAppendHandles: 3, TrackedSessions: 11, QueuedAppends: 7}
+	hosted := execjob.HostedInventory{
+		ResidentJobs: 13, RunningJobs: 8, FinishedJobs: 5, TombstoneJobs: 2, RetiringJobs: 3,
+		MetadataBytes: 12345, RingRAMBytes: 23456, RingColdBytes: 34567, RingJobs: 9,
+	}
+	auditCalls, execCalls := 0, 0
+	d.selfMetrics.auditInventory = func() wsauditstore.Inventory { auditCalls++; return audit }
+	d.SetExecInventory(func() execjob.HostedInventory { execCalls++; return hosted })
+	beforeIO, beforeCounters := wsstate.FileIOCounters(), counters
+	beforeAudit, beforeHosted := audit, hosted
+	for i := 0; i < 10; i++ {
+		out := selfMetricsAnswer(t, d, "")
+		if !out.Capabilities.Audit || out.Current.Subsystems.AuditStore != audit || out.Current.Subsystems.Execjob != hosted {
+			t.Fatalf("bound=%+v", out)
+		}
+		if out.Current.Totals.AuditRetentionPasses != counters.RetentionPasses || out.Current.Totals.AuditRingReloads != counters.RingReloads ||
+			out.Current.Totals.AuditScanErrors != counters.ScanErrors || out.Current.Totals.AuditDropped != counters.Dropped {
+			t.Fatalf("counters=%+v", out.Current.Totals)
+		}
+	}
+	if auditCalls != 10 || execCalls != 10 || collector.reads != 0 ||
+		counters != beforeCounters || audit != beforeAudit || hosted != beforeHosted || hudCalls != 0 {
+		t.Fatalf("read side effects: audit=%d exec=%d collector=%d HUD=%d", auditCalls, execCalls, collector.reads, hudCalls)
+	}
+	if afterIO := wsstate.FileIOCounters(); !reflect.DeepEqual(afterIO, beforeIO) {
+		t.Fatalf("GET performed file operations: before=%v after=%v", beforeIO, afterIO)
+	}
+	d.SetExecInventory(nil)
+	if got := selfMetricsAnswer(t, d, "").Current.Subsystems; got.Execjob != (execjob.HostedInventory{}) || got.AuditStore != audit {
+		t.Fatalf("cleared=%+v", got)
+	}
+	// Non-nil providers may also report idle zeros; audit availability remains
+	// represented by the existing capability, independently of inventory values.
+	audit, hosted = wsauditstore.Inventory{}, execjob.HostedInventory{}
+	d.SetExecInventory(func() execjob.HostedInventory { return hosted })
+	out := selfMetricsAnswer(t, d, "")
+	if !out.Capabilities.Audit || out.Current.Subsystems.AuditStore != audit || out.Current.Subsystems.Execjob != hosted {
+		t.Fatalf("idle=%+v", out)
+	}
+	d.SetExecInventory(nil)
+	if hudCalls != 0 || !reflect.DeepEqual(d.execJobs(), worktreeCounts) || !reflect.DeepEqual(d.hostedExecJobs(), sessionCounts) || hudCalls != 2 {
+		t.Fatal("inventory binding changed or invoked HUD callbacks")
+	}
+}
+
+func TestSelfMetricsHeadAndGatesSkipInventory(t *testing.T) {
+	auditCalls, inventoryCalls := 0, 0
+	d, collector, _ := selfMetricsFixture(t, func() wsauditstore.Counters { auditCalls++; return wsauditstore.Counters{} })
+	d.selfMetrics.auditInventory = func() wsauditstore.Inventory { inventoryCalls++; return wsauditstore.Inventory{} }
+	d.SetExecInventory(func() execjob.HostedInventory { inventoryCalls++; return execjob.HostedInventory{} })
+	for _, tc := range []struct {
+		name, method, query, header, value string
+		status                             int
+	}{
+		{name: "head", method: "HEAD", status: 200},
+		{name: "method", method: "POST", status: 405},
+		{name: "origin", method: "GET", header: "Origin", value: "https://foreign.invalid", status: 405},
+		{name: "fetch", method: "GET", header: "Sec-Fetch-Site", value: "cross-site", status: 405},
+		{name: "window", method: "GET", query: "?window=invalid", status: 400},
+		{name: "points", method: "GET", query: "?max_points=invalid", status: 400},
+		{name: "remote", method: "GET", status: 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "http://localhost"+SelfMetricsPath+tc.query, nil)
+			r.RemoteAddr = "127.0.0.1:1234"
+			if tc.name == "remote" {
+				r.RemoteAddr = "192.0.2.1:1234"
+			}
+			if tc.header != "" {
+				r.Header.Set(tc.header, tc.value)
+			}
+			w := httptest.NewRecorder()
+			before := wsstate.FileIOCounters()
+			d.handleSelfMetrics(w, r)
+			if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("response=%d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+			}
+			if tc.method == "HEAD" {
+				selfMetricsHeaders(t, w)
+				if w.Body.Len() != 0 {
+					t.Fatalf("HEAD body=%s", w.Body.String())
+				}
+			}
+			if auditCalls != 0 || inventoryCalls != 0 || collector.reads != 0 {
+				t.Fatalf("hooks invoked: audit=%d inventory=%d collector=%d", auditCalls, inventoryCalls, collector.reads)
+			}
+			if after := wsstate.FileIOCounters(); !reflect.DeepEqual(after, before) {
+				t.Fatalf("request performed file operations: before=%v after=%v", before, after)
+			}
+		})
+	}
+	selfMetricsAnswer(t, d, "")
+	if auditCalls != 1 || inventoryCalls != 2 {
+		t.Fatalf("GET hooks: audit=%d inventory=%d", auditCalls, inventoryCalls)
+	}
+}
+
+func TestSelfMetricsInventoryConcurrentRebinding(t *testing.T) {
+	d, _, _ := selfMetricsFixture(t, nil)
+	old := execjob.HostedInventory{ResidentJobs: 7, RunningJobs: 3, FinishedJobs: 4, RingColdBytes: 12345}
+	newest := execjob.HostedInventory{ResidentJobs: 11, RunningJobs: 5, FinishedJobs: 6, RingRAMBytes: 23456}
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	d.SetExecInventory(func() execjob.HostedInventory { close(entered); <-release; return old })
+	var response *httptest.ResponseRecorder
+	go func() { defer close(finished); response = selfMetricsRequest(d, "GET", "") }()
+	t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "in-flight inventory request joined", finished) })
+	wstestutil.WaitSignal(t, "old inventory hook entered", entered)
+	// Rebinding must finish while the old provider is still executing.
+	bound := make(chan struct{})
+	go func() { d.SetExecInventory(func() execjob.HostedInventory { return newest }); close(bound) }()
+	wstestutil.WaitSignal(t, "replacement inventory published", bound)
+	if got := selfMetricsAnswer(t, d, "").Current.Subsystems.Execjob; got != newest {
+		t.Fatalf("replacement=%+v", got)
+	}
+	d.SetExecInventory(nil)
+	if got := selfMetricsAnswer(t, d, "").Current.Subsystems.Execjob; got != (execjob.HostedInventory{}) {
+		t.Fatalf("cleared=%+v", got)
+	}
+	unblock()
+	wstestutil.WaitSignal(t, "old inventory request completed", finished)
+	var out selfMetricsResponse
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &out) != nil || out.Current.Subsystems.Execjob != old {
+		t.Fatalf("in-flight=%d %s", response.Code, response.Body.String())
 	}
 }
