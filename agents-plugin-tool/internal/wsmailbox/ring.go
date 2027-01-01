@@ -69,8 +69,8 @@ var (
 	ringOpenAppend    = func(path string) (*os.File, error) {
 		return os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
 	}
-	ringEncodeRecord = (*json.Encoder).Encode
-	ringUnlock       = (*flock.Flock).Unlock
+	ringEncodeError func() error
+	ringUnlock      = (*flock.Flock).Unlock
 )
 
 var segmentNamePattern = regexp.MustCompile(`^[0-9]{16}\.jsonl$`)
@@ -310,9 +310,14 @@ func (st *state) fill() {
 
 func (r *ring) encode(rec *record) error {
 	r.buf.Reset()
+	if ringEncodeError != nil {
+		if err := ringEncodeError(); err != nil {
+			return err
+		}
+	}
 	enc := json.NewEncoder(&r.buf)
 	enc.SetEscapeHTML(false)
-	return ringEncodeRecord(enc, rec)
+	return enc.Encode(rec)
 }
 
 // releaseBuffer runs only after the encoded bytes and their length have been

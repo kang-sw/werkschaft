@@ -196,9 +196,9 @@ func TestRingBufferAppendErrors(t *testing.T) {
 			switch failure {
 			case "encode":
 				r.buf.Grow(ringBufferRetainBytes + 1)
-				prev := ringEncodeRecord
-				ringEncodeRecord = func(*json.Encoder, any) error { return injected }
-				t.Cleanup(func() { ringEncodeRecord = prev })
+				prev := ringEncodeError
+				ringEncodeError = func() error { return injected }
+				t.Cleanup(func() { ringEncodeError = prev })
 			case "open":
 				r.file.Close()
 				r.file = nil
@@ -240,14 +240,14 @@ func TestRingBufferRotateErrors(t *testing.T) {
 			oldFile, dir := r.file, r.dir
 			injected := errors.New("rotation failure")
 			next := filepath.Join(dir, segmentName(oldSeq+1))
-			prevEncode, prevWrite, prevClose, prevOpen := ringEncodeRecord, ringWriteSnapshot, ringCloseSnapshot, ringOpenAppend
+			prevEncode, prevWrite, prevClose, prevOpen := ringEncodeError, ringWriteSnapshot, ringCloseSnapshot, ringOpenAppend
 			t.Cleanup(func() {
-				ringEncodeRecord, ringWriteSnapshot, ringCloseSnapshot, ringOpenAppend = prevEncode, prevWrite, prevClose, prevOpen
+				ringEncodeError, ringWriteSnapshot, ringCloseSnapshot, ringOpenAppend = prevEncode, prevWrite, prevClose, prevOpen
 			})
 			switch failure {
 			case "encode":
 				r.buf.Grow(ringBufferRetainBytes + 1)
-				ringEncodeRecord = func(*json.Encoder, any) error { return injected }
+				ringEncodeError = func() error { return injected }
 			case "create":
 				r.dir = filepath.Join(dir, "missing")
 			case "write":
@@ -305,7 +305,7 @@ func TestRingBufferRotateErrors(t *testing.T) {
 			}
 			// Disable the injected failure, then prove replay and future appends
 			// still use the previously committed segment.
-			ringEncodeRecord, ringWriteSnapshot, ringCloseSnapshot, ringOpenAppend = prevEncode, prevWrite, prevClose, prevOpen
+			ringEncodeError, ringWriteSnapshot, ringCloseSnapshot, ringOpenAppend = prevEncode, prevWrite, prevClose, prevOpen
 			if err := r.append(ringBufferRecord("after")); err != nil {
 				t.Fatal(err)
 			}
