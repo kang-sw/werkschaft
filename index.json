@@ -743,7 +743,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-01T13:37:39Z"
+        "touched_at": "2027-01-01T13:40:16Z",
+        "impl": {
+          "branch": "impl/develop/unify-clasp-expel"
+        }
       }
     },
     "270101-refactor-wslock-darwin-sysctl-kinfo-buffer-reuse": {
