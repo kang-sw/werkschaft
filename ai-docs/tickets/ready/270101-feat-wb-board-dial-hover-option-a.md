@@ -129,3 +129,33 @@ This ticket is independent of Part 1 (`270101-feat-wb-topic-order-stable-no-auto
   - Update `internal/wsdashboard/testdata/board-snap-deck-p2.browser.cjs:281-303` hover expectation to Option A legend-open / legacy-tooltip-suppressed and run `WS_REQUIRE_FRONTEND_BUILD=1 go test -tags browser -count=1 ./internal/wsdashboard -run '^(TestBoardSnapDeckP2Browser|TestBoardSnapDeckP4Browser|TestCompanionNarrowEntryBrowser)$'`.
   - Add a dedicated Option A targeted browser suite covering: Dark & Light themes (including 900px lower-fade clearance & short-pane clamping), `<=18` / `>18` / first / last windows and exact 1:1 `|dy| <= 1px` dot-row alignment, hover-only `Escape`, `:has(:focus-visible)` keyboard open & mouse-focus non-trapping, active drag outside `#bdial` until `pointerup`/`pointercancel`, post-click/drag window hold + frozen scrub stability, zero click/wheel interception over the left veil, `▲`/`▼` vs unloaded `+<N>` refresh & filter hiding, hide transitions with the legend already open (`overview`/`gal-away`/`file-preview`/`board-max`/`compact`), reduced motion, zero idle rAF, and side-by-side visual capture comparison against `ai-docs/assets/mockups/270101/wb-board-dial-hover/index.html`.
   - Assert short-pane pointer-to-row agreement for both `<=18` and `>18` items: the row under the pointer equals the committed item after touch-triggered opening and clamped-stride drag; also cover an active item outside the frozen window, post-click hold through the pick's own settling followed by release on external reading input, and panes below the 11px floor with all rows unclipped.
+
+### Result (8a3c8df) - 2027-01-01
+
+**Landed** (`e89c7156325c..8a3c8df0dabb`):
+- `f8b1ac1c0e`: Option A legend in `dashboard-board-dial.js` and `dashboard-gallery-dock.css`, with Node tests.
+- `c810cff0b0`, `2941285ba7`: short-pane fixes. The open strip moves into the free space below the board toolbar, and the veil no longer overflows its box.
+- `6f9348f6a5`, `f09a4a2c6a`: `TestBoardDialLegendBrowser` and the updated P2 hover expectation.
+- `8a3c8df0da`: gallery CSS size check applied per shipped file.
+
+**Verification:**
+- Frontend build, `generate-package-assets.py`, typecheck, `npm run contract`: pass.
+- `npm test`: 5890 tests, 0 fail, 3 skipped on the rerun. The first run failed once in `src/scenery/scenery-host.test.ts:905`, outside this diff; it then passed 5/5 alone. Cause not investigated.
+- `npm run test:node` on `8a3c8df0da`: 5852 tests, 0 fail, 3 skipped, plus 341/341.
+- Targeted Go tests, `frontendcontract`, `wstestutil`, wait ratchets, Windows static guards: pass, no new baseline rows.
+- `TestBoardDialLegendBrowser`: 28/28 in three separate runs and through the Go wrapper. P4 and CompanionNarrowEntry: pass.
+- `TestBoardSnapDeckP2Browser`: the updated hover test passes; the second test fails at `board-snap-deck-p2.browser.cjs:486` (`.gal-pop`). The same failure was reproduced on `e89c7156325c` sources.
+- Side-by-side captures at 1280x900 against the v2 mockup, dark and light: match, with the adaptations below.
+- Review: `full`, four `:large` lenses on `e89c7156325c..8a3c8df0dabb`, all clean with receipts. All four clear the rAF hold/replay helper in `board-dial-legend.browser.cjs`.
+
+**Decisions:**
+- The capsule stays 292px high (mockup 296px), so the launcher obstacle rect does not move.
+- The footer reuses `js.board.filter.closed` (`+12 종료`; the mockup said `+12 종료 토픽`), so no translation key was added.
+- Panes shorter than about 430px shift the strip down (`--dial-shift`), as far as the nav still holds every slot. `[data-tight]` hides the cues only where they cannot fit, at about 100px.
+- `gallery-unheld-asks.test.cjs` applied the 40960-byte limit to two joined files; the lead approved applying the same limit to each file.
+
+**Follow-ups (not blocking):**
+- Below about 240px pane height, all 18 rows fit as (10944) requires, but the text is too small to read.
+- `dashboard-board-dial.js` is 40,440 bytes, close to the 40,960-byte ceiling used for sibling files.
+- `releaseFrames` in the legend browser suite does not keep old frame IDs, so a cancel after replay would miss. No current test depends on it.
+- The older P2 `.gal-pop` failure and the intermittent scenery test are still open.
