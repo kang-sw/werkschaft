@@ -1,0 +1,46 @@
+{
+  "en": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "Remote disk guard policies",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "JSON object mapping profile names to disk guard policy. Global scope only; machine-local and excluded from transfers. Fields: optional positive-integer min_free_bytes for remote_root; optional backing_mounts: [{path, min_free_bytes}] with clean absolute target paths and explicit positive-integer byte floors; and require_guard (default false). Omitted floors disable those checks with no floor inheritance. Configured but unqueryable targets refuse admission. Legacy workers without disk_guard capability warn and continue unless require_guard is true."
+  },
+  "ko": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "원격 디스크 가드 정책",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "프로필 이름을 디스크 가드 정책에 매핑하는 JSON 객체입니다. 전역 범위만 지원하며 기기별 로컬 설정으로 전송에서 제외됩니다. 필드: remote_root용 선택적 양의 정수 min_free_bytes, 정리된 절대 대상 경로와 명시적 양의 정수 바이트 하한을 갖는 선택적 backing_mounts: [{path, min_free_bytes}], require_guard(기본값 false). 생략한 하한은 해당 검사를 비활성화하며 하한은 상속되지 않습니다. 설정된 대상은 조회할 수 없으면 진입을 거부합니다. disk_guard 기능이 없는 구버전 워커는 경고 후 계속 진행하며, require_guard가 true이면 거부합니다."
+  },
+  "ja": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "リモートディスクガードポリシー",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "プロファイル名をディスクガードポリシーにマッピングする JSON オブジェクトです。グローバル範囲のみで、端末固有設定として転送から除外されます。項目: remote_root 用の任意の正の整数 min_free_bytes、正規化された絶対対象パスと明示的な正の整数バイト下限を持つ任意の backing_mounts: [{path, min_free_bytes}]、および require_guard（デフォルト false）。省略した下限の検査は無効となり、下限の継承はありません。設定済みの対象が照会できない場合は受け入れを拒否します。disk_guard 機能を持たない旧バージョンのワーカーは警告して続行し、require_guard が true の場合は拒否します。"
+  },
+  "zh-Hans": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "远程磁盘保护策略",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "将配置名称映射到磁盘保护策略的 JSON 对象。仅限全局范围，为本机配置且不随传输导出。字段：用于 remote_root 的可选正整数 min_free_bytes；可选 backing_mounts: [{path, min_free_bytes}]，包含规范的绝对目标路径和显式正整数字节下限；以及 require_guard（默认 false）。省略的下限会禁用对应检查且不会继承。已配置但无法查询的目标会拒绝准入。不支持 disk_guard 能力的旧版工作进程默认发出警告并继续执行，除非 require_guard 为 true。"
+  },
+  "zh-Hant": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "遠端磁碟防護原則",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "將設定名稱對應至磁碟防護原則的 JSON 物件。僅限全域範圍，為本機設定且不隨傳輸匯出。欄位：用於 remote_root 的選填正整數 min_free_bytes；選填 backing_mounts: [{path, min_free_bytes}]，包含正規化的絕對目標路徑與明確正整數位元組下限；以及 require_guard（預設 false）。省略的下限會停用對應檢查且不會繼承。已設定但無法查詢的目標會拒絕准入。不支援 disk_guard 功能的舊版工作程序預設會發出警告並繼續執行，除非 require_guard 為 true。"
+  },
+  "de": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "Remote-Disk-Guard-Richtlinien",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "JSON-Objekt, das Profilnamen auf Disk-Guard-Richtlinien abbildet. Nur globaler Geltungsbereich; rechnerspezifisch und von Übertragungen ausgeschlossen. Felder: optionaler positiver Ganzzahlwert min_free_bytes für remote_root; optionales backing_mounts: [{path, min_free_bytes}] mit bereinigten absoluten Zielpfaden und expliziten positiven Byte-Untergrenzen; sowie require_guard (Standard false). Ausgelassene Untergrenzen deaktivieren die jeweilige Prüfung ohne Vererbung. Konfigurierte, aber nicht abfragbare Ziele lehnen die Annahme ab. Ältere Worker ohne disk_guard-Fähigkeit warnen und fahren fort, sofern require_guard nicht true ist."
+  },
+  "es": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "Políticas de protección de disco remoto",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "Objeto JSON que asigna nombres de perfil a políticas de protección de disco. Solo ámbito global; local a la máquina y excluido de las transferencias. Campos: min_free_bytes entero positivo opcional para remote_root; backing_mounts opcional: [{path, min_free_bytes}] con rutas de destino absolutas normalizadas y umbrales explícitos en bytes enteros positivos; y require_guard (predeterminado false). Los umbrales omitidos desactivan esas comprobaciones sin herencia. Los destinos configurados que no se pueden consultar rechazan la admisión. Los workers heredados sin la capacidad disk_guard avisan y continúan salvo que require_guard sea true."
+  },
+  "fr": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "Règles de protection disque distante",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "Objet JSON associant les noms de profil à une règle de protection disque. Portée globale uniquement ; local à la machine et exclu des transferts. Champs : min_free_bytes entier positif facultatif pour remote_root ; backing_mounts facultatif : [{path, min_free_bytes}] avec des chemins cibles absolus normalisés et des seuils explicites en octets entiers positifs ; et require_guard (false par défaut). Les seuils omis désactivent ces vérifications sans héritage. Les cibles configurées mais impossibles à interroger refusent l’admission. Les workers hérités sans la capacité disk_guard avertissent et continuent sauf si require_guard vaut true."
+  },
+  "it": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "Criteri di protezione disco remoto",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "Oggetto JSON che associa i nomi dei profili ai criteri di protezione disco. Solo ambito globale; locale alla macchina ed escluso dai trasferimenti. Campi: min_free_bytes intero positivo facoltativo per remote_root; backing_mounts facoltativo: [{path, min_free_bytes}] con percorsi di destinazione assoluti normalizzati e soglie esplicite in byte interi positivi; e require_guard (predefinito false). Le soglie omesse disattivano tali controlli senza ereditarietà. Le destinazioni configurate ma non interrogabili rifiutano l’ammissione. I worker legacy senza la capacità disk_guard avvisano e continuano a meno che require_guard sia true."
+  },
+  "pt-BR": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "Políticas de proteção de disco remoto",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "Objeto JSON que mapeia nomes de perfil para políticas de proteção de disco. Apenas escopo global; local da máquina e excluído das transferências. Campos: min_free_bytes inteiro positivo opcional para remote_root; backing_mounts opcional: [{path, min_free_bytes}] com caminhos de destino absolutos normalizados e pisos explícitos em bytes inteiros positivos; e require_guard (padrão false). Pisos omitidos desativam essas verificações sem herança. Destinos configurados mas não consultáveis recusam a admissão. Workers legados sem a capacidade disk_guard avisam e continuam, a menos que require_guard seja true."
+  },
+  "ru": {
+    "js.settings.key.exec.lock_profile_disk_guards.label": "Политики защиты удалённого диска",
+    "js.settings.key.exec.lock_profile_disk_guards.description": "Объект JSON, сопоставляющий имена профилей политикам защиты диска. Только глобальная область; локален для машины и исключается из переноса. Поля: необязательное положительное целое min_free_bytes для remote_root; необязательный backing_mounts: [{path, min_free_bytes}] с нормализованными абсолютными путями и явными положительными целочисленными порогами в байтах; и require_guard (по умолчанию false). Пропущенные пороги отключают соответствующие проверки без наследования. Настроенные, но недоступные для запроса цели отклоняют приём задачи. Устаревшие воркеры без возможности disk_guard выводят предупреждение и продолжают работу, если только require_guard не равен true."
+  }
+}
