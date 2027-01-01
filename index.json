@@ -661,6 +661,9 @@
     "270101-feat-remote-lock-disk-guard-and-prune-observability": {
       "registered_at": "2027-01-01T10:53:40Z"
     },
+    "270101-feat-wb-board-dial-hover-option-a": {
+      "registered_at": "2027-01-01T10:56:51Z"
+    },
     "270101-feat-wb-topic-order-stable-no-auto-bump": {
       "registered_at": "2027-01-01T08:59:08Z"
     }
