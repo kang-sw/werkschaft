@@ -155,6 +155,15 @@ A source audit of `agents-plugin-tool/internal/wslockremote/` and `agents-plugin
   - Root-only entry `ENOENT` ancestor resolution, backing-mount `ENOENT` refusal without ancestor fallback, malformed-runtime-JSON visible refusal, and unknown valid-object field tolerance.
   - Parity checks per `config-settings-ui.md`: `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, plus `internal/mcp`, `internal/wsi18n`, and `internal/wspackage` Settings/Manifest/i18n tests.
 
+### Result (41920ab7c7) - 2027-01-01
+
+- Added the global, non-portable `exec.lock_profile_disk_guards` scalar, strict writes, forward-compatible reads, daemon reload, tuning and settings parity. All 11 translations live in a separate supplemental file because the existing profile file is within 232 bytes of its limit.
+- Protocol 1 advertises `disk_guard`. A single global snapshot supplies policy and profiles. Run checks entry, pre-sync and pre-launch, hold checks entry and post-queue, and probe keeps advisory access. Older workers warn by default or fail before start when required. Structured refusals distinguish zero from unknown free bytes.
+- Workers report bounded, dated prior sweep failures after start validation. Both retry gates use 15 minutes for unresolved failures and one hour for clean completion. A skipped pass preserves the prior notice. Detached cleanup retains its zero-exit contract and does not hold up the job.
+- Local asset parity, Settings/Manifest, all wsi18n tests, config and frozen v0.57.1 scalar/profile edits, wire tests, worker and prune regressions, targeted race tests, Windows static guards and test-wait ratchet passed with zero diagnostic warnings. Worker tests used local helpers and fake transports. Darwin covers probe preflight only. No remote or live-daemon run.
+- Frontend build and verify passed once. Two repeat Node runs each reported one failure. The first filtered log omitted the test name. The second hit the unchanged whiteboard timer (`wbupdate-virtualstore-perf.test.cjs:391`, 210.878 ms against 200 ms, board-only inputs at lines 5–23). That test passed alone in 73.49 ms.
+- The lead skipped intermediate review only. Cumulative review after Phase 2 will cover both phases and compatibility Row 162.
+
 ### Phase 2: Opt-In Post-Fetch Workspace Cleanup and Confined Shared-Cache Budgets
 
 **Depends on:** Phase 1 landed Result (extends `exec.lock_profile_disk_guards`, protocol-1 `disk_guard` capability/start payloads, and prune diagnostic reporting).
