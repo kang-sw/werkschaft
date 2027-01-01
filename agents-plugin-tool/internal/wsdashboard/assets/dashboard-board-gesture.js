@@ -89,12 +89,41 @@ const remount = () => { phase = MOUNTING; mode = READING; };
 // and first frame height both move the landing, even at constant target H.
 // Inspect only the new visible prefix, after vpComputeFrame applies sizes.
 const BOTTOM_MOUNT_LIMIT = 32; // Bound existing geometry passes even if a sibling never reports.
+// Detect live, visible, unsized .doc-frame[data-srcdoc] elements anywhere in a
+// card (including nested .entry-panel iframes not covered by direct .tdoc scans).
+function hasPendingDocFrame(s) {
+  if (!s || !s.querySelectorAll || vpHas(s, "data-wb-residency-paused") ||
+      (s.getAttribute && s.getAttribute("data-size") === "fold")) return false;
+  var frames = s.querySelectorAll(".doc-frame[data-srcdoc]");
+  for (var i = 0; i < frames.length; i++) {
+    var f = frames[i];
+    if (!f || !f.isConnected || (f.style && f.style.height)) continue;
+    if (f.classList && (f.classList.contains("doc-frame-next") || f.classList.contains("mockup-frame"))) continue;
+    if (vpHas(f, "data-mockup-src") || f.wbCapBlocked || (f.tagName === "DIV" && f.wbFrameNear === false)) continue;
+    if (f.tagName === "IFRAME" && f.wbMeasureGen && (f.wbRetired === f.wbMeasureGen || f.wbMeasured === f.wbMeasureGen)) continue;
+    if (typeof f.getClientRects === "function" && !f.getClientRects().length) continue;
+    var vis = true;
+    for (var p = f; p && p !== s; p = p.parentElement) {
+      if (p.hidden || vpHas(p, "hidden") || vpHas(p, "data-wb-residency-paused") ||
+          (p !== f && p.tagName === "DETAILS" && !p.open &&
+            !(typeof f.closest === "function" && f.closest("summary") && p.contains(f.closest("summary"))))) {
+        vis = false; break;
+      }
+      if (typeof getComputedStyle === "function") {
+        var st = getComputedStyle(p);
+        if (st && (st.display === "none" || st.visibility === "hidden")) { vis = false; break; }
+      }
+    }
+    if (vis) return true;
+  }
+  return false;
+}
 function bottomMountPending(visible, index) {
   for (var i = visible.start; i <= visible.end && i < index; i++) {
     var n = nodes[i];
     if (vpHas(n, "data-wb-stub-failed") || vpHas(n, "data-wb-residency-paused")) continue;
     if (vpHas(n, "data-wb-pending-frame") || vpHas(n, "data-wb-stub") ||
-        vpHas(n, "data-wb-virtual") || virtualPostPending.has(n)) return true;
+        vpHas(n, "data-wb-virtual") || virtualPostPending.has(n) || hasPendingDocFrame(n)) return true;
   }
   return false;
 }
@@ -119,9 +148,13 @@ function settleBottom(bounded) {
     dirty |= GEOMETRY;
   } else {
     var loading = vpHas(card, "data-wb-pending-frame") ||
-      card.querySelector(".wb-history[data-loading], .history-gap[data-loading], .entry-body[data-loading]");
+      card.querySelector(".wb-history[data-loading], .history-gap[data-loading], .entry-body[data-loading]") ||
+      hasPendingDocFrame(card);
     if (!loading) for (var img of card.querySelectorAll("img[src]")) if (!img.complete) { loading = true; break; }
-    if (!state.check && loading) return;
+    if (!state.check && loading) {
+      if ((state.loads = (state.loads || 0) + 1) >= BOTTOM_MOUNT_LIMIT) bottomSettle = null;
+      return;
+    }
     if (loading) state.check = false;
     else if (!bounded || !state.check) bottomSettle = null;
     else checkMount = true;
@@ -247,7 +280,7 @@ function onInput(e) {
   if (type === "wheel") {
     if (e.ctrlKey || (!e.deltaY && e.deltaX) || inInnerScroller(target)) return false;
   } else if (type === "keydown") {
-    if (!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key) || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName) || target?.isContentEditable) return false;
+    if (e.defaultPrevented || !/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key) || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName) || target?.isContentEditable) return false;
     if (active && active !== doc.body && active !== doc.documentElement && !col.contains(active)) return false;
     keysDown.add(e.key); armDeadman();
   } else {
