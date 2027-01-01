@@ -290,7 +290,7 @@ func validateManifestKey(raw configManifestKey, namespace string) (declaredConfi
 			return declaredConfigKey{}, fmt.Errorf("key %q: type %s takes no minimum, maximum, or enum", raw.Key, raw.Type)
 		}
 		if raw.Pattern != "" {
-			re, err := regexp.Compile(`^(?:` + raw.Pattern + `)$`)
+			re, err := manifestPatterns.compile(`^(?:` + raw.Pattern + `)$`)
 			if err != nil {
 				return declaredConfigKey{}, fmt.Errorf("key %q: pattern %q does not compile: %v", raw.Key, raw.Pattern, err)
 			}
