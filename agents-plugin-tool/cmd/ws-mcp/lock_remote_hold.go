@@ -21,6 +21,12 @@ import (
 // The remote supervisor remains behind its gate for the entire lease. Keeping
 // the normal domain makes peer fencing and crash recovery identical to run.
 func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremote.Conn, start wslockremote.Control, root, profile string, diagnostic io.Writer, clock wslockremote.Clock, admission *flock.Flock, guard remoteGuardDeps, guardTripped *atomic.Bool) int {
+	var caches *remoteSharedCacheSet
+	defer func() {
+		if err := caches.Release(); err != nil {
+			fmt.Fprintf(diagnostic, "shared cache release notice: %v\n", err)
+		}
+	}()
 	r := newRemoteRun(ctx, c, start, "", cancel, root)
 	defer r.close()
 	hooks := r.hooks()
@@ -61,6 +67,11 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 		}
 		if err := checkRemoteDiskGuard(start, "post-queue", guard.availableBytes()); err != nil {
 			failure = err
+			return 1, wslock.OutcomeFail
+		}
+		caches, err = acquireRemoteSharedCaches(start, root, true, hooks.Notice)
+		if err != nil {
+			failure = remoteWorkerError{"shared_cache", err}
 			return 1, wslock.OutcomeFail
 		}
 		defer func() {

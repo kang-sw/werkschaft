@@ -196,7 +196,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	if start.Type == wslockremote.ControlStart && start.Mode == wslockremote.ModeProbe {
-		return runRemoteProbe(ctx, c, start, remoteProbeDeps{DeadlineClock: clock, Guard: guard, SkipPreflightGuard: true})
+		return runRemoteProbe(ctx, c, start, remoteProbeDeps{DeadlineClock: clock, Guard: guard, SkipPreflightGuard: true, LockRoot: root})
 	}
 	if root == "" {
 		root, err = wslock.Root()
@@ -330,6 +330,13 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 		return err
 	}
+	var caches *remoteSharedCacheSet
+	var cachePayloadEnv string
+	defer func() {
+		if err := caches.Release(); err != nil {
+			fmt.Fprintf(stderr, "shared cache release notice: %v\n", err)
+		}
+	}()
 	session := newRemoteRun(ctx, c, start, work, cancel, root)
 	var postFetchWorkspace remotePostFetchWorkspace
 	var postFetchCaptureErr error
@@ -345,7 +352,25 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			_ = c.SendControl(guardNoticeControl(wslock.GuardReasonBlocked, matched))
 			return remoteGuardBlockedError{process: matched}
 		}
-		return checkDisk("post-queue")
+		if err := checkDisk("post-queue"); err != nil {
+			return err
+		}
+		var cacheErr error
+		caches, cacheErr = acquireRemoteSharedCaches(start, root, true, sendNotice)
+		if cacheErr != nil {
+			return remoteWorkerError{"shared_cache", cacheErr}
+		}
+		session.mu.Lock()
+		breakaway := session.jobBreakaway || start.JobBreakaway
+		session.mu.Unlock()
+		if err := caches.CheckBreakaway(breakaway); err != nil {
+			return remoteWorkerError{"shared_cache", err}
+		}
+		cachePayloadEnv, cacheErr = caches.PayloadEnv(start.RemoteRoot, root)
+		if cacheErr != nil {
+			return remoteWorkerError{"shared_cache", cacheErr}
+		}
+		return nil
 	}
 	session.postSyncCheck = func() error {
 		return checkDisk("post-sync")
@@ -388,6 +413,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			cwd = filepath.Join(work, filepath.FromSlash(start.Cwd))
 		}
 		env := remoteEnv(os.Environ(), start.Env, start.RemoteRoot, common, work)
+		if err := caches.Recheck(); err != nil {
+			return err
+		}
 		if err := setupRemoteLinks(work, start.RemoteLinks); err != nil {
 			return err
 		}
@@ -406,6 +434,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	hooks.StartPayload = func(p *wslock.StartGatePayload) {
 		if p.Env == nil {
 			p.Env = make(map[string]string)
+		}
+		if cachePayloadEnv != "" {
+			p.Env[remotePayloadSharedCachesEnv] = cachePayloadEnv
 		}
 		if promotedWork != "" {
 			cwd := promotedWork
@@ -604,6 +635,16 @@ func lockRemotePayloadMain(argv []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		defer claim.Close()
 	}
+	caches, cacheErr := remoteSharedCachePayloadLeases(os.Getenv(remotePayloadSharedCachesEnv))
+	if cacheErr != nil {
+		fmt.Fprintln(stderr, cacheErr)
+		return 126
+	}
+	defer func() {
+		if err := caches.Release(); err != nil {
+			fmt.Fprintf(stderr, "shared cache release notice: %v\n", err)
+		}
+	}()
 	if err := remotePayloadCwd(root, cwd); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 126
@@ -614,6 +655,7 @@ func lockRemotePayloadMain(argv []string, stdin io.Reader, stdout, stderr io.Wri
 	if claim != nil {
 		remotePayloadInheritClaim(cmd, claim)
 	}
+	remoteSharedCacheInherit(cmd, caches.leases)
 	err := cmd.Run()
 	if err == nil {
 		return 0
