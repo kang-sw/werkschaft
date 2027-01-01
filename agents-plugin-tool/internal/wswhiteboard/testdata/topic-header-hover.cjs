@@ -40,7 +40,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
      build(sec, topics, docked, mk, licon, window.wsT);
     }, {decorate, child, ibtn});
     assert.equal(await page.locator('.wb-tbar-actions > button').count(), 7, 'five actions plus stamp and minimize alternative; decoration is idempotent');
-    assert.equal(await page.locator('.d-min').isVisible(), false);
+    assert.equal(await page.locator('.wb-tbar-actions > .d-min').isVisible(), false);
    }
    if (width < 1000) await page.evaluate(width => {
     const topic = document.querySelector('.topic'); topic.classList.add('quiet'); topic.style.width = `${width}px`;
