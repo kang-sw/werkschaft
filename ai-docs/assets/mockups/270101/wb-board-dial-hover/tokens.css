@@ -1,0 +1,26 @@
+/* Subset of wswhiteboard page.css + wsdashboard dashboard.css tokens used by this surface. */
+:root {
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wb-bg: #f3f3f0; --wb-fg: #1b1d21; --wb-card: #ffffff; --wb-muted: #e9e8e3; --wb-muted-fg: #5f646b; --wb-primary: #2b62d9;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-pnl-tone: color-mix(in srgb, var(--wb-muted) 44%, var(--wb-card));
+  --wb-warn: #c27a00; --wb-warn-ink: #a35f00; --wb-ok: #1d7348; --wb-fail: #c0262d;
+  --wb-policy: #b25000;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+  --wb-radius: 12px;
+  --hud-glass: color-mix(in srgb, var(--wb-card) 69%, transparent);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --wb-bg: #141518; --wb-fg: #e7e7e4; --wb-card: #1e2024; --wb-muted: #2b2d32; --wb-muted-fg: #a2a6ad; --wb-primary: #7aa2ff;
+  --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c; --wb-ok: #6cc39a; --wb-fail: #f0797e;
+  --wb-policy: #5b3a1c;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --hud-glass: color-mix(in srgb, var(--wb-card) 60%, transparent);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent; }

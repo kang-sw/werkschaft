@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-option="a">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>보드 다이얼 호버 펼침 목업</title>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./shell.css">
+<link rel="stylesheet" href="./dial.css">
+<link rel="stylesheet" href="./flyout.css">
+</head>
+<body>
+<div class="mk-bar">
+  <div class="mk-seg" id="opts" role="group" aria-label="옵션"><button type="button" data-v="a">A 엣지 페이드</button><button type="button" data-v="b">B 글래스 윙</button><button type="button" data-v="c">C 초슬림</button></div>
+  <div class="mk-seg" id="theme" role="group" aria-label="테마"><button type="button" data-v="dark">Dark</button><button type="button" data-v="light">Light</button></div>
+  <button type="button" class="mk-btn" id="pin" aria-pressed="false">Pin Open</button>
+  <button type="button" class="mk-btn" id="fail">로드 오류 보기</button>
+  <span class="mk-note" id="note"></span>
+</div>
+<main class="dgrid live">
+  <div class="convo">
+    <div class="msg me">우측 다이얼에 마우스를 올리면 토픽 제목이 한눈에 보였으면 합니다.</div>
+    <div class="msg">세 가지 안을 만들었습니다. 오른쪽 점 레일에 마우스를 올려 보세요.</div>
+  </div>
+  <div id="bcol" class="bcol"></div>
+</main>
+<script src="./fixtures.js"></script>
+<script src="./mock-api.js"></script>
+<script src="./dial.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

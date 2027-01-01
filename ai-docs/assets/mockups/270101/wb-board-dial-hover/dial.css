@@ -1,0 +1,54 @@
+/* Extracted from internal/wsdashboard/assets/dashboard-gallery-dock.css.
+   Only delta: :focus-within -> :has(:focus-visible), so a mouse click does not leave the dial stuck open. */
+.d-board-dial { position: relative; right: -4px; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 18px; height: 292px; max-height: calc(100% - 16px); border-radius: 9px; background: transparent; box-sizing: border-box; cursor: ns-resize; touch-action: none; -webkit-user-select: none; user-select: none; transition: width .16s cubic-bezier(.22, 1, .36, 1), border-radius .16s ease, background-color .16s ease, box-shadow .16s ease; }
+.d-board-dial[hidden] { display: none !important; }
+.d-board-dial::before { content: ""; position: absolute; inset: 0 0 0 -12px; z-index: -1; pointer-events: none; border-radius: 9px; background: linear-gradient(to left, color-mix(in srgb, color-mix(in srgb, var(--wb-card) 70%, var(--wb-bg)) 64%, transparent), transparent); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent); transition: opacity .16s ease; }
+.d-board-dial:is(:hover, :has(:focus-visible), [data-scrub])::before { opacity: 0; }
+.d-board-dial:hover,
+.d-board-dial:has(:focus-visible),
+.d-board-dial[data-scrub] { width: 28px; border-radius: 13px; background: color-mix(in srgb, var(--wb-card) 94%, var(--wb-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 13%, transparent), var(--wb-shadow-hi); }
+.d-board-dial-reticle { position: absolute; left: 0; right: 0; top: 50%; height: 22px; transform: translateY(-50%); pointer-events: none; z-index: 3; }
+.d-board-dial-reticle::before { content: ""; position: absolute; inset: 2px 1px; border-radius: 6px; background: color-mix(in srgb, var(--wb-primary) 17%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 46%, transparent); transition: inset .16s ease, border-radius .16s ease; }
+.d-board-dial-reticle::after { content: ""; position: absolute; right: -1px; top: 50%; width: 2.5px; height: 11px; transform: translateY(-50%); border-radius: 999px; background: var(--wb-primary); box-shadow: 0 0 8px color-mix(in srgb, var(--wb-primary) 72%, transparent); transition: right .16s ease, width .16s ease, height .16s ease; }
+.d-board-dial:is(:hover, :has(:focus-visible), [data-scrub]) .d-board-dial-reticle::before { inset: 1px 3px; border-radius: 7px; }
+.d-board-dial:is(:hover, :has(:focus-visible), [data-scrub]) .d-board-dial-reticle::after { right: 0; width: 3px; height: 12px; }
+.d-board-dial-mask { position: absolute; inset: 4px 0; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%); }
+.d-board-dial-track { position: absolute; left: 0; right: 0; top: 50%; }
+.d-board-dial-dot { position: absolute; left: 0; right: 0; height: 22px; margin-top: -11px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); display: flex; align-items: center; justify-content: center; cursor: pointer; outline: none; }
+.d-board-dial-dot:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.d-board-dial-ic { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; border-radius: 3px; transition: color .12s ease, transform .12s ease; }
+.d-board-dial-ic svg { width: 12px; height: 12px; display: block; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.d-board-dial-ring { position: absolute; top: -1px; right: -2px; width: 5px; height: 5px; border-radius: 50%; display: none; pointer-events: none; }
+.d-board-dial-dot[data-ask="1"] .d-board-dial-ring { display: block; background: var(--wb-warn); box-shadow: 0 0 0 1.5px var(--wb-bg); }
+.d-board-dial-tick { display: none; height: 1.8px; border-radius: 999px; background: currentColor; pointer-events: none; }
+.d-board-dial-dot[data-vtier="0"] { color: var(--wb-primary); }
+.d-board-dial-dot[data-vtier="0"][data-ask="1"] { color: var(--wb-warn); }
+.d-board-dial-dot[data-vtier="0"] .d-board-dial-ic { transform: scale(1.06); }
+.d-board-dial-dot[data-vtier="1"] { color: color-mix(in srgb, var(--wb-fg) 76%, var(--wb-muted-fg)); opacity: .78; }
+.d-board-dial-dot[data-vtier="1"] .d-board-dial-ic { transform: scale(.86); }
+.d-board-dial-dot[data-vtier="2"] { color: var(--wb-muted-fg); opacity: .54; }
+.d-board-dial-dot[data-vtier="2"] .d-board-dial-ic { transform: scale(.74); }
+.d-board-dial-dot[data-vtier="3"] .d-board-dial-ic,
+.d-board-dial-dot[data-vtier="4"] .d-board-dial-ic,
+.d-board-dial-dot[data-vtier="5"] .d-board-dial-ic { display: none; }
+.d-board-dial-dot[data-vtier="3"] .d-board-dial-tick { display: block; width: 7px; opacity: .56; }
+.d-board-dial-dot[data-vtier="4"] .d-board-dial-tick { display: block; width: 5px; opacity: .38; }
+.d-board-dial-dot[data-vtier="5"] .d-board-dial-tick { display: block; width: 3px; opacity: .24; }
+.d-board-dial-dot[data-ask="1"]:is([data-vtier="3"], [data-vtier="4"], [data-vtier="5"]) .d-board-dial-tick { background: var(--wb-warn); opacity: .85; }
+.d-board-dial-dot[data-edge="1"] { opacity: .35; }
+.d-board-dial-dot[data-closed="1"]:not([data-vtier="0"]) { opacity: .36; }
+.d-board-dial-dot:hover { opacity: 1 !important; color: var(--wb-primary); }
+.d-board-dial-tip { position: fixed; top: 0; left: 0; z-index: 42; pointer-events: none; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 5px 9px; border-radius: 8px; background: var(--wb-card); color: var(--wb-fg); border: 1px solid var(--wb-line); box-shadow: var(--wb-shadow-hi); font: 600 11.5px/1.3 var(--wb-sans); white-space: nowrap; }
+.d-board-dial-tip[hidden] { display: none; }
+.d-board-dial-tip-idx { flex: none; font: 700 10.5px/1 var(--wb-mono); color: var(--wb-primary); font-variant-numeric: tabular-nums; }
+.d-board-dial-tip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.d-board-dial-tip-badge { flex: none; padding: 1px 5px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+.d-board-dial-tip-state { --dial-st: var(--wb-muted-fg); background: color-mix(in srgb, var(--dial-st) 16%, transparent); color: var(--dial-st); }
+.d-board-dial-tip-state[data-state="impl"] { --dial-st: light-dark(#2457c5, #8db8ff); }
+.d-board-dial-tip-state[data-state="research"] { --dial-st: light-dark(#7544ac, #c6a5f7); }
+.d-board-dial-tip-state[data-state="discuss"] { --dial-st: light-dark(#a64f08, #ffb36b); }
+.d-board-dial-tip-state[data-state="confirm"] { --dial-st: light-dark(#1d7348, #7fd6a8); }
+.d-board-dial-tip-state[data-state="wait"] { --dial-st: light-dark(#596172, #b9bdc6); }
+.d-board-dial-tip-state[data-state="card"] { --dial-st: var(--wb-primary); }
+.d-board-dial-tip-ask { background: color-mix(in srgb, var(--wb-warn) 22%, transparent); color: var(--wb-warn-ink); }
+@media (prefers-reduced-motion: reduce) { .d-board-dial, .d-board-dial::before, .d-board-dial-ic, .d-board-dial-reticle::before, .d-board-dial-reticle::after, .d-bdial-fly { transition: none !important; } }
