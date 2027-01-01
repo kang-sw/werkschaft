@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e14f07a585bc7b2a
 sage-review-completeness-reviewed: e14f07a585bc7b2a
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Close and Remove Obsolete Lane Observers in wslockview Projector
@@ -82,3 +83,18 @@ Canary #144 FD telemetry on Home Mac (`0.57.3-dev @ eabdff54c418`) showed `+10 D
      - After a successful root listing, obsolete observers are already evicted and closed even when a retained observer's subsequent `Snapshot` fails; the retained-lane error still propagates normally.
      - `Projector.Close` does not double-close observers already evicted during `refresh`.
   2. Name the new cleanup regression tests with the `TestRemovedLaneObserver` prefix. From `agents-plugin-tool/`, run `go test -race -count=1 -run '^(TestHeldLaneSteadyStateNoOpensOrReads|TestProjectionJoinsCountsAndRevision|TestRemovedLaneObserver.*)$' ./internal/wslockview` cleanly, following the targeted concurrency-test rule. Run `go test -count=1 ./internal/wslockview` for package regression coverage without broadening the race run.
+
+### Result (8a58787b66) - 2027-01-01
+
+- Implemented authoritative missing-name observer eviction immediately after valid-name sorting. Detach before best-effort Close; cleanup errors do not affect refresh, lastErr, retained lanes, or host/queue availability. Strict T0 against v0.57.1; compatibility manual untouched.
+- Added four deterministic regression tests for eviction, recreation, retained observer reuse with zero added opens/reads, Seek/ReadDir failure preservation, close-error isolation, state/revision/HUD publication, cleanup before retained Snapshot failure, and single-close ownership.
+- Verification from `agents-plugin-tool/`, all passed with zero compiler/test warnings:
+  - `GOOS=darwin go vet ./internal/wslockview`, `GOOS=linux go vet ./internal/wslockview`, `GOOS=windows go vet ./internal/wslockview`.
+  - `go test -count=1 -run '^(TestHeldLaneSteadyStateNoOpensOrReads|TestProjectionJoinsCountsAndRevision|TestRemovedLaneObserver.*)$' ./internal/wslockview` on Darwin.
+  - `go test -race -count=1 ./internal/wslockview` and `go test -count=1 ./internal/wslockview` on Linux, explicitly requested by the lead for the small package.
+  - `GOMAXPROCS=2 go test -race -count=5 -run '^(TestHeldLaneSteadyStateNoOpensOrReads|TestProjectionJoinsCountsAndRevision|TestRemovedLaneObserver.*)$' ./internal/wslockview` on Linux.
+  - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil` and `go test -count=1 -run '^TestConvRecStaticGuard$' ./internal/wsagent` on Linux.
+  - `git diff --check`; added-content local PII scan: zero matches, excluding the Go module import path.
+- Full uncapped four-lens review cleared Round 1 over `b1c4f66440610cb763d4c577d55a8312d9f59f1c..8a58787b660bae0044abd30c6cb72c592ef53c71`: correctness, fit, test, performance all clean; zero findings or escalations. Lead dispatched reviewers because this worker's medium tier cannot spawn large reviewers.
+- Verification environment: isolated temporary home/config/cache/data roots and preserved Go caches. Congested local locked job was cancelled before execution; remote job completed and its temporary workspace and fetched output were removed after inspection. Transport emitted three OpenSSH warning blocks across verification and cleanup; no compiler/test warnings.
+- Dogfood surprise: unlocked cross-platform vet automatically received background priority after 20.7 CPU seconds despite a normal-priority caller command. Reported to lead; verification passed without changing workflow settings.
