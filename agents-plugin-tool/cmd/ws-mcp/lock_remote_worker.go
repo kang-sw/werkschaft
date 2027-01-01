@@ -121,8 +121,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 			return 1
 		}
 	}
-	fetchWire := &remoteFetchWire{w: controlOutput}
-	c := wslockremote.NewConn(controlInput, fetchWire, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
+	c := wslockremote.NewConn(controlInput, controlOutput, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
 	defer c.Close()
 	if err = c.Start(context.Background()); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -332,9 +331,6 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		return err
 	}
 	session := newRemoteRun(ctx, c, start, work, cancel, root)
-	session.mu.Lock()
-	session.postFetch.wire = fetchWire
-	session.mu.Unlock()
 	var postFetchWorkspace remotePostFetchWorkspace
 	var postFetchCaptureErr error
 	session.preSyncCheck = func() error {

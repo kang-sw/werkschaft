@@ -2,15 +2,11 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -49,101 +45,8 @@ func remoteFetchPathsMatch(paths, fetched []string) bool {
 	return true
 }
 
-// ServeOpen deliberately returns nil for a typed "missing" reply. Observe its
-// actual opened/data/EOF frames as well as its return value, so an acknowledgement
-// cannot authorize removal after a missing path or a fabricated finish alone.
-// Conn serializes full protocol-1 frames into Write. A short write, unexpected
-// framing, reset, or duplicate channel makes this evidence unusable. No payload
-// is retained; the map is bounded by the number of declared fetch paths.
-type remoteFetchWire struct {
-	w         io.Writer
-	mu        sync.Mutex
-	channels  map[uint32]*remoteFetchStream
-	uncertain bool
-}
-
-type remoteFetchStream struct {
-	opened, data, eof, failed bool
-}
-
-func (w *remoteFetchWire) Write(p []byte) (int, error) {
-	n, err := w.w.Write(p)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if len(w.channels) == 0 {
-		return n, err
-	}
-	const header = 29 // protocol-1 frame header; payload length follows channel ID
-	if err != nil || n != len(p) || len(p) < header || string(p[:4]) != "WSL1" ||
-		int(binary.BigEndian.Uint32(p[25:29])) != len(p)-header {
-		w.uncertain = true
-		return n, err
-	}
-	channel := binary.BigEndian.Uint32(p[21:25])
-	if p[20] == wslockremote.FrameControl {
-		var m wslockremote.Control
-		if json.Unmarshal(p[header:], &m) != nil {
-			w.uncertain = true
-		} else if s := w.channels[m.Channel]; s != nil && m.Type == wslockremote.ControlOpened {
-			s.opened = m.Error == ""
-			s.failed = s.failed || m.Error != ""
-		}
-	} else if s := w.channels[channel]; s != nil {
-		switch p[20] {
-		case wslockremote.FrameData:
-			s.data = s.data || len(p) > header
-		case wslockremote.FrameEOF:
-			s.eof = true
-		case wslockremote.FrameReset:
-			s.failed = true
-		}
-	}
-	return n, err
-}
-
-func (w *remoteFetchWire) Close() error {
-	if c, ok := w.w.(io.Closer); ok {
-		return c.Close()
-	}
-	return nil
-}
-
-func (w *remoteFetchWire) begin(channel uint32, limit int) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.channels == nil {
-		w.channels = make(map[uint32]*remoteFetchStream)
-	}
-	if w.channels[channel] != nil || len(w.channels) >= limit {
-		w.uncertain = true
-		return
-	}
-	w.channels[channel] = &remoteFetchStream{}
-}
-
-func (w *remoteFetchWire) succeeded(channel uint32) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	s := w.channels[channel]
-	return !w.uncertain && s != nil && s.opened && s.data && s.eof && !s.failed
-}
-
-func (w *remoteFetchWire) complete(count int) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.uncertain || len(w.channels) != count {
-		return false
-	}
-	for _, s := range w.channels {
-		if !s.opened || !s.data || !s.eof || s.failed {
-			return false
-		}
-	}
-	return true
-}
-
 type remotePostFetchState struct {
-	wire                 *remoteFetchWire
+	channels             map[uint32]struct{}
 	acknowledged, joined bool
 	requests             int
 	fetched              []string
@@ -152,15 +55,25 @@ type remotePostFetchState struct {
 
 func (r *remoteRun) beginPostFetchLocked(req wslockremote.Control) {
 	r.postFetch.requests++
-	if r.postFetch.wire != nil {
-		r.postFetch.wire.begin(req.Channel, len(r.start.Fetch))
+	if r.postFetch.channels == nil {
+		r.postFetch.channels = make(map[uint32]struct{})
 	}
+	// Track each open once, under r.mu and bounded by the declared fetch count.
+	// Even successful transfers cannot make duplicate or extra opens eligible.
+	_, duplicate := r.postFetch.channels[req.Channel]
+	if duplicate || len(r.postFetch.channels) >= len(r.start.Fetch) {
+		if r.postFetch.err == nil {
+			r.postFetch.err = errors.New("duplicate or extra tar_pull channel")
+		}
+		return
+	}
+	r.postFetch.channels[req.Channel] = struct{}{}
 }
 
-func (r *remoteRun) recordPostFetch(req wslockremote.Control, err error) {
+func (r *remoteRun) recordPostFetch(req wslockremote.Control, fetched bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err == nil && (r.postFetch.wire == nil || !r.postFetch.wire.succeeded(req.Channel)) {
+	if err == nil && !fetched {
 		err = errors.New("tar_pull did not send a complete successful archive (missing or uncertain fetch)")
 	}
 	name, pathErr := wslockremote.ValidateRelPath(req.Path)
@@ -216,7 +129,7 @@ func (r *remoteRun) postFetchPreserveReason(failure, retained error) error {
 	if r.postFetch.err != nil {
 		reasons = append(reasons, r.postFetch.err)
 	}
-	if r.postFetch.wire == nil || !r.postFetch.wire.complete(len(r.start.Fetch)) {
+	if len(r.postFetch.channels) != len(r.start.Fetch) {
 		reasons = append(reasons, errors.New("fetch stream completion uncertain"))
 	}
 	if r.postFetch.requests != len(r.start.Fetch) ||

@@ -117,9 +117,9 @@ func (r *remoteRun) route() {
 				}
 				go func() {
 					defer r.active.Done()
-					err := (wslockremote.Workspace{Root: work, RemoteLinkRoots: wslockremote.RemoteLinkRoots(r.start.RemoteLinks), Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					fetched, err := (wslockremote.Workspace{Root: work, RemoteLinkRoots: wslockremote.RemoteLinkRoots(r.start.RemoteLinks), Excludes: r.start.Excludes, SymlinkPolicy: r.start.SymlinkPolicy}).ServeOpenWithResult(transferCtx, r.c.Channel(req.Channel), req)
 					if req.Kind == "tar_pull" && remotePostFetchEnabled(r.start) {
-						r.recordPostFetch(req, err)
+						r.recordPostFetch(req, fetched, err)
 					}
 					if err != nil && req.Kind != "tar_pull" {
 						r.mu.Lock()
