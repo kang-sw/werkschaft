@@ -23,6 +23,8 @@ A source audit of `agents-plugin-tool/internal/wslockremote/` and `agents-plugin
 
 ## Decisions
 
+- **Declared managed-cache consumers (`(10947)=A`, `(10950)=A`, clarified by the lead on 2027-01-01):** Every profile using the same managed root must list its path in `shared_cache_budgets` with a per-profile byte cap. The `.ws-managed-cache` assertion `native-inherited-leases-only` excludes undeclared profiles, detached or breakaway processes, and external consumers. Any such user makes the root ineligible. Acquire shared leases only for declared roots. Jobs without budgets perform no cache discovery. Scanning environment values, `PATH` or `remote_links` could stall admission on unrelated mounts and cannot establish who uses a cache.
+
 - **Admission mode scope (`(10949)=A`, confirmed by lead on 2027-01-01):** `probe` remains advisory-only and is exempt from hard disk refusal so diagnostic inspection works on full hosts. `run` enforces entry, post-queue/pre-sync, and post-sync/pre-launch; `hold` enforces entry and post-queue before `held`, with no sync/payload check. Reject hard-gating probe and exempting hold.
 - **Managed-cache enrollment (`(10950)=A`, confirmed by lead on 2027-01-01):** Document `.ws-managed-cache` as a regular link-free/no-reparse sentinel that is never evicted. Native initialization may create it only for an absent configured root it creates or an empty directory it initializes. Existing nonempty unmarked roots remain unmanaged and are skipped with an explicit operator-opt-in diagnostic naming `.ws-managed-cache`. Reject mandatory manual marking for brand-new/empty roots; never silently enroll a nonempty unmarked directory.
 
