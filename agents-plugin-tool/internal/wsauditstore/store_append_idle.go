@@ -2,6 +2,7 @@ package wsauditstore
 
 import (
 	"container/list"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,8 +18,9 @@ const (
 // changing pin ownership or treating a pin refresh as append activity.
 // All queue and handle metadata is owned exclusively by the store writer.
 type appendIdleQueue struct {
-	open list.List
-	next *list.Element
+	open  list.List
+	next  *list.Element
+	count atomic.Int64 // published open length; readers never inspect the list
 }
 
 type appendIdleHandle struct {
@@ -40,6 +42,7 @@ func (r *ring) noteAppendUse() {
 	h.used = h.now()
 	if h.entry == nil {
 		h.entry = h.queue.open.PushBack(r)
+		h.queue.count.Store(int64(h.queue.open.Len()))
 		return
 	}
 	if h.queue.next == h.entry {
@@ -57,6 +60,7 @@ func (r *ring) releaseAppend() {
 			h.queue.next = h.entry.Next()
 		}
 		h.queue.open.Remove(h.entry)
+		h.queue.count.Store(int64(h.queue.open.Len()))
 		h.entry = nil
 	}
 	if r.file != nil {

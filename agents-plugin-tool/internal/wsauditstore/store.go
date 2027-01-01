@@ -269,11 +269,12 @@ type Store struct {
 	wake    chan struct{}
 	done    chan struct{}
 
-	mu       sync.Mutex
-	sessions map[string]*sessionInfo   // by ring directory name
-	resident map[*sessionInfo]struct{} // rings currently resident in memory
-	pins     map[string]int            // refcounted active captures, by dir name
-	total    int64
+	mu             sync.Mutex
+	sessions       map[string]*sessionInfo   // by ring directory name
+	resident       map[*sessionInfo]struct{} // rings currently resident in memory
+	pins           map[string]int            // refcounted active captures, by dir name
+	pinnedResident int                       // distinct resident rings with pins; guarded by mu
+	total          int64
 
 	archiveTemps         map[string]int64 // failed private-temp cleanup, writer owned
 	archiveDeleted       map[string]bool  // explicit deletions fence in-flight archive scans
@@ -606,6 +607,9 @@ func (s *Store) PinCapture(session string) {
 	s.mu.Lock()
 	s.pins[dir]++
 	if info := s.sessions[dir]; info != nil {
+		if _, loaded := s.resident[info]; loaded && s.pins[dir] == 1 {
+			s.pinnedResident++
+		}
 		info.lastActive = maxTime(info.lastActive, now)
 	}
 	s.mu.Unlock()
@@ -620,6 +624,11 @@ func (s *Store) UnpinCapture(session string) {
 	now := s.opts.Now()
 	s.mu.Lock()
 	if n := s.pins[dir]; n <= 1 {
+		if info := s.sessions[dir]; n == 1 && info != nil {
+			if _, loaded := s.resident[info]; loaded {
+				s.pinnedResident--
+			}
+		}
 		delete(s.pins, dir)
 	} else {
 		s.pins[dir] = n - 1
@@ -644,7 +653,7 @@ func (s *Store) UnloadIdle(ctx context.Context) error {
 }
 
 // LoadedRings reports how many session rings are currently loaded in memory
-// (holding their in-memory index and newest-segment handle).
+// with their in-memory index. Idle append handles may already be closed.
 func (s *Store) LoadedRings() int {
 	return s.loadedCount()
 }

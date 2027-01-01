@@ -285,6 +285,9 @@ func (s *Store) info(session string, create bool) (*sessionInfo, error) {
 	info.bytes = r.bytes
 	info.lastActive = maxTime(info.lastActive, s.opts.Now())
 	s.resident[info] = struct{}{}
+	if s.pins[info.dir] > 0 {
+		s.pinnedResident++
+	}
 	overCap := s.opts.MaxLoadedRings > 0 && len(s.resident) > s.opts.MaxLoadedRings
 	s.mu.Unlock()
 	end()

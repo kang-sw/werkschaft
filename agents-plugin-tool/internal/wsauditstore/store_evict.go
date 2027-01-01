@@ -150,7 +150,7 @@ func (s *Store) forgetRing(info *sessionInfo) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.resident, info)
+	s.removeResidentLocked(info)
 	if err != nil {
 		s.total += left - info.bytes
 		info.bytes = left
@@ -380,7 +380,7 @@ func (s *Store) unloadRing(info *sessionInfo, checkTTL bool, now time.Time, prot
 	info.ring = nil
 	info.view.Store(nil)
 	info.led.Store(nil)
-	delete(s.resident, info)
+	s.removeResidentLocked(info)
 	s.mu.Unlock()
 	r.retire()
 	end()
