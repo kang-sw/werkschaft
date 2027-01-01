@@ -10,6 +10,10 @@ import (
 	"unicode/utf8"
 )
 
+// MaxSharedCacheRoots bounds one job's declared managed roots across native
+// consumers, payload leases and trimming, before pairwise overlap checks.
+const MaxSharedCacheRoots = 64
+
 // ParseDiskGuards ignores unknown fields for forward-compatible reads, while
 // malformed or invalid known policy fields always fail visibly.
 func ParseDiskGuards(raw string) (map[string]DiskGuard, error) {
@@ -101,6 +105,9 @@ func decodeDiskGuard(data []byte, strict bool) (DiskGuard, error) {
 // An empty goos accepts either supported absolute path form for config writes;
 // the worker supplies its actual OS before any filesystem query.
 func validateDiskGuard(guard DiskGuard, goos string) error {
+	if len(guard.SharedCacheBudgets) > MaxSharedCacheRoots {
+		return fmt.Errorf("shared_cache_budgets exceeds %d roots", MaxSharedCacheRoots)
+	}
 	if guard.MinFreeBytes != nil && *guard.MinFreeBytes <= 0 {
 		return fmt.Errorf("min_free_bytes must be a positive integer when present")
 	}
