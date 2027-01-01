@@ -37,8 +37,8 @@ import (
 // image edit is seen within historyValidation (at once after a session
 // nudge, invalidateSession); ForgetSession drops the session's records; the
 // memo holds at most topicHistoryMaxViews records and topicHistoryMaxBytes
-// of fragment HTML, evicting the least recently used session first. A
-// stored record is never mutated after it is published, so readers use it
+// of conservatively charged retained data, evicting the least recently used
+// session first. A stored record is never mutated after publication; readers use it
 // outside the lock.
 
 var _ wsdashboard.TopicHistorySource = (*DashboardSessionSource)(nil)
@@ -131,17 +131,24 @@ func (src *DashboardSessionSource) historyImageSrc(root, replyID string) func(st
 
 type topicHistoryMemo struct {
 	topicFlightSet
-	mu    sync.Mutex
-	views map[string]*topicHistoryView
-	tick  uint64
+	mu             sync.Mutex
+	views          map[string]*topicHistoryView
+	lru            map[string]*topicHistoryLRU
+	oldest, newest *topicHistoryLRU
+	bytes          int // sum of resident view charges, guarded by mu
+	maxBytes       int // zero selects topicHistoryMaxBytes; set before use
 	// builds counts view builds and hits fast-path answers (test probes);
 	// renders, when not nil, counts fragment renders by topic.
 	builds, hits int
 	renders      map[string]int
 }
 
-// topicHistoryView is immutable once published, apart from used, which only
-// the memo's lock guards.
+type topicHistoryLRU struct {
+	key        string
+	prev, next *topicHistoryLRU
+}
+
+// topicHistoryView is immutable once published.
 type topicHistoryView struct {
 	board      string
 	gen        uint64
@@ -151,7 +158,6 @@ type topicHistoryView struct {
 	known      map[string]bool
 	topics     map[string]topicHistoryEntry
 	bytes      int
-	used       uint64
 }
 
 type topicHistoryEntry struct {
@@ -176,10 +182,7 @@ type ticketDep struct {
 func (m *topicHistoryMemo) lookup(key, board string, names []string, tickets func(string) (string, bool), imageSrc func(string) string, agentStamp func([]string) string) ([]wswhiteboard.TopicFragment, bool) {
 	m.mu.Lock()
 	v := m.views[key]
-	if v != nil {
-		m.tick++
-		v.used = m.tick
-	}
+	m.touch(m.lru[key])
 	m.mu.Unlock()
 	if v == nil || v.board != board || agentStamp(v.agents) != v.agentStamp {
 		return nil, false
@@ -241,6 +244,7 @@ func (m *topicHistoryMemo) store(key, board string, tickets map[string]ticketDep
 	defer m.mu.Unlock()
 	if m.views == nil {
 		m.views = map[string]*topicHistoryView{}
+		m.lru = map[string]*topicHistoryLRU{}
 	}
 	old := m.views[key]
 	next := &topicHistoryView{board: board, gen: 1, tickets: tickets, known: known, topics: map[string]topicHistoryEntry{}, agents: agents, agentStamp: agentStamp}
@@ -255,51 +259,131 @@ func (m *topicHistoryMemo) store(key, board string, tickets map[string]ticketDep
 		e.gen = next.gen
 		next.topics[name] = e
 	}
-	next.measure()
-	m.tick++
-	next.used = m.tick
+	// Charge the assembled view before disturbing unrelated residents. Only
+	// stale generations may be dropped; the flight and caller keep their own
+	// complete rendered answer independently of memo admission.
+	next.measure(key)
+	if next.bytes > m.byteLimit() {
+		current := make(map[string]topicHistoryEntry)
+		for name, e := range next.topics {
+			if e.gen == next.gen {
+				current[name] = e
+			}
+		}
+		next.topics = current
+		next.measure(key)
+	}
+	m.remove(key)
+	if next.bytes > m.byteLimit() {
+		// Persistently oversized keys rebuild on later requests. Identical
+		// concurrent requests still share the existing flight's answer.
+		return
+	}
 	m.views[key] = next
-	m.bound(key)
+	m.bytes += next.bytes
+	node := &topicHistoryLRU{key: key}
+	m.lru[key] = node
+	m.touch(node)
+	m.bound()
 }
 
-func (v *topicHistoryView) measure() {
-	v.bytes = 0
-	for _, e := range v.topics {
-		v.bytes += len(e.html)
+// measure charges a whole keyed view, not just fragment HTML. This is a
+// deterministic conservative allowance, not a runtime heap measurement:
+//   - 1024 bytes per resident covers the view, LRU node, both memo map slots,
+//     and their amortized container/allocation overhead.
+//   - Each nested map costs 256 bytes plus 256 per live entry, covering map
+//     headers, spare bucket slots, keys and inline values (including entries).
+//     These maps are assembled afresh, never grown then pruned in place.
+//   - Slice storage costs 64 bytes plus twice the 64-bit element size per
+//     capacity slot (32 for agents, 64 for image dependencies), including spare
+//     slots. Live strings are charged separately, even when shared.
+//   - Each nonempty string costs twice its length plus 16 bytes to allow for
+//     allocation rounding; this includes revisions, rendered markup/JSON and
+//     all keys/dependencies. Shared strings are deliberately double charged.
+//
+// Flights, reader-held snapshots, and the separate ticket/image caches are not
+// resident views and have separate lifetimes. No links live on a snapshot.
+func (v *topicHistoryView) measure(key string) {
+	str := func(s string) int {
+		if s == "" {
+			return 0
+		}
+		return 2*len(s) + 16
+	}
+	v.bytes = 1024 + str(key) + str(v.board) + str(v.agentStamp)
+	v.bytes += 64 + 32*cap(v.agents)
+	for _, id := range v.agents {
+		v.bytes += str(id)
+	}
+	v.bytes += 3*256 + 256*(len(v.tickets)+len(v.known)+len(v.topics))
+	for stem, dep := range v.tickets {
+		v.bytes += str(stem) + str(dep.status)
+	}
+	for name := range v.known {
+		v.bytes += str(name)
+	}
+	for name, e := range v.topics {
+		v.bytes += str(name) + str(e.revision) + str(string(e.html))
+		v.bytes += 64 + 64*cap(e.images)
+		for _, dep := range e.images {
+			v.bytes += str(dep.path) + str(dep.src)
+		}
 	}
 }
 
-// bound evicts least recently used records other than key past the record
-// and byte caps; a record over the byte cap alone keeps only its current
-// generation's fragments.
-func (m *topicHistoryMemo) bound(key string) {
-	total := 0
-	for _, v := range m.views {
-		total += v.bytes
+func (m *topicHistoryMemo) byteLimit() int {
+	if m.maxBytes > 0 {
+		return m.maxBytes
 	}
-	for total > topicHistoryMaxBytes || len(m.views) > topicHistoryMaxViews {
-		victim, oldest := "", ^uint64(0)
-		for k, v := range m.views {
-			if k != key && v.used < oldest {
-				victim, oldest = k, v.used
-			}
-		}
-		if victim == "" {
-			break
-		}
-		total -= m.views[victim].bytes
-		delete(m.views, victim)
+	return topicHistoryMaxBytes
+}
+
+// touch, unlink, remove and bound run only under mu. LRU metadata is owned by
+// the memo so immutable snapshots cannot retain evicted neighbours.
+func (m *topicHistoryMemo) touch(n *topicHistoryLRU) {
+	if n == nil || m.newest == n {
+		return
 	}
-	if v := m.views[key]; v != nil && v.bytes > topicHistoryMaxBytes {
-		trimmed := *v
-		trimmed.topics = map[string]topicHistoryEntry{}
-		for name, e := range v.topics {
-			if e.gen == v.gen {
-				trimmed.topics[name] = e
-			}
-		}
-		trimmed.measure()
-		m.views[key] = &trimmed
+	m.unlink(n)
+	n.prev = m.newest
+	if m.newest != nil {
+		m.newest.next = n
+	} else {
+		m.oldest = n
+	}
+	m.newest = n
+}
+
+func (m *topicHistoryMemo) unlink(n *topicHistoryLRU) {
+	if n.prev != nil {
+		n.prev.next = n.next
+	} else if m.oldest == n {
+		m.oldest = n.next
+	}
+	if n.next != nil {
+		n.next.prev = n.prev
+	} else if m.newest == n {
+		m.newest = n.prev
+	}
+	n.prev, n.next = nil, nil
+}
+
+func (m *topicHistoryMemo) remove(key string) {
+	if v := m.views[key]; v != nil {
+		m.bytes -= v.bytes
+		delete(m.views, key)
+	}
+	if n := m.lru[key]; n != nil {
+		m.unlink(n)
+		delete(m.lru, key)
+		n.key = ""
+	}
+}
+
+// bound selects each victim and adjusts aggregate bytes in O(1).
+func (m *topicHistoryMemo) bound() {
+	for m.bytes > m.byteLimit() || len(m.views) > topicHistoryMaxViews {
+		m.remove(m.oldest.key)
 	}
 }
 
@@ -309,7 +393,7 @@ func (m *topicHistoryMemo) forget(replyID string) {
 	defer m.mu.Unlock()
 	for k := range m.views {
 		if strings.HasPrefix(k, replyID+"\x00") {
-			delete(m.views, k)
+			m.remove(k)
 		}
 	}
 }
