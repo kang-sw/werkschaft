@@ -359,6 +359,17 @@
     if (old.hasAttribute("style")) next.setAttribute("style", old.getAttribute("style"));
     if (old.hasAttribute("data-wb-delay-fold")) next.setAttribute("data-wb-delay-fold", "");
     virtualSyncAttrs(old, next);
+    // A collapsed old section now takes a full body: drop its collapse marks
+    // (virtualSyncAttrs keeps them) and hand over what morphBoard took from
+    // its record, which the swap restores from the installed node.
+    if (old.hasAttribute("data-wb-virtual") && !next.hasAttribute("data-wb-virtual")) {
+      old.removeAttribute("data-wb-virtual");
+      old.style.boxSizing = old.style.minHeight = "";
+    }
+    if (next.__wbVirtualTaken) {
+      old.__wbVirtualTaken = next.__wbVirtualTaken;
+      delete next.__wbVirtualTaken;
+    }
     old.replaceChildren.apply(old, Array.from(next.childNodes));
     var list = plan.board.includes(next) ? plan.board : plan.pins;
     list[list.indexOf(next)] = old;

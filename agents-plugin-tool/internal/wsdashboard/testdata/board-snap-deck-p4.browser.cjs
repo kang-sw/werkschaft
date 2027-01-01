@@ -445,7 +445,13 @@ function buildBootstrapScript(opts = {}) {
         place: function () {},
         // Mirrors stream-navigation.js navigate(): boardJump leaves the card
         // selection to it once a filtered topic has been revealed.
-        navigate: function (node) {
+        navigate: function (node, options) {
+          // The Overview preview scrolls itself and never selects its card.
+          if (options && options.alignBottom === true &&
+              node.matches('.overview-preview-stage > section.topic[data-overview-live]')) {
+            node.scrollTop = node.scrollHeight;
+            return node;
+          }
           var anchor = window.WsBoardAnchor, card = anchor && anchor.owner(node);
           if (card) anchor.select(card, { smooth: false });
           return node;
@@ -999,13 +1005,16 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
       const t13Before = document.getElementById('topic-13');
       const wasCollapsed = t13Before.hasAttribute('data-wb-virtual');
       const wasNear = window.WsBoardVirtual.isNear(t13Before);
+      const wasVisible = window.WsBoardAnchor.captureOrder().has('topic-13');
       // Swap while scrubbing: t13 is collapsed AND near -> virtualStashUpdate returns false -> non-stashed branch!
       window.__p4SwapBoard('h-nonstash', html);
       const t13After = document.getElementById('topic-13');
       return {
         wasCollapsed,
         wasNear,
-        replacedNode: t13After !== t13Before,
+        wasVisible,
+        keptNode: t13After === t13Before,
+        heldHeight: t13After.style.minHeight,
         collapsedAfter: t13After.hasAttribute('data-wb-virtual'),
         hasLoadedRow: !!t13After.querySelector('[data-row="t13-nonstashed-loaded"]'),
         detailOpen: !!t13After.querySelector('div.entry-panel')?.hasAttribute('data-open'),
@@ -1018,10 +1027,14 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
 
     assert.equal(nonStashedCheck.wasCollapsed, true);
     assert.equal(nonStashedCheck.wasNear, true, '(b) topic-13 was near while collapsed during scrub');
-    assert.equal(nonStashedCheck.replacedNode, true, '(b) morphBoard took the non-stashed replacement branch');
-    assert.equal(nonStashedCheck.collapsedAfter, false);
-    assert.equal(nonStashedCheck.hasLoadedRow, true, '(b) loaded history row preserved on non-stashed SSE replacement');
-    assert.equal(nonStashedCheck.detailOpen, true, '(b) open panel preserved on non-stashed SSE replacement');
+    // A still-visible section is morphed in place (boardOrderMorph), so the
+    // state taken from its collapsed body must reach the retained node.
+    assert.equal(nonStashedCheck.wasVisible, true, '(b) topic-13 was still visible while collapsed');
+    assert.equal(nonStashedCheck.keptNode, true, '(b) visible section kept its node');
+    assert.equal(nonStashedCheck.collapsedAfter, false, '(b) no stale data-wb-virtual on the retained node');
+    assert.equal(nonStashedCheck.heldHeight, '', '(b) no stale collapsed height on the retained node');
+    assert.equal(nonStashedCheck.hasLoadedRow, true, '(b) loaded history row preserved on non-stashed SSE update');
+    assert.equal(nonStashedCheck.detailOpen, true, '(b) open panel preserved on non-stashed SSE update');
     assert.equal(nonStashedCheck.topicScrollRange, 0, '(b) updated topic stays full-height on the free canvas');
     assert.equal(nonStashedCheck.rev, 'rev-13-nonstash-v2');
 
