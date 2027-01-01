@@ -658,19 +658,6 @@
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
     },
-    "270101-bug-mcp-shared-manifest-validator-regexp-cache": {
-      "registered_at": "2027-01-01T11:14:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T12:34:39Z",
-        "impl": {
-          "branch": "impl/develop/from-wife-share"
-        }
-      }
-    },
     "270101-feat-remote-lock-disk-guard-and-prune-observability": {
       "registered_at": "2027-01-01T10:53:40Z",
       "lease": {
@@ -681,45 +668,6 @@
         "touched_at": "2027-01-01T11:26:17Z",
         "impl": {
           "branch": "impl/develop/drown-flap-gusty"
-        }
-      }
-    },
-    "270101-feat-wb-board-dial-hover-option-a": {
-      "registered_at": "2027-01-01T10:56:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T11:20:45Z",
-        "impl": {
-          "branch": "impl/develop/gush-tusk-nervy"
-        }
-      }
-    },
-    "270101-feat-wb-topic-order-stable-no-auto-bump": {
-      "registered_at": "2027-01-01T08:59:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T11:12:46Z",
-        "impl": {
-          "branch": "impl/develop/pleat-aging-lingo"
-        }
-      }
-    },
-    "270101-refactor-wsagent-spawn-events-prealloc-scratch": {
-      "registered_at": "2027-01-01T11:32:15Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-01T13:40:16Z",
-        "impl": {
-          "branch": "impl/develop/unify-clasp-expel"
         }
       }
     },
