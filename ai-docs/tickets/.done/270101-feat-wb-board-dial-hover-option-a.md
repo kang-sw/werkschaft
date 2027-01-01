@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 994219f92baece5f
 sage-review-completeness-reviewed: 994219f92baece5f
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Whiteboard Right Board Dial (`#bdial`) Hover Legend Overlay (Option A: Ghost Whisper Veil)
