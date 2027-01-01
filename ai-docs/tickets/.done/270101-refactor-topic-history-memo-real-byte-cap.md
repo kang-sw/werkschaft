@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f7eeeb86f7627ec4
 sage-review-completeness-reviewed: f7eeeb86f7627ec4
 promoted: 2027-01-01
+completed: 2027-01-01
 ---
 
 # Enforce Conservative Retained-Byte Cap and Oversized-Entry Bypass in Dashboard Topic History Memo Cache
@@ -99,3 +100,17 @@ Current source facts: the cache owns at most 64 views and a nominal 48 MiB HTML 
   2. Existing dashboard topic history tests in `./internal/mcp` pass unchanged under targeted `-race` via `exec.locked` (`wsl-build` with `sync_dirs: ["agents-plugin-tool", "agents-plugin-wsflow", "ai-docs/manuals"]` or local `exec.locked`).
 
      Use an anchored `-run` selection covering `TestDashboardReadTopicHistory`, `TestDashboardTopicHistoryMemo`, `TestDashboardTopicHistoryMemoFileIO`, `TestDashboardTopicHistoryMemoConcurrent`, `TestDashboardTopicFlight*`, `TestDashboardTopicHydration*`, and `TestDashboardTopicRange*`, plus the new budget test names. Do not run unfiltered full-package `-race`; `TestDashboardTopicHistoryMemoTiming` is measurement context rather than a required timing run.
+
+### Result (6b9557c4ee) - 2027-01-01
+
+- Implemented a deterministic conservative whole-view charge covering memo/board/topic keys, stamps, agents, tickets, revisions, HTML/JSON, image dependencies, slice capacity, and explicit map/container/LRU allowances. The production defaults remain 64 views and 48 MiB.
+- Aggregate charges and linked LRU ordering are maintained under the existing mutex. Removal subtracts the resident charge and clears node references; published views retain no cache links. Charge the candidate, trim only old-generation fragments, then remove the prior same-key resident and bypass if the remaining view is oversized, before considering unrelated eviction. Existing caller and flight snapshots still deliver complete responses.
+- Strict T0 against v0.57.1: no wire, config, protocol, or on-disk changes. Code/test edits are confined to dashboard_topic_history.go and the new dashboard_topic_history_budget_test.go; dashboard_topic_scoped.go and the compatibility ledger are unchanged.
+- Verification with isolated HOME/XDG/temp directories and preserved Go caches:
+  - `GOMAXPROCS=2 go test -race -count=1 -v -run '^(TestDashboardReadTopicHistory.*|TestDashboardTopicHistoryMemo.*|TestDashboardTopicFlight.*|TestDashboardTopicHydration.*|TestDashboardTopicRange.*|TestDashboardTopicHistoryBudget.*)$' ./internal/mcp` through exec.locked: PASS, 25 top-level tests, 0 skips, 0 Go warnings (137.503s).
+  - `GOMAXPROCS=2 go test -race -count=5 -v -run '^TestDashboardTopicHistoryBudgetConcurrent$' ./internal/mcp` through exec.locked: PASS, five runs, 0 skips, 0 Go warnings (1.297s).
+  - `go test -short -count=1 -v -run '^(TestWindowsTestStaticGuards|TestTestwaitRatchet)$' ./internal/wstestutil`: PASS, 0 warnings; zero new ratchet baseline rows.
+  - `git diff --check`: PASS. Remote transport emitted one existing SSH warning block (three lines) per invocation; test output had zero warnings. Passing race/stress/static-guard logs were preserved in the shared handoff scratch folder. Ephemeral remote outputs were removed after fetch and .verification.local was deleted.
+- Completed lead-selected full review with four independent read-only large-tier lenses over f3da946ca453c8799556183b05b7dc7dd8c85299..6b9557c4ee25852cc527d38b2b36f8a60952ca55. Correctness and performance were clean; fit and test were clean with optional Minor notes. All four recorded exact-range clean receipts; no Critical/Important findings or escalation signals. Findings artifacts: a0816367-01-findings.md (correctness), be4a1d1d-01-findings.md (fit), 3e78fdb9-01-findings.md (test), 6c278979-01-findings.md (performance).
+- Nonblocking review notes: optional container/list idiom, redundant test block/comment wrapping, and a causal live-cache assertion to strengthen concurrency stress. The oversized real-flight fixture took 99.29s under race detection versus 6.61s in its isolated non-race run; its exact cost center was not established. Review found no associated production performance defect.
+- Omitted: unfiltered full-package race and broad regression suites, per the bounded ticket scope. No reset/clear path exists or was introduced. No code/test edits follow the reviewed code head; only this ticket result and closure follow it.
