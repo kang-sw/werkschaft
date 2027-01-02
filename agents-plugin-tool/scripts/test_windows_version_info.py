@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -125,10 +124,10 @@ class WindowsVersionInfoTest(unittest.TestCase):
             lines = raw_sums.decode("utf-8").splitlines()
             self.assertEqual(len(lines), 12)
             for line in lines:
-                self.assertIsNotNone(re.fullmatch(r"[0-9a-f]{64}  ws-mcp-\S+", line))
+                self.assertRegex(line, r"^[0-9a-f]{64}  ws-mcp-\S+$")
 
-    @unittest.skipUnless(os.name == "posix" and all(shutil.which(cmd) for cmd in ("sh", "python3")),
-                         "POSIX shell failure test requires sh and python3")
+    @unittest.skipUnless(all(shutil.which(cmd) for cmd in ("sh", "python3")),
+                         "release shell requires sh and python3")
     def test_finish_signing_cleans_up_temp_sums_on_failure(self):
         with tempfile.TemporaryDirectory(prefix="runtime checksum fail ") as folder:
             tool, dist, signed, windows, env, version = self.release_fixture(folder)
@@ -183,12 +182,49 @@ class WindowsVersionInfoTest(unittest.TestCase):
 
             primary = run_with_tools(["python3"])
             self.assertNotIn(b"\r", primary)
-            for line in primary.decode("utf-8").splitlines():
-                self.assertRegex(line, r"^[0-9a-f]{64}  ws-mcp-[ab]$")
+            digest_a = hashlib.sha256(b"alpha payload\n").hexdigest()
+            digest_b = hashlib.sha256(b"beta payload\n").hexdigest()
+            expected = f"{digest_a}  ws-mcp-a\n{digest_b}  ws-mcp-b\n".encode("utf-8")
+            self.assertEqual(primary, expected)
             if shutil.which("sha256sum"):
                 self.assertEqual(run_with_tools(["sha256sum"]), primary)
             if shutil.which("shasum"):
                 self.assertEqual(run_with_tools(["shasum"]), primary)
+
+            # Verify MSYS2/binary-mode "*filename" normalization and non-zero exit propagation.
+            fake_bin = work / "bin-fake-sha256sum"
+            fake_bin.mkdir()
+            awk_path = shutil.which("awk")
+            if awk_path:
+                (fake_bin / "awk").symlink_to(awk_path)
+            fake_sha = fake_bin / "sha256sum"
+            fake_sha.write_text(
+                f"#!/bin/sh\n"
+                f"if [ \"${{FAIL_SHA256SUM:-0}}\" = 1 ]; then exit 42; fi\n"
+                f"printf '%s *%s\\n' '{digest_a}' ws-mcp-a\n"
+                f"printf '%s *%s\\n' '{digest_b}' ws-mcp-b\n",
+                encoding="utf-8",
+            )
+            fake_sha.chmod(0o755)
+            normalized = subprocess.run(
+                [shutil.which("sh"), "-eu", "-c", f"{func_src}\nwrite_sha256sums ws-mcp-a ws-mcp-b"],
+                cwd=work, env={"PATH": str(fake_bin)}, capture_output=True, check=True,
+            ).stdout
+            self.assertEqual(normalized, primary)
+            failed_sha = subprocess.run(
+                [shutil.which("sh"), "-eu", "-c", f"{func_src}\nwrite_sha256sums ws-mcp-a ws-mcp-b"],
+                cwd=work, env={"PATH": str(fake_bin), "FAIL_SHA256SUM": "1"}, capture_output=True,
+            )
+            self.assertEqual(failed_sha.returncode, 42)
+
+            # Verify missing-tool failure returns 127.
+            empty_bin = work / "bin-empty"
+            empty_bin.mkdir()
+            missing = subprocess.run(
+                [shutil.which("sh"), "-eu", "-c", f"{func_src}\nwrite_sha256sums ws-mcp-a ws-mcp-b"],
+                cwd=work, env={"PATH": str(empty_bin)}, capture_output=True,
+            )
+            self.assertEqual(missing.returncode, 127)
 
     @unittest.skipUnless(all(shutil.which(cmd) for cmd in ("sh", "python3")),
                          "release shell requires sh and python3")

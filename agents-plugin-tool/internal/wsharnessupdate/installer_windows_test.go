@@ -123,7 +123,8 @@ func TestHarnessInstallWindowsHelper(t *testing.T) {
 		}
 		// Query the child's innermost job, not merely any ancestor host job.
 		// Require root and this child in the kill-on-close job, plus at most
-		// one hidden conhost.exe created by CREATE_NO_WINDOW.
+		// two hidden conhost.exe instances created by CREATE_NO_WINDOW (one
+		// each for root and child).
 		var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 		if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
 			uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
@@ -164,13 +165,12 @@ func TestHarnessInstallWindowsHelper(t *testing.T) {
 				extras = append(extras, pid)
 			}
 		}
-		if !rootMember || !childMember || len(extras) > 1 {
-			fmt.Fprintf(os.Stderr, "helper child job members %s flags=%#x, want root %d, child %d, and at most one conhost.exe\n",
+		if !rootMember || !childMember || len(extras) > 2 {
+			fmt.Fprintf(os.Stderr, "helper child job members %s flags=%#x, want root %d, child %d, and at most two conhost.exe\n",
 				members, flags, rootPID, childPID)
 			os.Exit(21)
 		}
-		if len(extras) == 1 {
-			extra := extras[0]
+		for _, extra := range extras {
 			extraName := names[uint32(extra)]
 			if !strings.EqualFold(filepath.Base(extraName), "conhost.exe") {
 				fmt.Fprintf(os.Stderr, "helper child job members %s flags=%#x: unexpected extra PID %d (%q), want only conhost.exe\n",

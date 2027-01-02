@@ -182,7 +182,10 @@ PY
   LC_ALL=C
   export LC_ALL
   tmp_sums=".SHA256SUMS.tmp.$$"
-  trap 'rm -f "$tmp_sums"' EXIT HUP INT TERM
+  trap 'rm -f "$tmp_sums"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   write_sha256sums ws-mcp-* > "$tmp_sums" || exit $?
   test -s "$tmp_sums" || exit 1
   mv -f "$tmp_sums" SHA256SUMS
