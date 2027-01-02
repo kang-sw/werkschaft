@@ -120,7 +120,23 @@ async function formats(browser) {
   const gone = await frame.evaluate(() => window.wsT('js.preview.gone'));
   assert.ok(gone && gone !== 'js.preview.gone');
   const missing = await open(frame, 'absent.txt');
-  assert.equal(await missing.locator('.pv-none p').innerText(), gone);
+  const missingText = missing.locator('.pv-none p');
+  await missingText.waitFor({ state: 'attached' });
+  await missingText.scrollIntoViewIfNeeded();
+  await waitUntil('missing file preview text', async () => {
+    const state = await missingText.evaluate(el => {
+      const cardBody = el.closest('.bc-body');
+      return {
+        innerText: el.innerText,
+        textContent: el.textContent,
+        contentVisibility: cardBody ? getComputedStyle(cardBody).contentVisibility : null,
+      };
+    });
+    return {
+      ok: state.innerText === gone,
+      detail: `innerText=${JSON.stringify(state.innerText)} textContent=${JSON.stringify(state.textContent)} contentVisibility=${JSON.stringify(state.contentVisibility)}`,
+    };
+  });
   assert.deepEqual(errors, []);
   console.log('HTML, Markdown, PDF MIME and viewer selection, audio, video and missing file passed. Native PDF viewer:', viewer);
 }
