@@ -149,7 +149,7 @@ func TestLatestMessageTailRetention(t *testing.T) {
 				t.Run(fmt.Sprintf("memory/tail=%d", cap), func(t *testing.T) {
 					p := ProjectState(s, cap)
 					want := collectTopicFactsTail(&s, cap)["latest"].Timeline
-					got := retargetTimeline(base.Timeline, timelineShells(s.Topics[0].Entries), p.topics[0].Entries, cap, base.Stream)
+					got := retargetTimeline(base.Timeline, timelineShells(s.Topics[0].Entries), p.topics[0].Entries, cap, base.Stream, base.Inputs, topicItems(s.Items, "latest"))
 					if !reflect.DeepEqual(got.Anchors, want.Anchors) || !reflect.DeepEqual(got.Spans, want.Spans) {
 						t.Fatalf("retarget timeline differs from liveAnchors: got %+v, want %+v", got, want)
 					}

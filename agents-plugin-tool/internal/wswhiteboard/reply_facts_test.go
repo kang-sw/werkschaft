@@ -137,7 +137,7 @@ func TestReplyPairingTailProjectionAndSpans(t *testing.T) {
 			want := collectTopicFactsTail(&s, cap)["pairs"]
 			warm := ProjectState(s, cap)
 			assertPairPayloads(t, warm.topics[0])
-			got := retargetTimeline(base.Timeline, timelineShells(s.Topics[0].Entries), warm.topics[0].Entries, cap, base.Stream)
+			got := retargetTimeline(base.Timeline, timelineShells(s.Topics[0].Entries), warm.topics[0].Entries, cap, base.Stream, base.Inputs, topicItems(s.Items, "pairs"))
 			if !reflect.DeepEqual(got.Spans, want.Timeline.Spans) || !reflect.DeepEqual(got.Anchors, want.Timeline.Anchors) {
 				t.Fatalf("retarget cap %d\ngot %+v\nwant %+v", cap, got, want.Timeline)
 			}

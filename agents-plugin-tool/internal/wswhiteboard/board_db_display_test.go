@@ -182,7 +182,7 @@ func TestBoardDBDisplayColdBoundedAndWarmCached(t *testing.T) {
 }
 
 func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
-	for _, mode := range []string{"missing", "generation", "format", "format-10", "corrupt"} {
+	for _, mode := range []string{"missing", "generation", "format", "format-10", "format-11", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			s := displayDBFixture(false)
 			// Retain the broad projection fixture and add ordering boundaries far
@@ -244,6 +244,8 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 					}
 				}
 				_, err = raw.db.Exec("UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'", folderJSON(boardDisplayStamp{1, 10}))
+			case "format-11":
+				_, err = raw.db.Exec("UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'", folderJSON(boardDisplayStamp{1, 11}))
 			case "format":
 				_, err = raw.db.Exec(`UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'`, folderJSON(boardDisplayStamp{1, summaryFormat + 1}))
 			case "corrupt":
@@ -301,8 +303,8 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stamp boardDisplayStamp
-			if err := json.Unmarshal(stampRaw, &stamp); err != nil || stamp.Format != 11 {
-				t.Fatalf("ordering summaries did not rebuild to format 11: %+v, %v", stamp, err)
+			if err := json.Unmarshal(stampRaw, &stamp); err != nil || stamp.Format != summaryFormat {
+				t.Fatalf("ordering summaries did not rebuild to format %d: %+v, %v", summaryFormat, stamp, err)
 			}
 			if err := b.Close(); err != nil {
 				t.Fatal(err)
@@ -324,7 +326,7 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 				t.Fatalf("warm order projection reread/rebuilt: %v", err)
 			}
 			if reopened.full || next.count("entries-full-load") != 0 || next.count("display-summary-rebuild") != 0 {
-				t.Fatal("valid format-11 reopen loaded full history or rebuilt")
+				t.Fatalf("valid format-%d reopen loaded full history or rebuilt", summaryFormat)
 			}
 		})
 	}

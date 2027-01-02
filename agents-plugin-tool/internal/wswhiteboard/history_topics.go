@@ -77,7 +77,7 @@ func (b *BoardDB) historyTopicsLocked(names []string, tail int) (*BoardDisplayPr
 			if err != nil {
 				return nil, gen, held, err
 			}
-			facts.Timeline = retargetTimeline(facts.Timeline, shells, entries, tail, facts.Stream)
+			facts.Timeline = retargetTimeline(facts.Timeline, shells, entries, tail, facts.Stream, facts.Inputs, topicItems(meta.Items, name))
 		}
 		doc := TopicDoc{Name: name}
 		if d := folderDoc(&meta, name); d != nil {

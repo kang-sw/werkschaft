@@ -85,9 +85,11 @@ func TestTimelineAnchorsOutsidePagingAndGapRanges(t *testing.T) {
 			answers++
 		}
 	}
-	// Ask lines, open or not, fold like logs; the latest batch (the answer)
-	// stays live. The open ask stacks after the history instead.
-	if asks != 0 || answers != 1 || rowEntries(held) < 100 {
+	// Ask lines, open or not, fold like logs; the contiguous foldable tail
+	// (capped at DisplayTail) including the latest answer stays live while
+	// older logs and ask lines stay in the gap. The open ask stacks after the
+	// history instead.
+	if asks != 0 || answers != 1 || rowEntries(held) < 70 {
 		t.Fatalf("anchors: asks=%d answers=%d hidden=%d", asks, answers, rowEntries(held))
 	}
 	if len(tv.Asks) != 1 || tv.Asks[0].Kind != "ack" || len(tv.Asks[0].Asks) != 1 || tv.Asks[0].Asks[0].Item.ID != 2 || tv.Asks[0].Asks[0].Entry == "" {

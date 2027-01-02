@@ -23,7 +23,9 @@ const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir T
 // Format 9 adds each topic's entry-derived last activity time (ActivityAt).
 // Format 10 adds the canonical whole-history latest-message entry target.
 // Format 11 adds immutable whole-history creation/reopen order coordinates.
-const summaryFormat = 11
+// Format 12 widens live tail anchors to the contiguous foldable tail after
+// the newest non-foldable entry (stopping at owner-input headers / DisplayTail).
+const summaryFormat = 12
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection
@@ -153,7 +155,11 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 	}
 	rangeFacts := supplied
 	if rangeFacts == nil {
-		rangeFacts = collectTopicFacts(&subset)
+		if len(inputs) > 0 {
+			rangeFacts = collectTopicFactsWithInputs(&subset, inputs[0])
+		} else {
+			rangeFacts = collectTopicFacts(&subset)
+		}
 	}
 	topics, _ := selectDisplayTopics(subset, DisplayTail, rangeFacts, nil)
 	out := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}, References: NewReferenceLookup(&meta)}
@@ -639,8 +645,9 @@ func summaryRebuilt(prior *boardDisplayCache, changed map[string]bool, name stri
 }
 
 // refreshCrossDirty propagates selected input headers ONLY to untouched
-// topics sharing an affected batch Seq, copying each summary it changes.
-func refreshCrossDirty(next *boardDisplayCache, candidates map[string]bool, lookupInput func(int) ([]inputHeader, bool)) map[string]bool {
+// topics sharing an affected batch Seq, copying each summary it changes and
+// retargeting its live tail anchors/spans when owner-input boundaries change.
+func refreshCrossDirty(next *boardDisplayCache, work *State, candidates map[string]bool, lookupInput func(int) ([]inputHeader, bool)) map[string]bool {
 	var actual map[string]bool
 	for name := range candidates {
 		summary := next.Topics[name]
@@ -650,7 +657,7 @@ func refreshCrossDirty(next *boardDisplayCache, candidates map[string]bool, look
 		h := map[int][]inputHeader{}
 		for seq := range summary.Facts.Timeline.FirstBatch {
 			if v, ok := lookupInput(seq); ok {
-				h[seq] = v
+				h[seq] = cloneInputHeaders(v)
 			}
 		}
 		rangeFacts := refreshRangeInputsLookup(summary.Range, lookupInput)
@@ -658,6 +665,15 @@ func refreshCrossDirty(next *boardDisplayCache, candidates map[string]bool, look
 			cp := *summary
 			cp.Facts.Inputs = h
 			cp.Range = rangeFacts
+			if work != nil {
+				if doc := folderDoc(work, name); doc != nil {
+					shells := summary.TailRows
+					if shells == nil {
+						shells = timelineShells(doc.Entries)
+					}
+					cp.Facts.Timeline = retargetTimeline(cp.Facts.Timeline, shells, doc.Entries, DisplayTail, cp.Facts.Stream, h, topicItems(work.Items, name))
+				}
+			}
 			next.Topics[name] = &cp
 			if actual == nil {
 				actual = map[string]bool{}
@@ -861,7 +877,7 @@ func (b *BoardDB) prepareDisplayLocked(work *State, delta boardDeltaChanges) pre
 	next := buildBoardDisplay(work, b.display, changed, inputsForChanged)
 	return preparedDisplay{
 		display:       next,
-		crossDirty:    refreshCrossDirty(next, candidateCrossDirty, lookupInput),
+		crossDirty:    refreshCrossDirty(next, work, candidateCrossDirty, lookupInput),
 		inputDeltas:   inputDeltas,
 		seqOverrides:  seqOverrides,
 		addedSeqs:     addedSeqs,
@@ -924,7 +940,7 @@ func (b *BoardDB) prepareRestructuredDisplayLocked(work *State, changed map[stri
 	next := buildBoardDisplay(work, b.display, changed, merged)
 	return preparedDisplay{
 		display:      next,
-		crossDirty:   refreshCrossDirty(next, candidates, lookupInput),
+		crossDirty:   refreshCrossDirty(next, work, candidates, lookupInput),
 		resetIndexes: true,
 	}
 }

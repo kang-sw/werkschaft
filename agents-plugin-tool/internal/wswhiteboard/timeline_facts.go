@@ -5,46 +5,79 @@ import (
 	"time"
 )
 
-// liveAnchors uses durable entry order for the cap and update batch identity
-// only for membership. Current named panels in an oversized latest batch keep
-// their position. The last renderable entry always stays live, even behind a
-// hidden raw tail. A paired reply and version share live membership.
-func liveAnchors(doc TopicDoc, facts streamFacts, tail int) map[string]bool {
-	out := map[string]bool{}
-	if facts.LatestMessageEntry != "" {
-		out[facts.LatestMessageEntry] = true
-	}
-	if facts.LatestAgent != nil {
-		out[facts.LatestAgent.ID] = true
-	}
+// liveAnchors uses durable entry order for the cap and anchors the newest
+// update batch plus the contiguous foldable tail after the newest non-foldable
+// entry (within the tail window, stopping at an owner-input header). Current
+// named panels in an oversized latest batch keep their position. The last
+// renderable entry always stays live, even behind a hidden raw tail. A paired
+// reply and version share live membership.
+func liveAnchors(doc TopicDoc, stream streamFacts, timeline timelineFacts, inputs map[int][]inputHeader, items map[int]Item, tail int) map[string]bool {
+	hidden := pairedReplies(stream)
 	var last Entry
 	ids := make([]int, 0, len(doc.Entries))
 	for _, e := range doc.Entries {
 		ids = append(ids, folderNumber(e.ID, "e"))
-		if renderableEntry(e) {
+		if renderableEntry(e) && !hidden[e.ID] {
 			last = e
 		}
-	}
-	if last.ID != "" {
-		out[last.ID] = true
 	}
 	slices.Sort(ids)
 	cutoff := 0
 	if len(ids) > max(1, tail) {
 		cutoff = ids[len(ids)-max(1, tail)]
 	}
-	for _, e := range doc.Entries {
-		batch := last.Seq > 0 && e.Seq == last.Seq || e.ID == last.ID
-		if !batch {
-			continue
-		}
-		panel := facts.Panels[e.PanelID]
-		if folderNumber(e.ID, "e") >= cutoff || e.Kind == EntryPanel && panel.Name != "" && panel.Latest.ID == e.ID {
-			out[e.ID] = true
+	return selectLiveAnchors(doc.Entries, last.ID, last.Seq, cutoff, stream, timeline, inputs, items)
+}
+
+// selectLiveAnchors is shared by liveAnchors and retargetTimeline so full
+// builds and tail retargeting produce identical anchor sets.
+func selectLiveAnchors(entries []Entry, lastID string, lastSeq, cutoff int, stream streamFacts, timeline timelineFacts, inputs map[int][]inputHeader, items map[int]Item) map[string]bool {
+	out := map[string]bool{}
+	if stream.LatestMessageEntry != "" {
+		out[stream.LatestMessageEntry] = true
+	}
+	if stream.LatestAgent != nil {
+		out[stream.LatestAgent.ID] = true
+	}
+	if lastID != "" {
+		out[lastID] = true
+		for _, e := range entries {
+			if !(lastSeq > 0 && e.Seq == lastSeq || e.ID == lastID) {
+				continue
+			}
+			panel := stream.Panels[e.PanelID]
+			if folderNumber(e.ID, "e") >= cutoff || e.Kind == EntryPanel && panel.Name != "" && panel.Latest.ID == e.ID {
+				out[e.ID] = true
+			}
 		}
 	}
-	extendPairSelection(out, facts)
+	anchorContiguousFoldableTail(out, entries, cutoff, stream, timeline, inputs, items)
+	extendPairSelection(out, stream)
 	return out
+}
+
+// anchorContiguousFoldableTail anchors the contiguous foldable tail after the
+// newest non-foldable renderable entry within cutoff. It matches foldWalk.add's
+// before: true owner-input boundary: an entry carrying visible owner-input
+// headers joins the tail run as its oldest member, and older entries stop.
+func anchorContiguousFoldableTail(anchors map[string]bool, entries []Entry, cutoff int, stream streamFacts, timeline timelineFacts, inputs map[int][]inputHeader, items map[int]Item) {
+	hidden := pairedReplies(stream)
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if folderNumber(e.ID, "e") < cutoff {
+			break
+		}
+		if !renderableEntry(e) || hidden[e.ID] {
+			continue
+		}
+		if !foldEligible(EntryView{Entry: e}) {
+			break
+		}
+		anchors[e.ID] = true
+		if len(visibleInputs(e, inputs[e.Seq], timeline, items, time.UTC)) > 0 {
+			break
+		}
+	}
 }
 
 func timelineSpans(all []EntryView, items map[int]Item, facts timelineFacts) []timelineSpan {

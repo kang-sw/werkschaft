@@ -121,6 +121,9 @@ func (r StreamRow) Logs() int {
 
 func (r StreamRow) Sys() int { return len(r.Systems) - r.Logs() }
 
+// SingleSystem reports a fold holding exactly one non-log (system) event.
+func (r StreamRow) SingleSystem() bool { return len(r.Systems) == 1 && !r.Systems[0].IsLog() }
+
 // foldEligible is the 1-line event fold rule ((7595)=a): every log and every
 // system event folds by default. (8401) supersedes Fold Bar B's (2956)
 // owner-answer and owner-settled (answered/commented) exclusions, and (8405)

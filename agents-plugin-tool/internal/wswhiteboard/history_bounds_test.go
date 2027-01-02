@@ -71,7 +71,7 @@ func TestHistoryTailSpansRandomDifferential(t *testing.T) {
 		}
 		for _, cap := range []int{1, 3, 49, 50, 51, 87, 199, 200} {
 			p := ProjectState(s, cap)
-			got := retargetTimeline(base.Timeline, timelineShells(doc.Entries), p.topics[0].Entries, cap, base.Stream)
+			got := retargetTimeline(base.Timeline, timelineShells(doc.Entries), p.topics[0].Entries, cap, base.Stream, base.Inputs, topicItems(s.Items, "random"))
 			want := collectTopicFactsTail(&s, cap)["random"].Timeline
 			assertHistoryGapBounds(t, got.Spans)
 			assertHistoryGapBounds(t, want.Spans)
@@ -127,7 +127,7 @@ func TestHistoryGapSpanBoundsItemOnly(t *testing.T) {
 	s := State{Topics: []TopicDoc{{Name: "items"}}, Items: []Item{{ID: 1, Topic: "items", Status: StatusAnswered, Class: ClassTechnical, Title: "eventless"}}}
 	base := collectTopicFacts(&s)["items"]
 	p := ProjectState(s, DisplayTail)
-	got := retargetTimeline(base.Timeline, nil, p.topics[0].Entries, DisplayTail, base.Stream)
+	got := retargetTimeline(base.Timeline, nil, p.topics[0].Entries, DisplayTail, base.Stream, base.Inputs, topicItems(s.Items, "items"))
 	for _, facts := range []timelineFacts{p.topics[0].Facts.Timeline, got} {
 		assertHistoryGapBounds(t, facts.Spans)
 		if len(facts.Spans) != 1 || !facts.Spans[0].Gap || facts.Spans[0].After != 0 || facts.Spans[0].Before != 0 {
@@ -137,7 +137,7 @@ func TestHistoryGapSpanBoundsItemOnly(t *testing.T) {
 }
 
 func TestHistorySummaryOldFormatsRebuildOnceAndKeepArchive(t *testing.T) {
-	for _, format := range []int{1, 2, 3, 4, 5, 6, 7} {
+	for _, format := range []int{1, 2, 3, 4, 5, 6, 7, 11} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			s := displayDBFixture(true)
 			dir := createDisplayDB(t, s)

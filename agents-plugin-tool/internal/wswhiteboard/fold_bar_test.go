@@ -230,9 +230,10 @@ func TestFoldBarFoldsOwnerFacingEvents(t *testing.T) {
 			t.Fatalf("log l%d shown: %v", i+1, shape)
 		}
 	}
-	// The panel and the reply split the older history into three runs; the
-	// latest live batch (l7..l9) is a run of its own part.
-	if runs := foldRows(tv); len(runs) != 4 || len(shape) != 6 || splitRuns(tv) {
+	// The panel and the reply split the history into three runs; the
+	// contiguous foldable tail after the reply (including l7..l9) coalesces
+	// into one live run.
+	if runs := foldRows(tv); len(runs) != 3 || len(shape) != 5 || splitRuns(tv) {
 		t.Fatalf("runs %d, shape %v", len(runs), shape)
 	}
 	var asks, answers int
@@ -283,8 +284,6 @@ func TestFoldBarMarkup(t *testing.T) {
 	mustApply(t, st, `<wb:topic name="t"><wb:log>first **bold**</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:state value="researching"/></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:log>l3</wb:log><wb:log>`+strings.Repeat("long 雪 ", 60)+`</wb:log></wb:topic>`)
-	// The latest batch is the live part's own run, below the older run.
-	mustApply(t, st, `<wb:topic name="t"><wb:log>l5</wb:log></wb:topic>`)
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
 	sys := out[strings.Index(out, `data-topic="sys"`):]
 	if end := strings.Index(sys, `data-topic="t"`); end > 0 {
@@ -306,9 +305,9 @@ func TestFoldBarMarkup(t *testing.T) {
 	}
 }
 
-// A live log append only extends the older run: it keeps its
-// system:<first entry> identity and gains the previous live batch, every
-// member keeps one anchor, and the new log is the live part's run.
+// A live log append extends the contiguous foldable tail run in place: it keeps
+// its system:<first entry> identity and gains the new log without splitting,
+// and every member keeps one anchor.
 func TestFoldBarLiveAppendKeepsRunIdentity(t *testing.T) {
 	st := &State{}
 	for i := 1; i <= 3; i++ {
@@ -319,12 +318,12 @@ func TestFoldBarLiveAppendKeepsRunIdentity(t *testing.T) {
 	tv := topicView(t, st, LayoutFull, "t")
 	after := foldShape(tv)
 	first := strings.Fields(strings.Trim(before[0], "[]"))[0]
-	if len(before) != 2 || len(after) != 2 || !strings.HasPrefix(after[0], "["+first+" ") ||
+	if len(before) != 1 || len(after) != 1 || !strings.HasPrefix(after[0], "["+first+" ") ||
 		len(strings.Fields(after[0])) != len(strings.Fields(before[0]))+1 || !foldedIDs(tv)[logIDs(st, "t")[3]] {
 		t.Fatalf("run identity moved: %v -> %v", before, after)
 	}
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
-	if !strings.Contains(out, `data-key="system:`+first+`"`) || strings.Count(out, `data-key="system:`) != 2 {
+	if !strings.Contains(out, `data-key="system:`+first+`"`) || strings.Count(out, `data-key="system:`) != 1 {
 		t.Fatalf("run rows: %v", after)
 	}
 	for _, id := range logIDs(st, "t") {
