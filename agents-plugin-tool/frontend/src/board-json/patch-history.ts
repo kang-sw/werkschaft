@@ -3,10 +3,325 @@ import { parseSanitizedHTML } from "./insert.ts";
 import type { PatchTopicOptions } from "./patch-inspect.ts";
 import { currentPanel, transferPanel, type MorphContext, type PanelVersion } from "./patch-morph.ts";
 import { patchEntryDerived, patchParts } from "./patch-parts.ts";
+import { selectionIn, type TranslateFn } from "./protect.ts";
 import type { FragmentLookup } from "./state.ts";
 import type { TopicProjection } from "./types.ts";
 
 const sequence = (id: string) => /^e[1-9]\d*$/.test(id) ? Number(id.slice(1)) : 0;
+const FOLD_MAX = 200;
+
+interface MemberGroup {
+  id: string;
+  nodes: Element[];
+  log: boolean;
+}
+
+function foldMemberElements(fold: Element): Element[] {
+  return Array.from(fold.children).filter(
+    el => el.localName !== "summary" && !el.classList.contains("wb-ftools"),
+  );
+}
+
+function isLogMember(el: Element): boolean {
+  return el.classList.contains("agent") || el.getAttribute("data-kind") === "agent";
+}
+
+function groupElements(elements: readonly Element[]): MemberGroup[] {
+  const groups: MemberGroup[] = [];
+  for (const el of elements) {
+    const id = el.getAttribute("data-entry") ?? el.id ?? "";
+    if (groups.length > 0 && /^ask:/.test(id)) {
+      groups[groups.length - 1]!.nodes.push(el);
+    } else {
+      groups.push({ id, nodes: [el], log: isLogMember(el) });
+    }
+  }
+  return groups;
+}
+
+function foldEventCount(fold: Element, row?: Element | null): number {
+  const members = foldMemberElements(fold);
+  let numeric = 0;
+  for (const el of members) {
+    if (sequence(el.getAttribute("data-entry") ?? "") > 0) numeric++;
+  }
+  if (numeric > 0) return numeric;
+  if (members.length > 0) return members.length;
+  const declared = Number(row?.getAttribute("data-count") ?? fold.getAttribute("data-count") ?? 0);
+  return Number.isFinite(declared) && declared > 0 ? declared : 0;
+}
+
+function firstMemberId(elements: readonly Element[]): string {
+  for (const el of elements) {
+    const id = el.getAttribute("data-entry") ?? "";
+    if (sequence(id) > 0) return id;
+  }
+  const first = elements[0];
+  return first?.getAttribute("data-entry") ?? first?.id ?? "";
+}
+
+function entryTime(node: Element): { at: number; stamp: string; clock: string } {
+  const time = node.querySelector(".entry-at");
+  const stamp = time?.getAttribute("data-stamp") ?? "";
+  const rawAt = time?.getAttribute("data-at");
+  const at = rawAt !== null && rawAt !== undefined && rawAt !== "" ? Number(rawAt) : NaN;
+  const clock = stamp.slice(11) || (time?.textContent ?? "").trim();
+  return { at, stamp, clock };
+}
+
+function firstClock(elements: readonly Element[]): string {
+  for (const el of elements) {
+    const clock = entryTime(el).clock;
+    if (clock) return clock;
+  }
+  return "";
+}
+
+function lastClock(elements: readonly Element[]): string {
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const clock = entryTime(elements[i]!).clock;
+    if (clock) return clock;
+  }
+  return "";
+}
+
+function rangeText(text: Element): string {
+  const copy = text.cloneNode(true) as Element;
+  for (const n of copy.querySelectorAll(".entry-at, .sep, .ptag, .entry-imported")) n.remove();
+  const chars = Array.from((copy.textContent ?? "").replace(/\s+/g, " ").trim());
+  return chars.length > 120 ? chars.slice(0, 120).join("") + "…" : chars.join("");
+}
+
+function memberPreview(group: MemberGroup): string {
+  const node = group.nodes[0];
+  if (!node) return "";
+  const text = node.querySelector(".entry-text");
+  if (text) return rangeText(text);
+  return node.getAttribute("data-fold-preview") ?? "";
+}
+
+function fallbackLabelFold(fold: Element, from: string, to: string, wsT: TranslateFn): void {
+  const head = Array.from(fold.children).find(el => el.localName === "summary");
+  const label = head?.querySelector(".lbl");
+  const range = from === to ? from : from + "–" + to;
+  const groups = groupElements(foldMemberElements(fold));
+  const n = groups.filter(g => sequence(g.id) > 0).length;
+  const logs = groups.filter(g => g.log);
+  const isLfold = fold.classList.contains("wb-lfold");
+  const singleSys = isLfold && groups.length === 1 && n === 1 && logs.length === 0;
+  const siblings = groups.reduce((sum, g) => sum + g.nodes.length, 0);
+  const firstNode = groups[0]?.nodes[0];
+  const tailGroup = groups[groups.length - 1];
+  const lastNode = tailGroup ? tailGroup.nodes[tailGroup.nodes.length - 1] : undefined;
+  const firstTime = firstNode ? entryTime(firstNode) : null;
+  const lastTime = lastNode ? entryTime(lastNode) : null;
+
+  if (label) {
+    const rangeNode = fold.ownerDocument.createElement("span");
+    rangeNode.className = "wb-range-at";
+    if (
+      firstTime && lastTime &&
+      Number.isFinite(firstTime.at) && firstTime.at > 0 &&
+      Number.isFinite(lastTime.at) && lastTime.at > 0 &&
+      firstTime.stamp && lastTime.stamp
+    ) {
+      rangeNode.setAttribute("data-from-at", String(firstTime.at));
+      rangeNode.setAttribute("data-to-at", String(lastTime.at));
+      const endStamp = firstTime.stamp.slice(0, 10) === lastTime.stamp.slice(0, 10)
+        ? lastTime.stamp.slice(11)
+        : lastTime.stamp;
+      rangeNode.setAttribute("title", firstTime.stamp + " – " + endStamp);
+    }
+    rangeNode.textContent = range;
+    label.textContent = singleSys ? "" : wsT("js.wb.fold.count", n, "");
+    label.appendChild(rangeNode);
+  }
+
+  if (!isLfold) return;
+
+  const pv = head?.querySelector(".wb-fpv");
+  if (pv) {
+    if (logs.length > 0) {
+      pv.textContent = memberPreview(logs[logs.length - 1]!) || "…";
+      pv.classList.remove("wb-fpv-none");
+    } else if (singleSys) {
+      const preview = memberPreview(groups[0]!);
+      pv.textContent = preview || wsT("js.wb.fold.empty");
+      if (preview) pv.classList.remove("wb-fpv-none");
+      else pv.classList.add("wb-fpv-none");
+    } else {
+      pv.textContent = wsT("js.wb.fold.empty");
+      pv.classList.add("wb-fpv-none");
+    }
+  }
+
+  let tools = Array.from(fold.children).find(c => c.classList.contains("wb-ftools"));
+  if (!logs.length || logs.length === siblings) {
+    tools?.remove();
+    return;
+  }
+  const sysCount = groups.length - logs.length || siblings - logs.length;
+  if (!tools) {
+    const doc = fold.ownerDocument;
+    tools = doc.createElement("div");
+    tools.className = "wb-ftools";
+    const btn = doc.createElement("button");
+    btn.setAttribute("type", "button");
+    btn.className = "wb-fsys";
+    btn.setAttribute("aria-expanded", "false");
+    tools.appendChild(btn);
+    fold.insertBefore(tools, head ? head.nextElementSibling : fold.firstElementChild);
+  }
+  const btn = tools.querySelector(".wb-fsys");
+  if (btn) {
+    const showing = fold.classList.contains("wb-show-sys");
+    btn.setAttribute("aria-expanded", showing ? "true" : "false");
+    btn.textContent = showing
+      ? wsT("js.wb.fold.system.hide")
+      : wsT("js.wb.fold.system", sysCount);
+  }
+}
+
+function updateFoldChrome(fold: Element, row: Element, options: PatchTopicOptions): void {
+  const from = row.getAttribute("data-from") ?? "";
+  const to = row.getAttribute("data-to") ?? "";
+  if (options.labelFold) options.labelFold(fold, from, to);
+  else fallbackLabelFold(fold, from, to, options.wsT);
+}
+
+function eagerFoldOf(row: Element, allowOwnerInput: boolean): Element | null {
+  if (!row.classList.contains("timeline-row")) return null;
+  if (row.classList.contains("history-gap") || row.classList.contains("wb-history-spacer")) return null;
+  if (row.hasAttribute("data-wb-held")) return null;
+  const kids = Array.from(row.children);
+  let i = 0;
+  if (allowOwnerInput) {
+    while (i < kids.length && kids[i]!.classList.contains("owner-input")) i++;
+  } else if (kids.some(k => k.classList.contains("owner-input"))) {
+    return null;
+  }
+  if (i !== kids.length - 1) return null;
+  const fold = kids[i]!;
+  if (fold.localName !== "details" || !fold.classList.contains("system-run") || !fold.classList.contains("wb-lfold")) {
+    return null;
+  }
+  if (fold.hasAttribute("data-stub")) return null;
+  return fold;
+}
+
+function coalesceAdjacentFolds(host: Element, options: PatchTopicOptions, ctx: MorphContext): void {
+  let cur: Element | null = host.firstElementChild;
+  let curFold: Element | null = null;
+  let curCount = 0;
+  let dirty = false;
+
+  const flush = (): void => {
+    if (dirty && cur && curFold) {
+      updateFoldChrome(curFold, cur, options);
+      dirty = false;
+    }
+  };
+
+  while (cur) {
+    const nextSibling: Element | null = cur.nextElementSibling;
+    if (!nextSibling) break;
+    if (!curFold) {
+      const candidate = eagerFoldOf(cur, true);
+      if (!candidate || options.isProtected(cur) || options.isProtected(candidate)) {
+        cur = nextSibling;
+        continue;
+      }
+      curFold = candidate;
+      curCount = foldEventCount(curFold, cur);
+    }
+    const newerFold = eagerFoldOf(nextSibling, false);
+    if (!newerFold || options.isProtected(nextSibling) || options.isProtected(newerFold)) {
+      flush();
+      cur = nextSibling;
+      curFold = null;
+      continue;
+    }
+    const newerCount = foldEventCount(newerFold, nextSibling);
+    const combined = curCount + newerCount;
+    if (combined > FOLD_MAX) {
+      flush();
+      cur = nextSibling;
+      curFold = null;
+      continue;
+    }
+    const moved = foldMemberElements(newerFold);
+    for (const member of moved) {
+      if (curFold.moveBefore && curFold.isConnected && member.isConnected) {
+        curFold.moveBefore(member, null);
+      } else {
+        curFold.appendChild(member);
+      }
+    }
+    const insertedIdx = ctx.inserted.indexOf(nextSibling);
+    if (insertedIdx >= 0) {
+      ctx.inserted.splice(insertedIdx, 1, ...moved);
+    }
+    if (newerFold.hasAttribute("open") && !curFold.hasAttribute("open")) {
+      curFold.setAttribute("open", "");
+    }
+    if (newerFold.classList.contains("wb-show-sys")) {
+      curFold.classList.add("wb-show-sys");
+    }
+    const newerTo = nextSibling.getAttribute("data-to");
+    if (newerTo !== null && newerTo !== "") {
+      cur.setAttribute("data-to", newerTo);
+    } else {
+      const clock = lastClock(moved);
+      if (clock) cur.setAttribute("data-to", clock);
+    }
+    curCount = combined;
+    cur.setAttribute("data-count", String(combined));
+    nextSibling.remove();
+    ctx.mutations++;
+    dirty = true;
+  }
+  flush();
+}
+
+function createFallbackFoldShell(doc: Document, templateFold?: Element | null): Element {
+  const fold = doc.createElement("details");
+  fold.className = "system-run wb-lfold";
+  const existingSummary = templateFold
+    ? Array.from(templateFold.children).find(el => el.localName === "summary")
+    : undefined;
+  if (existingSummary) {
+    fold.appendChild(existingSummary.cloneNode(true) as Element);
+    return fold;
+  }
+  const summary = doc.createElement("summary");
+  summary.setAttribute("aria-expanded", "false");
+  const bar = doc.createElement("span");
+  bar.className = "wb-fbar";
+  const lbl = doc.createElement("span");
+  lbl.className = "lbl";
+  const rangeAt = doc.createElement("span");
+  rangeAt.className = "wb-range-at";
+  lbl.appendChild(rangeAt);
+  const fl2 = doc.createElement("span");
+  fl2.className = "wb-fl2";
+  fl2.setAttribute("data-fold-summary", "");
+  const fpv = doc.createElement("span");
+  fpv.className = "wb-fpv";
+  fl2.appendChild(fpv);
+  bar.appendChild(lbl);
+  bar.appendChild(fl2);
+  summary.appendChild(bar);
+  fold.appendChild(summary);
+  return fold;
+}
+
+function projectedLeafEventCount(leaves: readonly string[]): number {
+  let numeric = 0;
+  for (const k of leaves) {
+    if (sequence(k) > 0) numeric++;
+  }
+  return numeric > 0 ? numeric : leaves.length;
+}
 
 export function historyRoot(topic: TopicProjection): string | undefined {
   const live = topic.nodes.live;
@@ -237,6 +552,47 @@ export function planHistory(
       }
     }
 
+    function buildEagerFoldRows(
+      elements: readonly Element[],
+      rowKey: string | undefined,
+      foldKey: string | undefined,
+      templateFold?: Element | null,
+    ): Element[] {
+      const groups = groupElements(elements);
+      const result: Element[] = [];
+      for (let i = 0; i < groups.length; i += FOLD_MAX) {
+        const chunk = groups.slice(i, i + FOLD_MAX).flatMap(g => g.nodes);
+        const freshRow = rowKey ? shellOf(rowKey) : host.ownerDocument.createElement("div");
+        if (!rowKey) freshRow.className = "timeline-row";
+        for (const child of Array.from(freshRow.children)) child.remove();
+
+        const freshFold = foldKey ? shellOf(foldKey) : createFallbackFoldShell(host.ownerDocument, templateFold);
+        if (foldKey) {
+          for (const child of Array.from(freshFold.children)) {
+            if (child.localName !== "summary") child.remove();
+          }
+          freshFold.removeAttribute("data-stub");
+        }
+        for (const member of chunk) freshFold.appendChild(member);
+        freshRow.appendChild(freshFold);
+
+        const id = firstMemberId(chunk);
+        if (id) {
+          freshRow.setAttribute("data-row", id);
+          freshFold.setAttribute("data-key", "system:" + id);
+          freshFold.setAttribute("data-history-anchor", id);
+        }
+        const from = firstClock(chunk) || freshRow.getAttribute("data-from") || "";
+        const to = lastClock(chunk) || freshRow.getAttribute("data-to") || "";
+        freshRow.setAttribute("data-from", from);
+        freshRow.setAttribute("data-to", to);
+        freshRow.setAttribute("data-count", String(foldEventCount(freshFold, freshRow)));
+        updateFoldChrome(freshFold, freshRow, options);
+        result.push(freshRow);
+      }
+      return result;
+    }
+
     let anchor: Element | null = null;
     for (const key of [...next.nodes.live!.children ?? []].reverse()) {
       const node = next.nodes[key]!;
@@ -266,42 +622,110 @@ export function planHistory(
       }
       collect(key);
       const missing: Element[] = [];
-      for (const leaf of leaves) {
+      let firstLeafMissing = false;
+      for (let i = 0; i < leaves.length; i++) {
+        const leaf = leaves[i]!;
         if (guarded.has(leaf)) { deferred.add(leaf); continue; }
         if (blocked.has(leaf) || retiring.has(leaf) || absent.has(leaf)) continue;
         if (same.has(leaf)) continue;
         const fresh = parse(leaf), id = fresh.getAttribute("data-entry")!;
         if (absent.has(id)) continue;
         const old = entries.get(id);
-        if (!old) { missing.push(fresh); continue; }
+        if (!old) {
+          if (i === 0) firstLeafMissing = true;
+          missing.push(fresh);
+          continue;
+        }
         if (old.classList.contains("wb-pair-reply") && fresh.classList.contains("wb-entry")) {
           if (options.isProtected(old)) deferred.add(leaf);
-          else missing.push(fresh);
+          else {
+            if (i === 0) firstLeafMissing = true;
+            missing.push(fresh);
+          }
           continue;
         }
         if (fresh.hasAttribute("data-reply-entry")) pair(old, fresh, leaf);
         merge(leaf, patchEntryDerived(old, fresh, options));
       }
+      const foldKey = node.children?.find(k => next.nodes[k]?.kind === "fold");
       if (row && row.parentElement === host) {
         const fold = row.querySelector(":scope > .system-run");
-        for (const leaf of missing) {
-          mount(fold ?? row, leaf, null);
-          finish(leaf);
-        }
-        if (node.kind === "row" && missing.length) {
-          const to = shellOf(key).getAttribute("data-to");
-          if (to !== null) row.setAttribute("data-to", to);
-          // The range loader can have merged an older prefix into this
-          // row. Its count must include members outside the current tail.
-          if (fold) {
-            const total = Array.from(fold.children).filter(el => sequence(el.getAttribute("data-entry") ?? "")).length;
-            row.setAttribute("data-count", String(total));
+        if (fold && fold.hasAttribute("data-stub")) {
+          // Mixed-stub guard: never append live leaves into a stub fold or
+          // rewrite its summary/metadata. Mount new live entries in fresh eager
+          // sibling row(s) after the stub while keeping anchor at the stub.
+          if (missing.length) {
+            const freshRows = buildEagerFoldRows(
+              missing,
+              node.kind === "row" ? key : undefined,
+              foldKey,
+              fold,
+            );
+            for (const freshRow of freshRows) {
+              mount(host, freshRow, anchor);
+              finish(freshRow);
+            }
           }
+          anchor = row;
+          continue;
         }
-        const foldKey = node.children?.find(k => next.nodes[k]?.kind === "fold");
-        if (fold && foldKey && !same.has(foldKey)) {
-          const summary = fold.querySelector("summary"), updated = shellOf(foldKey).querySelector("summary");
-          if (summary && updated) merge(foldKey, patchParts(summary, updated, options));
+        if (fold) {
+          const existingCount = foldEventCount(fold, row);
+          const missingGroups = groupElements(missing);
+          const room = Math.max(0, FOLD_MAX - existingCount);
+          const fit = missingGroups.slice(0, room).flatMap(g => g.nodes);
+          const overflow = missingGroups.slice(room).flatMap(g => g.nodes);
+          for (const leaf of fit) {
+            mount(fold, leaf, null);
+            finish(leaf);
+          }
+          if (fit.length) {
+            const shellTo = node.kind === "row" ? shellOf(key).getAttribute("data-to") : null;
+            const to = overflow.length === 0 ? (shellTo || lastClock(fit)) : lastClock(fit);
+            if (to) row.setAttribute("data-to", to);
+            if (!row.getAttribute("data-from")) {
+              const from = firstClock(foldMemberElements(fold));
+              if (from) row.setAttribute("data-from", from);
+            }
+            row.setAttribute("data-count", String(foldEventCount(fold, row)));
+          }
+          if (overflow.length) {
+            const overflowRows = buildEagerFoldRows(
+              overflow,
+              node.kind === "row" ? key : undefined,
+              foldKey,
+              fold,
+            );
+            for (const freshRow of overflowRows) {
+              mount(host, freshRow, anchor);
+              finish(freshRow);
+            }
+          }
+          const total = foldEventCount(fold, row);
+          const projectedCount = projectedLeafEventCount(leaves);
+          const summary = Array.from(fold.children).find(el => el.localName === "summary");
+          const summaryProtected = !!summary && (selectionIn(summary) || options.isProtected(summary));
+          const serverSummaryMatchesMounted = fit.length === 0 && overflow.length === 0 && total === projectedCount;
+          if (fit.length > 0 || (foldKey && !same.has(foldKey) && !serverSummaryMatchesMounted)) {
+            if (summaryProtected) {
+              if (foldKey) deferred.add(foldKey);
+            } else {
+              updateFoldChrome(fold, row, options);
+              ctx.mutations++;
+            }
+          } else if (foldKey && !same.has(foldKey)) {
+            const updated = shellOf(foldKey).querySelector("summary");
+            if (summary && updated) merge(foldKey, patchParts(summary, updated, options));
+          }
+        } else {
+          for (const leaf of missing) {
+            mount(row, leaf, null);
+            finish(leaf);
+          }
+          if (node.kind === "row" && missing.length) {
+            const to = shellOf(key).getAttribute("data-to");
+            if (to !== null) row.setAttribute("data-to", to);
+          }
         }
         anchor = row;
       } else if (missing.length) {
@@ -311,13 +735,24 @@ export function planHistory(
           for (const el of fresh.querySelectorAll(".wb-entry")) {
             if (!ids.has(el.getAttribute("data-entry"))) el.remove();
           }
-          const id = missing[0]!.getAttribute("data-entry")!;
+          if (!firstLeafMissing) {
+            for (const child of Array.from(fresh.children)) {
+              if (child.classList.contains("owner-input")) child.remove();
+            }
+          }
+          const id = firstMemberId(missing);
           fresh.setAttribute("data-row", id);
           const fold = fresh.querySelector(":scope > .system-run");
           if (fold) {
             fold.setAttribute("data-key", "system:" + id);
             fold.setAttribute("data-history-anchor", id);
-            fresh.setAttribute("data-count", String(missing.length));
+            const members = foldMemberElements(fold);
+            const from = firstClock(members) || fresh.getAttribute("data-from") || "";
+            const to = lastClock(members) || fresh.getAttribute("data-to") || "";
+            fresh.setAttribute("data-from", from);
+            fresh.setAttribute("data-to", to);
+            fresh.setAttribute("data-count", String(foldEventCount(fold, fresh)));
+            updateFoldChrome(fold, fresh, options);
           }
         }
         mount(host, fresh, anchor);
@@ -325,5 +760,6 @@ export function planHistory(
         anchor = fresh;
       }
     }
+    coalesceAdjacentFolds(host, options, ctx);
   } };
 }
