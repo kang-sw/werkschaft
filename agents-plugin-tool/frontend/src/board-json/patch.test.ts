@@ -3320,3 +3320,38 @@ test("M8(b): trimmed fresh row strips .owner-input when first leaf is not missin
     assert.notEqual(mountedRow.querySelector(".owner-input"), null, ".owner-input kept when first leaf is missing");
   }
 });
+
+test("fallbackLabelFold preserves data-from-at/data-to-at/title when trailing sibling item is undated", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+  const opts = { isProtected: defaultIsProtected, wsT: foldWsT };
+
+  const p1 = resetLiveProjection(base, "0000000000000109");
+  const e1 = foldEntryHtml({ id: "e1", clock: "09:06", text: "First log", kind: "agent" });
+  const e2 = foldEntryHtml({ id: "e2", clock: "09:06", text: "Second log", kind: "agent" });
+  const askItem = '<article class="wb-entry system" id="ask:item-1" data-entry="ask:item-1" data-kind="system"><div class="wb-hitem" data-state="open"><span>Open ask</span></div></article>';
+  p1.nodes.live!.children!.push("row:e1");
+  p1.nodes["row:e1"] = { kind: "row", ref: "row:e1@109", match: '.timeline-row[data-row="e1"]', children: ["fold:e1"] };
+  putFragment(dict, "row:e1@109", foldRowShellHtml("e1", 2, "09:06", "09:06"));
+  p1.nodes["fold:e1"] = { kind: "fold", ref: "fold:e1@109", match: 'details.system-run[data-key="system:e1"]', children: ["e1", "e2", "ask:item-1"] };
+  putFragment(dict, "fold:e1@109", foldDetailsShellHtml("e1", [
+    { id: "e1", clock: "09:06", text: "First log", kind: "agent" },
+    { id: "e2", clock: "09:06", text: "Second log", kind: "agent" },
+  ], "09:06", "09:06"));
+  p1.nodes.e1 = { kind: "entry", ref: "e1@109", match: "#e1" };
+  p1.nodes.e2 = { kind: "entry", ref: "e2@109", match: "#e2" };
+  p1.nodes["ask:item-1"] = { kind: "entry", ref: "ask1@109", match: '#ask\\:item-1' };
+  p1.entries_order.push("e1", "e2", "ask:item-1");
+  p1.entries.e1 = { node: "e1", kind: "agent", fold: "system:e1" };
+  p1.entries.e2 = { node: "e2", kind: "agent", fold: "system:e1" };
+  p1.entries["ask:item-1"] = { node: "ask:item-1", kind: "system", fold: "system:e1" };
+  putFragment(dict, "e1@109", e1);
+  putFragment(dict, "e2@109", e2);
+  putFragment(dict, "ask1@109", askItem);
+
+  assert.equal(patchTopicDOM(section.dom, undefined, p1, dict, opts).status, "patched");
+  const rangeAt = host.querySelector(".wb-range-at")!;
+  assert.ok(rangeAt, ".wb-range-at present");
+  assert.ok(Number(rangeAt.getAttribute("data-from-at")) > 0, "data-from-at populated from timestamped member");
+  assert.ok(Number(rangeAt.getAttribute("data-to-at")) > 0, "data-to-at skips undated trailing ask: sibling");
+  assert.match(rangeAt.getAttribute("title") ?? "", /2027-01-02 09:06 – 09:06/);
+});

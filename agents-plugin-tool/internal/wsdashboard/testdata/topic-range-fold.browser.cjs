@@ -6,7 +6,7 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base, scenario] = process.argv.slice(2);
 const topic = 'section.topic[data-topic="range"]';
 const stub = id => topic + ' details.system-run[data-stub="1"][data-entries~="' + id + '"]';
-const initial = 'name=range&before=312&limit=50&stubs=1';
+const initial = 'name=range&before=307&limit=50&stubs=1';
 const small = 'name=range&fold=e302&through=e305&before=306&limit=200';
 
 (async () => {
@@ -27,13 +27,13 @@ const small = 'name=range&fold=e302&through=e305&before=306&limit=200';
     await page.waitForFunction(sel => {
       const h = document.querySelector(sel + ' .wb-history');
       return h?._wbHistoryBound && !h._wbHistoryFilling && !h.querySelector('[data-loading]') &&
-        h.querySelectorAll('details[data-stub="1"]').length === 3;
+        h.querySelectorAll('details[data-stub="1"]').length === 2;
     }, topic);
     assert.deepEqual(reads, [initial]);
     const live = page.locator(topic + ' .history-live');
     assert.equal(await live.locator('details[data-stub="1"] .wb-entry').count(), 0);
     assert.equal(await live.locator(':scope > .timeline-row').count(), 51);
-    assert.equal(await live.locator('.history-gap').getAttribute('data-count'), '55', 'gap counts members');
+    assert.equal(await live.locator('.history-gap').getAttribute('data-count'), '54', 'gap counts members');
     const fold = page.locator(stub('e303'));
     const link = async id => {
       await live.evaluate((root, id) => {
@@ -75,14 +75,14 @@ const small = 'name=range&fold=e302&through=e305&before=306&limit=200';
       assert.equal(await fold.locator('.wb-fold-status').count(), 0);
       assert.deepEqual(reads, [initial, small, small]);
     } else if (scenario === 'jump') {
-      await link('e308');
+      await link('e304');
       await page.waitForFunction(() => {
-        const node = document.querySelector('details[open].wb-show-sys > #e308.flash');
+        const node = document.querySelector('details[open].wb-show-sys > #e304.flash');
         if (!node) return false;
         const r = node.getBoundingClientRect();
         return r.height > 0 && node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
       });
-      assert.deepEqual(reads, [initial, 'name=range&fold=e307&through=e311&before=312&limit=200']);
+      assert.deepEqual(reads, [initial, small]);
     } else if (scenario === 'restore') {
       const empty = await fold.evaluate(f => f.outerHTML);
       await fold.locator('summary').click();
@@ -128,9 +128,9 @@ const small = 'name=range&fold=e302&through=e305&before=306&limit=200';
       const rolled = await snapshot();
       assert.equal(rolled.limits.whiteboardRows, 80);
       assert(rolled.connectedNodes.total <= rolled.limits.connectedNodes);
-      assert.equal(await live.locator('.history-gap').getAttribute('data-count'), '5');
+      assert.equal(await live.locator('.history-gap').getAttribute('data-count'), '4');
       assert.deepEqual(reads, [initial, 'name=range&fold=e101&through=e300&before=301&limit=200',
-        'name=range&before=56&limit=50&stubs=1']);
+        'name=range&before=55&limit=50&stubs=1']);
     } else throw new Error('unknown scenario ' + scenario);
     assert.deepEqual(errors, []);
     console.log(scenario, reads);

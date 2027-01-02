@@ -112,17 +112,29 @@ function fallbackLabelFold(fold: Element, from: string, to: string, wsT: Transla
   const head = directSummary(fold);
   const label = head?.querySelector(".lbl");
   const range = from === to ? from : from + "–" + to;
-  const groups = groupElements(foldMemberElements(fold));
+  const members = foldMemberElements(fold);
+  const groups = groupElements(members);
   const n = groups.filter(g => sequence(g.id) > 0).length;
   const logs = groups.filter(g => g.log);
   const isLfold = fold.classList.contains("wb-lfold");
   const singleSys = isLfold && groups.length === 1 && n === 1 && logs.length === 0;
   const siblings = groups.reduce((sum, g) => sum + g.nodes.length, 0);
-  const firstNode = groups[0]?.nodes[0];
-  const tailGroup = groups[groups.length - 1];
-  const lastNode = tailGroup ? tailGroup.nodes[tailGroup.nodes.length - 1] : undefined;
-  const firstTime = firstNode ? entryTime(firstNode) : null;
-  const lastTime = lastNode ? entryTime(lastNode) : null;
+  let firstTime: { at: number; stamp: string; clock: string } | null = null;
+  for (const el of members) {
+    const t = entryTime(el);
+    if (Number.isFinite(t.at) && t.at > 0 && t.stamp) {
+      firstTime = t;
+      break;
+    }
+  }
+  let lastTime: { at: number; stamp: string; clock: string } | null = null;
+  for (let i = members.length - 1; i >= 0; i--) {
+    const t = entryTime(members[i]!);
+    if (Number.isFinite(t.at) && t.at > 0 && t.stamp) {
+      lastTime = t;
+      break;
+    }
+  }
 
   if (label) {
     const rangeNode = fold.ownerDocument.createElement("span");

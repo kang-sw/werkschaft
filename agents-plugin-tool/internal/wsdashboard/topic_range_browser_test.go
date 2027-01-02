@@ -166,24 +166,23 @@ func rangeRegressionBoard(finding string, reloaded bool) *wswhiteboard.State {
 	return st
 }
 
-// TestTopicRangeFoldBrowser keeps the server's latest reply eager so the
-// preceding page contains a full 200-member run, two small runs (including
-// e307..e311 under Compat Row 164), and enough replies to put the 80-row
-// rolling limit under pressure on the next click.
+// TestTopicRangeFoldBrowser keeps the server's latest entry eager so the
+// preceding page contains a full 200-member run, one small run, and enough
+// replies to put the 80-row rolling limit under pressure on the next click.
 func TestTopicRangeFoldBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Chromium fixture")
 	}
 	wstestutil.RequirePlaywright(t)
 	f := startPageFixture(t)
-	st := &wswhiteboard.State{Seq: 312, EntrySeq: 312, LoadedAt: "2026-12-06T00:00:00.000Z"}
+	st := &wswhiteboard.State{Seq: 311, EntrySeq: 311, LoadedAt: "2026-12-06T00:00:00.000Z"}
 	doc := wswhiteboard.TopicDoc{Name: "range", Changed: 1}
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for i := 1; i <= st.EntrySeq; i++ {
 		e := wswhiteboard.Entry{ID: fmt.Sprint("e", i), Kind: wswhiteboard.EntryAgent, Seq: i,
 			Text: fmt.Sprint("Range member ", i), At: start.Add(time.Duration(i) * time.Minute).Format(time.RFC3339)}
 		switch {
-		case i <= 100 || i == 301 || i == 306 || i == 312:
+		case i <= 100 || i == 301 || i == 306:
 			e.Role = wswhiteboard.EntryRoleReply
 		case i%2 == 0:
 			e.Kind = wswhiteboard.EntrySystem

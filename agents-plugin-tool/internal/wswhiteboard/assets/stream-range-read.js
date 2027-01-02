@@ -316,18 +316,17 @@
       if (/^e[1-9][0-9]*$/.test(id) && !present.has(id)) missing.push(+id.slice(1));
     });
     missing.sort(function (a, b) { return a - b; });
-    // Any foldable run (stub or eager tail) returns as <=200-member stubs on
-    // &stubs=1 restore, so each <=200 missing members costs one request unit.
-    var folds = (saved.folds || []).map(function (f) { return f[1]; })
-      .filter(function (v) { return v && v.first && v.last; })
+    // A stub costs one request unit, even if only part survived the swap.
+    var stubs = (saved.folds || []).map(function (f) { return f[1]; })
+      .filter(function (v) { return v && v.stub && v.first; })
       .sort(function (a, b) { return a.first - b.first; });
-    var units = [], at = 0, previous, count = 0;
+    var units = [], at = 0, previous;
     missing.forEach(function (seq) {
-      while (at < folds.length && folds[at].last < seq) at++;
-      if (at < folds.length && folds[at].first <= seq) {
-        if (previous === folds[at] && count < 200) { count++; return; }
-        previous = folds[at]; count = 1;
-      } else { previous = null; count = 0; }
+      while (at < stubs.length && stubs[at].last < seq) at++;
+      if (at < stubs.length && stubs[at].first <= seq) {
+        if (previous === stubs[at]) return;
+        previous = stubs[at];
+      }
       units.push(seq);
     });
     // Units size the request. Keep every member for cuts through a stub.

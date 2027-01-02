@@ -818,7 +818,7 @@ test('post-apply unchanged-delta vpCardRO and vpColRO deliveries do not re-trigg
   assert.equal(flushes, 1, 'changed col RO height triggers settle');
 });
 
-test('non-SCROLLED GEOMETRY frame retires stale land() dest on external scrollTop change while keeping active echo', () => {
+test('moved scrollend retires stale land() dest while unsignalled GEOMETRY motion preserves dest', () => {
   const w = world(10), { ctx, bcol, nodes } = w;
   for (const n of nodes) n.getClientRects = () => [n.getBoundingClientRect()];
   ctx.WsBoardAnchor.select(nodes[0], { smooth: false });
@@ -828,37 +828,33 @@ test('non-SCROLLED GEOMETRY frame retires stale land() dest on external scrollTo
   assert.equal(ctx.BoardScroll.destination()?.key, 't:t0', 'land() owns destination at T0');
   assert.equal(bcol.scrollTop, 0);
 
-  // Programmatic scrollTop jump followed by a GEOMETRY frame before onScroll
-  // (exposed by deferSettle / settlePostJob) must retire dest instead of snapping back to 0.
-  bcol.scrollTop = 600;
+  // Unsignalled scrollTop drift on a GEOMETRY frame without a scroll event
+  // preserves destination ownership (board-scroll-ownership contract).
+  bcol.scrollTop = 8;
   ctx.BoardViewport.invalidate(ctx.VP_DIRTY.geometry);
   w.flushRaf();
-  assert.equal(ctx.BoardScroll.destination(), null, 'external scrollTop on GEOMETRY frame retires stale dest');
-  assert.equal(bcol.scrollTop, 600, 'scrollTop stays at external offset without snap-back');
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t0', 'unsignalled GEOMETRY motion preserves dest');
+  assert.equal(bcol.scrollTop, 0, 'dest restores target position after unsignalled drift');
 
-  // Native clamping of our own write within ECHO_MS on a GEOMETRY frame before
-  // scroll arrives must preserve both dest and echo for the queued scroll event.
-  const targetY = ctx.BoardViewport.model().cardY(8);
-  assert.equal(ctx.BoardScroll.land(nodes[8], targetY, false), true);
-  w.flushRaf();
-  assert.equal(ctx.BoardScroll.destination()?.key, 't:t8');
-  const clamped = Math.max(0, bcol.scrollTop - 120);
-  const origSH = Object.getOwnPropertyDescriptor(bcol, 'scrollHeight');
-  Object.defineProperty(bcol, 'scrollHeight', { configurable: true, get: () => clamped + bcol.clientHeight });
-  bcol.scrollTop = clamped;
-  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.geometry);
-  w.flushRaf();
-  assert.equal(ctx.BoardScroll.destination()?.key, 't:t8', 'native clamp echo on GEOMETRY frame keeps dest');
-  w.fire('scroll');
-  w.flushRaf();
-  assert.equal(ctx.BoardScroll.destination()?.key, 't:t8', 'queued native scroll still matches preserved echo');
-  if (origSH) Object.defineProperty(bcol, 'scrollHeight', origSH); else delete bcol.scrollHeight;
-
-  // A scrollend carrying a >1px offset change after echo expiry also retires dest.
+  // A scrollend carrying a >1px offset change after echo expiry enters the
+  // SCROLLED final branch and must retire stale dest instead of snapping back.
   w.clock.now += 500;
-  bcol.scrollTop = 100;
+  bcol.scrollTop = 600;
   w.fire('scrollend');
   w.flushRaf();
   assert.equal(ctx.BoardScroll.destination(), null, 'moved scrollend retires stale dest');
+  assert.equal(bcol.scrollTop, 600, 'scrollTop stays at moved offset without snap-back');
+
+  // A scroll event after a landed smooth glide tail moves outside 1.5px also
+  // enters the SCROLLED final branch and retires stale dest.
+  const targetY = ctx.BoardViewport.model().cardY(5);
+  assert.equal(ctx.BoardScroll.land(nodes[5], targetY, false), true);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t5');
+  w.clock.now += 500;
+  bcol.scrollTop = 100;
+  w.fire('scroll');
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination(), null, 'post-echo scroll retires stale dest');
   assert.equal(bcol.scrollTop, 100);
 });

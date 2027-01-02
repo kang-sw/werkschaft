@@ -28,11 +28,7 @@ function measureFrame() {
     } else if (scrollEnded && mode !== GESTURING && Math.abs(top - lastTop) <= 1) flags &= ~SCROLLED; // a still scrollend (a landed glide's) is no motion
     else { dropDest(); forgetEcho(); glideTail = null; adoptTop(top); }
     // Without a scroll event, the native rounding of our fractional write is no motion.
-  } else if (Math.abs(top - lastTop) > 1) {
-    if (jump?.smooth || (inGlideTail() && Math.abs(top - glideTail.top) <= 1.5)) sampledTop = lastTop = top;
-    else if (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS && mode !== GESTURING && isEcho(top)) echo.top = sampledTop = lastTop = top;
-    else { flags |= SCROLLED; dropDest(); forgetEcho(); glideTail = null; adoptTop(top); }
-  }
+  } else if (Math.abs(top - lastTop) > 1) { flags |= SCROLLED; adoptTop(top); }
   var ended = scrollEnded;
   if (ended) {
     scrollEnded = false;
