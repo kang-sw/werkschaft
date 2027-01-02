@@ -327,6 +327,171 @@ test('unfold remeasures in the next read pass and a pending image finishes once'
   assert.equal(bcol.scrollTop, top);
 });
 
+function mountNestedDocFrame(card, tag = 'iframe', opts = {}) {
+  const stream = makeEl('div', { cls: ['topic-stream'] });
+  const hist = makeEl('div', { cls: ['wb-history'] });
+  const panel = makeEl('div', { cls: ['entry-panel'], attrs: { 'data-open': '' } });
+  const body = makeEl('div', { cls: ['entry-body'] });
+  const frame = makeEl(tag, { cls: ['doc-frame', ...(opts.cls || [])], attrs: { 'data-srcdoc': '<p>doc</p>', ...(opts.attrs || {}) } });
+  frame.getClientRects = opts.getClientRects || (() => [{ width: 400, height: 45 }]);
+  body.appendChild(frame); panel.appendChild(body); hist.appendChild(panel); stream.appendChild(hist); card.appendChild(stream);
+  if (opts.setup) opts.setup({ stream, hist, panel, body, frame });
+  return { stream, hist, panel, body, frame };
+}
+
+test('unsized visible entry-panel doc-frame keeps bottomSettle armed until height arrives and bounds non-reporting frames', () => {
+  // (a) Target card with unsized iframe inside nested .entry-panel stays armed across intermediate resize.
+  {
+    const w = world(12), { ctx: c, bcol, nodes } = w;
+    const vp = c.BoardViewport, m = vp.model(), card = nodes[4];
+    card.offsetHeight = 914;
+    const { frame } = mountNestedDocFrame(card, 'iframe');
+    vp.select(card, { alignBottom: true });
+    w.flushRaf();
+    const initial = bcol.scrollTop;
+    assert.equal(initial, m.cardY(4) + 914 - 794);
+    // Intermediate resize before wbDoc:height arrives does not clear bottomSettle or jump early.
+    w.fireCardResize(card, 920);
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, initial);
+    // Initial wbDoc:height arrives: style.height is set, card grows by 45px, bottom re-pins once.
+    frame.style.height = '45px';
+    w.fireCardResize(card, 959);
+    w.flushRaf();
+    const pinned = m.cardY(4) + 959 - 794;
+    assert.equal(bcol.scrollTop, pinned);
+    // Later growth after settle belongs to the center anchor.
+    w.fireCardResize(card, 1200);
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, pinned);
+  }
+  // (b) Predecessor card with unsized visible .entry-panel doc-frame keeps bottomMountPending armed.
+  {
+    const w = world(12), { ctx: c, bcol, nodes } = w;
+    const vp = c.BoardViewport, m = vp.model(), card = nodes[5], before = nodes[4];
+    card.offsetHeight = 260;
+    const { frame } = mountNestedDocFrame(before, 'div');
+    vp.select(card, { alignBottom: true });
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, m.cardBottom(5) - 794);
+    // Target growth while predecessor frame is still unsized is re-pinned because bottomSettle stayed armed.
+    w.fireCardResize(card, 320);
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, m.cardBottom(5) - 794);
+    // Sizing the predecessor frame clears bottomSettle on the next check pass.
+    frame.style.height = '45px';
+    before.offsetHeight += 45;
+    w.fireCardResize(before, before.offsetHeight);
+    w.flushRaf();
+    const pinned = m.cardBottom(5) - 794;
+    assert.equal(bcol.scrollTop, pinned);
+    // Once cleared, subsequent target growth does not move scrollTop.
+    w.fireCardResize(card, 500);
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, pinned);
+  }
+  // (c) Permanently non-reporting unsized doc-frame cannot pin bottomSettle past BOTTOM_MOUNT_LIMIT.
+  {
+    const w = world(12), { ctx: c, bcol, nodes } = w;
+    const vp = c.BoardViewport, m = vp.model(), card = nodes[4];
+    card.offsetHeight = 914;
+    const { frame } = mountNestedDocFrame(card, 'iframe');
+    vp.select(card, { alignBottom: true });
+    w.flushRaf(); // state.check -> false
+    const pinned = bcol.scrollTop;
+    for (let i = 1; i <= 32; i++) {
+      w.fireCardResize(card, 914 + i);
+      w.flushRaf();
+    }
+    assert.equal(bcol.scrollTop, pinned, 'holds while capped');
+    // Even if height finally arrives after the cap, bottomSettle is already gone.
+    frame.style.height = '45px';
+    w.fireCardResize(card, 1400);
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, pinned, 'bottomSettle cleared at BOTTOM_MOUNT_LIMIT');
+  }
+  // (d) Consumed keydown (e.g. Space activating a wref chip) does not cancel bottomSettle, while unconsumed Space still does.
+  {
+    const w = world(12), { ctx: c, bcol, nodes } = w;
+    const winListeners = new Map();
+    c.window.addEventListener = (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); };
+    c.window.removeEventListener = (t, fn) => { const l = winListeners.get(t), i = l ? l.indexOf(fn) : -1; if (i >= 0) l.splice(i, 1); };
+    const vp = c.BoardViewport, m = vp.model(), card = nodes[4];
+    vp.reset();
+    nodes.forEach(n => w.board.appendChild(n));
+    vp.bind(bcol);
+    vp.flush();
+    card.offsetHeight = 914;
+    const { frame } = mountNestedDocFrame(card, 'iframe');
+    vp.select(card, { alignBottom: true });
+    c.doc.activeElement = card;
+    const fireKey = e => (winListeners.get('keydown') || []).slice().forEach(fn => fn(e));
+    // Consumed Space (defaultPrevented) must leave bottomSettle armed.
+    fireKey({ type: 'keydown', key: ' ', target: card, defaultPrevented: true });
+    w.flushRaf();
+    frame.style.height = '45px';
+    w.fireCardResize(card, 959);
+    w.flushRaf();
+    const pinned = m.cardY(4) + 959 - 794;
+    assert.equal(bcol.scrollTop, pinned, 'defaultPrevented Space does not cancel bottomSettle');
+    // Unconsumed Space still cancels bottomSettle.
+    frame.style.height = '';
+    vp.select(card, { alignBottom: true });
+    w.flushRaf();
+    fireKey({ type: 'keydown', key: ' ', target: card, defaultPrevented: false });
+    frame.style.height = '45px';
+    w.fireCardResize(card, 1200);
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, pinned, 'unconsumed Space still cancels bottomSettle');
+  }
+});
+
+test('excluded, hidden, capped, paused, and retired doc-frames do not stall bottomSettle', () => {
+  const cases = [
+    ['doc-frame-next', 'iframe', { cls: ['doc-frame-next'] }],
+    ['mockup-frame', 'iframe', { cls: ['mockup-frame'] }],
+    ['data-mockup-src', 'iframe', { attrs: { 'data-mockup-src': '/m.html' } }],
+    ['residency-paused on frame', 'iframe', { attrs: { 'data-wb-residency-paused': '1' } }],
+    ['residency-paused on ancestor', 'iframe', { setup: ({ body }) => body.setAttribute('data-wb-residency-paused', '1') }],
+    ['wbCapBlocked', 'div', { setup: ({ frame }) => { frame.wbCapBlocked = true; } }],
+    ['wbFrameNear false on div', 'div', { setup: ({ frame }) => { frame.wbFrameNear = false; } }],
+    ['retired iframe', 'iframe', { setup: ({ frame }) => { frame.wbMeasureGen = 2; frame.wbRetired = 2; } }],
+    ['measured iframe', 'iframe', { setup: ({ frame }) => { frame.wbMeasureGen = 3; frame.wbMeasured = 3; } }],
+    ['hidden prop on body', 'iframe', { setup: ({ body }) => { body.hidden = true; } }],
+    ['hidden attr on frame', 'iframe', { attrs: { hidden: '' } }],
+    ['closed details ancestor', 'iframe', { setup: ({ panel, body }) => {
+      const det = makeEl('details');
+      det.open = false;
+      det.appendChild(body);
+      panel.appendChild(det);
+    } }],
+    ['empty client rects', 'iframe', { getClientRects: () => [] }],
+    ['display none ancestor', 'iframe', { setup: ({ body }) => { body.style.display = 'none'; } }],
+    ['visibility hidden frame', 'iframe', { setup: ({ frame }) => { frame.style.visibility = 'hidden'; } }],
+  ];
+  for (const [name, tag, opts] of cases) {
+    const w = world(12), { ctx: c, bcol, nodes } = w;
+    const origGCS = c.getComputedStyle;
+    c.getComputedStyle = el => ({
+      ...origGCS(el),
+      display: el.style?.display || 'block',
+      visibility: el.style?.visibility || 'visible',
+    });
+    const vp = c.BoardViewport, m = vp.model(), card = nodes[4];
+    card.offsetHeight = 914;
+    const { frame } = mountNestedDocFrame(card, tag, opts);
+    vp.select(card, { alignBottom: true });
+    w.flushRaf(); // Clears bottomSettle immediately when no live pending frame exists.
+    const landed = bcol.scrollTop;
+    assert.equal(landed, m.cardY(4) + 914 - 794, name + ': initial landing');
+    // Setting style.height before resizing distinguishes immediate clear from a held bottomSettle.
+    frame.style.height = '45px';
+    w.fireCardResize(card, 1100);
+    w.flushRaf();
+    assert.equal(bcol.scrollTop, landed, name + ': does not stall bottomSettle');
+  }
+});
+
 for (const reason of ['wheel', 'native scroll', 'selection', 'jump', 'board', 'generation']) {
   test('pending bottom correction yields to ' + reason, () => {
     const w = world(12), { ctx: c, nodes, bcol, board } = w;
