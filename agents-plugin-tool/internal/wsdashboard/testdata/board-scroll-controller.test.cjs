@@ -817,3 +817,48 @@ test('post-apply unchanged-delta vpCardRO and vpColRO deliveries do not re-trigg
   w.flushMicrotasks();
   assert.equal(flushes, 1, 'changed col RO height triggers settle');
 });
+
+test('non-SCROLLED GEOMETRY frame retires stale land() dest on external scrollTop change while keeping active echo', () => {
+  const w = world(10), { ctx, bcol, nodes } = w;
+  for (const n of nodes) n.getClientRects = () => [n.getBoundingClientRect()];
+  ctx.WsBoardAnchor.select(nodes[0], { smooth: false });
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.land(nodes[0], 0, false), true);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t0', 'land() owns destination at T0');
+  assert.equal(bcol.scrollTop, 0);
+
+  // Programmatic scrollTop jump followed by a GEOMETRY frame before onScroll
+  // (exposed by deferSettle / settlePostJob) must retire dest instead of snapping back to 0.
+  bcol.scrollTop = 600;
+  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.geometry);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination(), null, 'external scrollTop on GEOMETRY frame retires stale dest');
+  assert.equal(bcol.scrollTop, 600, 'scrollTop stays at external offset without snap-back');
+
+  // Native clamping of our own write within ECHO_MS on a GEOMETRY frame before
+  // scroll arrives must preserve both dest and echo for the queued scroll event.
+  const targetY = ctx.BoardViewport.model().cardY(8);
+  assert.equal(ctx.BoardScroll.land(nodes[8], targetY, false), true);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t8');
+  const clamped = Math.max(0, bcol.scrollTop - 120);
+  const origSH = Object.getOwnPropertyDescriptor(bcol, 'scrollHeight');
+  Object.defineProperty(bcol, 'scrollHeight', { configurable: true, get: () => clamped + bcol.clientHeight });
+  bcol.scrollTop = clamped;
+  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.geometry);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t8', 'native clamp echo on GEOMETRY frame keeps dest');
+  w.fire('scroll');
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t8', 'queued native scroll still matches preserved echo');
+  if (origSH) Object.defineProperty(bcol, 'scrollHeight', origSH); else delete bcol.scrollHeight;
+
+  // A scrollend carrying a >1px offset change after echo expiry also retires dest.
+  w.clock.now += 500;
+  bcol.scrollTop = 100;
+  w.fire('scrollend');
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination(), null, 'moved scrollend retires stale dest');
+  assert.equal(bcol.scrollTop, 100);
+});
