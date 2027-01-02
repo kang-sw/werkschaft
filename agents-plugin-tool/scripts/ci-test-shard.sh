@@ -1431,7 +1431,7 @@ verify_shards() {
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n all_tests shard_tests
-  for spec in "./internal/mcp:8" "./internal/wsdashboard:3" "./internal/wsdashboard:6" "./cmd/ws-mcp:3" "./internal/wsagent:7"; do
+  for spec in "./internal/mcp:2" "./internal/mcp:12" "./internal/wsdashboard:3" "./internal/wsdashboard:6" "./cmd/ws-mcp:3" "./internal/wsagent:7"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(list_pkg_tests "$pkg")"
@@ -1455,7 +1455,7 @@ verify_shards() {
   local total_count default_count
   total_count="$(printf '%s\n' "$all_pkgs" | grep -c .)"
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$rest4_counts], plus ${#long_pkgs[@]} long); rest/4, rest/3 and legacy rest/2 package partitions, mcp/8, wsdashboard/3+6, ws-mcp/3, and wsagent/7 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$rest4_counts], plus ${#long_pkgs[@]} long); rest/4, rest/3 and legacy rest/2 package partitions, mcp/2+12, wsdashboard/3+6, ws-mcp/3, and wsagent/7 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy,browser"

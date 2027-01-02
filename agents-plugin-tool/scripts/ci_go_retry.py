@@ -243,6 +243,11 @@ def main():
         with summary.open('a', encoding='utf-8') as output:
             output.write(message + '\n')
 
+    def timeout_reason():
+        if supplied and deadline < args.deadline and time.time() < args.deadline:
+            return 'retry window expired'
+        return 'shard deadline exceeded'
+
     for number, (pkg, state) in enumerate(sorted(failed.items()), 1):
         if not any(action in ('run', 'fail') for action in state['tests'].values()):
             # Never infer a test failure from TestMain rejecting before RUN or
@@ -274,6 +279,8 @@ def main():
         else:
             inventory_rc, names = discover_names(pattern or '.', '')
             if inventory_rc == 124:
+                report('[ci-test-shard] %s during inventory %s elapsed=%.2fs' %
+                       (timeout_reason(), pkg, time.monotonic() - started))
                 return 124
             if inventory_rc != 0:
                 unresolved = True
@@ -281,6 +288,8 @@ def main():
         if skip:
             inventory_rc, skipped = discover_names(skip, '-skip')
             if inventory_rc == 124:
+                report('[ci-test-shard] %s during inventory %s elapsed=%.2fs' %
+                       (timeout_reason(), pkg, time.monotonic() - started))
                 return 124
             if inventory_rc != 0:
                 unresolved = True
@@ -319,6 +328,8 @@ def main():
                     recovered = True
                     break
                 if rc == 124:
+                    report('[ci-test-shard] %s %s %s attempt=%d/%d elapsed=%.2fs' %
+                           (timeout_reason(), pkg, name, attempt, limit, time.monotonic() - started))
                     return 124
                 if rc != 0 and (
                         current.get('tests', {}).get(name) not in ('run', 'fail')
