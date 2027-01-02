@@ -48,6 +48,7 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 	var err error
 	pr.board, err = pr.boardTopics(r.Context(), timing)
 	if err != nil {
+		http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	started := timing.Start()
@@ -65,6 +66,7 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 			return raw
 		}, time.Now())
 		if raw == nil && r.Context().Err() != nil {
+			http.Error(w, "request canceled", http.StatusServiceUnavailable)
 			return
 		}
 		serveRevalidatedJSONWithETag(w, r, raw, etag)

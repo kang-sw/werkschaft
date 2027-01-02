@@ -66,3 +66,73 @@ for(const reason of ['wheel','hashchange','generation','selection']) test('pendi
  card.stub=false;observers[0].f();if(raf.length)raf.shift()();
  assert.equal(c.landed,undefined);assert.equal(c.boardReadingCancel,null);
 });
+test('boardReadingResolve and boardReadingDelta share one memoized probe across eligibility, clamp, and top reads',()=>{
+ const start=src.indexOf('  function boardReadingProbe()'),end=src.indexOf('\n// Tab-local reading positions',start);
+ assert.ok(start>=0&&end>start);
+ const calls={style:{},rect:{},rects:{}};
+ const bump=(m,k)=>{m[k]=(m[k]||0)+1;};
+ const makeNode=(id,top,height,parent)=>({
+  id,hidden:false,isConnected:true,parentElement:parent||null,tagName:'DIV',
+  hasAttribute:()=>false,getAttribute:k=>k==='id'?id:null,
+  getBoundingClientRect(){bump(calls.rect,id);return {top,bottom:top+height,height};},
+  getClientRects(){bump(calls.rects,id);return [1];},
+  contains(n){for(let p=n;p;p=p.parentElement)if(p===this)return true;return false;},
+  querySelectorAll(){return [];},
+ });
+ const col=makeNode('bcol',0,600,null);
+ const card=makeNode('card',100,400,col);
+ const child1=makeNode('e1',160,80,card);
+ const child2=makeNode('e2',240,80,card);
+ col.contains=n=>n===card||n===child1||n===child2;
+ const styleFn=n=>{bump(calls.style,n.id);return {display:'block',visibility:'visible',position:'static'};};
+ const c=vm.createContext({
+  Map,Math,Array,
+  anchorNode:()=>card,anchorId:()=>'t:a',vpHas:()=>false,boardReadingAsk:()=>null,
+  boardReadingBand:()=>({top:0,bot:600}),
+  getComputedStyle:styleFn,
+  window:{getComputedStyle:styleFn},
+ });
+ vm.runInContext(src.slice(start,end),c);
+ c.boardReadingBand=()=>({top:0,bot:600});
+ const a={key:'t:a',chain:[{node:child1,card:false,id:'e1',offset:40,rel:60},{node:child2,card:false,id:'e2',offset:20,rel:140},{node:card,card:true,offset:100,rel:0}]};
+ // Fallback from hidden e1 to drawn e2 triggers boardReadingEligible (style+rects),
+ // boardReadingClamp(a, found, pr) (rect.height), and pr.rect(found.node).top.
+ child1.hidden=true;
+ const delta=c.boardReadingDelta(a,col);
+ assert.equal(Number.isFinite(delta),true);
+ assert.equal(calls.rect.e2,1,'fallback node rect read once across clamp and delta top');
+ assert.equal(calls.style.e2,1,'fallback node computed style read once across eligibility');
+ assert.equal(calls.style.card,1,'ancestor card computed style read once across eligibility');
+ assert.equal(calls.rects.e2,1,'fallback node getClientRects read once across eligibility');
+});
+test('boardReadingRestore hydrates virtual target then defers resolve to wsReadPhase and re-checks validity',()=>{
+ const readJobs=[];
+ let hydrated=0,resolved=0,cancelled=0;
+ const {c,raf,card,listeners}=setup();
+ card.virtual=true;
+ c.vpHas=(n,k)=>(k==='data-wb-stub'&&n.stub)||(k==='data-wb-virtual'&&n.virtual);
+ c.virtualHydrate=(n,opts)=>{assert.equal(opts.immediate,true);hydrated++;n.virtual=false;};
+ c.wsReadPhase=fn=>{const job={cancel(){cancelled++;job.cancelled=true;}};readJobs.push(fn);return job;};
+ c.boardReadingResolve=()=>{resolved++;return {node:card,entry:{offset:33}};};
+ c.boardReadingStore(anchor);
+ c.boardReadingRestore();
+ raf.shift()();
+ assert.equal(hydrated,1,'virtual target hydrates immediately');
+ assert.equal(resolved,0,'resolve is deferred out of the write turn');
+ assert.equal(c.landed,undefined);
+ assert.equal(readJobs.length,1);
+ readJobs.shift()();
+ assert.equal(resolved,1);
+ assert.equal(c.landed,33);
+ assert.equal(c.boardReadingCancel,null);
+ // Cancellation while wsReadPhase is pending cancels the job and prevents landing.
+ card.virtual=true;c.landed=undefined;resolved=0;
+ c.boardReadingRestore();
+ raf.shift()();
+ assert.equal(readJobs.length,1);
+ listeners.get('wheel')();
+ assert.equal(cancelled,1);
+ readJobs.shift()();
+ assert.equal(resolved,0);
+ assert.equal(c.landed,undefined);
+});

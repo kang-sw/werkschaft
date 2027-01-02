@@ -377,7 +377,7 @@
     if (treeFilling || !el.querySelector("[data-lazy-tree]")) return false;
     treeStale = true;
     treeHeld = { hash: hash, html: html };
-    if (treeDue && !treeQueued) { treeQueued = true; sessionRaf(function () { treeQueued = false; treeMaterialize(); }); }
+    if (treeDue && !treeQueued) { treeQueued = true; sessionRaf(function () { treeQueued = false; treeMaterialize(); }, "treeMaterialize"); }
     return true;
   }
   // treeFill writes the canonical tree over the stub, whose canonical hash

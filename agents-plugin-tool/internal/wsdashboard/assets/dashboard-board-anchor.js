@@ -184,8 +184,9 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
   }
   // Re-find a held anchor: the first chain entry still drawn in its card, by
   // its live node or else its id, then its data-entry. `fallback`: not the picked node.
-  function boardReadingResolve(a, col) {
+  function boardReadingResolve(a, col, pr) {
     if (!a) return null;
+    if (!pr && typeof boardReadingProbe === "function") pr = boardReadingProbe();
     var card = a.pane ? col.closest("section.topic[data-topic]") : anchorNode(a.key);
     if (a.pane && (!card || anchorId(card) !== a.key)) return null;
     var last = a.chain[a.chain.length - 1];
@@ -198,14 +199,14 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
       for (var d = 1; d < a.order.length; d++) {
         for (var key of [a.order[pos + d], a.order[pos - d]]) {
           var next = key?.startsWith("t:") && anchorCache.byKey.get(key);
-          if (next && boardReadingEligible(next, col, null)) return { node: next, card: next, entry: last, fallback: true };
+          if (next && boardReadingEligible(next, col, null, pr)) return { node: next, card: next, entry: last, fallback: true };
         }
       }
       return null;
     }
     // Drawn: what capture would pick, by the same eligibility (a closed
     // <details> still lays its content out).
-    const drawn = n => card.contains(n) && boardReadingEligible(n, col, card);
+    const drawn = n => card.contains(n) && boardReadingEligible(n, col, card, pr);
     const find = (attr, v) => { if (v) for (var el of card.querySelectorAll("[" + attr + "]")) if (el.getAttribute(attr) === v && drawn(el)) return el; return null; };
     // A settled history row can inherit the open ask's DOM id. Only
     // another open ask in the same topic is a valid replacement.
@@ -224,23 +225,25 @@ var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [
     return null;
   }
 
-  function boardReadingClamp(a, found) {
+  function boardReadingClamp(a, found, pr) {
     if (!found.fallback) return 0;
     if (found.entry === a.chain[0] && !found.entry.card) return 0;
     // A line already in a gap above or below the element at capture keeps that
     // gap: only a real shrink pulls it in. Restored entries carry no gaps.
     var offset = found.entry.offset, lo = found.entry.under || 0;
-    var hi = found.node.getBoundingClientRect().height + (found.entry.over || 0);
+    var h = pr ? pr.rect(found.node).height : found.node.getBoundingClientRect().height;
+    var hi = h + (found.entry.over || 0);
     return Math.min(hi, Math.max(lo, offset)) - offset;
   }
   function boardReadingDelta(a, col) {
-    var found = boardReadingResolve(a, col);
+    var pr = boardReadingProbe();
+    var found = boardReadingResolve(a, col, pr);
     // The pane's topic starts at scroll offset zero. Falling back to it
     // keeps the current offset, including the browser's natural clamp.
     if (!found || (a.pane && found.node === found.card)) return 0;
     var { top, bot } = boardReadingBand(col);
     if (bot <= top) return 0;
-    return found.node.getBoundingClientRect().top + found.entry.offset + boardReadingClamp(a, found) - (top + bot) / 2;
+    return pr.rect(found.node).top + found.entry.offset + boardReadingClamp(a, found, pr) - (top + bot) / 2;
   }
 
 // Tab-local reading positions survive repeated swaps; DOM references never do.
@@ -278,23 +281,22 @@ function boardReadingRestore() {
   anchorSelect(card, { keep: true, force: true });
   if (typeof boardOffsetTake === AF) boardOffsetTake(a.key);
   if (boardReadingCancel) boardReadingCancel();
-  var g = BoardViewport.generation(), user = anchorUserScroll, observer, queued = false, done = false;
+  var g = BoardViewport.generation(), user = anchorUserScroll, observer, queued = false, done = false, hydrated = false, waitingRead = false, pendingRead = null;
   var events = ["wheel", "touchstart", "pointerdown", "keydown", "hashchange"];
   function cancel() {
-    done = true; observer.disconnect();
+    done = true; waitingRead = false; observer.disconnect();
+    if (pendingRead && typeof pendingRead.cancel === AF) { pendingRead.cancel(); pendingRead = null; }
     events.forEach(t => window.removeEventListener(t, cancel, true));
     if (boardReadingCancel === cancel) boardReadingCancel = null;
   }
-  function attempt() {
-    queued = false;
-    if (done) return;
-    if (g !== BoardViewport.generation() || user !== anchorUserScroll || BoardViewport.selectedKey() !== a.key || location.hash || !col.clientHeight) { cancel(); return; }
+  function stillValid() {
+    if (done) return null;
+    if (g !== BoardViewport.generation() || user !== anchorUserScroll || BoardViewport.selectedKey() !== a.key || location.hash || !col.clientHeight) { cancel(); return null; }
     var target = anchorNode(a.key);
-    if (!target) { cancel(); return; }
-    // Server stubs have no saved entry yet. Keep the chain until the paced
-    // fill installs its body; never finalize a placeholder's numeric offset.
-    if (vpHas(target, "data-wb-stub")) return;
-    if (vpHas(target, "data-wb-virtual")) virtualHydrate(target, { immediate: true });
+    if (!target) { cancel(); return null; }
+    return target;
+  }
+  function finish(target) {
     var found = boardReadingResolve(a, col);
     cancel();
     if (found) BoardScroll.restoreReading(found.node, found.entry.offset);
@@ -303,8 +305,37 @@ function boardReadingRestore() {
       if (e) BoardScroll.restoreReading(target, e.offset + e.rel);
     }
   }
+  function attempt() {
+    queued = false;
+    if (waitingRead) return;
+    var target = stillValid();
+    if (!target) return;
+    // Server stubs have no saved entry yet. Keep the chain until the paced
+    // fill installs its body; never finalize a placeholder's numeric offset.
+    if (vpHas(target, "data-wb-stub")) return;
+    if (!hydrated && vpHas(target, "data-wb-virtual")) {
+      hydrated = true;
+      virtualHydrate(target, { immediate: true });
+      if (typeof wsReadPhase === AF) {
+        waitingRead = true;
+        var readJob = wsReadPhase(function () {
+          waitingRead = false;
+          pendingRead = null;
+          var next = stillValid();
+          if (!next) return;
+          if (vpHas(next, "data-wb-stub")) return;
+          finish(next);
+        });
+        if (readJob && typeof readJob.cancel === AF) pendingRead = readJob;
+        return;
+      }
+      schedule();
+      return;
+    }
+    finish(target);
+  }
   function schedule() {
-    if (done || queued) return;
+    if (done || queued || waitingRead) return;
     queued = true; requestAnimationFrame(attempt);
   }
   // Event-driven while the response is pending: no idle polling or frame loop.

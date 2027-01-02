@@ -45,7 +45,7 @@ func TestToolbarPageActionHooks(t *testing.T) {
 		`save("ws.dashboard.toolbar." + k, v)`,
 		`if (fs !== filesSeen && filesTab)`,
 		`var notifyFiles = filesTab;`,
-		`if (phased) sessionRaf(function () { if (fs) notifyFiles.shown(); else notifyFiles.hidden(); });`,
+		`if (phased) sessionRaf(function () { if (fs) notifyFiles.shown(); else notifyFiles.hidden(); }, "notifyFiles");`,
 		`else if (fs) notifyFiles.shown();`,
 		`else notifyFiles.hidden();`,
 		`local: function () { return root.hasAttribute("data-sysopen"); }`,

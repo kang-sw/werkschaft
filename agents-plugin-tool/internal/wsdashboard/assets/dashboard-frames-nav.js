@@ -143,7 +143,18 @@
           window.wbHistory.navigate(target, { alignBottom: true, behavior: "instant", keep: attempt.gated });
           return;
         }
-        if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
+        var phased = typeof wsReadPhase === "function" && typeof wsWritePhase === "function";
+        function revealActive() { return !attempt.cancelled && boardJump.attempt === attempt; }
+        if (held(target)) {
+          window.WsCards.activate(target);
+          if (phased) {
+            wsWritePhase(function () {
+              if (!revealActive() || target.isConnected === false) return;
+              target.scrollIntoView({ block: "nearest", behavior: "instant" });
+            }, { owner: attempt, key: "board-jump-reveal" });
+          } else target.scrollIntoView({ block: "nearest", behavior: "instant" });
+          return;
+        }
         var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
         // loadTarget has already navigated to an exact history target.
         if (!loaded && card === target) { anchor.select(card, { smooth: false, keep: attempt.gated, alignBottom: isTopic }); return; }
@@ -153,11 +164,33 @@
         if (!target.closest(".wb-history")) {
           if (!loaded && (!w || !w.navigate)) {
             if (card) anchor.select(card, { smooth: false, keep: attempt.gated });
-            if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
-              var navCol = $("bcol");
-              window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
-            } else target.scrollIntoView({ block: "start", behavior: "instant" });
-            if (card && anchor.land) anchor.land(target);
+            if (phased) {
+              var job = { owner: attempt, key: "board-jump-reveal" };
+              wsReadPhase(function () {
+                if (!revealActive() || target.isConnected === false) return;
+                var navCol = $("bcol"), bs = window.WsBoardScroll;
+                var ownsCol = !!(bs && bs.owns(navCol));
+                var jumpPos = null, knownTop = 0;
+                if (ownsCol && navCol && navCol.isConnected !== false) {
+                  knownTop = navCol.scrollTop;
+                  jumpPos = knownTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top;
+                }
+                wsWritePhase(function () {
+                  if (!revealActive() || target.isConnected === false) return;
+                  var curBs = window.WsBoardScroll;
+                  if (ownsCol && jumpPos !== null && curBs && curBs.owns(navCol)) {
+                    curBs.jump(jumpPos, { behavior: "instant", knownTop: knownTop });
+                  } else target.scrollIntoView({ block: "start", behavior: "instant" });
+                  if (card && anchor && anchor.land) anchor.land(target);
+                }, job);
+              }, job);
+            } else {
+              if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
+                var navCol = $("bcol");
+                window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
+              } else target.scrollIntoView({ block: "start", behavior: "instant" });
+              if (card && anchor.land) anchor.land(target);
+            }
           }
         }
       }
@@ -201,6 +234,7 @@
     var attempt = boardJump.attempt;
     if (!attempt) return;
     attempt.cancelled = true;
+    if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(attempt);
     if (attempt.controller) attempt.controller.abort();
     if (attempt.releaseTarget) { attempt.releaseTarget(); attempt.releaseTarget = null; }
     boardJump.attempt = null;

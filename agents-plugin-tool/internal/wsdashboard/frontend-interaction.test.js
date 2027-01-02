@@ -88,15 +88,19 @@ test('pane scroll bookkeeping uses observer visibility instead of geometry probe
   vm.createContext(context);
   vm.runInContext(scheduler() + section(dashboardHead(), '  var paneScroll =', '  // Restore after'), context);
   observer([{ target: pane, contentRect: { width: 300, height: 200 } }]);
+  assert.equal(frames.length, 1, 'observer defers initial scrollTop read to read phase');
+  frames.shift()();
+  assert.equal(context.paneScroll['r-tree'], 80);
   handlers.scroll({ target: { id: pane.id } });
   assert.equal(frames.length, 0, 'an unrelated scroller cannot dirty a pane');
+  pane.scrollTop = 95;
   handlers.scroll({ target: pane }); handlers.scroll({ target: pane }); assert.equal(frames.length, 1); frames.shift()();
-  assert.equal(context.paneScroll['r-tree'], 80);
-  assert.equal(context.scrollState()[0][1], 80);
+  assert.equal(context.paneScroll['r-tree'], 95);
+  assert.equal(context.scrollState()[0][1], 95);
   frames.shift()(); // Release the frame’s shared scroll snapshot.
   observer([{ target: pane, contentRect: { width: 0, height: 0 } }]);
   pane.scrollTop = 0; handlers.scroll({ target: pane }); frames.shift()();
-  assert.equal(context.paneScroll['r-tree'], 80);
+  assert.equal(context.paneScroll['r-tree'], 95);
   assert.equal(context.scrollState().length, 0);
 });
 
