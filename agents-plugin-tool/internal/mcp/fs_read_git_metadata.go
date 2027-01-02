@@ -33,9 +33,17 @@ func fsReadSamePath(a, b string) bool {
 	return filepath.IsAbs(a) && filepath.IsAbs(b) && fsReadWithin(a, b) && fsReadWithin(b, a)
 }
 
-// Internal metadata may not borrow authority through a symlink, even in warn
-// mode. In addition to this pre-open proof, its handle must name this exact path.
+func fsReadSamePathOrShort(a, b string) bool {
+	return fsReadSamePath(a, b) || (filepath.IsAbs(a) && filepath.IsAbs(b) && fsReadShortPathEqual(a, b))
+}
+
+// Internal metadata may not borrow authority through a symlink or reparse
+// point, even in warn mode. In addition to this pre-open proof, its handle
+// must name this exact path (or a proven no-reparse 8.3 equivalent on Windows).
 func fsReadMetadataPath(path string) bool {
+	if !fsReadWindowsNoReparseRaw(path) {
+		return false
+	}
 	real, ok := fsReadPhysicalPath(path)
 	return ok && fsReadSamePath(path, real)
 }
@@ -56,7 +64,7 @@ func (o *fsWalkOptions) readGitMetadata(path string) ([]byte, os.FileInfo, bool)
 // No authority is added to the caller's guard or the process-wide parse cache.
 func (o *fsWalkOptions) linkedIgnore(repo, gitPath, pointer, scope string) []fsIgnoreRule {
 	reach := fsWalkReach(o.protection)
-	if reach == nil || !fsReadSamePath(repo, reach.root) || !fsReadMetadataPath(gitPath) {
+	if reach == nil || !fsReadSamePathOrShort(repo, reach.root) || !fsReadMetadataPath(gitPath) {
 		return nil
 	}
 	admin := fsReadMetadataResolve(repo, pointer)
@@ -67,13 +75,13 @@ func (o *fsWalkOptions) linkedIgnore(repo, gitPath, pointer, scope string) []fsI
 	backlink, _, ok := o.readGitMetadata(fsReadMetadataResolve(admin, "gitdir"))
 	back := filepath.FromSlash(strings.TrimSpace(string(backlink)))
 	backPath := fsReadMetadataResolve(admin, back)
-	if !ok || filepath.Clean(back) != back || !fsReadSamePath(backPath, gitPath) || !fsReadMetadataPath(backPath) {
+	if !ok || filepath.Clean(back) != back || !fsReadMetadataPath(backPath) || !fsReadSamePathOrShort(backPath, gitPath) {
 		return nil
 	}
 	data, _, ok := o.readGitMetadata(fsReadMetadataResolve(admin, "commondir"))
 	link := filepath.FromSlash(strings.TrimSpace(string(data)))
 	if !ok || link != filepath.Join("..", "..") &&
-		(filepath.Clean(link) != link || !fsReadSamePath(link, common)) {
+		(filepath.Clean(link) != link || !fsReadSamePathOrShort(link, common)) {
 		return nil
 	}
 	path := filepath.Join(common, "info", "exclude")

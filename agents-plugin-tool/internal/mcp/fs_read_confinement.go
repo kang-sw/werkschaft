@@ -268,8 +268,9 @@ func fsReadCaseMatch(root, path string, probe func(string) (string, os.FileInfo)
 }
 
 // admittedRoot finds the narrowest admitted subtree for internal discovery.
-// Case-only Darwin mismatches require a no-follow authority-prefix proof.
-// Exact-file artifacts never become enumerable.
+// Case-only Darwin mismatches and Windows 8.3 short-name mismatches require a
+// no-follow/no-reparse authority-prefix proof. Exact-file artifacts never
+// become enumerable.
 func (r *fsReadReach) admittedRoot(path string) string {
 	best := ""
 	for i, root := range r.roots {
@@ -281,12 +282,15 @@ func (r *fsReadReach) admittedRoot(path string) string {
 			} else {
 				var stored string
 				matched, stored = fsReadCasePrefix(root, path)
+				if matched == "" {
+					matched, stored = fsReadShortPathPrefix(root, path)
+				}
 				if stored != "" {
 					if r.caseRoots == nil {
 						r.caseRoots = make([]string, len(r.roots))
 					}
 					// Retain only the exact stored spelling, never an arbitrary
-					// case-folded variant or a resolved symlink destination.
+					// case-folded or short-name variant or a resolved symlink destination.
 					r.caseRoots[i] = stored
 				}
 			}
