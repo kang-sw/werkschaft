@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -61,11 +62,13 @@ class WindowsVersionInfoTest(unittest.TestCase):
                 binary.write_bytes(b"prepared non-Windows fixture")
         return tool, dist, signed, windows, env, version
 
-    @unittest.skipUnless(all(shutil.which(cmd) for cmd in ("sh", "shasum", "python3")),
-                         "release shell requires sh, shasum and python3")
+    @unittest.skipUnless(all(shutil.which(cmd) for cmd in ("sh", "python3")),
+                         "release shell requires sh and python3")
     def test_finish_signing_hashes_returned_bytes_and_refuses_finished_dist(self):
         with tempfile.TemporaryDirectory(prefix="runtime signing ") as folder:
             tool, dist, signed, windows, env, version = self.release_fixture(folder)
+            (dist / "LICENSE").write_text("license fixture\n", encoding="utf-8")
+            (dist / "THIRD_PARTY_NOTICES.md").write_text("notices fixture\n", encoding="utf-8")
             prepared = {name: (dist / name).read_bytes() for name in windows}
             command = ["sh", str(tool / "scripts/build-release-assets.sh"), version,
                        "--finish-signing", str(signed)]
@@ -83,8 +86,15 @@ class WindowsVersionInfoTest(unittest.TestCase):
                 metadata = json.loads(Path(str(binary) + ".metadata.json").read_text())
                 self.assertEqual(metadata["binary_sha256"], hashlib.sha256(binary.read_bytes()).hexdigest())
                 self.assertEqual(metadata["version"], version)
-            checksums = dict(line.split()[::-1] for line in (dist / "SHA256SUMS").read_text().splitlines())
+            raw_sums = (dist / "SHA256SUMS").read_bytes()
+            self.assertNotIn(b"\r", raw_sums)
+            lines = raw_sums.decode("utf-8").splitlines()
+            for line in lines:
+                self.assertRegex(line, r"^[0-9a-f]{64}  ws-mcp-\S+$")
+            checksums = dict(line.split("  ", 1)[::-1] for line in lines)
             self.assertEqual(set(checksums), {file.name for file in assets})
+            self.assertNotIn("LICENSE", checksums)
+            self.assertNotIn("THIRD_PARTY_NOTICES.md", checksums)
             for file in assets:
                 self.assertEqual(checksums[file.name], hashlib.sha256(file.read_bytes()).hexdigest())
             before = {file.name: file.read_bytes() for file in dist.iterdir()}
@@ -92,8 +102,92 @@ class WindowsVersionInfoTest(unittest.TestCase):
             self.assertNotEqual(repeated.returncode, 0)
             self.assertEqual({file.name: file.read_bytes() for file in dist.iterdir()}, before)
 
-    @unittest.skipUnless(all(shutil.which(cmd) for cmd in ("sh", "shasum", "python3")),
-                         "release shell requires sh, shasum and python3")
+    @unittest.skipUnless(os.name == "posix" and all(shutil.which(cmd) for cmd in ("sh", "python3")),
+                         "POSIX PATH isolation test requires sh and python3")
+    def test_finish_signing_succeeds_without_shasum(self):
+        with tempfile.TemporaryDirectory(prefix="runtime no shasum ") as folder:
+            tool, dist, signed, _windows, env, version = self.release_fixture(folder)
+            shim_dir = Path(folder) / "bin"
+            shim_dir.mkdir()
+            for cmd in ("sh", "node", "python3", "cmp", "cp", "mv", "rm", "dirname", "git", "awk"):
+                found = shutil.which(cmd)
+                if found:
+                    (shim_dir / cmd).symlink_to(found)
+            env = dict(env, PATH=str(shim_dir))
+            result = subprocess.run(
+                ["sh", str(tool / "scripts/build-release-assets.sh"), version,
+                 "--finish-signing", str(signed)],
+                cwd=tool, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            raw_sums = (dist / "SHA256SUMS").read_bytes()
+            self.assertNotIn(b"\r", raw_sums)
+            lines = raw_sums.decode("utf-8").splitlines()
+            self.assertEqual(len(lines), 12)
+            for line in lines:
+                self.assertIsNotNone(re.fullmatch(r"[0-9a-f]{64}  ws-mcp-\S+", line))
+
+    @unittest.skipUnless(os.name == "posix" and all(shutil.which(cmd) for cmd in ("sh", "python3")),
+                         "POSIX shell failure test requires sh and python3")
+    def test_finish_signing_cleans_up_temp_sums_on_failure(self):
+        with tempfile.TemporaryDirectory(prefix="runtime checksum fail ") as folder:
+            tool, dist, signed, _windows, env, version = self.release_fixture(folder)
+            script = tool / "scripts/build-release-assets.sh"
+            original = script.read_text(encoding="utf-8")
+            script.write_text(
+                original.replace(
+                    'write_sha256sums ws-mcp-* > "$tmp_sums" || exit $?',
+                    'printf "partial\\n" > "$tmp_sums"; exit 1',
+                ),
+                encoding="utf-8",
+            )
+            command = ["sh", str(script), version, "--finish-signing", str(signed)]
+            failed = subprocess.run(command, cwd=tool, env=env, capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse((dist / "SHA256SUMS").exists())
+            self.assertEqual(list(dist.glob(".SHA256SUMS.tmp.*")), [])
+            # Restoring the script allows a clean retry on the same dist/.
+            script.write_text(original, encoding="utf-8")
+            retried = subprocess.run(command, cwd=tool, env=env, capture_output=True, text=True)
+            self.assertEqual(retried.returncode, 0, retried.stderr)
+            self.assertTrue((dist / "SHA256SUMS").exists())
+
+    @unittest.skipUnless(os.name == "posix" and all(shutil.which(cmd) for cmd in ("sh", "python3")),
+                         "POSIX fallback test requires sh and python3")
+    def test_write_sha256sums_fallback_paths_match_primary(self):
+        script = (TOOL / "scripts/build-release-assets.sh").read_text(encoding="utf-8")
+        start = script.index("write_sha256sums() {")
+        end = script.index("\n(", start)
+        func_src = script[start:end]
+        with tempfile.TemporaryDirectory(prefix="runtime sha fallback ") as folder:
+            work = Path(folder)
+            (work / "ws-mcp-a").write_bytes(b"alpha payload\n")
+            (work / "ws-mcp-b").write_bytes(b"beta payload\n")
+
+            def run_with_tools(tools):
+                shim = work / f"bin-{'-'.join(tools)}"
+                shim.mkdir()
+                for cmd in (*tools, "awk"):
+                    found = shutil.which(cmd)
+                    if found:
+                        (shim / cmd).symlink_to(found)
+                env = {"PATH": str(shim)}
+                return subprocess.run(
+                    [shutil.which("sh"), "-eu", "-c", f"{func_src}\nwrite_sha256sums ws-mcp-a ws-mcp-b"],
+                    cwd=work, env=env, capture_output=True, check=True,
+                ).stdout
+
+            primary = run_with_tools(["python3"])
+            self.assertNotIn(b"\r", primary)
+            for line in primary.decode("utf-8").splitlines():
+                self.assertRegex(line, r"^[0-9a-f]{64}  ws-mcp-[ab]$")
+            if shutil.which("sha256sum"):
+                self.assertEqual(run_with_tools(["sha256sum"]), primary)
+            if shutil.which("shasum"):
+                self.assertEqual(run_with_tools(["shasum"]), primary)
+
+    @unittest.skipUnless(all(shutil.which(cmd) for cmd in ("sh", "python3")),
+                         "release shell requires sh and python3")
     def test_finish_signing_rejects_incomplete_or_unchanged_returns_before_copy(self):
         for defect in ("missing-prepared", "missing-return", "extra-return", "empty-return", "unchanged-return"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory(prefix="runtime return ") as folder:

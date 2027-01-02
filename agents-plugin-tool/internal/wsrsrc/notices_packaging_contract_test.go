@@ -27,8 +27,13 @@ func TestReleaseAssetsStageLicenseAndNoticesOutsideChecksums(t *testing.T) {
 			t.Errorf("build-release-assets.sh must stage after dist is recreated: %s", want)
 		}
 	}
-	if !strings.Contains(script, "shasum -a 256 ws-mcp-* > SHA256SUMS") {
-		t.Error("SHA256SUMS must keep the ws-mcp-* glob so the notice files are not checksummed")
+	for _, want := range []string{
+		`write_sha256sums ws-mcp-* > "$tmp_sums"`,
+		`mv -f "$tmp_sums" SHA256SUMS`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("SHA256SUMS must keep the ws-mcp-* glob and atomic rename: missing %q", want)
+		}
 	}
 	if strings.Count(script, `"$dist_dir/LICENSE"`)+strings.Count(script, `"$dist_dir/THIRD_PARTY_NOTICES.md"`) != 2 {
 		t.Error("exactly the two license files are staged beside the binaries")
