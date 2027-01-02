@@ -672,7 +672,14 @@
       }
     },
     "270102-bug-ci-wsdashboard-mcp-remote-lock-test-portability": {
-      "registered_at": "2027-01-02T06:18:18Z"
+      "registered_at": "2027-01-02T06:18:18Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T07:26:58Z"
+      }
     },
     "270102-bug-v0573-windows-runtime-card-open-prepare-and-8dot3-confinement": {
       "registered_at": "2027-01-02T06:18:21Z",
