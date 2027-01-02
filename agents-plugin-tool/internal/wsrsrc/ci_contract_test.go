@@ -115,10 +115,10 @@ elif [[ "$1" == env ]]; then
 elif [[ "$2" == -tags=heavy && "$3" == -list ]]; then
   # Without the browser tag: ExampleZ, TestB and TestD are browser-only.
   if [[ "${FAIL_HEAVY_LIST:-}" == 1 ]]; then exit 42; fi
-  printf '%s\n' TestZZHeavy TestF TestC TestE TestA FuzzX
+  printf '%s\n' TestZZHeavy TestF TestC TestE TestA FuzzX TestG TestH TestI TestJ
 elif [[ "$2" == -list || "${3:-}" == -list ]]; then
-  # Eight ordinary names: mcp's 8-way split must select a test in every shard.
-  printf '%s\n' TestD TestF TestB TestA TestE TestC ExampleZ FuzzX
+  # Twelve ordinary names: mcp's 12-way split must select a test in every shard.
+  printf '%s\n' TestD TestF TestB TestA TestE TestC ExampleZ FuzzX TestG TestH TestI TestJ
   if [[ "$2" == -tags=heavy,browser ]]; then
     printf '%s\n' TestZZHeavy
     if [[ "${WITH_COMPOSITE:-}" == 1 ]]; then echo TestCompositeAccumulationBudgetBrowser; fi
@@ -318,14 +318,14 @@ fi
 	}
 
 	// Sorted top-level tests partition without overlap, including examples/fuzz.
-	for i, pattern := range []string{"^(ExampleZ|TestC|TestZZHeavy)$", "^(FuzzX|TestD)$", "^(TestA|TestE)$", "^(TestB|TestF)$"} {
+	for i, pattern := range []string{"^(ExampleZ|TestC|TestG|TestZZHeavy)$", "^(FuzzX|TestD|TestH)$", "^(TestA|TestE|TestI)$", "^(TestB|TestF|TestJ)$"} {
 		index := string(rune('0' + i))
 		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/mcp"}
 		if got := run("mcp", index, "4", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("mcp %s = %q, want %q", index, got, want)
 		}
 	}
-	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestE|TestZZHeavy)$", "^(FuzzX|TestB|TestD|TestF)$"} {
+	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestE|TestG|TestI|TestZZHeavy)$", "^(FuzzX|TestB|TestD|TestF|TestH|TestJ)$"} {
 		index := string(rune('0' + i))
 		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
 		if got := run("wsdashboard", index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
@@ -333,7 +333,7 @@ fi
 		}
 	}
 	for _, pkg := range []string{"./cmd/ws-mcp", "./internal/wsagent"} {
-		for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestE|TestZZHeavy)$", "^(FuzzX|TestB|TestD|TestF)$"} {
+		for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestE|TestG|TestI|TestZZHeavy)$", "^(FuzzX|TestB|TestD|TestF|TestH|TestJ)$"} {
 			index := string(rune('0' + i))
 			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", pkg}
 			selector := map[string]string{"./cmd/ws-mcp": "ws-mcp", "./internal/wsagent": "wsagent"}[pkg]
@@ -491,7 +491,7 @@ fi
 	if err := os.MkdirAll(filepath.Join(root, "internal", "wsdashboard"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD|TestF)$ is 27 B
+	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD|TestF|TestH|TestJ)$ is 39 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
 		"build:-count=1", "build:-timeout", "build:8m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
@@ -499,6 +499,8 @@ fi
 		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (15 B regex)",
 		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD|TestF)$",
+		"ci-test-shard: ./internal/wsdashboard batch 3 (15 B regex)",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestH|TestJ)$",
 	}
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
@@ -580,7 +582,7 @@ fi
 		t.Fatalf("verify output = %q, want full and lite OK summaries", out)
 	} else {
 		for _, line := range out {
-			for _, want := range []string{"rest[5,6,7,5]", "rest/4, rest/3 and legacy rest/2 package partitions", "mcp/8", "wsdashboard/3+6", "ws-mcp/3", "wsagent/7"} {
+			for _, want := range []string{"rest[5,6,7,5]", "rest/4, rest/3 and legacy rest/2 package partitions", "mcp/2+12", "wsdashboard/3+6", "ws-mcp/3", "wsagent/7"} {
 				if !strings.Contains(line, want) {
 					t.Errorf("verify output missing %q: %s", want, line)
 				}
@@ -606,10 +608,11 @@ fi
 
 	var wantMatrix []matrixEntry
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
-		shards := []string{"mcp", "wsagent", "rest", "ws-mcp", "wsdashboard 0 3", "wsdashboard 1 3", "wsdashboard 2 3"}
+		shards := []string{"mcp 0 2", "mcp 1 2", "wsagent", "rest", "ws-mcp", "wsdashboard 0 3", "wsdashboard 1 3", "wsdashboard 2 3"}
 		if runner == "windows-latest" {
 			shards = []string{
-				"mcp 0 8", "mcp 1 8", "mcp 2 8", "mcp 3 8", "mcp 4 8", "mcp 5 8", "mcp 6 8", "mcp 7 8",
+				"mcp 0 12", "mcp 1 12", "mcp 2 12", "mcp 3 12", "mcp 4 12", "mcp 5 12",
+				"mcp 6 12", "mcp 7 12", "mcp 8 12", "mcp 9 12", "mcp 10 12", "mcp 11 12",
 				"ws-mcp 0 3", "ws-mcp 1 3", "ws-mcp 2 3",
 				"wsagent 0 7", "wsagent 1 7", "wsagent 2 7", "wsagent 3 7", "wsagent 4 7", "wsagent 5 7", "wsagent 6 7",
 				"wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6",
@@ -647,13 +650,18 @@ fi
 	// Expand whole packages and test-level selections into the same units as all.
 	// Counting units catches duplicated packages and overlapping -run selections;
 	// comparing inventories catches a package or test dropped by either OS.
-	names := []string{"ExampleZ", "FuzzX", "TestA", "TestB", "TestC", "TestD", "TestE", "TestF", "TestZZHeavy"}
+	names := []string{"ExampleZ", "FuzzX", "TestA", "TestB", "TestC", "TestD", "TestE", "TestF", "TestG", "TestH", "TestI", "TestJ"}
+	heavyNames := append(append([]string{}, names...), "TestZZHeavy")
 	units := func(argv []string) map[string]int {
 		t.Helper()
 		pattern := "."
+		inventory := heavyNames
 		for i, arg := range argv {
 			if arg == "-run" {
 				pattern = argv[i+1]
+			}
+			if arg == "-tags=browser" {
+				inventory = names
 			}
 		}
 		re := regexp.MustCompile(pattern)
@@ -663,7 +671,7 @@ fi
 				continue
 			}
 			pkg = strings.Replace(pkg, "./", "example/", 1)
-			for _, name := range names {
+			for _, name := range inventory {
 				if re.MatchString(name) {
 					counts[pkg+":"+name]++
 				}
@@ -690,7 +698,7 @@ fi
 	// The lite legs cover `lite all` exactly once between them.
 	liteSeen := map[string]int{}
 	for _, leg := range ciLiteLegs(t, ciWorkflowJobs(t, string(workflow))["lite"]) {
-		for unit, n := range units(run("lite", leg[1], "-list", ".")) {
+		for unit, n := range units(run(append(append([]string{"lite"}, strings.Fields(leg[1])...), "-list", ".")...)) {
 			liteSeen[unit] += n
 		}
 	}
@@ -765,7 +773,7 @@ func TestCILiteMatrixWiring(t *testing.T) {
 	if strings.Contains(job, "\n    if:") || !reflect.DeepEqual(ciJobNeeds(t, job), []string{"prep", "test-matrix"}) {
 		t.Fatal("lite must run unconditionally after prep")
 	}
-	want := [][2]string{{"mcp", "mcp"}, {"wsagent", "wsagent"}, {"wsdashboard", "wsdashboard"}, {"rest", "ws-mcp+rest"}}
+	want := [][2]string{{"mcp-0", "mcp 0 2"}, {"mcp-1", "mcp 1 2"}, {"wsagent", "wsagent"}, {"wsdashboard", "wsdashboard"}, {"rest", "ws-mcp+rest"}}
 	if got := ciLiteLegs(t, job); !reflect.DeepEqual(got, want) {
 		t.Errorf("lite legs = %q, want %q", got, want)
 	}
@@ -2779,7 +2787,9 @@ func TestCIRetryWorkflowCommands(t *testing.T) {
 		{"ws-mcp-ci.yml", "prep", "Generate and verify embedded workflow packages", "python scripts/ci_retry.py run package-assets -- python -m unittest discover -s scripts -p test_generate_package_assets.py -v"},
 		{"ws-mcp-browser-ci.yml", "prep", "Build the TypeScript frontend", "python scripts/ci_retry.py run frontend-build -- node frontend/build.mjs --install"},
 		{"ws-mcp-ci.yml", "test", "Download Go modules", "python scripts/ci_retry.py run go-mod-download -- go mod download"},
+		{"ws-mcp-ci.yml", "test", "Download Go modules", "python scripts/ci_retry.py run go-mod-download-historical -- go mod download golang.org/x/sys@v0.30.0"},
 		{"ws-mcp-ci.yml", "lite", "Download Go modules", "python scripts/ci_retry.py run go-mod-download -- go mod download"},
+		{"ws-mcp-ci.yml", "lite", "Download Go modules", "python scripts/ci_retry.py run go-mod-download-historical -- go mod download golang.org/x/sys@v0.30.0"},
 		{"ws-mcp-ci.yml", "lite", "Test wsflow package and release version contracts", "python scripts/ci_retry.py run wsflow-contracts -- python -m unittest discover -s ../agents-plugin-wsflow/tests -v"},
 		{"ws-mcp-ci.yml", "lite", "Test wsflow package and release version contracts", "python scripts/ci_retry.py run version-contracts -- python -m unittest discover -s scripts -p 'test_*version.py' -v"},
 		{"ws-mcp-ci.yml", "lite", "Test daemon rebuild helper contracts", "python agents-plugin-tool/scripts/ci_retry.py run dev-contracts -- python -m unittest discover -s scripts -p 'test_dev*.py' -v"},
