@@ -7,6 +7,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
 const { readAssetSource } = require('./asset-source.cjs');
+const { shortTimeoutMs } = require('../../wstestutil/js/testwait.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
 const read = (n) => fs.readFileSync(path.join(assets, n), 'utf8');
@@ -1115,4 +1116,238 @@ test('trace recording status mounts without opening the system menu', async () =
   event({ phase: 'recording', revision: 1 });
   assert.equal(p.rec().hidden, false);
   assert.equal(p.rec().attrs['aria-label'], 'js.trace.stop');
+});
+
+function loadCaptureWithObserver(opts = {}) {
+  const obsCalls = [];
+  let deliver = null;
+  function FakePerformanceObserver(cb) {
+    deliver = (entries) => cb({ getEntries: () => entries });
+    this.observe = (cfg) => {
+      obsCalls.push(cfg);
+      if (opts.throwObserve) throw new Error('unsupported');
+    };
+  }
+  const win = {
+    console: { error() {}, warn() {} },
+    location: { href: 'http://127.0.0.1:29417/s/secret-rid/' },
+    performance: { now: () => 7, timeOrigin: opts.timeOrigin !== undefined ? opts.timeOrigin : 1700000000000 },
+    addEventListener() {},
+    URL,
+    PerformanceObserver: opts.noObserver ? undefined : FakePerformanceObserver,
+  };
+  win.window = win;
+  const document = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} };
+  const ctx = vm.createContext(Object.assign(win, { document, WeakMap }));
+  vm.runInContext(read('dashboard-frontend-capture.js'), ctx);
+  return { win, obsCalls, deliver: (entries) => deliver && deliver(entries) };
+}
+
+test('resourceRing: OR-union filter, fixed schema, redaction, O(1) circular cap 128, and clear', () => {
+  const { win, obsCalls, deliver } = loadCaptureWithObserver({ timeOrigin: 10000 });
+  assert.deepEqual(JSON.parse(JSON.stringify(obsCalls)), [{ type: 'resource', buffered: true }]);
+  const beforeMain = win.WsFrontendLog.snapshot().total;
+  const hex = 'abcdef0123456789abcdef0123456789abcdef01';
+  const longPath = '/s/r1/board/topics/' + 'z'.repeat(240);
+  deliver([
+    // Branch (a): matching /s/{session}/(board/topics|topic|history|fragment) even when fast 200
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-1/board/topics?name=private-slug&token=TOK#h', responseStatus: 200, duration: 5.24, startTime: 120.4, transferSize: 512, initiatorType: 'fetch' },
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-2/topic?name=slug2', responseStatus: 200, duration: 3, startTime: 130, transferSize: 100, initiatorType: 'fetch' },
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-3/history', responseStatus: 200, duration: 4, startTime: 140, transferSize: 200, initiatorType: 'fetch' },
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-4/fragment?k=v', responseStatus: 200, duration: 6, startTime: 150, transferSize: 300, initiatorType: 'fetch' },
+    // Branch (b): status >= 400 or aborted (responseStatus === 0)
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/api/blob/' + hex + '?secret=S', responseStatus: 404, duration: 10, startTime: 160, transferSize: 0, initiatorType: 'img' },
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/api/cancel', responseStatus: 0, duration: 8, startTime: 170, transferSize: 0, initiatorType: 'fetch' },
+    { entryType: 'resource', name: 'data:image/png;base64,SECRETBODY', responseStatus: 0, duration: 1, startTime: 175, transferSize: 0, initiatorType: 'img' },
+    // Branch (c): duration >= 200ms on non-matching fast-200-excluded path
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/static/slow.js?v=1', responseStatus: 200, duration: 200, startTime: 180, transferSize: 4096, initiatorType: 'script' },
+    // Long path clip to 200 chars
+    { entryType: 'resource', name: 'http://127.0.0.1:29417' + longPath, responseStatus: 200, duration: 1, startTime: 190, transferSize: 1, initiatorType: 'fetch' },
+    // Excluded: fast 200 non-matching path (including /board/topics-other suffix)
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/static/fast.js', responseStatus: 200, duration: 199.9, startTime: 195, transferSize: 50, initiatorType: 'script' },
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-5/board/topics-other', responseStatus: 200, duration: 12, startTime: 196, transferSize: 50, initiatorType: 'fetch' },
+    // Non-resource entry ignored
+    { entryType: 'longtask', name: 'self', duration: 500, startTime: 199 },
+  ]);
+  const snap = win.WsFrontendLog.resourceSnapshot();
+  assert.equal(snap.cap, 128);
+  assert.equal(snap.total, 9);
+  assert.equal(snap.dropped, 0);
+  assert.equal(snap.entries.length, 9);
+  assert.equal(win.WsFrontendLog.snapshot().total, beforeMain, 'resource entries never enter WsFrontendLog 500-entry ring');
+  for (const e of snap.entries) {
+    assert.deepEqual(Object.keys(e).sort(), ['durationMs', 'initiatorType', 'path', 'status', 't', 'transferSize']);
+    assert.ok(!/[?#]/.test(e.path), 'no query or hash: ' + e.path);
+    assert.ok(!e.path.includes('reply-secret'), 'session id redacted: ' + e.path);
+    assert.ok(!e.path.includes('private-slug') && !e.path.includes('SECRET'), 'secrets redacted: ' + e.path);
+    assert.ok(!e.path.includes(hex), 'hex redacted: ' + e.path);
+    assert.ok(e.path.length <= 200, 'path clipped <= 200: ' + e.path.length);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(snap.entries[0])), {
+    t: 10120, path: '/s/{session}/board/topics', status: 200, durationMs: 5.2, transferSize: 512, initiatorType: 'fetch',
+  });
+  assert.equal(snap.entries[1].path, '/s/{session}/topic');
+  assert.equal(snap.entries[2].path, '/s/{session}/history');
+  assert.equal(snap.entries[3].path, '/s/{session}/fragment');
+  assert.equal(snap.entries[4].path, '/api/blob/[hex]');
+  assert.equal(snap.entries[5].status, 0);
+  assert.equal(snap.entries[6].path, 'data:{omitted}');
+  assert.equal(snap.entries[7].path, '/static/slow.js');
+  assert.equal(snap.entries[7].durationMs, 200);
+  assert.equal(snap.entries[8].path.length, 200);
+
+  // Circular eviction beyond RES_CAP = 128
+  win.WsFrontendLog.clear();
+  assert.deepEqual(JSON.parse(JSON.stringify(win.WsFrontendLog.resourceSnapshot())), { cap: 128, total: 0, dropped: 0, entries: [] });
+  deliver(Array.from({ length: 160 }, (_, i) => ({
+    entryType: 'resource', name: 'http://127.0.0.1:29417/api/r/' + i, responseStatus: 500, duration: 1, startTime: i, transferSize: i, initiatorType: 'fetch',
+  })));
+  const full = win.WsFrontendLog.resourceSnapshot();
+  assert.equal(full.cap, 128);
+  assert.equal(full.total, 160);
+  assert.equal(full.dropped, 32);
+  assert.equal(full.entries.length, 128);
+  assert.equal(full.entries[0].path, '/api/r/32', 'oldest retained entry');
+  assert.equal(full.entries[127].path, '/api/r/159', 'newest retained entry');
+
+  // Unsupported/throwing observer fails silently
+  assert.equal(loadCaptureWithObserver({ noObserver: true }).win.WsFrontendLog.resourceSnapshot().entries.length, 0);
+  assert.equal(loadCaptureWithObserver({ throwObserve: true }).win.WsFrontendLog.resourceSnapshot().entries.length, 0);
+});
+
+test('collectAll: shell-only /api/self/latency-log fetch, fail-open statuses, WsJank-absent attachment, and opt-out', async () => {
+  const C = collectCtx().C;
+  const fixedNow = () => new Date('2027-01-02T05:00:00.000Z');
+  function setup(fetchImpl, extra = {}) {
+    const calls = [], frameCalls = [];
+    const frameWin = fakeWindow();
+    frameWin.fetch = async (url) => { frameCalls.push(url); return { ok: true, status: 200, json: async () => ({}) }; };
+    frameWin.WsFrontendLog = {
+      snapshot: () => ({ cap: 500, total: 0, dropped: 0, entries: [] }),
+      resourceSnapshot: () => ({ cap: 128, total: 1, dropped: 0, entries: [{ t: 1, path: '/s/{session}/board/topics', status: 200, durationMs: 12, transferSize: 50, initiatorType: 'fetch' }] }),
+    };
+    const frameEl = el('iframe', { className: 'sframe on', attributes: [{ name: 'src', value: '/s/r1' }], getAttribute: () => '/s/r1', contentWindow: frameWin });
+    const shell = fakeWindow({ frames: [frameEl] });
+    shell.AbortController = AbortController;
+    shell.fetch = async (url, init) => {
+      calls.push({ url, init });
+      if (url === '/health') return { ok: true, status: 200, text: async () => 'ok' };
+      return fetchImpl(url, init);
+    };
+    if (extra.withJank) shell.WsJank = { formatJSON: () => JSON.stringify({ schema: 'wsdashboard.jank.v1', stalls: [], serverLatency: { status: 'not_fetched', entries: [] } }) };
+    if (extra.withResRing) shell.WsFrontendLog.resourceSnapshot = () => ({ cap: 128, total: 0, dropped: 0, entries: [] });
+    return { shell, calls, frameCalls };
+  }
+
+  // 200 OK with WsJank present + resourceRing exported on shell and frame0
+  {
+    const { shell, calls, frameCalls } = setup(async () => ({
+      ok: true, status: 200,
+      json: async () => ({
+        threshold_ms: 400, capacity: 10,
+        entries: [{ route: '/s/{session}/board/topics?token=TOKSECRET', method: 'GET', status: 200, duration_ms: 512, completed_at: '2027-01-02T04:59:59.000Z', completed_at_ms: 1700000000000, session_label: 'demo', phases: { read: 12.345, __proto__: 99 }, extra: 'DROPME' }],
+      }),
+    }), { withJank: true, withResRing: true });
+    const res = await C.collectAll(shell, { now: fixedNow });
+    const perf = JSON.parse(res.files.find((f) => f.name === 'performance.json').data);
+    const latCall = calls.find((c) => c.url === '/api/self/latency-log');
+    assert.ok(latCall, 'fetched /api/self/latency-log');
+    assert.equal(calls.filter((c) => c.url === '/api/self/latency-log').length, 1, 'fetched once');
+    assert.equal(frameCalls.length, 0, 'never fetched from iframes');
+    assert.equal(latCall.init.method, 'GET');
+    assert.equal(latCall.init.credentials, 'same-origin');
+    assert.equal(latCall.init.cache, 'no-store');
+    assert.equal(latCall.init.headers.Accept, 'application/json');
+    assert.ok(latCall.init.signal, 'passes AbortSignal');
+    assert.equal(perf.shell.serverLatency.status, 'ok');
+    assert.equal(perf.shell.serverLatency.httpStatus, 200);
+    assert.equal(perf.shell.serverLatency.thresholdMs, 400);
+    assert.equal(perf.shell.serverLatency.capacity, 10);
+    assert.equal(perf.shell.serverLatency.fetchedAt, '2027-01-02T05:00:00.000Z');
+    assert.equal(perf.shell.serverLatency.entries.length, 1);
+    assert.equal(perf.shell.serverLatency.entries[0].durationMs, 512);
+    assert.deepEqual(perf.shell.serverLatency.entries[0].phases, { read: 12.35 });
+    assert.ok(!JSON.stringify(perf).includes('TOKSECRET') && !JSON.stringify(perf).includes('DROPME'));
+    assert.deepEqual(perf.shell.jank.serverLatency, perf.shell.serverLatency);
+    assert.equal(perf.shell.resourceRing.cap, 128);
+    assert.equal(perf.frames[0].data.resourceRing.cap, 128);
+    assert.equal(perf.frames[0].data.resourceRing.entries[0].path, '/s/{session}/board/topics');
+  }
+
+  // WsJank absent: still attaches perf.shell.serverLatency
+  {
+    const { shell } = setup(async () => ({ ok: true, status: 200, json: async () => ({ threshold_ms: 400, capacity: 10, entries: [] }) }));
+    const res = await C.collectAll(shell, { now: fixedNow });
+    const perf = JSON.parse(res.files.find((f) => f.name === 'performance.json').data);
+    assert.equal(perf.shell.jank, null);
+    assert.equal(perf.shell.serverLatency.status, 'ok');
+    assert.deepEqual(perf.shell.serverLatency.entries, []);
+  }
+
+  // 404 -> unsupported, 403 -> forbidden, 500 -> error, invalid JSON -> error
+  for (const [resp, want] of [
+    [{ ok: false, status: 404, statusText: 'Not Found' }, { status: 'unsupported', httpStatus: 404, entries: [] }],
+    [{ ok: false, status: 403, statusText: 'Forbidden' }, { status: 'forbidden', httpStatus: 403, error: 'forbidden', entries: [] }],
+    [{ ok: false, status: 500, statusText: 'Boom' }, { status: 'error', httpStatus: 500, error: 'Boom', entries: [] }],
+    [{ ok: true, status: 200, json: async () => { throw new SyntaxError('bad'); } }, { status: 'error', httpStatus: 200, error: 'invalid response', entries: [] }],
+  ]) {
+    const { shell } = setup(async () => resp);
+    const res = await C.collectAll(shell, { healthMs: 0, fetchServerLatency: true });
+    const perf = JSON.parse(res.files.find((f) => f.name === 'performance.json').data);
+    assert.deepEqual(perf.shell.serverLatency, want);
+  }
+
+  // Timeout fail-open (aborts signal and resolves without rejecting collectAll)
+  {
+    let aborted = false;
+    const { shell } = setup(async (_u, init) => new Promise((_res, rej) => {
+      init.signal.addEventListener('abort', () => { aborted = true; rej(Object.assign(new Error('aborted'), { name: 'AbortError' })); });
+    }));
+    const res = await C.collectAll(shell, { healthMs: 0, fetchServerLatency: true, serverLatencyMs: shortTimeoutMs(30) });
+    const perf = JSON.parse(res.files.find((f) => f.name === 'performance.json').data);
+    assert.equal(aborted, true);
+    assert.deepEqual(perf.shell.serverLatency, { status: 'timeout', httpStatus: 0, error: 'timeout', entries: [] });
+  }
+
+  // Network error fail-open
+  {
+    const { shell } = setup(async () => { throw new TypeError('offline'); });
+    const res = await C.collectAll(shell, { healthMs: 0, fetchServerLatency: true });
+    const perf = JSON.parse(res.files.find((f) => f.name === 'performance.json').data);
+    assert.equal(perf.shell.serverLatency.status, 'error');
+    assert.equal(perf.shell.serverLatency.httpStatus, 0);
+    assert.match(perf.shell.serverLatency.error, /offline/);
+  }
+
+  // Offline-test opt-out: healthMs: 0 and fetchServerLatency: false skip fetch and leave perf.shell.jank untouched
+  for (const opts of [{ healthMs: 0 }, { fetchServerLatency: false }]) {
+    const { shell, calls } = setup(async () => { throw new Error('must not fetch'); }, { withJank: true });
+    const res = await C.collectAll(shell, opts);
+    const perf = JSON.parse(res.files.find((f) => f.name === 'performance.json').data);
+    assert.equal(calls.filter((c) => c.url === '/api/self/latency-log').length, 0);
+    assert.equal(perf.shell.serverLatency, undefined);
+    assert.equal(perf.shell.jank.serverLatency.status, 'not_fetched');
+  }
+});
+
+test('topic_hydration.stubMiss: attaches valid privacy-safe ring and ignores malformed payloads', () => {
+  const C = collectCtx().C;
+  const win = fakeWindow({ topics: [] });
+  win.WsBoardStubAvailability = () => ({
+    unavailable: 1,
+    flags: [],
+    stubMiss: {
+      cap: 64, total: 1, dropped: 0,
+      entries: [{ t: 123, reason: 'hash_mismatch', httpStatus: 200, hashMatched: false, retryCount: 1, failed: false, topic: 'PRIVATE_SLUG', dataTh: 'PRIVATE_HASH' }],
+    },
+  });
+  const th = C.docSnapshot(win, false).topic_hydration;
+  assert.deepEqual(JSON.parse(JSON.stringify(th.stubMiss)), {
+    cap: 64, total: 1, dropped: 0,
+    entries: [{ t: 123, reason: 'hash_mismatch', httpStatus: 200, hashMatched: false, retryCount: 1, failed: false }],
+  });
+  assert.doesNotMatch(JSON.stringify(th), /PRIVATE_SLUG|PRIVATE_HASH|dataTh/);
+
+  win.WsBoardStubAvailability = () => ({ unavailable: 0, flags: [], stubMiss: { cap: 64, entries: 'bad' } });
+  assert.equal(C.docSnapshot(win, false).topic_hydration.stubMiss, undefined);
 });

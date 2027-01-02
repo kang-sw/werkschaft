@@ -176,6 +176,25 @@ var WsDumpCollect = (function () {
       f.style = attempt(function () { return styleOf(win, sample.el); }, null);
       return f;
     });
+    if (status && status.stubMiss && typeof status.stubMiss === "object" && Array.isArray(status.stubMiss.entries)) {
+      var sm = status.stubMiss;
+      out.stubMiss = {
+        cap: typeof sm.cap === "number" && isFinite(sm.cap) ? sm.cap : 0,
+        total: typeof sm.total === "number" && isFinite(sm.total) ? sm.total : 0,
+        dropped: typeof sm.dropped === "number" && isFinite(sm.dropped) ? sm.dropped : 0,
+        entries: sm.entries.slice(0, 64).map(function (e) {
+          if (!e || typeof e !== "object") return null;
+          return {
+            t: typeof e.t === "number" && isFinite(e.t) ? e.t : 0,
+            reason: typeof e.reason === "string" ? clip(scrub(e.reason), 40) : "unavailable",
+            httpStatus: typeof e.httpStatus === "number" && isFinite(e.httpStatus) ? e.httpStatus : 0,
+            hashMatched: !!e.hashMatched,
+            retryCount: typeof e.retryCount === "number" && isFinite(e.retryCount) ? e.retryCount : 0,
+            failed: !!e.failed
+          };
+        }).filter(Boolean)
+      };
+    }
     return out;
   }
   function docFrames(win) {
@@ -250,6 +269,10 @@ var WsDumpCollect = (function () {
     o.memory = guard(ctx, "memory", function () { var m = p.memory; return m ? { usedJSHeapSize: m.usedJSHeapSize, totalJSHeapSize: m.totalJSHeapSize, jsHeapSizeLimit: m.jsHeapSizeLimit } : null; });
     o.imageRelay = guard(ctx, "imageRelay", function () { return typeof win.WsImageRelayState === "function" ? win.WsImageRelayState() : null; });
     o.jank = guard(ctx, "jank", function () { return win.WsJank && typeof win.WsJank.formatJSON === "function" ? JSON.parse(win.WsJank.formatJSON()) : null; });
+    o.resourceRing = guard(ctx, "resourceRing", function () {
+      var log = win.WsFrontendLog;
+      return log && typeof log.resourceSnapshot === "function" ? log.resourceSnapshot() : null;
+    });
     o.errors = ctx.errors;
     return o;
   }
@@ -320,6 +343,100 @@ var WsDumpCollect = (function () {
       return r.text().then(function (txt) { return { ok: r.ok, status: r.status, ms: Date.now() - t0, body: clip(txt, 2000) }; });
     }).catch(function (e) { return { ok: false, ms: Date.now() - t0, error: errStr(e) }; }).then(function (res) { if (timer) clearTimeout(timer); return res; });
   }
+  function parseServerLatency(body, httpStatus, nowFn) {
+    var threshold = typeof body.threshold_ms === "number" && isFinite(body.threshold_ms) && body.threshold_ms > 0 ? Math.round(body.threshold_ms) : 400;
+    var capacity = typeof body.capacity === "number" && isFinite(body.capacity) && body.capacity > 0 ? Math.min(100, Math.floor(body.capacity)) : 10;
+    var raw = Array.isArray(body.entries) ? body.entries : [], entries = [];
+    for (var i = 0; i < raw.length && entries.length < capacity; i++) {
+      var e = raw[i];
+      if (!e || typeof e !== "object") continue;
+      var method = typeof e.method === "string" ? e.method.toUpperCase() : "";
+      var item = {
+        route: scrub(typeof e.route === "string" ? e.route : ""),
+        method: /^[A-Z]{1,10}$/.test(method) ? method : "",
+        status: typeof e.status === "number" && isFinite(e.status) ? Math.max(0, Math.floor(e.status)) : 0,
+        durationMs: typeof e.duration_ms === "number" && isFinite(e.duration_ms) && e.duration_ms >= 0 ? Math.round(e.duration_ms) : 0,
+        completedAt: typeof e.completed_at === "string" ? clip(scrub(e.completed_at), 40) : "",
+        completedAtMs: typeof e.completed_at_ms === "number" && isFinite(e.completed_at_ms) && e.completed_at_ms >= 0 ? Math.round(e.completed_at_ms) : 0
+      };
+      if (typeof e.session_label === "string" && e.session_label) item.sessionLabel = clip(scrub(e.session_label), 96);
+      [["queue_wait_ms", "queueWaitMs", true], ["attempts", "attempts", false], ["segments_visited", "segmentsVisited", false], ["archives_opened", "archivesOpened", false], ["bytes_inflated", "bytesInflated", false]].forEach(function (f) {
+        var v = e[f[0]];
+        if (typeof v === "number" && isFinite(v) && v >= 0) item[f[1]] = f[2] ? Math.round(v * 100) / 100 : v;
+      });
+      if (e.phases && typeof e.phases === "object" && !Array.isArray(e.phases)) {
+        var po = {}, pks = Object.keys(e.phases), pn = 0;
+        for (var j = 0; j < pks.length && pn < 32; j++) {
+          var k = scrub(pks[j]), pv = e.phases[pks[j]];
+          if (!k || k.length > 32 || k === "__proto__" || k === "constructor" || k === "prototype" || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k)) continue;
+          if (typeof pv === "number" && isFinite(pv) && pv >= 0) {
+            Object.defineProperty(po, k, { value: Math.round(pv * 100) / 100, enumerable: true, configurable: true, writable: true });
+            pn++;
+          }
+        }
+        if (pn) item.phases = po;
+      }
+      entries.push(item);
+    }
+    return { status: "ok", httpStatus: httpStatus, thresholdMs: threshold, capacity: capacity, fetchedAt: (nowFn ? nowFn() : new Date()).toISOString(), entries: entries };
+  }
+  function fetchServerLatency(win, opts) {
+    var ms = opts.serverLatencyMs || 800;
+    var ac = typeof win.AbortController === "function" ? new win.AbortController() : null;
+    var timer = null, done = false;
+    return new Promise(function (resolve) {
+      function finish(val) {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      }
+      if (ms > 0) {
+        timer = setTimeout(function () {
+          if (ac) { try { ac.abort(); } catch (x) { /* ignore */ } }
+          finish({ status: "timeout", httpStatus: 0, error: "timeout", entries: [] });
+        }, ms);
+      }
+      var req;
+      try {
+        req = win.fetch("/api/self/latency-log", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+          signal: ac ? ac.signal : undefined
+        });
+      } catch (e) {
+        finish({ status: "error", httpStatus: 0, error: errStr(e), entries: [] });
+        return;
+      }
+      Promise.resolve(req).then(function (res) {
+        if (done) return;
+        var code = res && typeof res.status === "number" && isFinite(res.status) ? Math.max(0, Math.floor(res.status)) : 0;
+        if (code === 404) { finish({ status: "unsupported", httpStatus: 404, entries: [] }); return; }
+        if (code === 403) { finish({ status: "forbidden", httpStatus: 403, error: "forbidden", entries: [] }); return; }
+        if (!res || !res.ok) {
+          var msg = res && res.statusText ? clip(scrub(String(res.statusText)), 120) : (code ? "HTTP " + code : "error");
+          finish({ status: "error", httpStatus: code, error: msg, entries: [] });
+          return;
+        }
+        if (typeof res.json !== "function") { finish({ status: "error", httpStatus: code, error: "invalid response", entries: [] }); return; }
+        return Promise.resolve(res.json()).then(function (body) {
+          if (done) return;
+          if (!body || typeof body !== "object" || Array.isArray(body)) {
+            finish({ status: "error", httpStatus: code, error: "invalid response", entries: [] });
+            return;
+          }
+          finish(parseServerLatency(body, code, opts.now));
+        }, function () {
+          finish({ status: "error", httpStatus: code, error: "invalid response", entries: [] });
+        });
+      }).catch(function (e) {
+        if (e && e.name === "AbortError") finish({ status: "timeout", httpStatus: 0, error: "timeout", entries: [] });
+        else finish({ status: "error", httpStatus: 0, error: errStr(e), entries: [] });
+      });
+    });
+  }
 
   function safeName(s) { return String(s || "x").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "x"; }
   function ringOf(win) {
@@ -382,8 +499,17 @@ var WsDumpCollect = (function () {
       });
       return chain;
     }).then(function () {
-      return opts.healthMs === 0 ? { skipped: "disabled" } : health(win, opts.healthMs || 800);
-    }).then(function (hl) {
+      var healthP = opts.healthMs === 0 ? Promise.resolve({ skipped: "disabled" }) : health(win, opts.healthMs || 800);
+      var fetchLat = opts.fetchServerLatency === true || (opts.fetchServerLatency !== false && opts.healthMs !== 0);
+      var hasFetch = fetchLat && attempt(function () { return typeof win.fetch === "function"; }, false);
+      var latP = hasFetch ? fetchServerLatency(win, opts) : Promise.resolve(null);
+      return Promise.all([healthP, latP]);
+    }).then(function (pair) {
+      var hl = pair[0], serverLat = pair[1];
+      if (serverLat && perf.shell && typeof perf.shell === "object") {
+        perf.shell.serverLatency = serverLat;
+        if (perf.shell.jank && typeof perf.shell.jank === "object") perf.shell.jank.serverLatency = serverLat;
+      }
       var shellRing = logs.shell, frameErrCount = 0;
       logs.frames.forEach(function (f) { frameErrCount += ringErrors(f.data); });
       var summary = {

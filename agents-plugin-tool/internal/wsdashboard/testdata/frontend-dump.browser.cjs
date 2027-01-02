@@ -108,6 +108,24 @@ function validate(files, label) {
   const perf = JSON.parse(files['performance.json']);
   assert.ok(perf.shell.resources.total > 0 && perf.shell.navigation.length === 1, 'shell resource/navigation timings');
   assert.ok(perf.frames.length >= 1 && perf.frames[0].data.resources.entries.some((r) => r.name.includes('e2e-missing-asset') && (r.status === 404 || r.suspect)), 'frame resource timings include the failed asset');
+  for (const [rlabel, ring] of [['shell', perf.shell.resourceRing], ['frame0', perf.frames[0].data.resourceRing]]) {
+    assert.ok(ring && ring.cap === 128 && typeof ring.total === 'number' && typeof ring.dropped === 'number' && Array.isArray(ring.entries), label + ': ' + rlabel + ' resourceRing shape');
+    assert.ok(ring.entries.length <= 128, label + ': ' + rlabel + ' resourceRing bounded at 128');
+    for (const e of ring.entries) {
+      assert.deepEqual(Object.keys(e).sort(), ['durationMs', 'initiatorType', 'path', 'status', 't', 'transferSize'], label + ': ' + rlabel + ' resourceRing entry schema');
+      assert.ok(typeof e.path === 'string' && !/[?#]/.test(e.path) && !/[0-9a-fA-F]{32,}/.test(e.path), label + ': ' + rlabel + ' resourceRing normalized privacy-safe path: ' + e.path);
+      assert.ok(!/\/s\/livesession\//.test(e.path), label + ': ' + rlabel + ' resourceRing redacts session reply id: ' + e.path);
+    }
+  }
+  assert.ok(perf.frames[0].data.resourceRing.entries.some((e) => e.path.includes('e2e-missing-asset') && (e.status === 404 || e.status === 0)), label + ': frame0 resourceRing captured failed asset');
+  const srvLat = perf.shell.serverLatency;
+  assert.ok(srvLat && typeof srvLat === 'object', label + ': shell serverLatency present');
+  assert.notEqual(srvLat.status, 'not_fetched', label + ': shell serverLatency was fetched');
+  assert.ok(['ok', 'unsupported', 'forbidden', 'timeout', 'error'].includes(srvLat.status), label + ': shell serverLatency valid status: ' + srvLat.status);
+  assert.ok(Array.isArray(srvLat.entries), label + ': shell serverLatency entries array');
+  if (perf.shell.jank && typeof perf.shell.jank === 'object') {
+    assert.deepEqual(perf.shell.jank.serverLatency, srvLat, label + ': jank.serverLatency matches shell.serverLatency');
+  }
   const frames = JSON.parse(files['frames.json']);
   const {counts, keyElements, topic_hydration: topics} = frames.frames[0].inner;
   const selector = 'section.topic[data-topic]';
@@ -116,6 +134,13 @@ function validate(files, label) {
   assert.equal(typeof topics.unavailable, 'number', 'live frame exposes its read-only probe');
   assert.ok(topics.samples.length <= 32 && topics.samples.some(s => s.stub && s.virtual && !s.paused && s.rect && s.style));
   assert.doesNotMatch(JSON.stringify(topics), /dump-private-|data-topic|data-th|attrs/);
+  if (topics.stubMiss !== undefined) {
+    assert.ok(topics.stubMiss && topics.stubMiss.cap === 64 && typeof topics.stubMiss.total === 'number' && typeof topics.stubMiss.dropped === 'number' && Array.isArray(topics.stubMiss.entries), label + ': topic_hydration.stubMiss shape');
+    assert.ok(topics.stubMiss.entries.length <= 64, label + ': topic_hydration.stubMiss bounded at 64');
+    for (const e of topics.stubMiss.entries) {
+      assert.deepEqual(Object.keys(e).sort(), ['failed', 'hashMatched', 'httpStatus', 'reason', 'retryCount', 't'], label + ': stubMiss entry schema');
+    }
+  }
   assert.ok(frames.shell.topic_hydration);
   assert.ok(frames.cache && frames.cache.cacheLimit >= 1 && frames.cache.lruOldestFirst.length >= 1, 'shell iframe cache snapshot');
   assert.ok(frames.frames[0].inner.doc.readyState && frames.frames[0].inner.keyElements['#composer'] !== undefined, 'frame inner inspection');

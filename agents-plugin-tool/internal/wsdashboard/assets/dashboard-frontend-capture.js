@@ -18,8 +18,58 @@
   }
   if (w.WsFrontendLog) return;
   var CAP = 500, ARG_MAX = 400, ENTRY_MAX = 1500, STACK_MAX = 800;
+  var RES_CAP = 128, RES_SLOW_MS = 200, RES_PATH_MAX = 200;
+  var RES_PATH_RE = /^\/s\/\{session\}\/(?:board\/topics|topic|history|fragment)(?:\/|$)/;
   var ring = new Array(CAP), head = 0, count = 0, seq = 0, dropped = 0;
+  var resRing = new Array(RES_CAP), resHead = 0, resCount = 0, resTotal = 0, resDropped = 0;
   var startedAt = Date.now(), listeners = new Set();
+
+  function resetRes() { resRing = new Array(RES_CAP); resHead = 0; resCount = 0; resTotal = 0; resDropped = 0; }
+  function normalizeResPath(raw) {
+    var s = typeof raw === "string" ? raw : "";
+    if (!s) return "";
+    if (/^(?:data|blob):/i.test(s)) return s.slice(0, s.indexOf(":")).toLowerCase() + ":{omitted}";
+    var p = s;
+    try {
+      if (typeof w.URL === "function") p = new w.URL(s, (w.location && w.location.href) || "http://localhost/").pathname || "/";
+      else p = s.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/, "");
+    } catch (e) { p = s.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/, ""); }
+    var q = p.indexOf("?");
+    if (q >= 0) p = p.slice(0, q);
+    var h = p.indexOf("#");
+    if (h >= 0) p = p.slice(0, h);
+    if (p.charAt(0) !== "/") p = "/" + p;
+    p = p.replace(/\/s\/[^/]+\//g, "/s/{session}/").replace(/[0-9a-fA-F]{32,}/g, "[hex]");
+    return p.length > RES_PATH_MAX ? p.slice(0, RES_PATH_MAX) : p;
+  }
+  function recordResource(e) {
+    if (!e || typeof e !== "object" || (e.entryType && e.entryType !== "resource")) return;
+    var path = normalizeResPath(e.name);
+    var hasStatus = typeof e.responseStatus === "number" && isFinite(e.responseStatus);
+    var status = hasStatus ? Math.max(0, Math.floor(e.responseStatus)) : 0;
+    var aborted = e.responseStatus === 0;
+    var dur = typeof e.duration === "number" && isFinite(e.duration) && e.duration >= 0 ? Math.round(e.duration * 10) / 10 : 0;
+    if (!RES_PATH_RE.test(path) && status < 400 && !aborted && dur < RES_SLOW_MS) return;
+    var origin = 0;
+    try {
+      var po = w.performance && w.performance.timeOrigin;
+      if (typeof po === "number" && isFinite(po) && po > 0) origin = po;
+    } catch (x) { /* no performance clock */ }
+    var startTime = typeof e.startTime === "number" && isFinite(e.startTime) && e.startTime >= 0 ? e.startTime : 0;
+    var transfer = typeof e.transferSize === "number" && isFinite(e.transferSize) && e.transferSize >= 0 ? Math.round(e.transferSize) : 0;
+    var initType = typeof e.initiatorType === "string" && /^[A-Za-z0-9_-]+$/.test(e.initiatorType) ? e.initiatorType.slice(0, 32) : "";
+    resRing[resHead] = {
+      t: Math.round((origin || startedAt) + startTime),
+      path: path,
+      status: status,
+      durationMs: dur,
+      transferSize: transfer,
+      initiatorType: initType
+    };
+    resHead = (resHead + 1) % RES_CAP;
+    resTotal++;
+    if (resCount < RES_CAP) resCount++; else resDropped++;
+  }
 
   function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, n) + "…(+" + (s.length - n) + ")" : s; }
   function tagOf(n) {
@@ -130,6 +180,19 @@
   document.addEventListener("DOMContentLoaded", function () { life("DOMContentLoaded"); });
   life("install");
 
+  try {
+    if (typeof w.PerformanceObserver === "function") {
+      var resObs = new w.PerformanceObserver(function (list) {
+        try {
+          var entries = list && typeof list.getEntries === "function" ? list.getEntries() : null;
+          if (!entries) return;
+          for (var i = 0; i < entries.length; i++) recordResource(entries[i]);
+        } catch (e) { /* diagnostics cannot break the page */ }
+      });
+      resObs.observe({ type: "resource", buffered: true });
+    }
+  } catch (e) { /* resource observer unsupported */ }
+
   w.WsFrontendLog = {
     cap: CAP,
     subscribe: function (fn) {
@@ -145,6 +208,11 @@
       for (var i = 0; i < count; i++) out.push(ring[(from + i) % CAP]);
       return { cap: CAP, installedAt: startedAt, total: seq, dropped: dropped, entries: out };
     },
+    resourceSnapshot: function () {
+      var out = new Array(resCount), from = resCount < RES_CAP ? 0 : resHead;
+      for (var i = 0; i < resCount; i++) out[i] = resRing[(from + i) % RES_CAP];
+      return { cap: RES_CAP, total: resTotal, dropped: resDropped, entries: out };
+    },
     // contextOf(canvas): {type, lost} for a canvas whose context was created after install, else null.
     contextOf: function (cv) {
       try {
@@ -154,6 +222,6 @@
         return { type: r.type, lost: lost };
       } catch (e) { return null; }
     },
-    clear: function () { ring = new Array(CAP); head = 0; count = 0; dropped = 0; }
+    clear: function () { ring = new Array(CAP); head = 0; count = 0; dropped = 0; resetRes(); }
   };
 })();
