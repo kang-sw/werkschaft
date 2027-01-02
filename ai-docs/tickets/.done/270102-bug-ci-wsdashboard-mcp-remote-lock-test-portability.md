@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 33eeea53dd22980e
 sage-review-completeness-reviewed: 33eeea53dd22980e
 promoted: 2027-01-02
+completed: 2027-01-02
 ---
 
 # Fix Cross-OS and Windows Test Fixture Portability in wsdashboard, mcp, and cmd/ws-mcp
@@ -109,3 +110,23 @@ Run all local `go test` commands from `agents-plugin-tool/` (module root); these
 - `go test -count=1 ./cmd/ws-mcp -run '^Test(PostFetchCleanup.*|SharedCache.*)$'`
 - `go test -count=1 ./internal/wstestutil -run '^Test(WindowsTestStaticGuards|TestwaitRatchet)$'`
 - **Lead / CI Windows gate (post-implementation, before release/cherry-pick):** Native Windows verification (Office PC `C0000146` or Windows GHA CI) confirms all 10 test groups pass cleanly without teardown sharing violations or `RUNNER~1`/backslash mismatches.
+
+### Result (16215a8b9d) - 2027-01-02
+
+- **Landed (4 strictly test-only, cherry-pickable commits across the 10 scoped `*_test.go` files; zero production `.go`, `do_tool_test.go`, `ensure_electron_test.go`, or `release-compatibility.md` edits):**
+  - `efa35806fe` (`internal/wsdashboard/fs_outside_parity_test.go`, `delivered_system_test.go`, `delivered_stamp_test.go`): `refusedPath` follows `301` or `307` once while preserving same-anchor relative `Location` and final `404` refusal checks; `outsideParityAttr` extracts `body[data-abs]` verbatim and compares native/`filepath.ToSlash` paths; `/fixture/notes.txt` replaced with `filepath.Join(t.TempDir(), "notes.txt")`.
+  - `8b9566e62b` (`internal/wsdashboard/daemon_test.go`, `minor_floor_test.go`): `inProcessSpawner` tracks in-flight async spawns (`wg` + `closed` under `s.mu`), unblocks registered predecessor daemons via `registerTestDaemon`/`closeRegisteredTestDaemons` before `s.wg.Wait()`, releases `s.mu` before waiting/closing, and waits for successor `Done` cleanly without stalling long-`lockWait` callers (`ensure_electron_test.go`); `minor_floor_test.go` retires its duplicate `closeSpawned` closure.
+  - `81958e6f97` (`internal/mcp/fs_read_confinement_unit_test.go`, `prepare_grace_test.go`, `fs_read_confinement_walk_test.go`): invalidates the RAM config snapshot via `wsconfig.InvalidatePath(path)` after external malformed-config write; asserts canonical root and original launch `cwd` separately in `TestPrepareClone/claim_preserves_confirmation`; returns cleanly from `fsReadHandlePath` callbacks before skipping/failing so opened handles unwind and close (with Windows moved-handle injection preserving `outside_reach` diagnostics and payload parity).
+  - `16215a8b9d` (`cmd/ws-mcp/lock_remote_post_fetch_test.go`, `lock_remote_shared_cache_test.go`): matches `strconv.Quote(path)` for `%q`-formatted diagnostic paths while preserving all quarantine/refusal reason assertions; switches `ancestor_swap` uniformly cross-OS to mutate captured `remotePostFetchWorkspace.ancestry` instead of renaming live lock-file ancestors.
+- **Verification:**
+  - `gofmt -l` across all 10 changed `*_test.go` files: clean (empty output).
+  - `go vet` for `./internal/wsdashboard`, `./internal/mcp`, `./cmd/ws-mcp` across `GOOS=darwin`, `GOOS=linux`, and `GOOS=windows` (`GOARCH=amd64`): PASS (0 warnings).
+  - `GOOS=windows GOARCH=amd64 go test -c` on `./internal/wsdashboard`, `./internal/mcp`, `./cmd/ws-mcp`: PASS (temporary `.test.exe` binaries removed).
+  - `go test -count=1 ./internal/wstestutil -run '^Test(WindowsTestStaticGuards|TestwaitRatchet)$'` (local and `CI=1`): PASS (0 new ratchet baselines).
+  - Home Mac (`darwin/arm64`) targeted `go test -count=1`: `./internal/wsdashboard` (13.88s), `./internal/mcp` (18.01s), `./cmd/ws-mcp` (8.02s) PASS; `-race`: `./internal/wsdashboard` (46.95s), `./cmd/ws-mcp` (19.86s) PASS.
+  - Remote Linux (`wsl-build`, Go 1.23.12, `linux/amd64`) targeted `go test -count=1`: `./internal/wsdashboard` (8.98s, exercising Go 1.23 `ServeMux` `301` redirect), `./internal/mcp` (4.67s), `./cmd/ws-mcp` (4.92s with `umask 0022`), `./internal/wstestutil` (5.49s) PASS; `-race`: `./internal/wsdashboard` (21.19s), `./internal/mcp` (14.70s) PASS.
+  - Lead-approved full 4-lens `:large` review (`correctness`, `fit`, `test`, `performance`) over `b1c96a31ff6f..16215a8b9d62`: all 4 lenses `clean` (0 Critical, 0 Important; 1 Minor noted in Fit: `prepare_grace_test.go:98` calling `canonicalSetupRoot` directly instead of `keys.LeadRoot(s.root)`).
+- **Decisions:**
+  - Handled `inProcessSpawner` predecessor unblocking and teardown ordering strictly inside `daemon_test.go` via `registerTestDaemon`/`closeRegisteredTestDaemons` (bounded by `t.Cleanup`) so `ensure_electron_test.go` stays untouched and early failures do not stall waiting out `lockWait`.
+  - Kept `TestPostFetchCleanupPreservesUnsafeOrBusyWorkspace/ancestor_swap` uniformly cross-OS via captured `remotePostFetchWorkspace.ancestry` mutation per `(11097)` without OS branching.
+  - Post-implementation native Windows execution (`Office PC` / `release/0.57.3` GHA CI Run 2) remains the declared external gate before release.
