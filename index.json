@@ -698,7 +698,14 @@
       }
     },
     "270102-bug-wb-panel-auto-collapse-and-session-disclosure-persistence": {
-      "registered_at": "2027-01-02T03:07:19Z"
+      "registered_at": "2027-01-02T03:07:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T07:32:32Z"
+      }
     },
     "270102-bug-wb-topic-load-stub-recovery-layout-and-dump-observability": {
       "registered_at": "2027-01-02T02:01:44Z",
