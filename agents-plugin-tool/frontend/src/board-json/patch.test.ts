@@ -5,6 +5,8 @@ import vm from "node:vm";
 import * as boardJson from "../board-json.ts";
 import { TestDocument, TestElement } from "../ws-view/test-dom.ts";
 import { patchTopicDOM } from "./patch.ts";
+import { CLIENT_STATE_ATTRS } from "./patch-inspect.ts";
+import { morphAttributes3Way } from "./patch-morph.ts";
 import {
   CONFLICT_CLASS,
   CONFLICT_KIND_ATTR,
@@ -1536,7 +1538,7 @@ test("a transferred panel keeps the reader's fold on its header, chevron and bod
   }
 });
 
-test("a newly historical panel starts closed whether projected or outside the tail", () => {
+test("a newly historical panel starts closed when keepHistoricalOpen is absent or returns false", () => {
   for (const projected of [true, false]) {
     const { section, stats, receive, version } = transitionFixture();
     const current = elementById(section, "p1"), article = elementById(section, "e1");
@@ -1562,6 +1564,171 @@ test("a newly historical panel starts closed whether projected or outside the ta
       assert.equal(shell.querySelector(".pchev")?.getAttribute("aria-expanded"), String(open));
     }
   }
+  const { section, row, mount, next, dict } = mountedTimeline();
+  const panel = (id: string, current: boolean, open: boolean) =>
+    `<article class="wb-entry" data-panel="p2" id="${id}" data-entry="${id}"><div class="entry-panel"${current ? ' id="p2"' : ""}${open ? ' data-open=""' : ""}>` +
+    `<button type="button" class="entry-panel-head" aria-expanded="${open}"></button>` +
+    `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button></span>` +
+    `<div class="entry-body"${open ? "" : ' hidden=""'}><p>markdown</p></div></div></article>`;
+  const old = mount("e2", panel("e2", true, true)).firstElementChild!;
+  const current = old.firstElementChild!, body = current.querySelector(".entry-body")!;
+  row("e2", panel("e2", false, false));
+  row("e9", panel("e9", true, true));
+  next.entries.e2 = { node: "e2", kind: "panel", panel: "p2", historical: true };
+  next.entries.p2 = next.entries.e9 = { node: "e9", kind: "panel", panel: "p2" };
+  let keptCalls = 0, openedCalls = 0;
+  const result = patchTopicDOM(section.dom, undefined, next, dict, {
+    ...liveOptions,
+    keepHistoricalOpen: () => { keptCalls++; return false; },
+    onHistoricalOpen: () => { openedCalls++; },
+  });
+  assert.equal(result.status, "patched");
+  assert.deepEqual([keptCalls, openedCalls], [1, 0]);
+  const history = old.querySelector(".entry-panel")!;
+  assert.equal(history.hasAttribute("data-open"), false);
+  assert.equal(history.querySelector(":scope > .entry-panel-head")?.getAttribute("aria-expanded"), "false");
+  assert.equal(history.querySelector(":scope > .entry-panel-tools > .pchev")?.getAttribute("aria-expanded"), "false");
+  assert.equal(history.querySelector(":scope > .entry-body"), body);
+  assert.equal(body.hasAttribute("hidden"), true);
+});
+
+test("a newly historical panel stays open with intact body when keepHistoricalOpen returns true", () => {
+  const { section, row, mount, next, dict } = mountedTimeline();
+  const panel = (id: string, current: boolean, open: boolean, bodyHtml: string) =>
+    `<article class="wb-entry" data-panel="p2" id="${id}" data-entry="${id}"><div class="entry-panel"${current ? ' id="p2"' : ""}${open ? ' data-open=""' : ""}>` +
+    `<button type="button" class="entry-panel-head" aria-expanded="${open}"></button>` +
+    `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button></span>` +
+    `<div class="entry-body"${open ? "" : ' hidden=""'}>${bodyHtml}</div></div></article>`;
+  const old = mount("e2", panel("e2", true, true, "<p>kept markdown</p>")).firstElementChild!;
+  const current = old.firstElementChild!, body = current.querySelector(".entry-body")!;
+  row("e2", panel("e2", false, false, ""));
+  row("e9", panel("e9", true, true, "<p>fresh markdown</p>"));
+  next.entries.e2 = { node: "e2", kind: "panel", panel: "p2", historical: true };
+  next.entries.p2 = next.entries.e9 = { node: "e9", kind: "panel", panel: "p2" };
+  const keepArgs: Array<[Element, Element]> = [];
+  const openArgs: Array<[Element, Element]> = [];
+  const result = patchTopicDOM(section.dom, undefined, next, dict, {
+    ...liveOptions,
+    keepHistoricalOpen(oldPanel, priorArticle) {
+      keepArgs.push([oldPanel, priorArticle]);
+      return true;
+    },
+    onHistoricalOpen(historyPanel, priorArticle) {
+      openArgs.push([historyPanel, priorArticle]);
+      assert.equal(historyPanel.hasAttribute("data-open"), true);
+      assert.equal(historyPanel.querySelector(":scope > .entry-body")?.hasAttribute("hidden"), false);
+    },
+  });
+  assert.equal(result.status, "patched");
+  const history = old.querySelector(".entry-panel")!;
+  assert.deepEqual(keepArgs, [[current.dom, old.dom]]);
+  assert.deepEqual(openArgs, [[history.dom, old.dom]]);
+  assert.equal(current.parentNode?.id, "e9");
+  assert.equal(history.hasAttribute("data-open"), true);
+  assert.equal(history.querySelector(":scope > .entry-panel-head")?.getAttribute("aria-expanded"), "true");
+  assert.equal(history.querySelector(":scope > .entry-panel-tools > .pchev")?.getAttribute("aria-expanded"), "true");
+  assert.equal(history.querySelector(":scope > .entry-body"), body);
+  assert.equal(body.hasAttribute("hidden"), false);
+  assert.equal(body.hasAttribute("data-lazy"), false);
+  assert.equal(body.textContent, "kept markdown");
+  assert.equal(current.hasAttribute("data-open"), true);
+});
+
+test("a closed old panel keeps history closed without calling onHistoricalOpen even if keepHistoricalOpen returns true", () => {
+  const { section, row, mount, next, dict } = mountedTimeline();
+  const panel = (id: string, current: boolean, open: boolean) =>
+    `<article class="wb-entry" data-panel="p2" id="${id}" data-entry="${id}"><div class="entry-panel"${current ? ' id="p2"' : ""}${open ? ' data-open=""' : ""}>` +
+    `<button type="button" class="entry-panel-head" aria-expanded="${open}"></button>` +
+    `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button></span>` +
+    `<div class="entry-body"${open ? "" : ' hidden=""'}><p>body</p></div></div></article>`;
+  const old = mount("e2", panel("e2", true, false)).firstElementChild!;
+  const current = old.firstElementChild!, body = current.querySelector(".entry-body")!;
+  row("e2", panel("e2", false, false));
+  row("e9", panel("e9", true, true));
+  next.entries.e2 = { node: "e2", kind: "panel", panel: "p2", historical: true };
+  next.entries.p2 = next.entries.e9 = { node: "e9", kind: "panel", panel: "p2" };
+  let openedCalls = 0;
+  const result = patchTopicDOM(section.dom, undefined, next, dict, {
+    ...liveOptions,
+    keepHistoricalOpen: () => true,
+    onHistoricalOpen: () => { openedCalls++; },
+  });
+  assert.equal(result.status, "patched");
+  assert.equal(openedCalls, 0);
+  const history = old.querySelector(".entry-panel")!;
+  for (const shell of [current, history]) {
+    assert.equal(shell.hasAttribute("data-open"), false);
+    assert.equal(shell.querySelector(":scope > .entry-panel-head")?.getAttribute("aria-expanded"), "false");
+    assert.equal(shell.querySelector(":scope > .entry-panel-tools > .pchev")?.getAttribute("aria-expanded"), "false");
+    assert.equal(shell.querySelector(":scope > .entry-body")?.hasAttribute("hidden"), true);
+  }
+  assert.equal(history.querySelector(":scope > .entry-body"), body);
+});
+
+test("a kept-open historical .doc-frame panel invokes onHistoricalOpen with a data-lazy body after replacePanelFrame", () => {
+  const { section, row, mount, next, dict } = mountedTimeline();
+  const panel = (id: string, current: boolean, open: boolean) =>
+    `<article class="wb-entry" data-panel="p2" id="${id}" data-entry="${id}"><div class="entry-panel"${current ? ' id="p2"' : ""}${open ? ' data-open=""' : ""}>` +
+    `<button type="button" class="entry-panel-head" aria-expanded="${open}"></button>` +
+    `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button></span>` +
+    `<div class="entry-body"${open ? "" : ' hidden=""'}>${current ? `<div class="doc-frame" data-srcdoc="${id}"></div>` : ""}</div></div></article>`;
+  const old = mount("e2", panel("e2", true, true)).firstElementChild!;
+  const current = old.firstElementChild!, body = current.querySelector(".entry-body")!, frame = body.querySelector(".doc-frame")!;
+  row("e2", panel("e2", false, false));
+  row("e9", panel("e9", true, true));
+  next.entries.e2 = { node: "e2", kind: "panel", panel: "p2", historical: true };
+  next.entries.p2 = next.entries.e9 = { node: "e9", kind: "panel", panel: "p2" };
+  let transfers = 0;
+  const openEvents: Array<{ history: Element; prior: Element; lazyBody: Element | null }> = [];
+  const result = patchTopicDOM(section.dom, undefined, next, dict, {
+    ...liveOptions,
+    keepHistoricalOpen: () => true,
+    replacePanelFrame(outgoing, incoming) {
+      transfers++;
+      assert.equal(outgoing, frame.dom);
+      incoming.parentElement!.moveBefore(outgoing, incoming);
+    },
+    onHistoricalOpen(historyPanel, priorArticle) {
+      openEvents.push({
+        history: historyPanel,
+        prior: priorArticle,
+        lazyBody: historyPanel.querySelector(":scope > .entry-body[data-lazy]"),
+      });
+    },
+  });
+  assert.equal(result.status, "patched");
+  assert.equal(transfers, 1);
+  const history = old.querySelector(".entry-panel")!;
+  assert.equal(openEvents.length, 1);
+  assert.equal(openEvents[0]!.history, history.dom);
+  assert.equal(openEvents[0]!.prior, old.dom);
+  assert.equal(openEvents[0]!.lazyBody, body.dom);
+  assert.equal(history.hasAttribute("data-open"), true);
+  assert.equal(history.querySelector(":scope > .entry-panel-head")?.getAttribute("aria-expanded"), "true");
+  assert.equal(history.querySelector(":scope > .entry-panel-tools > .pchev")?.getAttribute("aria-expanded"), "true");
+  assert.equal(body.hasAttribute("hidden"), false);
+  assert.equal(body.getAttribute("data-lazy"), "");
+  assert.equal(current.querySelector(".doc-frame"), frame);
+});
+
+test("morphAttributes3Way preserves live div.entry-panel[data-open] via CLIENT_STATE_ATTRS", () => {
+  assert.equal(CLIENT_STATE_ATTRS.has("data-open"), true);
+  const doc = patcherDocument();
+  // Client opened panel (live="" vs old absent); server changes data-open="1".
+  const liveOpened = parseRoot(doc, '<div class="entry-panel" data-open=""></div>');
+  const oldClosed = parseRoot(doc, '<div class="entry-panel"></div>');
+  const newOpenFlag = parseRoot(doc, '<div class="entry-panel" data-open="1"></div>');
+  assert.equal(morphAttributes3Way(liveOpened.dom, oldClosed.dom, newOpenFlag.dom), 0);
+  assert.equal(liveOpened.getAttribute("data-open"), "");
+  // Client closed panel (live absent vs old=""); server changes data-open="1".
+  const liveClosed = parseRoot(doc, '<div class="entry-panel"></div>');
+  const oldOpened = parseRoot(doc, '<div class="entry-panel" data-open=""></div>');
+  assert.equal(morphAttributes3Way(liveClosed.dom, oldOpened.dom, newOpenFlag.dom), 0);
+  assert.equal(liveClosed.hasAttribute("data-open"), false);
+  // Undiverged live element still receives the server attribute update.
+  const liveSynced = parseRoot(doc, '<div class="entry-panel"></div>');
+  assert.equal(morphAttributes3Way(liveSynced.dom, oldClosed.dom, newOpenFlag.dom), 1);
+  assert.equal(liveSynced.getAttribute("data-open"), "1");
 });
 
 test("adapter keeps a departing visible topic separate from the latest projection until it returns", () => {
