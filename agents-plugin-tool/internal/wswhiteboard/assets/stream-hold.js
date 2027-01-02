@@ -128,14 +128,20 @@
     var before = rangeEntries(fold).find(function (n) { return ids.indexOf(n.getAttribute('data-entry')) > at; });
     if (topic) cacheFold(topic, members, groups);
     nodes.forEach(function (n) { fold.insertBefore(n, before || null); });
-    // A cut may have removed the one log the server supplied a preview for.
-    if (!fold.getAttribute('data-preview') && +fold.getAttribute('data-log-count')) {
-      var logs = foldMembers(fold).filter(function (m) { return m.log; });
-      var preview = logPreview(logs[logs.length - 1]);
-      if (preview) {
-        fold.setAttribute('data-preview', preview);
-        var pv = fold.querySelector('.wb-fpv');
-        if (pv) pv.textContent = preview;
+    // A cut may have removed the log or single system event the server supplied a preview for.
+    if (!fold.getAttribute('data-preview')) {
+      var all = foldMembers(fold), logs = all.filter(function (m) { return m.log; });
+      var singleSys = all.length === 1 && !logs.length && /^e[1-9][0-9]*$/.test(all[0].id);
+      if (logs.length || singleSys) {
+        var preview = logs.length ? logPreview(logs[logs.length - 1]) : logPreview(all[0]);
+        if (preview) {
+          fold.setAttribute('data-preview', preview);
+          var pv = fold.querySelector('.wb-fpv');
+          if (pv) {
+            pv.textContent = preview;
+            pv.classList.remove('wb-fpv-none');
+          }
+        }
       }
     }
     return true;

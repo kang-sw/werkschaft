@@ -482,3 +482,32 @@ test('expanded stub members enter the connected budget and their row lease, and 
   assert.equal(nodes(), closed - bar + 1, 'the row and its members left the connected budget');
   assert.equal(queries.length, 1, 'eviction asks nothing');
 });
+
+test('hydrateRangeGap applies kit.keep when merging a hydrated fold into an adjacent SSR fold', async () => {
+  const h = world();
+  const ssrFold = (a, b) => {
+    let entries = '';
+    for (let i = a; i <= b; i++) {
+      entries += `<article class="wb-entry system" id="e${i}" data-entry="e${i}"><time class="entry-at">c${i}</time></article>`;
+    }
+    return `<div class="timeline-row" data-row="e${a}" data-count="${b - a + 1}" data-from="c${a}" data-to="c${b}"><details class="system-run wb-lfold" data-key="system:e${a}" data-history-anchor="e${a}"><summary><span class="lbl"></span><span class="wb-fpv"></span></summary>${entries}</details></div>`;
+  };
+  const board = h.mount(topicHtml('seam', {lazy: true, gapCount: 19, anchor: 30}).replace(rowHtml(30), ssrFold(20, 30)));
+  const gap = board.querySelector('.history-gap');
+  gap.setAttribute('data-after', '0');
+  gap.setAttribute('data-before', '20');
+  const full = topicHtml('seam', {gapRows: makeRowsRange(1, 9, 1) + ssrFold(10, 29), gapCount: 29, anchor: 30}).replace(rowHtml(30), ssrFold(20, 30));
+  const beforeKeeps = h.stat.keepApplies;
+  const p = h.window.phase4.enqueue(board, [{name: 'seam', html: full}]);
+  let slices = 0;
+  while (await h.stepOneIdleSlice()) {
+    assert.ok(++slices < 20, 'hydrateRangeGap converges');
+  }
+  assert.equal(await p, 1);
+  assert.equal(h.stat.keepApplies, beforeKeeps + 1, 'kit.keep applied across SSR fold seam merge');
+  const liveRow = board.querySelector('.history-live > .timeline-row');
+  assert.equal(liveRow.getAttribute('data-row'), 'e10');
+  assert.equal(liveRow.getAttribute('data-count'), '21');
+  assert.equal(liveRow.querySelectorAll('.wb-entry').length, 21);
+  assert.equal(gap.querySelector('template').content.children.length, 9);
+});

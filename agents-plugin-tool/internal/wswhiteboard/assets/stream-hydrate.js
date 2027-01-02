@@ -230,17 +230,17 @@
       }
       while (index < rows.length && work.left > 0) {
         var row = rows[index++];
-        ownRangeRow(row, gap); staging.appendChild(row); work.left--;
+        staging.appendChild(row); work.left--;
       }
       if (index < rows.length) return false;
       var older = gap.previousElementSibling, newer = gap.nextElementSibling;
-      var kept = h.isConnected !== false && [older, newer].some(function (n) { return ownsRangeRow(gap, n); }) ? kit.keep(h) : null;
-      if (rangeMerge(gap, rows[rows.length - 1], newer, true)) rows.pop();
-      if (rows.length && rangeMerge(gap, older, rows[0], false)) rows.shift();
+      var kept = h.isConnected !== false && [older, newer].some(function (n) { return rangeSystem(n); }) ? kit.keep(h) : null;
+      if (rangeMerge(rows[rows.length - 1], newer, true)) rows.pop();
+      if (rows.length && rangeMerge(older, rows[0], false)) rows.shift();
       held.appendChild(staging);
       gap.removeAttribute('data-lazy');
       if (rows.length) refresh(gap);
-      else { gap.remove(); rangeMerge(gap, older, newer, false); }
+      else { gap.remove(); rangeMerge(older, newer, false); }
       if (kept) kept.apply();
       work.filled = (work.filled || 0) + 1;
       return true;
