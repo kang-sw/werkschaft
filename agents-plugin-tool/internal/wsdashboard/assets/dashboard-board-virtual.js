@@ -230,7 +230,7 @@
     if (!s || !saved || !saved.length || !s.querySelectorAll) return;
     var st = !!(o && o.stashed), h = s.querySelector(":scope > .tophead"), byK = Object.create(null), byI = Object.create(null), byX = Object.create(null);
     saved.forEach(function (x) { if (x.key) byK[x.key] = x.open; if (x.id) byI[x.id] = x.open; if (!x.key && !x.id) byX[x.idx] = x.open; });
-    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+    var w = typeof window !== "undefined" && window.wbHistory, disc = w && w.disclosure;
     var ls = s.querySelectorAll("details, div.entry-panel[data-key]"), bi = 0;
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i]; if (h && h.contains(d)) continue;
@@ -239,6 +239,7 @@
       var dk = disc && typeof disc.keyOf === "function" && typeof disc.get === "function" ? disc.keyOf(d) : null;
       var dv = dk ? disc.get(dk) : undefined;
       if (d.classList && d.classList.contains("entry-panel")) {
+        if (w && typeof w.restorePanel === "function" && w.restorePanel(d)) { bi++; continue; }
         var ok = typeof openKey === "function" ? openKey(d) : null;
         var hasOpen = !!(ok && typeof openState === "object" && openState && Object.prototype.hasOwnProperty.call(openState, ok));
         var shut = typeof isPanel === "function" && isPanel(d) && typeof shutHas === "function" && typeof shutId === "function" && shutHas(shutId(d));
@@ -251,7 +252,14 @@
       } else {
         v = typeof dv === "boolean" ? dv : sv;
       }
-      if (v !== null) { if (d.tagName === "DETAILS") d.open = v; else wbPanelApi().setOpen(d, v); }
+      if (v !== null) {
+        if (d.tagName === "DETAILS") {
+          var next = !!v;
+          if (d.open !== next) { d._wbProgToggle = { open: next }; d.open = next; }
+        } else {
+          wbPanelApi().setOpen(d, v);
+        }
+      }
       bi++;
     }
   }
