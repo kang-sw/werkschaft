@@ -69,7 +69,7 @@ func spawnAgentEventWithBatches(st State, key, agentID string, batches []json.Ra
 		Alive:             showLiveness && (st.Process || st.LiveExec),
 		Compacting:        showLiveness && st.Compacting,
 		Compactions:       st.Compactions, CompactionWarnings: st.CompactionWarnings, CompactOrigin: st.CompactOrigin,
-		Batches:           batches}
+		Batches: batches}
 	if st.Status == StatusRunning {
 		ev.TurnStartedAt = st.TurnStartedAt
 	}
