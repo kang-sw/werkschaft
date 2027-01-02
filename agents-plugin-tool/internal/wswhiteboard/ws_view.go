@@ -484,13 +484,14 @@ type viewArticleCtx struct {
 
 func newViewArticleCtx(p *pageData) *viewArticleCtx {
 	child := &pageData{
-		View:          p.View,
-		framing:       p.framing,
-		inDoc:         p.inDoc,
-		noMermaid:     p.noMermaid,
-		noInlineTags:  true,
-		attachmentSrc: p.attachmentSrc,
-		wikiLink:      p.wikiLink,
+		View:           p.View,
+		framing:        p.framing,
+		inDoc:          p.inDoc,
+		noMermaid:      p.noMermaid,
+		noInlineTags:   true,
+		preserveWSTags: p.preserveWSTags,
+		attachmentSrc:  p.attachmentSrc,
+		wikiLink:       p.wikiLink,
 		// Keep trusted nil so reply renders never leak data-wbref markers into
 		// the inert <ws:view> payload.
 		trusted: nil,
@@ -792,6 +793,24 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 		if dedented[i] != '<' {
 			i++
 			continue
+		}
+		if c.child.preserveWSTags {
+			escaped := false
+			for j := i - 1; j >= 0 && dedented[j] == '\\'; j-- {
+				escaped = !escaped
+			}
+			if !escaped {
+				if _, n := ParseAction(dedented[i:]); n > 0 {
+					addMask(i, i+n, expandSelfClosingWSTag(dedented[i:i+n], "ws:act"), false)
+					i += n
+					continue
+				}
+				if _, n := ParseReference(dedented[i:]); n > 0 {
+					addMask(i, i+n, expandSelfClosingWSTag(dedented[i:i+n], "ws:wref"), false)
+					i += n
+					continue
+				}
+			}
 		}
 		if _, n := ParseAction(dedented[i:]); n > 0 {
 			i += n

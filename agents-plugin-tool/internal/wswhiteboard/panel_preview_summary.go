@@ -344,13 +344,8 @@ func computePanelRevisionSummary(prior, cur Entry) (*PanelRevisionSummary, bool)
 			if oldView, curView := pairedWSViews(edit, oldUnits, curUnits); oldView != nil {
 				oldViewRaw := oldView.source(oldSrc)
 				curViewRaw := curView.source(curSrc)
-				vd := diffWSView(oldViewRaw, curViewRaw, nil, "")
+				vd, oldTree, curTree := diffWSViewPreservingWSTags(oldViewRaw, curViewRaw)
 				if vd == nil {
-					return nil, false
-				}
-				oldTree := parseWSView(oldViewRaw, &pageData{preserveWSTags: true})
-				curTree := parseWSView(curViewRaw, &pageData{preserveWSTags: true})
-				if oldTree == nil || curTree == nil {
 					return nil, false
 				}
 				oldPairedWSV++
@@ -531,17 +526,7 @@ func mdPlainText(root ast.Node, src []byte) string {
 					inner.Write(sn.Value)
 				}
 			}
-			code := inner.String()
-			ticks := codeSpanFence(code)
-			b.WriteString(ticks)
-			if strings.HasPrefix(code, "`") || strings.HasSuffix(code, "`") {
-				b.WriteByte(' ')
-				b.WriteString(code)
-				b.WriteByte(' ')
-			} else {
-				b.WriteString(code)
-			}
-			b.WriteString(ticks)
+			writeCodeSpan(&b, inner.String())
 			return
 		case ast.KindFencedCodeBlock, ast.KindCodeBlock:
 			if len(skipStack) > 0 {
@@ -550,9 +535,12 @@ func mdPlainText(root ast.Node, src []byte) string {
 			if fcb, ok := n.(*ast.FencedCodeBlock); ok && strings.EqualFold(strings.TrimSpace(string(fcb.Language(src))), "mermaid") {
 				return
 			}
-			if n.Lines().Len() > 0 {
-				seg := n.Lines().At(0)
-				b.Write(seg.Value(src))
+			for i := 0; i < n.Lines().Len(); i++ {
+				seg := n.Lines().At(i)
+				if line := strings.TrimSpace(string(seg.Value(src))); line != "" {
+					writeCodeSpan(&b, line)
+					break
+				}
 			}
 			return
 		}
@@ -565,6 +553,24 @@ func mdPlainText(root ast.Node, src []byte) string {
 	}
 	walk(root)
 	return b.String()
+}
+
+func writeCodeSpan(b *strings.Builder, code string) {
+	if strings.ContainsAny(code, "\r\n") {
+		code = strings.ReplaceAll(code, "\r\n", " ")
+		code = strings.ReplaceAll(code, "\n", " ")
+		code = strings.ReplaceAll(code, "\r", " ")
+	}
+	ticks := codeSpanFence(code)
+	b.WriteString(ticks)
+	if strings.HasPrefix(code, "`") || strings.HasSuffix(code, "`") {
+		b.WriteByte(' ')
+		b.WriteString(code)
+		b.WriteByte(' ')
+	} else {
+		b.WriteString(code)
+	}
+	b.WriteString(ticks)
 }
 
 func codeSpanFence(code string) string {
@@ -1250,9 +1256,32 @@ func wsvSummaryPlain(root *xhtml.Node) string {
 				b.WriteString(serializeWSTag(n, tag))
 				return
 			}
+			if tag == "code" {
+				var inner strings.Builder
+				var collectText func(*xhtml.Node)
+				collectText = func(cur *xhtml.Node) {
+					if cur.Type == xhtml.ElementNode {
+						ct := strings.ToLower(cur.Data)
+						if wsvDangerous[ct] || ct == "v:chart" || ct == "v:mermaid" || ct == "svg" || ct == "canvas" {
+							return
+						}
+					}
+					if cur.Type == xhtml.TextNode {
+						inner.WriteString(cur.Data)
+					}
+					for ch := cur.FirstChild; ch != nil; ch = ch.NextSibling {
+						collectText(ch)
+					}
+				}
+				collectText(n)
+				if code := inner.String(); code != "" {
+					writeCodeSpan(&b, code)
+				}
+				return
+			}
 		}
 		if n.Type == xhtml.TextNode {
-			b.WriteString(n.Data)
+			b.WriteString(escapeLiteralWSTagsInText(n.Data))
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c)
@@ -1266,6 +1295,59 @@ func wsvSummaryPlain(root *xhtml.Node) string {
 	}
 	walk(root)
 	return b.String()
+}
+
+// escapeLiteralWSTagsInText backslash-escapes '<' before literal <ws:wref> or
+// <ws:act> sequences found in DOM text nodes (e.g. from Markdown \<ws:wref/> or
+// HTML entities &lt;ws:wref/&gt;) so the preview renderer keeps them as literal
+// text instead of promoting them into live chips.
+func escapeLiteralWSTagsInText(s string) string {
+	if !strings.Contains(s, "<") {
+		return s
+	}
+	lower := strings.ToLower(s)
+	if !strings.Contains(lower, "<ws:wref") && !strings.Contains(lower, "<ws:act") &&
+		!strings.Contains(lower, "</ws:wref") && !strings.Contains(lower, "</ws:act") {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != '<' || !hasWSTagPrefix(lower[i:]) {
+			continue
+		}
+		escaped := false
+		for j := i - 1; j >= 0 && s[j] == '\\'; j-- {
+			escaped = !escaped
+		}
+		if escaped {
+			continue
+		}
+		b.WriteString(s[last:i])
+		b.WriteByte('\\')
+		b.WriteByte('<')
+		last = i + 1
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func hasWSTagPrefix(lower string) bool {
+	for _, prefix := range []string{"<ws:wref", "<ws:act", "</ws:wref", "</ws:act"} {
+		if strings.HasPrefix(lower, prefix) {
+			if len(lower) == len(prefix) {
+				return true
+			}
+			c := lower[len(prefix)]
+			if c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func serializeWSTag(n *xhtml.Node, tag string) string {

@@ -324,6 +324,117 @@ A-->B</v:mermaid><p>Unchanged caption.</p></v:callout></v:article></ws:view>`,
 		if strings.Contains(got, "<script") || strings.Contains(got, "alert(1)") {
 			t.Errorf("ws:view leaked script tag: %q", got)
 		}
+
+		// Preserved <ws:wref> and <ws:act> inside <ws:view><v:article> (plus inline <v:badge>)
+		// and backslash-escaped \<ws:wref/>.
+		artOld := Entry{
+			ID: "e75", Kind: EntryPanel, PanelID: "p982",
+			Text: `<ws:view><v:article title="Guide"><p>intro</p><p>two</p><p>three</p><p>old note</p></v:article></ws:view>`,
+		}
+		artNew := Entry{
+			ID: "e76", Kind: EntryPanel, PanelID: "p982",
+			Text: `<ws:view><v:article title="Guide"><p>intro</p><p>two</p><p>three</p>` + "\n\n" +
+				`See <ws:wref p="42"/> and <ws:act name="focus" label="Focus item"/> and <v:badge><ws:wref p="43"/></v:badge> plus \<ws:wref p="44"/>.` + "\n\n" +
+				`</v:article></ws:view>`,
+		}
+		artSum, artOK := SummarizePanelRevision(artOld, artNew)
+		if !artOK || len(artSum.Blocks) != 1 {
+			t.Fatalf("ws:view v:article tag summary failed: %+v ok=%v", artSum, artOK)
+		}
+		artGot := artSum.Blocks[0].Markdown
+		for _, want := range []string{`<ws:wref p="42"/>`, `<ws:act name="focus" label="Focus item"/>`, `<ws:wref p="43"/>`, `plus \<ws:wref p="44"/>.`} {
+			if !strings.Contains(artGot, want) {
+				t.Errorf("ws:view v:article missing %q in %q", want, artGot)
+			}
+		}
+		for _, bad := range []string{"wbref-missing", "wbact-label", `plus <ws:wref p="44"/>.`} {
+			if strings.Contains(artGot, bad) {
+				t.Errorf("ws:view v:article unexpected %q in %q", bad, artGot)
+			}
+		}
+
+		// <code> tags in <ws:view> and fenced code blocks wrap content in backticks.
+		codeViewOld := Entry{
+			ID: "e77", Kind: EntryPanel, PanelID: "p983",
+			Text: `<ws:view><p>one</p><p>two</p><p>three</p><p>old</p></ws:view>`,
+		}
+		codeViewNew := Entry{
+			ID: "e78", Kind: EntryPanel, PanelID: "p983",
+			Text: `<ws:view><p>one</p><p>two</p><p>three</p><p>Use <code>&lt;ws:view&gt;</code> and <code>&lt;script&gt;</code> then keep reading.</p></ws:view>`,
+		}
+		cvSum, cvOK := SummarizePanelRevision(codeViewOld, codeViewNew)
+		if !cvOK || len(cvSum.Blocks) != 1 {
+			t.Fatalf("ws:view code summary failed: %+v ok=%v", cvSum, cvOK)
+		}
+		if got := cvSum.Blocks[0].Markdown; got != "Use `<ws:view>` and `<script>` then keep reading." {
+			t.Errorf("ws:view code summary = %q", got)
+		}
+
+		artCodeOld := Entry{
+			ID: "e79", Kind: EntryPanel, PanelID: "p984",
+			Text: `<ws:view><v:article title="Code"><p>one</p><p>two</p><p>three</p><p>old</p></v:article></ws:view>`,
+		}
+		artCodeNew := Entry{
+			ID: "e80", Kind: EntryPanel, PanelID: "p984",
+			Text: `<ws:view><v:article title="Code"><p>one</p><p>two</p><p>three</p>` + "\n\n" +
+				"Inline `<ws:view>` and `<script>` trailing text.\n\n</v:article></ws:view>",
+		}
+		acSum, acOK := SummarizePanelRevision(artCodeOld, artCodeNew)
+		if !acOK || len(acSum.Blocks) != 1 {
+			t.Fatalf("ws:view v:article code summary failed: %+v ok=%v", acSum, acOK)
+		}
+		if got := acSum.Blocks[0].Markdown; got != "Inline `<ws:view>` and `<script>` trailing text." {
+			t.Errorf("ws:view v:article code summary = %q", got)
+		}
+
+		// Fenced code block first non-empty line is wrapped with codeSpanFence.
+		fcbCur := Entry{
+			ID: "e81", Kind: EntryPanel, PanelID: "p980",
+			Text: baseProse.Text + "\n\n```html\n\n<script>alert(1)</script>\n<p>second line</p>\n```\n",
+		}
+		fcbSum, fcbOK := SummarizePanelRevision(baseProse, fcbCur)
+		if !fcbOK || len(fcbSum.Blocks) != 1 {
+			t.Fatalf("fenced code block summary failed: %+v ok=%v", fcbSum, fcbOK)
+		}
+		if got := fcbSum.Blocks[0].Markdown; got != "`<script>alert(1)</script>`" {
+			t.Errorf("fenced code block summary = %q, want %q", got, "`<script>alert(1)</script>`")
+		}
+	})
+
+	t.Run("diffWSViewPreservingWSTags aligns wrapper ws tags and sibling spans", func(t *testing.T) {
+		oldRaw := `<ws:view><p>one</p><p>two</p><p>three</p><v:row><ws:wref p="1"/><ws:act name="focus" label="Go"/><span>alpha</span></v:row></ws:view>`
+		curSpanRaw := strings.Replace(oldRaw, "<span>alpha</span>", "<span>beta</span>", 1)
+		vd, _, curTree := diffWSViewPreservingWSTags(oldRaw, curSpanRaw)
+		if vd == nil || curTree == nil {
+			t.Fatal("expected diffWSViewPreservingWSTags result")
+		}
+		if curTree.nodes["v:row[0]/ws:wref[0]"] == nil || curTree.nodes["v:row[0]/ws:act[0]"] == nil || curTree.nodes["v:row[0]/span[0]"] == nil {
+			t.Fatalf("expected unshifted ws:wref[0], ws:act[0], and span[0] locators in %+v", curTree.locs)
+		}
+		for _, item := range vd.Items {
+			if item.Kind == MarkNew || item.Kind == MarkMod {
+				if curTree.nodes[item.Locator] == nil {
+					t.Fatalf("diff locator %q missing from curTree.nodes", item.Locator)
+				}
+			}
+		}
+
+		sumSpan, ok := SummarizePanelRevision(
+			Entry{ID: "e90", Kind: EntryPanel, PanelID: "p990", Text: oldRaw},
+			Entry{ID: "e91", Kind: EntryPanel, PanelID: "p990", Text: curSpanRaw},
+		)
+		if !ok || len(sumSpan.Blocks) != 1 || !strings.Contains(sumSpan.Blocks[0].Markdown, "beta") {
+			t.Fatalf("sibling span edit summary = %+v ok=%v", sumSpan, ok)
+		}
+
+		curTagRaw := strings.Replace(oldRaw, `<ws:wref p="1"/>`, `<ws:wref p="2"/>`, 1)
+		sumTag, ok := SummarizePanelRevision(
+			Entry{ID: "e90", Kind: EntryPanel, PanelID: "p990", Text: oldRaw},
+			Entry{ID: "e92", Kind: EntryPanel, PanelID: "p990", Text: curTagRaw},
+		)
+		if !ok || len(sumTag.Blocks) != 1 || !strings.Contains(sumTag.Blocks[0].Markdown, `<ws:wref p="2"/>`) || !strings.Contains(sumTag.Blocks[0].Markdown, "alpha") {
+			t.Fatalf("wrapper ws:wref edit summary = %+v ok=%v", sumTag, ok)
+		}
 	})
 }
 

@@ -269,7 +269,7 @@ func whiteboardPanelRevisionPreview(effect wswhiteboard.Effect, prior wswhiteboa
 			kb.WriteString(html.EscapeString(wsi18n.Plural(lang, "entry.whiteboard.preview.other_changes", summary.OtherChanges)))
 		}
 		kb.WriteString("</p>")
-		kickerHTML = kb.String()
+		kickerHTML = string(sanitizePreviewHTML(kb.String()))
 	}
 
 	isSingleBullet := func(s string) bool {

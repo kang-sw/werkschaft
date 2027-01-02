@@ -121,8 +121,9 @@ func (r projectedPanelPriorResolver) LookupMeta(reqs []wswhiteboard.PanelPriorRe
 // resolvedPanelPriors keeps batched lightweight metadata for cache-key checks
 // while deferring full prior body text lookups to cache-miss renders.
 type resolvedPanelPriors struct {
-	meta map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
-	full PanelPriorResolver
+	meta  map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+	full  PanelPriorResolver
+	batch *struct{}
 }
 
 func (r resolvedPanelPriors) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {

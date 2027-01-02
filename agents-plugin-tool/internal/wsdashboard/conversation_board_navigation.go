@@ -136,8 +136,9 @@ func attributeBoardNavigation(cv *ConversationView, targets BoardTargetResolver,
 		if len(reqs) > 0 {
 			if mr, ok := pages[0].PanelPriors.(panelPriorMetaResolver); ok {
 				priors = resolvedPanelPriors{
-					meta: mr.LookupMeta(reqs),
-					full: pages[0].PanelPriors,
+					meta:  mr.LookupMeta(reqs),
+					full:  pages[0].PanelPriors,
+					batch: new(struct{}),
 				}
 			} else {
 				priors = PanelPriorMap(pages[0].PanelPriors.Lookup(reqs))

@@ -525,10 +525,66 @@ func TestSemanticPreviewReferencesActionsAndTechnicalProse(t *testing.T) {
 			t.Errorf("technical prose corrupted; missing %q in %s", want, proseGot)
 		}
 	}
+
+	// <ws:view><v:article> with <ws:wref>, <ws:act>, and escaped \<ws:wref/>.
+	artPrior := `<ws:view><v:article title="Guide"><p>alpha</p><p>beta</p><p>gamma</p><p>delta</p></v:article></ws:view>`
+	artCur := `<ws:view><v:article title="Guide"><p>alpha</p><p>beta</p><p>gamma</p>` + "\n\n" +
+		`Check <ws:wref p="42"/> and <ws:act name="focus" label="Focus item"/> plus \<ws:wref p="44"/>.` + "\n\n" +
+		`</v:article></ws:view>`
+	artEffect := wswhiteboard.Effect{Kind: "panel", Topic: "plan", EntryID: "e4", PanelID: "p2", Field: "payload", After: artCur}
+	artRev := wswhiteboard.PanelPriorRevision{EntryID: "e1", Text: artPrior, HasPrior: true}
+	artGot := string(whiteboardPanelRevisionPreview(artEffect, artRev, "en", lookup))
+	for _, want := range []string{`<a class="wbref"`, `data-wb-nav="p42"`, `Focus item`, `&lt;ws:wref p=&#34;44&#34;/&gt;`} {
+		if !strings.Contains(artGot, want) {
+			t.Errorf("ws:view v:article missing %q in %s", want, artGot)
+		}
+	}
+	for _, bad := range []string{"wbref-missing", "wbact-label", `data-wb-nav="p44"`} {
+		if strings.Contains(artGot, bad) {
+			t.Errorf("ws:view v:article emitted dead tag %q in %s", bad, artGot)
+		}
+	}
+
+	// Direct <code> and <v:article> inline code containing <ws:view> and <script> with trailing text.
+	directPrior := `<ws:view><p>alpha</p><p>beta</p><p>gamma</p><p>delta</p></ws:view>`
+	directCur := `<ws:view><p>alpha</p><p>beta</p><p>gamma</p><p>Tags <code>&lt;ws:view&gt;</code> and <code>&lt;script&gt;</code> keep trailing text.</p></ws:view>`
+	directGot := string(whiteboardPanelRevisionPreview(
+		wswhiteboard.Effect{Kind: "panel", Topic: "plan", EntryID: "e5", PanelID: "p3", Field: "payload", After: directCur},
+		wswhiteboard.PanelPriorRevision{EntryID: "e1", Text: directPrior, HasPrior: true},
+		"en",
+	))
+	for _, want := range []string{`<code>&lt;ws:view&gt;</code>`, `<code>&lt;script&gt;</code>`, "keep trailing text."} {
+		if !strings.Contains(directGot, want) {
+			t.Errorf("direct ws:view code missing %q in %s", want, directGot)
+		}
+	}
+	if strings.Contains(directGot, "[Inline HTML content]") {
+		t.Errorf("direct ws:view code degraded to placeholder: %s", directGot)
+	}
+
+	artCodePrior := `<ws:view><v:article title="Code"><p>alpha</p><p>beta</p><p>gamma</p><p>delta</p></v:article></ws:view>`
+	artCodeCur := `<ws:view><v:article title="Code"><p>alpha</p><p>beta</p><p>gamma</p>` + "\n\n" +
+		"Tags `<ws:view>` and `<script>` keep trailing text.\n\n</v:article></ws:view>"
+	artCodeGot := string(whiteboardPanelRevisionPreview(
+		wswhiteboard.Effect{Kind: "panel", Topic: "plan", EntryID: "e6", PanelID: "p4", Field: "payload", After: artCodeCur},
+		wswhiteboard.PanelPriorRevision{EntryID: "e1", Text: artCodePrior, HasPrior: true},
+		"en",
+	))
+	for _, want := range []string{`<code>&lt;ws:view&gt;</code>`, `<code>&lt;script&gt;</code>`, "keep trailing text."} {
+		if !strings.Contains(artCodeGot, want) {
+			t.Errorf("ws:view v:article code missing %q in %s", want, artCodeGot)
+		}
+	}
+	if strings.Contains(artCodeGot, "[Inline HTML content]") {
+		t.Errorf("ws:view v:article code degraded to placeholder: %s", artCodeGot)
+	}
 }
 
 func TestEntryCacheHitWithLargePriorBodiesDoesZeroSQLQueries(t *testing.T) {
-	largePrior := "## Doc\n\n" + strings.Repeat("x", 900<<10) + "\n\n### Tail\n\n- old\n- keep\n"
+	// Keep the edited section ahead of the large padding paragraph so wslive's
+	// 64 KiB ring-effect cap preserves the partial edit while BoardDB stores
+	// >2 MiB of prior body text across the three panels.
+	largePrior := "## Doc\n\nalpha\n\nbeta\n\ngamma\n\ndelta\n\n### Tail\n\n- old\n- keep\n\n" + strings.Repeat("x", 900<<10) + "\n"
 	cur1 := strings.Replace(largePrior, "- old", "- new1", 1)
 	cur2 := strings.Replace(largePrior, "- old", "- new2", 1)
 	cur3 := strings.Replace(largePrior, "- old", "- new3", 1)
@@ -579,11 +635,21 @@ func TestEntryCacheHitWithLargePriorBodiesDoesZeroSQLQueries(t *testing.T) {
 		ringRecord(3, semanticPanelEffect("plan", "e6", "p3", "three", cur3)),
 	}
 	cache := newEntryCache()
-	if _, err := renderSessionRegions(historyView(ring, "", page, sessionLookup{}), cache); err != nil {
+	set1, err := renderSessionRegions(historyView(ring, "", page, sessionLookup{}), cache)
+	if err != nil {
 		t.Fatal(err)
 	}
 	metaBefore := metaQueries.Load()
 	bodyBefore := bodyQueries.Load()
+	if metaBefore == 0 {
+		t.Fatalf("expected meta queries on cold load, got %d", metaBefore)
+	}
+	if bodyBefore != 1 {
+		t.Fatalf("expected 1 batched body query for 3 cold entries with >2MiB total prior bodies, got %d", bodyBefore)
+	}
+	if !strings.Contains(string(set1[regionEntries].HTML), "wbupdate-preview-kicker") {
+		t.Fatalf("expected Option 1 semantic preview kicker on cold load: %s", string(set1[regionEntries].HTML))
+	}
 	if _, err := renderSessionRegions(historyView(ring, "", page, sessionLookup{}), cache); err != nil {
 		t.Fatal(err)
 	}
@@ -591,6 +657,57 @@ func TestEntryCacheHitWithLargePriorBodiesDoesZeroSQLQueries(t *testing.T) {
 		t.Fatalf("cache-hit SSE tick with >2MiB bodies issued SQL queries: meta %d->%d body %d->%d",
 			metaBefore, metaQueries.Load(), bodyBefore, bodyQueries.Load())
 	}
+
+	// Single entry whose own prior body exceeds 2 MiB must also execute at most
+	// 1 panel-prior-body-lookup even though dashboard.tmpl calls .WhiteboardCard twice.
+	t.Run("single >2MiB prior body reads once", func(t *testing.T) {
+		hugePrior := "## Huge\n\nalpha\n\nbeta\n\ngamma\n\ndelta\n\n### Tail\n\n- before\n- keep\n\n" + strings.Repeat("y", (2<<20)+(64<<10)) + "\n"
+		hugeCur := strings.Replace(hugePrior, "- before", "- after", 1)
+		hState := wswhiteboard.State{
+			Seq: 2, LoadedAt: at, PanelCounter: 1, EntrySeq: 2,
+			Labels: map[string]string{"plan": "Plan"},
+			Topics: []wswhiteboard.TopicDoc{{
+				Name: "plan",
+				Entries: []wswhiteboard.Entry{
+					{ID: "e1", Kind: wswhiteboard.EntryPanel, PanelID: "p1", Seq: 1, At: at, Text: hugePrior},
+					{ID: "e2", Kind: wswhiteboard.EntryPanel, PanelID: "p1", Seq: 2, At: at, Text: hugeCur},
+				},
+			}},
+		}
+		hDir := t.TempDir()
+		hDB, err := wswhiteboard.CreateBoardDB(hDir, &hState, wswhiteboard.BoardDBOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var hBodyQueries atomic.Int64
+		hDB, err = wswhiteboard.OpenBoardDB(hDir, nil, wswhiteboard.BoardDBOptions{
+			Observe: func(stage string) {
+				if stage == "panel-prior-body-lookup" {
+					hBodyQueries.Add(1)
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = hDB.Close() }()
+		hProj, _, _ := hDB.DisplayProjection()
+		hPage := PageContent{PanelPriors: ProjectedPanelPriors(hProj)}
+		hRing := []wslive.RingRecord{ringRecord(1, semanticPanelEffect("plan", "e2", "p1", "huge", hugeCur))}
+		set, err := renderSessionRegions(historyView(hRing, "", hPage, sessionLookup{}), newEntryCache())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hBodyQueries.Load(); got != 1 {
+			t.Fatalf("single >2MiB entry issued %d body queries, want 1", got)
+		}
+		if !strings.Contains(string(set[regionEntries].HTML), "wbupdate-preview-kicker") {
+			t.Fatalf("expected Option 1 semantic preview kicker for single >2MiB entry")
+		}
+	})
 }
 
 type stubHistoryPageSource struct {
