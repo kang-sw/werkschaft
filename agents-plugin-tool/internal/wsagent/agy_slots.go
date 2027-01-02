@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsprivfile"
 )
 
 // agyFileTokenStorageEnv makes agy keep its OAuth token in a file under its
@@ -44,9 +45,10 @@ func agySeedEphemeralSlotAuth(spec StartSpec) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("agy backend: create ephemeral auth directory: %w", err)
 	}
-	// Exclusive creation prevents following an existing destination symlink or
-	// accidentally overwriting the persistent token if given the slot directory.
-	out, err := os.OpenFile(filepath.Join(dir, "antigravity-oauth-token"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// Exclusive creation with an owner-only DACL at creation time prevents
+	// following an existing destination symlink, overwriting the persistent
+	// token if given the slot directory, or exposing an inherited Windows DACL.
+	out, err := wsprivfile.CreateExclusive(filepath.Join(dir, "antigravity-oauth-token"))
 	if err != nil {
 		return fmt.Errorf("agy backend: create ephemeral account token: %w", err)
 	}

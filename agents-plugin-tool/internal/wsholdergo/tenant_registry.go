@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/regexcache"
 )
 
 const (
@@ -118,7 +119,7 @@ func validateShardLaunchRing(o ShardLaunchOptions) (int, error) {
 		return 0, bad("ring_ceiling_bytes must be 0..1073741824")
 	}
 	if o.RingSkip != "" {
-		if _, err := regexp.Compile("^(?:" + o.RingSkip + ")"); err != nil {
+		if _, err := regexcache.Compile("^(?:" + o.RingSkip + ")"); err != nil {
 			return 0, bad("invalid ring_skip pattern")
 		}
 	}

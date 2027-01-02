@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "Anteprima ReviewRules",
   "js.settings.review_rules.preview_empty": "(nessuno slot review.rules.* attivo; tutti gli slot sono nascosti)",
   "js.settings.review_rules.reset_help": "Rimuovi il valore di questo livello per mostrare il ripiego. Gli slot integrati tornano al testo predefinito.",
-  "js.settings.review_rules.title": "Regole di instradamento revisione"
+  "js.settings.review_rules.title": "Regole di instradamento revisione",
+  "js.tab.board": "Lavagna",
+  "js.wb.closed.showmore": "mostra altri argomenti chiusi ({0})",
+  "js.imgtag.title": "immagine allegata #{0}",
+  "js.wb.stream.older": "Carica precedenti"
 }

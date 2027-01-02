@@ -232,15 +232,18 @@ func (st Store) launch(opts LaunchOptions, bash *bashGuard) (Response, error) {
 		return Response{}, err
 	}
 	stdoutPath, stderrPath, combinedPath := filepath.Join(dir, "stdout"), filepath.Join(dir, "stderr"), filepath.Join(dir, "combined")
+	// resource-close:allow closed on every pre-start error path and handed to goroutine st.finalize
 	stdout, err := os.OpenFile(stdoutPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		return Response{}, err
 	}
+	// resource-close:allow closed on every pre-start error path and handed to goroutine st.finalize
 	stderr, err := os.OpenFile(stderrPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		_ = stdout.Close()
 		return Response{}, err
 	}
+	// resource-close:allow closed on every pre-start error path and handed to goroutine st.finalize
 	combined, err := os.OpenFile(combinedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		_ = stdout.Close()

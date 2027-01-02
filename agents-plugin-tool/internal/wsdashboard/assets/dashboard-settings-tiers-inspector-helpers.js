@@ -344,12 +344,19 @@
     const msg = el("p", "tr-row-msg");
     msg.setAttribute("role", "status");
     let controls = null;
+    const INVALID_SLOT_FIELD_KEYS = {
+      invalid_harness: "js.settings.tier_routing.harness",
+      invalid_model: "js.settings.tier_routing.model",
+      invalid_effort: "js.settings.tier_routing.effort"
+    };
     function sync() {
-      const why = pins.slotError(slot), invalid = why.indexOf("invalid_") === 0;
+      const why = pins.slotError(slot);
+      const invalidFieldKey = Object.prototype.hasOwnProperty.call(INVALID_SLOT_FIELD_KEYS, why) ? INVALID_SLOT_FIELD_KEYS[why] : "";
+      const invalid = Boolean(invalidFieldKey);
       msg.hidden = !why;
       msg.classList.toggle("bad", invalid);
       msg.textContent = !why ? ""
-        : invalid ? say("js.settings.tier_routing.insp.concrete.invalid", "{0}: this value cannot be used.", tr("js.settings.tier_routing." + why.slice("invalid_".length)))
+        : invalid ? say("js.settings.tier_routing.insp.concrete.invalid", "{0}: this value cannot be used.", tr(invalidFieldKey))
         : tr(why === "missing_harness" ? "js.settings.tier_routing.modal.harness_required" : "js.settings.tier_routing.bundle.model_required") + " " + say("js.settings.tier_routing.insp.concrete.not_applied", "Not applied until complete.");
       [["harness", controls.harnessSel], ["model", controls.modelInput], ["effort", controls.effortSel]].forEach(function (pair) {
         if (why === "invalid_" + pair[0]) pair[1].setAttribute("aria-invalid", "true");

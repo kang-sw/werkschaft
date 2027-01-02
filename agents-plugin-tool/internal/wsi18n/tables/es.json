@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "Vista previa de ReviewRules",
   "js.settings.review_rules.preview_empty": "(sin ranuras review.rules.* activas; todas las ranuras están ocultas)",
   "js.settings.review_rules.reset_help": "Quita el valor de esta capa para revelar el respaldo. Las ranuras integradas vuelven a su texto predeterminado.",
-  "js.settings.review_rules.title": "Reglas de enrutamiento de revisión"
+  "js.settings.review_rules.title": "Reglas de enrutamiento de revisión",
+  "js.tab.board": "Pizarra",
+  "js.wb.closed.showmore": "mostrar más temas cerrados ({0})",
+  "js.imgtag.title": "imagen adjunta #{0}",
+  "js.wb.stream.older": "Cargar anteriores"
 }

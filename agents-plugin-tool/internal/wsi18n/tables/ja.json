@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "ReviewRules プレビュー",
   "js.settings.review_rules.preview_empty": "(有効な review.rules.* スロットはありません。すべて非表示です)",
   "js.settings.review_rules.reset_help": "このレイヤーの値を削除して下位レイヤーの値を表示します。組み込みスロットは既定テキストに戻ります。",
-  "js.settings.review_rules.title": "レビュールーティング規則"
+  "js.settings.review_rules.title": "レビュールーティング規則",
+  "js.tab.board": "ボード",
+  "js.wb.closed.showmore": "クローズ済みトピックをさらに表示 ({0})",
+  "js.imgtag.title": "添付画像 #{0}",
+  "js.wb.stream.older": "さらに前を表示"
 }

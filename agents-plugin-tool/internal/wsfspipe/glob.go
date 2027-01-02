@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"mvdan.cc/sh/v3/pattern"
 )
 
@@ -66,7 +67,7 @@ func globField(ctx context.Context, vfs VFS, pat, literal string) ([]string, err
 			if err != nil {
 				return nil, errors.New("invalid pipeline glob")
 			}
-			matcher, err = regexp.Compile(expr)
+			matcher, err = regexcache.Compile(expr)
 			if err != nil {
 				return nil, errors.New("invalid pipeline glob")
 			}

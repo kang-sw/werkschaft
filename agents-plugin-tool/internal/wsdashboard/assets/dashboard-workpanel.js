@@ -14,6 +14,12 @@
   var wpNotes = null, wpNotesSeq = 0, wpNotesAt = 0;
   var wpManuals = null, wpManualsSeq = 0, wpManualsBusy = false;
   var WP_LAYERS = ["worktree", "repo", "clone", "machine"];
+  var WP_LAYER_KEYS = {
+    worktree: "js.notes.worktree",
+    repo: "js.notes.repo",
+    clone: "js.notes.clone",
+    machine: "js.notes.machine"
+  };
   var WP_DOC_ICON = ["M3 2.5h6.4L13 6.1v7.4H3z", "M9.4 2.5v3.6H13M5.4 8.5h5.2M5.4 10.9h3.6"];
 
   function wpEl(sel) { return wproot ? wproot.querySelector(sel) : null; }
@@ -187,7 +193,7 @@
       wpNotesRender();
     });
   }
-  function wpLayerName(ly) { return WP_LAYERS.indexOf(ly) >= 0 ? wsT("js.notes." + ly) : ly; }
+  function wpLayerName(ly) { return Object.prototype.hasOwnProperty.call(WP_LAYER_KEYS, ly) ? wsT(WP_LAYER_KEYS[ly]) : ly; }
   // wpNotesRender draws the notes through the search, the muted toggle, and
   // the layer chip; the chips count what the search and the toggle keep.
   function wpNotesRender() {

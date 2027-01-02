@@ -31,7 +31,16 @@
     // The focus report carries the session this stage shows and the pack it
     // renders; when no VRM pack is active, empty pack is reported.
     function reportFocus() { C.focus?.show(S.activeRid, S.model?.id || ""); }
-    function notice(key) { window.WsToast?.show(wsT("js.companion." + key), { kind: "notice" }); }
+    const NOTICE_KEYS = {
+      pack_failed: "js.companion.pack_failed",
+      reload_denied: "js.companion.reload_denied",
+      reload_failed: "js.companion.reload_failed",
+      settings_failed: "js.companion.settings_failed"
+    };
+    function notice(key) {
+      const resolved = Object.prototype.hasOwnProperty.call(NOTICE_KEYS, key) ? NOTICE_KEYS[key] : key;
+      window.WsToast?.show(wsT(resolved), { kind: "notice" });
+    }
     function isModalDimActive() { return !!(S.root?.hasAttribute?.("data-fdim")); }
 
     const signals = C.stageSignals.create(S, {

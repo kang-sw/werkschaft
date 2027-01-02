@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: d4cf947029b86001
 sage-review-completeness-reviewed: d4cf947029b86001
 promoted: 2027-01-02
+completed: 2027-01-02
 ---
 
 # `devenv` Repo-Layer `review.rules.*` Dogfood Override and 7 High-ROI Static Guards
@@ -136,6 +137,18 @@ Implement all 7 static guards in `agents-plugin-tool/` (Guards 1–5 as Go/Node 
 - Frontend/Node suites: `npm run --prefix agents-plugin-tool/frontend verify` (including Guard 5 positive & negative CSS cases).
 - Script unit tests: Python unit tests (e.g. `unittest`) for `select-affected-tests.py` (direct importer expansion + `--run` dry/command behavior) and `check-release-compat-diff.py` (DDL/manifest/MCP diff detection, commit/ticket `T0`–`T4` reviewed vs. unreviewed classification, default advisory `exit 0` vs. `--fail-on-unreviewed` and `--fail-on-hit` non-zero exit codes per `(11081)=a`, and missing-`.git` graceful skip).
 
+### Result (bf92eb2bfe) - 2027-01-02
+
+- **Landed:**
+  - Guard 1 (`1f909a3ca9`): added `internal/wstestutil/regexp_guard_test.go` (blocking AST guard + negative fixtures) and migrated 13 production `regexp.Compile` sites, dynamic `companionStudioRekey` (`internal/wsdashboard/companion_pack_unpack.go`), and package-init helper `newLineScan` (`internal/wscompact/line_scan.go` / `projection.go`) to `internal/regexcache.Compile` or package-level initializers.
+  - Guard 2 (`0ee1915858`): added `internal/wstestutil/resource_close_guard_test.go` covering `*os.File` and `wsalarm.NewWatcher` cleanup/error-path `Close()` coverage with fail-closed unused/reasonless exemption enforcement; 0 real leaks surfaced, 4 reason-documented ownership-transfer markers added.
+  - Guard 3 (`b0cc788524`): added `internal/wstestutil/privfile_guard_test.go` and hardened both unguarded Windows NTFS DACL sites (`internal/wsagent/agy_slots.go` -> `wsprivfile.CreateExclusive`, `internal/wscred/slot_login_agy.go` -> `wscred.RestrictPrivateFile`) with Windows DACL unit tests.
+  - Guard 4 (`026f0a50ed`): extended `internal/wsi18n/keys_test.go` with fail-closed per-site allowlist enforcement and client-key literal validation; fixed 6 non-`js.` literal `wsT(...)` calls across all 11 locale tables and migrated 12/14 dynamic `"js." + ...` builders to static maps/literals (2 server-registry-driven sites bound to verified allowlist entries).
+  - Guard 5 (`3b59b4286a`): added `internal/wsdashboard/testdata/css-z-and-anchor.test.cjs` enforcing monotonic `--z-*` ladder + fallback parity and `overflow-anchor: none` invariants (preserving intentional `auto` containers) and fixed the 2 `var(--z-modal, 200)` -> `70` drifts.
+  - Guards 6–7 (`7ebfc39eb9`, `bf92eb2bfe`): added standalone `agents-plugin-tool/scripts/select-affected-tests.py` and `agents-plugin-tool/scripts/check-release-compat-diff.py` (per-commit `(path, category)` T0–T4 review classification, advisory default `exit 0`, `--fail-on-unreviewed` / `--fail-on-hit`, `.git`-absent graceful skip) with Python `unittest` suites (`test_select_affected_tests.py`, `test_check_release_compat_diff.py`).
+- **Verification:** `gofmt -l` empty; cross-OS `GOOS={darwin,linux,windows}` `go vet` and `go test -c` across all 19 affected packages; all Guards 1–5 + static guards (`TestWindowsTestStaticGuards`, `TestTestwaitRatchet`, `TestJSTestwaitRatchet`, `TestConvRecStaticGuard`, `TestCommonCodeHasNoHarnessNameBranch`, `TestScriptLineStartMetadata`, `TestCSSClassesDoNotCollideAcrossModules`, `TestBrowserTagGuard`, `internal/wsi18n`) green on forward-merged `develop @ a9fafc29d292`; `node frontend/build.mjs --install`, `npm run --prefix frontend verify` (349/349), `python3 scripts/generate-package-assets.py --check`, Python unittests (17/17 OK); `-race -short` on affected packages (`wsl-build` + local).
+- **Review:** Full 4-lens `:large` pre-review over `a9fafc29d292..349742fa5c` (Round 1) + targeted Round 2 `:large` re-review (`correctness`, `test`) over `a9fafc29d292..bf92eb2bfe` after fixing Guard 7 multi-commit review masking — all lenses clean.
+
 ### Phase 2: `.ws-workflow/config.json` Dogfood Override and End-to-End Layered Verification
 
 Exercise Ticket 1's `review.rules.<slot>` machinery directly in `<RepoRoot>/.ws-workflow/config.json` (pending `270102-feat-review-router-small-and-layered-review-rules`) and verify layered inheritance, tombstone masking, and router behavior end-to-end.
@@ -168,3 +181,11 @@ Exercise Ticket 1's `review.rules.<slot>` machinery directly in `<RepoRoot>/.ws-
 
 - Go config/repo integration test confirming `.ws-workflow/config.json` parses cleanly under `wsconfig.Resolver.ListScalars`, `repo` overrides win over `builtin`, `review.rules.lenses` and `ItemSageReviewDesign` inherit from `builtin`, `session` override + `""` tombstone + reset behave identically to spec, `buildPlaybookVars` injects `ReviewRules` exclusively into `review-router`, and partial-sync vs full-checkout missing-file behavior is tested.
 - Full verification sweep across affected Go packages + `npm run --prefix agents-plugin-tool/frontend verify` + script tests, confirming zero regressions and `tickets.verify` clean.
+
+### Result (16afaabc3d) - 2027-01-02
+
+- **Landed:**
+  - Updated `<RepoRoot>/.ws-workflow/config.json` with `devenv`'s lean `review.rules.{default_posture,high_risk,sage,sweep}` repo-scope overrides while preserving `git.commit_provenance: "commit"`, retiring redundant `sage_review_design: "auto"`, and inheriting `review.rules.lenses` and `ItemSageReviewDesign` from `builtin` (`16afaabc3d`).
+  - Added `agents-plugin-tool/internal/mcp/devenv_review_rules_dogfood_test.go` verifying real repo-config resolution, `session` override + `""` tombstone + `reset: true`, `review-router` vs. worker playbook injection boundary, `routed_skip` receipt + `tickets.sage_stamp` `"skipped"` alignment, and partial-sync skip vs. full-checkout fail behavior.
+  - Documented Guards 1–6 in `ai-docs/manuals/testing.md` and Guard 7 in `ai-docs/manuals/release-compatibility.md` (strictly T0 transparent; zero edits under `agents-plugin-wsflow/` and zero changes to existing Compat Ledger rows).
+- **Verification:** `TestDevenvReviewRulesDogfood`, `TestDevenvReviewRulesDogfoodRequireConfigHelper`, and `TestPlaybookRenderGoldenReviewRouterAndBoundary` passed (both non-race and `-race -short`), including after forward-merging `develop @ a9fafc29d292`. Full 4-lens `:large` pre-review passed clean on `a9fafc29d292..bf92eb2bfe`.

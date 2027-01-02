@@ -49,14 +49,14 @@ var (
 
 	// Whole-payload scans: each returns exactly what its ^-anchored regex
 	// above (or protectedTagPattern) returns, but skips to literal candidates.
-	mailBlockScan     = newLineScan(`(?ms)`, `<mail\b([^>]*?)>\n(.*?)\n</mail>`, "<mail")
-	wakeBlockScan     = newLineScan(`(?ms)`, `<wake\b([^>]*?)>\n(.*?)\n</wake>`, "<wake")
-	recentEntryScan   = newLineScan(`(?m)`, `- id=([^\n ]+) from=([^\n ]+) at=([^\n ]+)(?: body-sha=([a-f0-9]{64}))?\n((?:  [^\n]*\n)*)`, "- id=")
-	envelopeScan      = newLineScan(`(?m)`, `(?:\([^\n()]+\) )?mail from ([^\n]+?)(?: \(([^\n()]+)\))?:(?: \[body-sha=([a-f0-9]{64})\])?\n`, "mail from ")
+	mailBlockScan     = newLineScan(regexp.MustCompile(`(?ms)\A(?:<mail\b([^>]*?)>\n(.*?)\n</mail>)`), "<mail")
+	wakeBlockScan     = newLineScan(regexp.MustCompile(`(?ms)\A(?:<wake\b([^>]*?)>\n(.*?)\n</wake>)`), "<wake")
+	recentEntryScan   = newLineScan(regexp.MustCompile(`(?m)\A(?:- id=([^\n ]+) from=([^\n ]+) at=([^\n ]+)(?: body-sha=([a-f0-9]{64}))?\n((?:  [^\n]*\n)*))`), "- id=")
+	envelopeScan      = newLineScan(regexp.MustCompile(`(?m)\A(?:(?:\([^\n()]+\) )?mail from ([^\n]+?)(?: \(([^\n()]+)\))?:(?: \[body-sha=([a-f0-9]{64})\])?\n)`), "mail from ")
 	protectedTagScans = func() []lineScan {
 		var scans []lineScan
 		for _, tag := range protectedTags {
-			scans = append(scans, newLineScan(`(?ms)`, protectedTagPattern(tag), "<"+tag))
+			scans = append(scans, newLineScan(regexp.MustCompile(`(?ms)\A(?:`+protectedTagPattern(tag)+`)`), "<"+tag))
 		}
 		return scans
 	}()

@@ -84,7 +84,7 @@
         var more = finalMore + pending.length;
         tailBtn.setAttribute("data-closed-next", String(from + committed));
         tailBtn.setAttribute("data-closed-more", String(more));
-        if (window.wsT) tailBtn.textContent = window.wsT("wb.closed.showmore", more);
+        if (window.wsT) tailBtn.textContent = window.wsT("js.wb.closed.showmore", more);
       }
       return new Promise(function (resolve, reject) {
         function batch() {

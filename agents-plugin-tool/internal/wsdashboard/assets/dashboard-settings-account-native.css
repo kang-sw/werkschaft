@@ -4,7 +4,7 @@
   --nat-well: color-mix(in srgb, var(--wb-bg) 74%, var(--wb-card));
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal, 200);
+  z-index: var(--z-modal, 70);
   display: grid;
   place-items: center;
   padding: 16px;

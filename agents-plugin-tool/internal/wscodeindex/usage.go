@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/odvcencio/gotreesitter"
 )
@@ -773,7 +774,7 @@ func usageNamePattern(q Query) *regexp.Regexp {
 	if q.CaseInsensitive {
 		expr = "(?i)" + expr
 	}
-	re, err := regexp.Compile(expr)
+	re, err := regexcache.Compile(expr)
 	if err != nil {
 		return nil // fall back to plain line matching
 	}

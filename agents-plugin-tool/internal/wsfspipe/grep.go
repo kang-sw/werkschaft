@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/regexcache"
 )
 
 func init() { registerCoreBuiltin("grep", grepBuiltin) }
@@ -105,7 +107,7 @@ func grepCompile(raw string, extended, fixed, fold, whole, word bool) (*grepMatc
 	if size > 8192 {
 		return nil, grepInstructionLimit
 	}
-	compiled, err := regexp.Compile(pattern)
+	compiled, err := regexcache.Compile(pattern)
 	if err != nil {
 		return nil, errors.New("invalid or unsupported grep expression")
 	}

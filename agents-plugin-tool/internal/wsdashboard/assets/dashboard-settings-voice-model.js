@@ -144,9 +144,9 @@
     var chunkingEl = el("div", "vchunk");
     chunkingEl.dataset.voiceChunking = "1";
 
-    function chunkText(key) {
+    function chunkText(labelKey, descKey) {
       var head = el("div", "vlang-text");
-      head.append(el("b", "", t(key + ".label")), el("span", "", t(key + ".description")));
+      head.append(el("b", "", t(labelKey)), el("span", "", t(descKey)));
       return head;
     }
 
@@ -158,11 +158,11 @@
       sw.dataset.voiceSilenceChunking = "1";
       sw.setAttribute("role", "switch");
       sw.setAttribute("aria-checked", String(on));
-      sw.setAttribute("aria-label", t("js.settings.key." + CHUNK_KEY + ".label"));
+      sw.setAttribute("aria-label", t("js.settings.key.dashboard.voice_silence_chunking.label"));
       sw.disabled = chunk.busy;
       sw.addEventListener("click", function () { saveChunking(!cfg.silenceChunking); });
 
-      var thHead = chunkText("js.settings.key." + THRESHOLD_KEY);
+      var thHead = chunkText("js.settings.key.dashboard.voice_silence_threshold_ms.label", "js.settings.key.dashboard.voice_silence_threshold_ms.description");
       thHead.classList.toggle("off", !on);
       var input = el("input", "vmodal-fin vchunk-in");
       input.type = "number";
@@ -170,14 +170,14 @@
       input.setAttribute("max", String(THRESHOLD_MAX));
       input.setAttribute("step", "50");
       input.dataset.voiceSilenceThreshold = "1";
-      input.setAttribute("aria-label", t("js.settings.key." + THRESHOLD_KEY + ".label"));
+      input.setAttribute("aria-label", t("js.settings.key.dashboard.voice_silence_threshold_ms.label"));
       input.disabled = chunk.busy || !on;
       input.value = chunk.error && chunk.draft !== null ? chunk.draft : String(cfg.silenceThresholdMs);
       input.addEventListener("change", function () { saveThreshold(input.value); });
       var ctl = el("div", "vlang-ctl");
       ctl.append(input, el("span", "vchunk-unit", t("js.settings.unit.ms")));
 
-      chunkingEl.append(chunkText("js.settings.key." + CHUNK_KEY), sw, thHead, ctl);
+      chunkingEl.append(chunkText("js.settings.key.dashboard.voice_silence_chunking.label", "js.settings.key.dashboard.voice_silence_chunking.description"), sw, thHead, ctl);
       if (chunk.error) {
         var err = el("p", "vmodal-err vlang-err vchunk-err", chunk.error);
         err.setAttribute("role", "alert");

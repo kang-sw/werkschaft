@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
@@ -247,7 +248,10 @@ func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite
 // companionStudioRekey renames a clip's top-level key while keeping the
 // remaining authored bytes; the result is revalidated under the new key.
 func companionStudioRekey(data []byte, from, to string) ([]byte, error) {
-	pattern := regexp.MustCompile(`"key"\s*:\s*"` + regexp.QuoteMeta(from) + `"`)
+	pattern, err := regexcache.Compile(`"key"\s*:\s*"` + regexp.QuoteMeta(from) + `"`)
+	if err != nil {
+		return nil, err
+	}
 	loc := pattern.FindIndex(data)
 	if loc == nil {
 		return nil, errors.New("embedded clip has no renamable key")

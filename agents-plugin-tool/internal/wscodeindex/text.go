@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
@@ -347,7 +348,7 @@ func compileText(q Query) (textPattern, error) {
 	if q.CaseInsensitive {
 		expr = "(?i)" + expr
 	}
-	re, err := regexp.Compile(expr)
+	re, err := regexcache.Compile(expr)
 	if err != nil {
 		return textPattern{}, fmt.Errorf("wscodeindex: pattern: %w", err)
 	}

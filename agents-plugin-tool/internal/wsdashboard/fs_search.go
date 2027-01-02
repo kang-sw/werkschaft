@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/regexcache"
 )
 
 // The file browser's two searches, both over the browsing root's file list
@@ -74,7 +76,7 @@ func searchPattern(q string, matchCase, regex bool) (*regexp.Regexp, error) {
 	if !matchCase {
 		q = "(?i)" + q
 	}
-	return regexp.Compile(q)
+	return regexcache.Compile(q)
 }
 
 // firstRunes and lastRunes cut s to at most n runes, marking the cut.

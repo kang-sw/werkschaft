@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "Prévia de ReviewRules",
   "js.settings.review_rules.preview_empty": "(nenhum slot review.rules.* ativo; todos os slots ocultos)",
   "js.settings.review_rules.reset_help": "Remova o valor desta camada para revelar o fallback. Slots integrados retornam ao texto padrão.",
-  "js.settings.review_rules.title": "Regras de roteamento de revisão"
+  "js.settings.review_rules.title": "Regras de roteamento de revisão",
+  "js.tab.board": "Quadro",
+  "js.wb.closed.showmore": "mostrar mais tópicos fechados ({0})",
+  "js.imgtag.title": "imagem anexada #{0}",
+  "js.wb.stream.older": "Carregar anteriores"
 }

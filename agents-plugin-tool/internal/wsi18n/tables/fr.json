@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "Aperçu de ReviewRules",
   "js.settings.review_rules.preview_empty": "(aucun emplacement review.rules.* actif ; tous sont masqués)",
   "js.settings.review_rules.reset_help": "Supprimez la valeur de cette couche pour révéler la valeur de repli. Les emplacements intégrés reviennent à leur texte par défaut.",
-  "js.settings.review_rules.title": "Règles de routage de revue"
+  "js.settings.review_rules.title": "Règles de routage de revue",
+  "js.tab.board": "Tableau",
+  "js.wb.closed.showmore": "afficher plus de sujets clos ({0})",
+  "js.imgtag.title": "image jointe n°{0}",
+  "js.wb.stream.older": "Charger plus ancien"
 }
