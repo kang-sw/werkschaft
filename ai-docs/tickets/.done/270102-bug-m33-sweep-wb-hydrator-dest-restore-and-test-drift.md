@@ -8,6 +8,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: a4ae8883afc829f2
 promoted: 2027-01-02
+completed: 2027-01-03
 ---
 
 # Fix M33 Sweep Whiteboard Production Regressions (C4, C6, C8) and Test Fixture Drift (C2, C3, C5, C7)
@@ -122,3 +123,26 @@ All of the following must pass before closing (Go commands run from `agents-plug
 4. `(cd agents-plugin-tool && go test -count=1 ./internal/wstestutil -run '^TestWindowsTestStaticGuards$')`.
 5. `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
 6. `gofmt -l` clean on all modified `.go` files.
+
+### Result (c60d7a3f) - 2027-01-03
+
+- **Landed (code range `373d5216d1ef08790144a87b8a6f83984e2a3ab4..c60d7a3f36cf7722bb8fc572db5bbe8e11ae864d`, 16 files, +352/-24, T0 transparent):**
+  - **C2 (`frontend/src/board-json/patch-history.ts`, `patch.test.ts`, `testdata/board-json.browser.cjs`):** `fallbackLabelFold` scans `foldMemberElements` forward/backward for valid timestamped members so trailing undated `ask:` siblings (`sibling_item_status`) retain `data-from-at`/`data-to-at`/`title`; aligned `board-json.browser.cjs` `TRANSLATIONS`/`wsT` with the settled 4-key `js.wb.fold.*` i18n contract (`{0}`/`{1}` interpolation) and added undated-sibling regression test.
+  - **C4 (`assets/dashboard-board-virtual.js`, `assets/overview-cards.js`, `assets/dashboard-board-mount.js`, `board_hold_pill_browser_test.go`, `testdata/board-stub.test.cjs`, `testdata/overview-preview-shape.test.cjs`):** `virtualCollapse` pre-validates collapsible content before calling `wbLatestLog.cancel` and `unmountFrames` (preserving `4633d1eecd` `frameUnband`/`boardLandingRetire` on real collapses while preventing stranded placeholders on aborted collapses); `overview-cards.js` clears stale `data-wbcv` and invokes `onRestorePreview(node)` (`bandBoard(node)`) on Overview preview restoration (`onRestorePreview` placed before `onPreview` in `dashboard-board-mount.js` to preserve `wbupdate-virtualstore-perf.test.cjs`); hardened `scenario == "latest"` fixture (`<wb:log>`) without clearing `Entries`.
+  - **C6 (`assets/dashboard-board-gesture-frame.js`, `testdata/board-scroll-controller.test.cjs`):** Retired stale `dest`/`echo`/`glideTail` on the `SCROLLED` final `else` branch (line 29), while preserving unsignalled `GEOMETRY` `dest` ownership per settled contract `board-scroll-ownership.test.cjs:325`; added unit regression test.
+  - **C8 (`internal/mcp/testdata/history-waterfall.browser.cjs`, `internal/wswhiteboard/history_range_click.test.cjs`):** Kept `stream-range-read.js` unchanged in the net diff because `frontend-history-bounded.test.js:275` explicitly pins eager-fold (`stub:false`) member units during `missingRange` restore; updated `history-waterfall.browser.cjs` to validate the single bounded restore page (`[50, 200]`) under `automatic(neighborPages, 'restore')` after `/__update` legacy `Body` import shrinks `long-a`'s tail, plus added remount capture/restore coverage in `history_range_click.test.cjs`.
+  - **C3/C5/C7 (`topic_range_browser_test.go`, `testdata/topic-range-fold.browser.cjs`, `topicnote_chip_test.go`):** Aligned `TestTopicRangeFoldBrowser` (`retry`/`jump`/`restore`/`budget`) with Compat Row 164 eager tail (`before=307`, 2 stubs, `data-count=54`) and flushed `wsLayoutScheduler` after `focusTopicNote(...)` in `topicnote_chip_test.go` per Wave #3 Decision `(11058)`.
+- **Modified classic JS asset byte sizes (all `< 40,960 B`):** `dashboard-board-gesture-frame.js` `29,792 B`, `dashboard-board-mount.js` `36,320 B`, `dashboard-board-virtual.js` `35,372 B`, `overview-cards.js` `35,564 B` (`stream-range-read.js` unchanged at `45,350 B`).
+- **Uncapped 4-lens `:large` review (`373d5216d1ef08790144a87b8a6f83984e2a3ab4..c60d7a3f36cf7722bb8fc572db5bbe8e11ae864d`, `pre_review: full`):** All 4 lenses clean (`0 Critical`, `0 Important`, `0 escalations`, receipts recorded; 6 Minor observations deferred per lead go-ahead).
+- **Verification on exact `code_head` `c60d7a3f36cf` (0 skips, 0 PII, `gofmt`/`go vet` clean):**
+  - Boundary #1 (targeted M33 browser/VM + golden parity): `TestBoardHoldPillBrowser` (38.75s, 9/9 matrix), `TestBoardLatestFooterBrowser` (7.45s, 6 JSON deltas), `TestBoardJSONPatcherBrowser` (0.49s), `TestBoardJSONGoldenParity` (0.06s), `TestTopicRangeFoldBrowser` (4.97s, 4/4), `TestComposerShowsTopicNoteChips` (0.28s), `TestComposerHashPSuffixTopicStaysSeparateFromPanel` (0.28s), `TestDashboardHistoryWaterfallBrowser` (30.26s, waterfall ok) — all PASS.
+  - Boundary #1 (`4633d1eecd` memory-retention invariant in `TestCompositeAccumulationBudgetBrowser`, 878.28s, `identity.head=c60d7a3f36cf`): all retention checks PASS (`optedOut` cycle 0->1->2 unexplained growth `16642->16642->16655` [+13 <= 650], `optedIn` `16567->16567->16580` [+13 <= 650], `revisit 1..3` flat `14433`, `revisit 2` detached body DOM `{ledger:0, bodies:0}`, `detachedFrames=0`, `detachedBodies=0`, `stillConnected=0`, `Documents=6/6`, `Frames=4`).
+  - Boundary #2–#6: `npm run --prefix agents-plugin-tool/frontend verify` PASS (typecheck, vitest, 5,917 wsdashboard + 350 wswhiteboard Node tests including all new C4/C6/C8/overview/perf/loaf-phase4-assets suites, `TestFrontendSourceContract`, `TestJSTestwaitRatchet`), `TestWindowsTestStaticGuards` & `TestTestwaitRatchet` PASS, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` PASS, `go vet -tags browser` PASS, `gofmt -l` clean.
+- **Out-of-scope pre-existing follow-up observations (approved by lead for closure):**
+  - `TestCompositeAccumulationBudgetBrowser` exited 1 with 27 pre-existing upstream ceiling breaches: post-Wave-#2 Row-164 baseline drift (`unexplainedNodes` `16642`/`16567`/`14433 > 12200` and `boardCache` `960942`/`961554 > 950000` vs 2026-12-16 calibration before `f96b5c43b282`), untouched sticky resize (`inset:62, top:59`), pre-existing `#bcol` pure-scroll forced layouts (`stream-navigation history height: 1`, `dashboard-board-gesture-frame.js: 1`; our line-29 edit has zero DOM/layout reads), and untouched `optedIn` `missing issuing gap` (`cursor:64, limit:200, pressure:true`).
+  - `TestBoardOverviewShortcutBrowser` timed out identically on base `373d5216d1ef08790144a87b8a6f83984e2a3ab4` (`overview-shortcut.browser.cjs:60`).
+
+
+## Resolution (2027-01-03)
+
+Repaired M33 whiteboard production regressions (C2/C4/C6) and aligned test fixtures (C2/C3/C5/C7/C8) with settled Wave #2/#3 contracts on c60d7a3f36cf; passed uncapped 4-lens :large review and Verification Boundary #1-#6 (with lead-approved pre-existing TestCompositeAccumulationBudgetBrowser and TestBoardOverviewShortcutBrowser follow-ups documented).
