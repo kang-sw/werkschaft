@@ -59,7 +59,7 @@
   function setPanelOpen(p, open) {
     if (!p) return;
     open = !!open;
-    if (p.tagName === 'DETAILS') { if (p.open !== open) p.open = open; return; }
+    if (p.tagName === 'DETAILS') { if (p.open !== open) { p._wbProgToggle = { open: open }; p.open = open; } return; }
     var body = p.querySelector(':scope > .entry-body');
     if (!body || p.hasAttribute('data-open') === open) return;
     p.toggleAttribute('data-open', open);
@@ -305,12 +305,17 @@
     // the pool fits the cap: a mounted drop is evicted, a token drop is not
     // restored. Visible items end a walk; protected rows stay and count.
     var count = seq.length, limit = opt.force ? 0 : cap, i = 0, j = seq.length - 1, a = null, b = null, upDone = false, downDone = false;
+    var visibleOpen = !rec.skipped && !document.hidden && !(topic && topic.hasAttribute('data-wb-offwindow'));
     var evict = [], dropped = new Map(), restore = new Map();
     function edge(up) {
       while (up ? !upDone && (i < j || i === j && !b) : !downDone && (j > i || i === j && !a)) {
         var e = seq[up ? i : j];
         if (e.node && e.top === undefined) { var r = e.node.getBoundingClientRect(); e.top = r.top; e.bottom = r.bottom; }
         if (!rec.skipped && !opt.offscreenTopic && (up ? e.bottom > view.top : e.top < view.bottom)) { if (up) upDone = true; else downDone = true; return null; }
+        if (e.node && visibleOpen && view && view.bottom > view.top && e.bottom > e.top && e.bottom > view.top && e.top < view.bottom &&
+            ((e.node.matches && e.node.matches('.entry-panel[data-open]')) || (e.node.querySelector && e.node.querySelector('.entry-panel[data-open]')))) {
+          if (up) i++; else j--; continue;
+        }
         if (e.node && (palette || prot(e.node).length)) { if (up) i++; else j--; continue; }
         e.distance = Math.max(0, view.anchor - e.bottom, e.top - view.anchor);
         return e;

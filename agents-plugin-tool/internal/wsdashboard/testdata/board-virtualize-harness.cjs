@@ -270,6 +270,8 @@ function loadVirtualWorld(nodes = [], ledger = false, extra = {}) {
     Infinity,
     isNaN,
     parseFloat,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
   };
   ctx.window = ctx;
   ctx.wbHistory = {

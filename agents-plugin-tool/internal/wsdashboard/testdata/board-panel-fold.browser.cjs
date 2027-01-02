@@ -25,11 +25,21 @@ const V2 = 'ws.whiteboard.panels.v2', V1 = 'ws.whiteboard.panels', SHUT2 = 'ws.d
       await page.locator(TOPIC).evaluate(el => window.WsBoardAnchor.select(el, { smooth: false }));
       await page.locator(B).waitFor();
       // The history window keeps older rows behind its gap: load them all.
+      // Auto-hydration on reveal/scroll can detach the gap while Playwright
+      // prepares a locator.click(), so click in-page only if still present.
       for (let i = 0; older && await page.locator(TOPIC + ' .history-gap [data-load="up"]').count(); i++) {
         assert(i < 10, 'history gap ends');
         const before = await page.locator(TOPIC + ' .wb-entry').count();
-        await page.locator(TOPIC + ' .history-gap [data-load="up"]').first().click();
-        await page.waitForFunction(([sel, n]) => document.querySelectorAll(sel + ' .wb-entry').length > n &&
+        const clicked = await page.evaluate(sel => {
+          const btn = document.querySelector(sel + ' .history-gap [data-load="up"]');
+          if (!btn) return false;
+          btn.click();
+          return true;
+        }, TOPIC);
+        if (!clicked) break;
+        await page.waitForFunction(([sel, n]) =>
+          (document.querySelectorAll(sel + ' .wb-entry').length > n ||
+            !document.querySelector(sel + ' .history-gap [data-load="up"]')) &&
           !document.querySelector(sel + ' .history-gap[data-loading]'), [TOPIC, before]);
       }
       if (older) await page.locator(A_OLD).waitFor({ state: 'attached' });

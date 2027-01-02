@@ -9,7 +9,9 @@
   // told from real folds, so earlier folds and read marks reset (8291).
   function panelStateKit(win) {
     var doc = win.document || document, html = doc.documentElement;
-    var scope = html && html.getAttribute && (html.getAttribute('data-rid') || html.getAttribute('data-wb-reply'));
+    function currentScope() {
+      return (html && html.getAttribute && (html.getAttribute('data-rid') || html.getAttribute('data-wb-reply'))) || '';
+    }
     function syncExpanded(panel, open) {
       panel.querySelectorAll(':scope > .entry-panel-head, :scope > .entry-panel-tools > .pchev').forEach(function (b) {
         b.setAttribute('aria-expanded', String(!!open));
@@ -97,7 +99,7 @@
         if (p && p.matches && p.matches('.entry-panel')) syncExpanded(p, isPanelOpen(p));
       }, true);
     }
-    if (!scope) { bindHeader(null); return null; }
+    if (!currentScope()) { bindHeader(null); return null; }
     var KEY = 'ws.whiteboard.panels.v2', OLD_KEY = 'ws.whiteboard.panels', CAP = 200, records = new Map(), loaded = new Set(), storage = null;
     try {
       storage = win.localStorage;
@@ -118,11 +120,17 @@
     }
     function info(panel) {
       if (!panel || !panel.classList.contains('entry-panel')) return null;
+      var scope = currentScope();
+      if (!scope) return null;
       var article = panel.closest('.wb-entry[data-panel]');
       if (!article || article.classList.contains('historical')) return null;
       var id = article.getAttribute('data-panel'), entry = article.getAttribute('data-entry');
       if (!/^p[1-9][0-9]*$/.test(id || '') || !/^e[1-9][0-9]*$/.test(entry || '')) return null;
       return { panel: panel, article: article, id: id, entry: entry, key: scope + '/' + id };
+    }
+    function hasRecord(panel) {
+      var i = info(panel);
+      return !!(i && records.has(i.key));
     }
     // An explicit reader fold (open false) or unfold (open true) is the
     // only writer that may create a record.
@@ -191,7 +199,8 @@
     function restoreSnapshot(root, saved) {
       // Entry-key `folds` without `panels` were whole-DOM states, server
       // defaults included: they are not reader choices and are ignored.
-      if (!Array.isArray(saved.panels)) return;
+      var scope = currentScope();
+      if (!scope || !Array.isArray(saved.panels)) return;
       saved.panels.forEach(function (r) {
         if (r && typeof r.key === 'string' && r.key.indexOf(scope + '/') === 0 && !loaded.has(r.key) && typeof r.folded === 'boolean' && /^e[1-9][0-9]*$/.test(r.read || '') && /^e[1-9][0-9]*$/.test(r.seen || '')) put(Object.assign({}, r));
       });
@@ -205,21 +214,219 @@
       var i = info(panel), a = panel.closest && panel.closest('.wb-entry[data-entry]');
       panel._wbPanelIntent = { entry: i ? i.entry : a && a.getAttribute('data-entry'), open: open, user: true };
       if (i && !open) chose(i, false);
+      if (typeof window !== 'undefined' && window.wbHistory && window.wbHistory.disclosure) {
+        var dk = window.wbHistory.disclosure.keyOf(panel);
+        if (dk) window.wbHistory.disclosure.set(dk, !!open);
+      }
     }
     bindHeader(intend);
     // The dashboard already owns the toggle listener and calls this kit.
     // Standalone pages have no host listener, so bind the same policy here.
     // It sees the panels' synthetic toggles in capture like any native one.
-    if (!html.getAttribute('data-rid')) doc.addEventListener('toggle', function (e) { toggle(e.target); }, true);
-    return { restore: restorePanel, toggle: toggle, opened: opened, intend: intend, capture: capturePanels, snapshot: restoreSnapshot };
+    if (!html.getAttribute('data-rid')) doc.addEventListener('toggle', function (e) {
+      var d = e.target;
+      if (!d) return;
+      var disc = typeof window !== 'undefined' && window.wbHistory && window.wbHistory.disclosure;
+      if (d.tagName === 'DETAILS') {
+        var prog = d._wbProgToggle;
+        if (prog && prog.open === !!d.open) { delete d._wbProgToggle; return; }
+        delete d._wbProgToggle;
+        if (disc) { var dk = disc.keyOf(d); if (dk) disc.set(dk, !!d.open); }
+        return;
+      }
+      var intent = d._wbPanelIntent;
+      toggle(d);
+      if (intent && intent.user && intent.open === isPanelOpen(d)) {
+        if (d._wbPanelIntent === intent) delete d._wbPanelIntent;
+        if (disc) { var pk = disc.keyOf(d); if (pk) disc.set(pk, !!intent.open); }
+      }
+    }, true);
+    return { restore: restorePanel, hasRecord: hasRecord, toggle: toggle, opened: opened, intend: intend, capture: capturePanels, snapshot: restoreSnapshot };
   }
   var kit = viewKit(window);
   var panelState = panelStateKit(window);
+  // Tab-scoped session disclosure store (ws.wb.disclosure.v1, LRU CAP=500).
+  // Persists explicit reader toggles and viewport-protected demotions across
+  // session switches, virtual eviction, range replays, and same-tab reloads.
+  function disclosureKit(win) {
+    var doc = win.document || document, html = doc.documentElement;
+    var KEY = 'ws.wb.disclosure.v1', CAP = 500, map = new Map(), storage = null, lastErr = null, tailKey = null;
+    function currentScope() {
+      return (html && html.getAttribute && (html.getAttribute('data-rid') || html.getAttribute('data-wb-reply'))) || '';
+    }
+    try { storage = win.sessionStorage || null; } catch (err) { lastErr = err || true; storage = null; }
+    if (storage) {
+      try {
+        var raw = storage.getItem(KEY);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach(function (pair) {
+              if (Array.isArray(pair) && typeof pair[0] === 'string' && pair[0] && typeof pair[1] === 'boolean') {
+                map.delete(pair[0]);
+                map.set(pair[0], pair[1]);
+                tailKey = pair[0];
+              }
+            });
+            while (map.size > CAP) {
+              var oldest = map.keys().next().value;
+              map.delete(oldest);
+              if (oldest === tailKey) tailKey = null;
+            }
+          }
+        }
+      } catch (err) { lastErr = err || true; }
+    }
+    function persist() {
+      if (!storage) return false;
+      try {
+        storage.setItem(KEY, JSON.stringify(Array.from(map.entries())));
+        lastErr = null;
+        return true;
+      } catch (err) {
+        lastErr = err || true;
+        return false;
+      }
+    }
+    function keyOf(el) {
+      if (!el || !el.getAttribute) return null;
+      var scope = currentScope();
+      if (!scope) return null;
+      var cl = el.classList;
+      if (cl && (cl.contains('rended') || cl.contains('d-turn-live') || cl.contains('peer'))) return null;
+      var tag = el.tagName;
+      if (tag === 'DIV' && cl && cl.contains('entry-panel')) {
+        var id = el.getAttribute('id') || '';
+        if (/^p[1-9][0-9]*$/.test(id)) return scope + '/panel:' + id;
+        var pdk = el.getAttribute('data-key') || '';
+        return pdk && pdk.indexOf('history:') !== 0 ? scope + '/' + pdk : null;
+      }
+      if (tag === 'DETAILS') {
+        var dk = el.getAttribute('data-key') || '';
+        return dk && dk.indexOf('history:') !== 0 ? scope + '/' + dk : null;
+      }
+      return null;
+    }
+    function get(key) {
+      return typeof key === 'string' && map.has(key) ? map.get(key) : undefined;
+    }
+    function has(key) {
+      return typeof key === 'string' && map.has(key);
+    }
+    function set(key, open) {
+      if (typeof key !== 'string' || !key) return false;
+      var val = !!open;
+      if (!lastErr && key === tailKey && map.get(key) === val) return true;
+      map.delete(key);
+      map.set(key, val);
+      tailKey = key;
+      while (map.size > CAP) {
+        var oldest = map.keys().next().value;
+        map.delete(oldest);
+        if (oldest === tailKey) tailKey = null;
+      }
+      persist();
+      return true;
+    }
+    function del(key) {
+      if (typeof key !== 'string' || !map.delete(key)) return false;
+      if (key === tailKey) tailKey = null;
+      persist();
+      return true;
+    }
+    function deleteMany(keys) {
+      if (!Array.isArray(keys) || !keys.length) return false;
+      var changed = false;
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (typeof k === 'string' && map.delete(k)) {
+          if (k === tailKey) tailKey = null;
+          changed = true;
+        }
+      }
+      if (changed) persist();
+      return changed;
+    }
+    function forgetOne(d) {
+      if (!d || d.tagName !== 'DETAILS') return false;
+      if (d.classList && d.classList.contains('entry-panel')) return false;
+      if (!d.hasAttribute || !d.hasAttribute('data-key')) return false;
+      var k = keyOf(d);
+      if (!k || !map.delete(k)) return false;
+      if (k === tailKey) tailKey = null;
+      return true;
+    }
+    function forget(el) {
+      if (!el) return false;
+      var changed = forgetOne(el);
+      if (el.querySelectorAll) {
+        el.querySelectorAll('details[data-key]').forEach(function (d) {
+          if (forgetOne(d)) changed = true;
+        });
+      }
+      if (changed) persist();
+      return changed;
+    }
+    function restoreOne(d) {
+      if (!d) return;
+      if (d.tagName === 'DIV' && d.classList && d.classList.contains('entry-panel')) {
+        var ps = typeof panelState !== 'undefined' && panelState;
+        if (ps && ps.restore(d) && ps.hasRecord(d)) return;
+        var pk = keyOf(d), pv = pk ? get(pk) : undefined;
+        if (typeof pv === 'boolean' && isPanelOpen(d) !== pv) setPanelOpen(d, pv);
+        return;
+      }
+      if (d.tagName === 'DETAILS') {
+        var dk = keyOf(d), dv = dk ? get(dk) : undefined;
+        if (typeof dv === 'boolean' && isPanelOpen(d) !== dv) setPanelOpen(d, dv);
+      }
+    }
+    function restore(el) {
+      if (!el) return;
+      if (el.tagName === 'DETAILS' || (el.tagName === 'DIV' && el.classList && el.classList.contains('entry-panel'))) restoreOne(el);
+      if (el.querySelectorAll) el.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(restoreOne);
+    }
+    if (doc && doc.addEventListener && !(html && html.getAttribute && html.getAttribute('data-rid'))) {
+      doc.addEventListener('click', function (e) {
+        var t = e && e.target;
+        if (t && t.nodeType === 3) t = t.parentElement;
+        if (!t || !t.closest) return;
+        var sum = t.closest('summary');
+        var det = sum && sum.parentElement;
+        if (det && det.tagName === 'DETAILS' && det._wbProgToggle) delete det._wbProgToggle;
+      }, true);
+    }
+    return {
+      CAP: CAP,
+      get lastError() { return lastErr; },
+      get: get,
+      set: set,
+      has: has,
+      delete: del,
+      deleteMany: deleteMany,
+      forget: forget,
+      restore: restore,
+      keyOf: keyOf
+    };
+  }
+  var disclosure = disclosureKit(window);
   window.wbHistory = { init: init, reset: resetHistory, capture: capture, prepare: prepare, restore: restore, loadTarget: loadTarget, seekPalette: seekPalette, hold: holdRow, release: releaseRow, releasePending: releasePending, target: targetOutcome, navigate: navigate, resolveTarget: resolveTarget, loading: loading, hydrateAll: hydrateAll, hydrateDetached: hydrateDetached, refreshImages: refreshImages,
     evictOffscreen: evictOffscreen, forgetTopic: forgetTopic, evictedEntries: evictedEntries,
     refreshEntries: refreshEntries, retryEntries: retryEntries, deferredEntries: deferredEntries,
-    restorePanel: function (p) { return !!panelState && panelState.restore(p); },
+    disclosure: disclosure,
+    restorePanel: function (p) {
+      if (!panelState) return false;
+      var handled = panelState.restore(p);
+      return !!(handled && panelState.hasRecord(p));
+    },
     panelToggle: function (p) { return !!panelState && panelState.toggle(p); },
+    loadEntry: function (body) {
+      if (!body || !body.matches || !body.matches('.entry-body[data-lazy]')) return false;
+      if (entryLoad(body)) return true;
+      var topic = body.closest && body.closest('section.topic');
+      if (topic) hydrateTopic(topic);
+      return false;
+    },
     labelFold: function (fold, from, to) { rangeLabel(fold, from, to); },
     watch: kit.watch, unwatch: kit.unwatch, sweep: sweepHistory, seen: kit.seen, keep: kit.keep, pin: kit.pin, pinning: kit.pinning, place: kit.place, keeping: kit.keeping, jump: kit.jump, bands: kit.bands, snapshot: kit.snapshot, rendered: kit.rendered, own: kit.own };
   // Keep the exact local timestamp visible on hover after live updates.

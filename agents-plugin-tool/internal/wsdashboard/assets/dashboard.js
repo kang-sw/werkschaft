@@ -400,7 +400,14 @@
   function wbPanelApi() { if (!window.wbPanel && window.wbForm) window.wbForm(); return window.wbPanel; }
   function isFold(d) { return !!d && (d.tagName === "DETAILS" || d.tagName === "DIV" && d.classList.contains("entry-panel")); }
   function foldOpen(d) { return d.tagName === "DETAILS" ? d.open : wbPanelApi().isOpen(d); }
-  function setFoldOpen(d, v) { if (d.tagName === "DETAILS") d.open = v; else wbPanelApi().setOpen(d, v); }
+  function setFoldOpen(d, v) {
+    if (d.tagName === "DETAILS") {
+      var next = !!v;
+      if (d.open !== next) { d._wbProgToggle = { open: next }; d.open = next; }
+    } else {
+      wbPanelApi().setOpen(d, v);
+    }
+  }
   function shutId(d) {
     var id = d.getAttribute("id");
     return rid + "/" + (/^p[1-9][0-9]*$/.test(id || "") ? "panel:" + id : d.getAttribute("data-key"));
@@ -447,12 +454,24 @@
       sum.setAttribute("aria-expanded", d.open ? "true" : "false");
     }
   }
+  doc.addEventListener("click", function (e) {
+    var t = e && e.target;
+    if (t && t.nodeType === 3) t = t.parentElement;
+    if (!t || !t.closest) return;
+    var sum = t.closest("summary"), det = sum && sum.parentElement;
+    if (det && det.tagName === "DETAILS" && det._wbProgToggle) delete det._wbProgToggle;
+  }, true);
   doc.addEventListener("toggle", function (e) {
     var d = e.target;
     if (!isFold(d)) return;
     if (typeof syncTurnAria === "function") syncTurnAria(d);
     if (isPeer(d)) { save(PEER_KEY + d.getAttribute("data-peer"), d.open ? "1" : null); return; }
     if (d.classList.contains("rended") && d.hasAttribute("data-key") && railSets) { railSets.ended.put(d.getAttribute("data-key"), d.open); return; }
+    if (d.tagName === "DETAILS" && d._wbProgToggle) {
+      var prog = d._wbProgToggle;
+      delete d._wbProgToggle;
+      if (prog.open === !!d.open) return;
+    }
     // A graft's temporary open attribute is not an actual reader open.
     // Shared panel policy accepts folds, but acknowledges updates only on
     // explicit summary/navigation intent. Historical folds keep this path.
@@ -461,15 +480,31 @@
     if (isPanel(d) && /^p[1-9][0-9]*$/.test(d.getAttribute("id") || "") && window.wbHistory && window.wbHistory.panelToggle && !window.wbHistory.panelToggle(d)) return;
     var k = openKey(d), open = foldOpen(d);
     if (k) openState[k] = open;
-    if (!isPanel(d)) return;
+    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+    if (!isPanel(d)) {
+      if (disc && typeof disc.keyOf === "function" && typeof disc.set === "function") {
+        var ddk = disc.keyOf(d);
+        if (ddk) disc.set(ddk, !!open);
+      }
+      return;
+    }
     if (d._wbPanelIntent === intent) delete d._wbPanelIntent;
-    if (intent && intent.user && intent.open === open) shutPut(shutId(d), !open);
+    if (intent && intent.user && intent.open === open) {
+      shutPut(shutId(d), !open);
+      if (disc && typeof disc.keyOf === "function" && typeof disc.set === "function") {
+        var pdk = disc.keyOf(d);
+        if (pdk) disc.set(pdk, !!open);
+      }
+    }
   }, true);
   function restoreOpenOne(d) {
     if (isPeer(d)) { d.open = load(PEER_KEY + d.getAttribute("data-peer")) === "1"; if (typeof syncTurnAria === "function") syncTurnAria(d); return; }
     var w = typeof window !== "undefined" && window.wbHistory;
     if (d.classList.contains("entry-panel") && w && w.restorePanel && w.restorePanel(d)) { if (typeof syncTurnAria === "function") syncTurnAria(d); return; }
-    var open = foldOpen(d), k = openKey(d), v = k && Object.prototype.hasOwnProperty.call(openState, k) ? openState[k] : isPanel(d) && shutHas(shutId(d)) ? false : open;
+    var disc = w && w.disclosure;
+    var dk = disc && typeof disc.keyOf === "function" && typeof disc.get === "function" ? disc.keyOf(d) : null;
+    var dv = dk ? disc.get(dk) : undefined;
+    var open = foldOpen(d), k = openKey(d), v = k && Object.prototype.hasOwnProperty.call(openState, k) ? openState[k] : isPanel(d) && shutHas(shutId(d)) ? false : typeof dv === "boolean" ? dv : open;
     if (open !== v) setFoldOpen(d, v);
     if (typeof syncTurnAria === "function") syncTurnAria(d);
   }
@@ -478,10 +513,12 @@
     q("details, div.entry-panel[data-key]", el).forEach(restoreOpenOne);
   }
   q('details[data-conv-turn="1"]').forEach(syncTurnAria);
-  // forgetOpen drops what the user chose for the keyed details inside el,
-  // so the next restoreOpen leaves the server's markup as it arrived.
+  // forgetOpen drops what the user chose for non-panel keyed details inside el,
+  // preserving explicitly session-opened entry panels on topic close.
   function forgetOpen(el) {
-    q("details[data-key], div.entry-panel[data-key]", el).forEach(function (d) { delete openState[openKey(d)]; });
+    q("details[data-key]", el).forEach(function (d) { delete openState[openKey(d)]; });
+    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+    if (disc && typeof disc.forget === "function") disc.forget(el);
   }
 
   // --- scroll offsets -------------------------------------------------------

@@ -128,6 +128,7 @@ export function currentPanel(entry: Element | null, key: string, panel: string):
 export function transferPanel(old: Element, fresh: Element, historical: Element | null, options: PatchTopicOptions): void {
   const parent = fresh.parentElement!, prior = old.parentElement!;
   const open = old.hasAttribute("data-open");
+  const keepHistory = open && !!options.keepHistoricalOpen?.(old, prior);
   const move = (host: Element, el: ChildNode, before: ChildNode | null) => {
     if (host.moveBefore && el.isConnected) host.moveBefore(el, before);
     else host.insertBefore(el, before);
@@ -195,15 +196,17 @@ export function transferPanel(old: Element, fresh: Element, historical: Element 
   for (const child of Array.from(fresh.childNodes)) move(old, child, null);
   fresh.remove();
   // Only the current sheet inherits the reader's fold. A new historical
-  // disclosure starts closed so its first open triggers the lazy body read.
+  // disclosure stays open only when retained by keepHistoricalOpen; otherwise
+  // it starts closed so its first open triggers the lazy body read.
   for (const shell of [old, history]) {
-    const expanded = shell === old && open;
+    const expanded = shell === old ? open : keepHistory;
     shell.toggleAttribute("data-open", expanded);
     for (const button of [":scope > .entry-panel-head", ":scope > .entry-panel-tools > .pchev"]) {
       shell.querySelector(button)?.setAttribute("aria-expanded", String(expanded));
     }
     shell.querySelector(":scope > .entry-body")?.toggleAttribute("hidden", !expanded);
   }
+  if (keepHistory) options.onHistoricalOpen?.(history, prior);
 }
 
 export function morphAttributes3Way(

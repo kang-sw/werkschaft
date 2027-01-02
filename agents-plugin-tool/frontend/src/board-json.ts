@@ -116,6 +116,8 @@ export interface BoardJsonOptions {
   readonly onChoiceReset?: (card: Element) => void;
   readonly replaceSlot?: ReplaceSlotFn;
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
+  readonly keepHistoricalOpen?: (oldPanel: Element, priorArticle: Element) => boolean;
+  readonly onHistoricalOpen?: (historyPanel: Element, priorArticle: Element) => void;
   readonly evictedEntries?: (history: Element) => Iterable<string>;
   readonly labelFold?: (fold: Element, from: string, to: string) => void;
   readonly caps?: BoardJsonCaps;
@@ -214,6 +216,8 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       onChoiceReset: options.onChoiceReset,
       replaceSlot: options.replaceSlot,
       replacePanelFrame: options.replacePanelFrame,
+      keepHistoricalOpen: options.keepHistoricalOpen,
+      onHistoricalOpen: options.onHistoricalOpen,
       isPanelProtected(panel) {
         // The note editor lives on document.body. Its pen and pending pill
         // follow the panel key, and the sheet controls move with the shell.

@@ -186,27 +186,86 @@
     if (d.isTopic) virtualSyncLeases(n, d);
     return d;
   }
+  function virtualDisclosureScope() {
+    var scope = "";
+    if (typeof doc !== "undefined" && doc && doc.documentElement && typeof doc.documentElement.getAttribute === "function") {
+      scope = doc.documentElement.getAttribute("data-rid") || doc.documentElement.getAttribute("data-wb-reply") || "";
+    }
+    if (!scope && typeof rid === "string") scope = rid;
+    return scope;
+  }
+  function virtualIsPanelRecord(x) {
+    return !!(x && (typeof x.panel === "boolean" ? x.panel : ((x.key && x.key.indexOf("entry:") === 0) || /^p[1-9][0-9]*$/.test(x.id || ""))));
+  }
+  function virtualIsSessionOpenedPanel(d) {
+    if (!d) return false;
+    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+    if (d.nodeType === 1 || typeof d.getAttribute === "function") {
+      if (!(d.classList && d.classList.contains("entry-panel"))) return false;
+      if (disc && typeof disc.keyOf === "function" && typeof disc.get === "function") {
+        var dk = disc.keyOf(d);
+        if (dk && disc.get(dk) === true) return true;
+      }
+      if (typeof openKey === "function" && typeof openState === "object" && openState) {
+        var ok = openKey(d);
+        if (ok && openState[ok] === true) return true;
+      }
+      return false;
+    }
+    if (!virtualIsPanelRecord(d)) return false;
+    var rk = /^p[1-9][0-9]*$/.test(d.id || "") ? "panel:" + d.id : (d.key || "");
+    if (!rk) return false;
+    if (typeof openState === "object" && openState && openState["k:" + rk] === true) return true;
+    if (disc && typeof disc.get === "function") {
+      var scope = virtualDisclosureScope();
+      if (scope ? disc.get(scope + "/" + rk) === true : disc.get(rk) === true) return true;
+    }
+    return false;
+  }
   function virtualCaptureOpen(s) {
     if (!s || !s.querySelectorAll) return [];
     // A panel is a div.entry-panel; the board's disclosure helper reads it.
     var h = s.querySelector(":scope > .tophead"), out = [], ls = s.querySelectorAll("details, div.entry-panel[data-key]");
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i];
-      if (!h || !h.contains(d)) out.push({ key: d.getAttribute("data-key") || "", id: d.id || "", idx: out.length, open: d.tagName === "DETAILS" ? !!d.open : wbPanelApi().isOpen(d) });
+      if (!h || !h.contains(d)) out.push({ key: d.getAttribute("data-key") || "", id: d.id || "", idx: out.length, open: d.tagName === "DETAILS" ? !!d.open : wbPanelApi().isOpen(d), panel: !!(d.classList && d.classList.contains("entry-panel")) });
     }
     return out;
   }
   function virtualRestoreOpen(s, saved, o) {
     if (!s || !saved || !saved.length || !s.querySelectorAll) return;
     var st = !!(o && o.stashed), h = s.querySelector(":scope > .tophead"), byK = Object.create(null), byI = Object.create(null), byX = Object.create(null);
-    saved.forEach(function (x) { if (x.key) byK[x.key] = x.open; else if (x.id) byI[x.id] = x.open; else byX[x.idx] = x.open; });
+    saved.forEach(function (x) { if (x.key) byK[x.key] = x.open; if (x.id) byI[x.id] = x.open; if (!x.key && !x.id) byX[x.idx] = x.open; });
+    var w = typeof window !== "undefined" && window.wbHistory, disc = w && w.disclosure;
     var ls = s.querySelectorAll("details, div.entry-panel[data-key]"), bi = 0;
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i]; if (h && h.contains(d)) continue;
-      if (st && d.classList && (d.classList.contains("entry-panel") || d.classList.contains("system-run"))) { bi++; continue; }
       var k = d.getAttribute("data-key") || "", id = d.id || "", v = null;
-      if (k && k in byK) v = !!byK[k]; else if (id && id in byI) v = !!byI[id]; else if (!st && !k && !id && bi in byX) v = !!byX[bi];
-      if (v !== null) { if (d.tagName === "DETAILS") d.open = v; else wbPanelApi().setOpen(d, v); }
+      var sv = k && k in byK ? !!byK[k] : id && id in byI ? !!byI[id] : !st && !k && !id && bi in byX ? !!byX[bi] : null;
+      var dk = disc && typeof disc.keyOf === "function" && typeof disc.get === "function" ? disc.keyOf(d) : null;
+      var dv = dk ? disc.get(dk) : undefined;
+      if (d.classList && d.classList.contains("entry-panel")) {
+        if (w && typeof w.restorePanel === "function" && w.restorePanel(d)) { bi++; continue; }
+        var ok = typeof openKey === "function" ? openKey(d) : null;
+        var hasOpen = !!(ok && typeof openState === "object" && openState && Object.prototype.hasOwnProperty.call(openState, ok));
+        var shut = typeof isPanel === "function" && isPanel(d) && typeof shutHas === "function" && typeof shutId === "function" && shutHas(shutId(d));
+        if (hasOpen) v = !!openState[ok];
+        else if (shut) v = false;
+        else if (typeof dv === "boolean") v = dv;
+        else if (!st || sv === true) v = sv;
+      } else if (st && d.classList && d.classList.contains("system-run")) {
+        v = typeof dv === "boolean" ? dv : null;
+      } else {
+        v = typeof dv === "boolean" ? dv : sv;
+      }
+      if (v !== null) {
+        if (d.tagName === "DETAILS") {
+          var next = !!v;
+          if (d.open !== next) { d._wbProgToggle = { open: next }; d.open = next; }
+        } else {
+          wbPanelApi().setOpen(d, v);
+        }
+      }
       bi++;
     }
   }
@@ -414,6 +473,63 @@
     if (Math.abs(idx - ci) <= (tight ? Math.max(0, slots) : virtualNearSlots)) return true;
     return !tight && !!anchorSized.bounded && virtualIsItemExempt(virtualDescribeFlags(s));
   }
+  function virtualForgetClosedMeta(rec) {
+    if (!rec) return;
+    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+    var scope = disc && (typeof disc.deleteMany === "function" || typeof disc.delete === "function") ? virtualDisclosureScope() : "";
+    var discKeys = [], seenKeys = Object.create(null);
+    function collectKey(rawKey) {
+      if (!rawKey) return;
+      if (typeof openState === "object" && openState) delete openState["k:" + rawKey];
+      var full = scope ? scope + "/" + rawKey : rawKey;
+      if (!seenKeys[full]) { seenKeys[full] = true; discKeys.push(full); }
+    }
+    function collectFromNode(root) {
+      if (!root || root.nodeType !== 1) return;
+      if (root.tagName === "DETAILS" && root.hasAttribute && root.hasAttribute("data-key") && !(root.classList && root.classList.contains("entry-panel"))) {
+        collectKey(root.getAttribute("data-key"));
+      }
+      if (typeof q === "function") {
+        q("details[data-key]", root).forEach(function (d) {
+          if (d && d.tagName === "DETAILS" && !(d.classList && d.classList.contains("entry-panel"))) {
+            collectKey(d.getAttribute("data-key"));
+          }
+        });
+      }
+    }
+    if (rec.stashed) collectFromNode(rec.stashed);
+    if (rec.children) rec.children.forEach(collectFromNode);
+    function dropNonPanel(list) {
+      if (!Array.isArray(list)) return;
+      list.forEach(function (x) {
+        if (!x || !x.key) return;
+        if (!virtualIsPanelRecord(x)) collectKey(x.key);
+      });
+    }
+    dropNonPanel(rec.openDetails);
+    dropNonPanel(rec.disclosureState);
+    if (discKeys.length && disc) {
+      if (typeof disc.deleteMany === "function") disc.deleteMany(discKeys);
+      else if (typeof disc.delete === "function") discKeys.forEach(function (k) { disc.delete(k); });
+    }
+  }
+  function virtualFilterClosedRecord(rec) {
+    if (!rec) return;
+    if (typeof virtualForgetClosedMeta === "function") {
+      virtualForgetClosedMeta(rec);
+    } else if (typeof forgetOpen === "function") {
+      if (rec.stashed) forgetOpen(rec.stashed);
+      if (rec.children) rec.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
+    }
+    if (Array.isArray(rec.openDetails)) {
+      var kept = rec.openDetails.filter(function (x) { return x && x.open && virtualIsSessionOpenedPanel(x); });
+      rec.openDetails = kept.length ? kept : null;
+    }
+    if (Array.isArray(rec.disclosureState)) {
+      var keptDS = rec.disclosureState.filter(function (x) { return x && x.open && virtualIsSessionOpenedPanel(x); });
+      rec.disclosureState = keptDS.length ? keptDS : null;
+    }
+  }
   // The JSON patcher has proved every non-header branch unchanged. Preserve
   // serialized history (including expanded ranges) and the live placeholder.
   function virtualStashHeader(live, inc) {
@@ -425,6 +541,11 @@
         (rec && (rec.revision !== prior || rec.generation !== virtualGeneration())) ||
         (cached && (!rec || cached.revision !== prior || cached.generation !== rec.generation))) return false;
     virtualDrainTransition(k);
+    var closed = !!(live.classList && !live.classList.contains("closed") && inc.classList && inc.classList.contains("closed"));
+    if (closed) {
+      if (typeof forgetOpen === "function") { forgetOpen(live); forgetOpen(inc); }
+      if (rec) virtualFilterClosedRecord(rec);
+    }
     if (rec) {
       rec.revision = revision;
       if (rec.hash === prior) rec.hash = revision;
@@ -468,12 +589,8 @@
     var closed = !!(live.classList && !live.classList.contains("closed") && inc.classList && inc.classList.contains("closed"));
     var rec = virtualStore.get(k) || virtualEvictedMeta.get(k) || { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: null };
     if (closed) {
-      if (typeof forgetOpen === "function") {
-        forgetOpen(live); forgetOpen(inc);
-        if (rec.stashed) forgetOpen(rec.stashed);
-        if (rec.children) rec.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
-      }
-      rec.openDetails = null;
+      if (typeof forgetOpen === "function") { forgetOpen(live); forgetOpen(inc); }
+      virtualFilterClosedRecord(rec);
     }
     var oldH = live.querySelector && live.querySelector(":scope > .tophead"), ans = oldH && typeof readAnswers === "function" ? readAnswers(oldH) : null;
     virtualSyncAttrs(live, inc);
