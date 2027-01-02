@@ -6137,6 +6137,7 @@
   "js.tiers.playbook.prose-writer.description": "在指定範圍內撰寫或修改面向讀者的文章，並回報結果。",
   "js.tiers.playbook.reference-discovery.description": "Find relevant references and report evidence for the requested topic.",
   "js.tiers.playbook.review-handler.description": "Coordinate independent reviewers and consolidate their findings.",
+  "js.tiers.playbook.review-router.description": "使用分層 review.rules.* 設定路由程式碼審查、範圍掃描與工單 Sage 審查。",
   "js.tiers.playbook.reviewer.description": "Review the assigned changes independently and report actionable findings.",
   "js.tiers.playbook.ship-handler.description": "Run a configured release as a delegating sublead through the Final Gate, then publish once approved.",
   "js.tiers.playbook.ticket-batch-selector.description": "Select a compatible batch of ready tickets for execution.",

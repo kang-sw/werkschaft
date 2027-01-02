@@ -6137,6 +6137,7 @@
   "js.tiers.playbook.prose-writer.description": "범위가 정해진 독자용 문서를 작성하거나 다듬고 결과를 보고합니다.",
   "js.tiers.playbook.reference-discovery.description": "요청한 주제와 관련된 참고 자료를 찾고 근거를 보고합니다.",
   "js.tiers.playbook.review-handler.description": "독립 검토자들을 조율하고 검토 결과를 취합합니다.",
+  "js.tiers.playbook.review-router.description": "계층화된 review.rules.* 설정을 바탕으로 코드, 범위 일괄 검토, 티켓 Sage 검토를 라우팅합니다.",
   "js.tiers.playbook.reviewer.description": "할당된 변경을 독립적으로 검토하고 조치 가능한 문제를 보고합니다.",
   "js.tiers.playbook.ship-handler.description": "위임형 서브리드로서 구성된 릴리스를 Final Gate까지 진행하고, 승인 후 게시합니다.",
   "js.tiers.playbook.ticket-batch-selector.description": "함께 실행할 수 있는 준비된 티켓 묶음을 선택합니다.",

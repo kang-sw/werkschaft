@@ -9,7 +9,7 @@ import (
 )
 
 // shippedWorkflowModeRoles converts the REAL shipped tier-role declarations
-// (35 playbooks) the same way the daemon's packaged conversion does, plus
+// (36 playbooks) the same way the daemon's packaged conversion does, plus
 // the synthetic decision role offered in every mode. It fails loudly if the
 // shipped tree drifts from the pinned count instead of silently testing a
 // subset.
@@ -19,8 +19,8 @@ func shippedWorkflowModeRoles(t *testing.T) ([]wsconfig.TierRole, map[string]wsc
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(declared) != 35 {
-		t.Fatalf("shipped tier-role declarations = %d, want 35", len(declared))
+	if len(declared) != 36 {
+		t.Fatalf("shipped tier-role declarations = %d, want 36", len(declared))
 	}
 	roles := TierRolesFromPlaybooks(declared)
 	byName := make(map[string]wsconfig.TierRole, len(roles))

@@ -6137,6 +6137,7 @@
   "js.tiers.playbook.prose-writer.description": "Scrivere o rivedere testi destinati ai lettori entro i limiti assegnati e riportare il risultato.",
   "js.tiers.playbook.reference-discovery.description": "Find relevant references and report evidence for the requested topic.",
   "js.tiers.playbook.review-handler.description": "Coordinate independent reviewers and consolidate their findings.",
+  "js.tiers.playbook.review-router.description": "Instrada le revisioni di codice, le scansioni d’intervallo e le revisioni Sage dei ticket usando la configurazione a livelli review.rules.*.",
   "js.tiers.playbook.reviewer.description": "Review the assigned changes independently and report actionable findings.",
   "js.tiers.playbook.ship-handler.description": "Run a configured release as a delegating sublead through the Final Gate, then publish once approved.",
   "js.tiers.playbook.ticket-batch-selector.description": "Select a compatible batch of ready tickets for execution.",

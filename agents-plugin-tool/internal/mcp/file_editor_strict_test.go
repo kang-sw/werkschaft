@@ -14,7 +14,7 @@ import (
 )
 
 // The shipped dashboard metadata graph is mode-independent: the full listed
-// graph (35 packaged playbook roles minus the tier-hidden implementer redirect,
+// graph (36 packaged playbook roles minus the tier-hidden implementer redirect,
 // + the synthetic decision and prepare roles + 8 groups) stays listed under either workflow
 // mode, file-editor carries both modes,
 // a SW role carries wsflow only, and modes never serialize into the
@@ -40,10 +40,10 @@ func TestFileEditorShippedDashboardModesFullGraph(t *testing.T) {
 			}
 		}
 	}
-	// 35 shipped playbook roles - 1 tier-hidden (implementer) + 2 synthetic
-	// roles (decision, prepare) = 36 role nodes.
-	if roles != 36 || groups != 8 || len(view.Nodes) != 44 {
-		t.Fatalf("view nodes = %d total (%d roles, %d groups), want 44 (36 roles, 8 groups)", len(view.Nodes), roles, groups)
+	// 36 shipped playbook roles - 1 tier-hidden (implementer) + 2 synthetic
+	// roles (decision, prepare) = 37 role nodes.
+	if roles != 37 || groups != 8 || len(view.Nodes) != 45 {
+		t.Fatalf("view nodes = %d total (%d roles, %d groups), want 45 (37 roles, 8 groups)", len(view.Nodes), roles, groups)
 	}
 	for _, node := range view.Nodes {
 		if node.Name == "implementer" {
