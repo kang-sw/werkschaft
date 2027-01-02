@@ -215,6 +215,45 @@ var conversationPanelID = regexp.MustCompile(`^p[1-9][0-9]*$`)
 // bounded, sanitized content preview derived from committed payload effects.
 func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 	changes := e.WhiteboardChanges()
+	var prefetchedPriors PanelPriorMap
+	hasPrefetched := false
+	if rp, ok := e.PanelPriors.(resolvedPanelPriors); ok {
+		merged := make(PanelPriorMap)
+		var need []wswhiteboard.PanelPriorRequest
+		var seen map[wswhiteboard.PanelPriorRequest]struct{}
+		for _, effect := range changes {
+			if effect.Kind != "panel" || effect.Field != "payload" {
+				continue
+			}
+			req, valid := panelPriorRequestFor(effect)
+			if !valid {
+				continue
+			}
+			meta, found := rp.meta[req]
+			if !found {
+				continue
+			}
+			if meta.HasPrior && !meta.Mockup && meta.Text == "" && rp.full != nil {
+				if seen == nil {
+					seen = make(map[wswhiteboard.PanelPriorRequest]struct{})
+				}
+				if _, dup := seen[req]; dup {
+					continue
+				}
+				seen[req] = struct{}{}
+				need = append(need, req)
+				continue
+			}
+			merged[req] = meta
+		}
+		if len(need) > 0 {
+			for req, rev := range rp.full.Lookup(need) {
+				merged[req] = rev
+			}
+		}
+		prefetchedPriors = merged
+		hasPrefetched = true
+	}
 	card := conversationEffectCard{}
 	for _, effect := range changes {
 		index := -1
@@ -267,7 +306,20 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			case "recap":
 				row.Text = firstEffectLine(effect.After)
 			case "payload":
-				row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang, e.referenceLookup(effect.After))
+				var prior wswhiteboard.PanelPriorRevision
+				var ok bool
+				if hasPrefetched {
+					if req, valid := panelPriorRequestFor(effect); valid {
+						prior, ok = prefetchedPriors[req]
+					}
+				} else {
+					prior, ok = e.panelPriorFor(effect)
+				}
+				if ok && prior.HasPrior {
+					row.PreviewHTML = whiteboardPanelRevisionPreview(effect, prior, e.Lang, e.referenceLookup(effect.After))
+				} else {
+					row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang, e.referenceLookup(effect.After))
+				}
 			}
 		case "item":
 			row := effectRow(topic, "item", strconv.Itoa(effect.ID))

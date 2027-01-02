@@ -266,11 +266,13 @@ func renderEntryFragments(a *dashboardAssets, cache *entryCache, replyID string,
 		copy(entries, cv.Entries)
 		cv.Entries = entries
 	}
-	var fragments []*entryRowFragment
-	if len(cv.Entries) <= entryRowPlanCap {
-		fragments = make([]*entryRowFragment, 0, len(cv.Entries))
+	prepared := make([]ConvEntry, len(cv.Entries))
+	var keys []string
+	if cache != nil && len(cv.Entries) > 0 {
+		keys = make([]string, len(cv.Entries))
 	}
-	charge := 0
+	hits := make([]*entryRowFragment, len(cv.Entries))
+	var missIdxs []int
 	for i := range cv.Entries {
 		e := cv.Entries[i]
 		e.Lang = cv.Lang
@@ -284,26 +286,54 @@ func renderEntryFragments(a *dashboardAssets, cache *entryCache, replyID string,
 			}
 			e.UserBlocks = blocks
 		}
-		fragment, err := cache.renderFragmentFor(a.generation, replyID, e, func() (template.HTML, error) {
-			if e.Kind == wslive.RingReply && cv.markdown != nil {
-				segments := wswhiteboard.SplitReplySegments(e.Text)
-				e.ReplySegments = make([]template.HTML, 0, len(segments))
-				for j, segment := range segments {
-					salt := ""
-					if len(segments) > 1 {
-						salt = "entry:" + e.Key + ":" + strconv.Itoa(j)
+		prepared[i] = e
+		if cache != nil {
+			keys[i] = cache.cacheKey(a.generation, e)
+			if frag, ok := cache.peekFragment(replyID, keys[i]); ok {
+				hits[i] = frag
+				continue
+			}
+		}
+		missIdxs = append(missIdxs, i)
+	}
+	if len(missIdxs) > 0 {
+		prefetchPanelPriorsForMisses(prepared, missIdxs)
+	}
+	var fragments []*entryRowFragment
+	if len(cv.Entries) <= entryRowPlanCap {
+		fragments = make([]*entryRowFragment, 0, len(cv.Entries))
+	}
+	charge := 0
+	for i := range cv.Entries {
+		e := prepared[i]
+		fragment := hits[i]
+		if fragment == nil {
+			key := ""
+			if cache != nil {
+				key = keys[i]
+			}
+			var err error
+			fragment, err = cache.renderFragmentWithKey(replyID, key, func() (template.HTML, error) {
+				if e.Kind == wslive.RingReply && cv.markdown != nil {
+					segments := wswhiteboard.SplitReplySegments(e.Text)
+					e.ReplySegments = make([]template.HTML, 0, len(segments))
+					for j, segment := range segments {
+						salt := ""
+						if len(segments) > 1 {
+							salt = "entry:" + e.Key + ":" + strconv.Itoa(j)
+						}
+						e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt, "reply:"+e.Key+":"+strconv.Itoa(j), cv.Lang))
 					}
-					e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt, "reply:"+e.Key+":"+strconv.Itoa(j), cv.Lang))
 				}
+				var buf bytes.Buffer
+				if err := a.templateFor(cv.Lang).ExecuteTemplate(&buf, "entry", e); err != nil {
+					return "", fmt.Errorf("dashboard conversation entry %s: %w", e.Key, err)
+				}
+				return template.HTML(buf.String()), nil
+			})
+			if err != nil {
+				return nil, err
 			}
-			var buf bytes.Buffer
-			if err := a.templateFor(cv.Lang).ExecuteTemplate(&buf, "entry", e); err != nil {
-				return "", fmt.Errorf("dashboard conversation entry %s: %w", e.Key, err)
-			}
-			return template.HTML(buf.String()), nil
-		})
-		if err != nil {
-			return nil, err
 		}
 		cv.Entries[i].Rendered = fragment.html
 		if fragments != nil {
@@ -316,6 +346,103 @@ func renderEntryFragments(a *dashboardAssets, cache *entryCache, replyID string,
 		}
 	}
 	return fragments, nil
+}
+
+// prefetchPanelPriorsForMisses resolves full prior body text once per batch
+// across all cache-missed panel-bearing entries and their UserBlocks, replacing
+// their resolvedPanelPriors with one shared merged PanelPriorMap per batch so
+// repeated WhiteboardCard calls during template execution perform zero SQLite
+// reads without O(N*M) map cloning.
+func prefetchPanelPriorsForMisses(prepared []ConvEntry, missIdxs []int) {
+	type priorBatchGroup struct {
+		full     PanelPriorResolver
+		baseMeta map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+		reqs     []wswhiteboard.PanelPriorRequest
+		seen     map[wswhiteboard.PanelPriorRequest]struct{}
+		targets  []*ConvEntry
+	}
+	var groups []*priorBatchGroup
+	byBatch := map[*panelPriorBatch]*priorBatchGroup{}
+
+	var collect func(*ConvEntry)
+	collect = func(e *ConvEntry) {
+		if rp, ok := e.PanelPriors.(resolvedPanelPriors); ok {
+			changes := e.WhiteboardChanges()
+			hasPanelPayload := false
+			for _, effect := range changes {
+				if effect.Kind == "panel" && effect.Field == "payload" {
+					hasPanelPayload = true
+					break
+				}
+			}
+			if hasPanelPayload {
+				var g *priorBatchGroup
+				if rp.batch != nil {
+					g = byBatch[rp.batch]
+					if g == nil {
+						g = &priorBatchGroup{full: rp.full, baseMeta: rp.meta}
+						byBatch[rp.batch] = g
+						groups = append(groups, g)
+					}
+				} else {
+					g = &priorBatchGroup{full: rp.full, baseMeta: rp.meta}
+					groups = append(groups, g)
+				}
+				g.targets = append(g.targets, e)
+				if rp.full != nil {
+					for _, effect := range changes {
+						if effect.Kind != "panel" || effect.Field != "payload" {
+							continue
+						}
+						req, valid := panelPriorRequestFor(effect)
+						if !valid {
+							continue
+						}
+						meta, found := rp.meta[req]
+						if !found || !meta.HasPrior || meta.Mockup || meta.Text != "" {
+							continue
+						}
+						if g.seen == nil {
+							g.seen = make(map[wswhiteboard.PanelPriorRequest]struct{})
+						}
+						if _, dup := g.seen[req]; dup {
+							continue
+						}
+						g.seen[req] = struct{}{}
+						g.reqs = append(g.reqs, req)
+					}
+				}
+			}
+		}
+		for j := range e.UserBlocks {
+			collect(&e.UserBlocks[j])
+		}
+	}
+
+	for _, idx := range missIdxs {
+		collect(&prepared[idx])
+	}
+	for _, g := range groups {
+		var merged PanelPriorMap
+		if len(g.reqs) > 0 && g.full != nil {
+			fetched := g.full.Lookup(g.reqs)
+			if len(fetched) > 0 {
+				merged = make(PanelPriorMap, len(g.baseMeta))
+				for k, v := range g.baseMeta {
+					merged[k] = v
+				}
+				for k, v := range fetched {
+					merged[k] = v
+				}
+			}
+		}
+		if merged == nil {
+			merged = PanelPriorMap(g.baseMeta)
+		}
+		for _, target := range g.targets {
+			target.PanelPriors = merged
+		}
+	}
 }
 
 // renderedEntries joins rendered entries into one fragment.

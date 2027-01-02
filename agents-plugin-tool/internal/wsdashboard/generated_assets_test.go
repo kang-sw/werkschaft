@@ -29,7 +29,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", boardJSONModule: "createBoardJson", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", hudExecBadgesModule: "WsHudExecBadges =", hudCardModule: "WsHudCard =", cardScrollStoreModule: "WsCardScrollStore =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", contextBarModule: "mount", sessionUsageModalModule: "mount", railFolderDropModule: "mount", railSessionMigrateModule: "mount", railHistoryModule: "mount", claudeImportPickerModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
+	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", boardJSONModule: "createBoardJson", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", hudExecBadgesModule: "WsHudExecBadges =", hudCardModule: "WsHudCard =", cardScrollStoreModule: "WsCardScrollStore =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", wbupdateOverflowModule: "mount", contextBarModule: "mount", sessionUsageModalModule: "mount", railFolderDropModule: "mount", railSessionMigrateModule: "mount", railHistoryModule: "mount", claudeImportPickerModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
 		onboardingIntroModule: "window.WsOnboardingIntro =",
 		wsViewModule:          "createView", wsViewClassicModule: "WsView", wsViewVegaLiteClassicModule: "__wbVegaLite",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
@@ -278,6 +278,36 @@ func TestWrefHoverModuleDevRoot(t *testing.T) {
 	}
 	if got, err := generatedAssetFrom(root, wrefHoverModule); err != nil || string(got) != body {
 		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestWbUpdateOverflowModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "export function mount() {}"
+	if err := writeLiveAsset(t, filepath.Join(gen, wbupdateOverflowModule), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, wbupdateOverflowModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
+	}
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
+	name, got, err := wbupdateOverflowAssetFor(wsdevassets.Current())
+	if err != nil || !regexp.MustCompile(`^wbupdate-preview-overflow-[0-9a-f]{24}\.mjs$`).MatchString(name) || string(got) != body {
+		t.Fatalf("wbupdateOverflowAssetFor = (%q, %q, %v)", name, got, err)
 	}
 }
 

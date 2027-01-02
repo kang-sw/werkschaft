@@ -134,7 +134,7 @@ func switchReadsEqual(view SessionView, reads *sessionReads, prev pageRender) bo
 		return false
 	}
 	opaque := func(r *sessionReads) bool {
-		return r.page.BoardTargets != nil || r.page.ResolveReferences != nil || r.page.SystemEntries != nil || r.page.BoardProjection != nil
+		return r.page.BoardTargets != nil || r.page.ResolveReferences != nil || r.page.SystemEntries != nil || r.page.PanelPriors != nil || r.page.BoardProjection != nil
 	}
 	if opaque(reads) || opaque(old) || view.BoardProjection != nil || prev.view.BoardProjection != nil {
 		return false

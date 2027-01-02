@@ -75,6 +75,95 @@ func ProjectedSystemEntries(p *wswhiteboard.BoardDisplayProjection) SystemEntryR
 	})
 }
 
+// PanelPriorResolver resolves batches of immediately preceding immutable panel revisions.
+type PanelPriorResolver interface {
+	Lookup([]wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+}
+
+// PanelPriorMap adapts pre-batched snapshots and custom/test PageContent sources.
+type PanelPriorMap map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+
+func (m PanelPriorMap) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	if len(reqs) == 0 || len(m) == 0 {
+		return nil
+	}
+	out := make(map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision, len(reqs))
+	for _, req := range reqs {
+		if rev, ok := m[req]; ok {
+			out[req] = rev
+		}
+	}
+	return out
+}
+
+type panelPriorMetaResolver interface {
+	LookupMeta([]wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+}
+
+type projectedPanelPriorResolver struct {
+	projection *wswhiteboard.BoardDisplayProjection
+}
+
+func (r projectedPanelPriorResolver) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	if r.projection == nil || len(reqs) == 0 {
+		return nil
+	}
+	return r.projection.LookupPanelPriors(reqs)
+}
+
+func (r projectedPanelPriorResolver) LookupMeta(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	if r.projection == nil || len(reqs) == 0 {
+		return nil
+	}
+	return r.projection.LookupPanelPriorMeta(reqs)
+}
+
+// panelPriorBatch is a non-zero-sized token giving each attributeBoardNavigation
+// pass a guaranteed distinct pointer identity for cache-miss prior batching.
+type panelPriorBatch struct{ _ byte }
+
+// resolvedPanelPriors keeps batched lightweight metadata for cache-key checks
+// while deferring full prior body text lookups to cache-miss renders.
+type resolvedPanelPriors struct {
+	meta  map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+	full  PanelPriorResolver
+	batch *panelPriorBatch
+}
+
+func (r resolvedPanelPriors) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make(map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision, len(reqs))
+	var need []wswhiteboard.PanelPriorRequest
+	for _, req := range reqs {
+		rev, ok := r.meta[req]
+		if !ok {
+			continue
+		}
+		if rev.HasPrior && !rev.Mockup && rev.Text == "" && r.full != nil {
+			need = append(need, req)
+			continue
+		}
+		out[req] = rev
+	}
+	if len(need) > 0 {
+		for req, rev := range r.full.Lookup(need) {
+			out[req] = rev
+		}
+	}
+	return out
+}
+
+// ProjectedPanelPriors delegates batched prior-revision lookups to the
+// projection's generation-bound resolver. Nil-safe when p is nil.
+func ProjectedPanelPriors(p *wswhiteboard.BoardDisplayProjection) PanelPriorResolver {
+	if p == nil {
+		return nil
+	}
+	return projectedPanelPriorResolver{projection: p}
+}
+
 // pageReplyMarkdown resolves only tokens appearing in the requested reply.
 func pageReplyMarkdown(root, replyID string, page PageContent, contexts ...streamingReplyContext) replyRender {
 	render := pageReplyMarkdownUncached(root, replyID, page)

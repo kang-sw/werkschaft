@@ -101,6 +101,52 @@ func (h HeldView) AnswerChips() []conversationChip   { return answerChips(h.Answ
 func (h HeldView) MentionChips() []conversationChip  { return mentionChips(h.Mentions, h.BoardTargets) }
 
 func attributeBoardNavigation(cv *ConversationView, targets BoardTargetResolver, pages ...PageContent) {
+	var priors PanelPriorResolver
+	if len(pages) > 0 && pages[0].PanelPriors != nil {
+		var reqs []wswhiteboard.PanelPriorRequest
+		var seen map[wswhiteboard.PanelPriorRequest]struct{}
+		var collect func([]ConvEntry)
+		collect = func(list []ConvEntry) {
+			for i := range list {
+				for _, effect := range list[i].WhiteboardChanges() {
+					if effect.Kind != "panel" || effect.Field != "payload" {
+						continue
+					}
+					if effect.Topic == "" || !conversationPanelID.MatchString(effect.PanelID) || !conversationEntryID.MatchString(effect.EntryID) {
+						continue
+					}
+					req := wswhiteboard.PanelPriorRequest{
+						Topic:   effect.Topic,
+						PanelID: effect.PanelID,
+						EntryID: effect.EntryID,
+					}
+					if seen == nil {
+						seen = make(map[wswhiteboard.PanelPriorRequest]struct{})
+					}
+					if _, dup := seen[req]; dup {
+						continue
+					}
+					seen[req] = struct{}{}
+					reqs = append(reqs, req)
+				}
+				collect(list[i].UserBlocks)
+			}
+		}
+		collect(cv.Entries)
+		if len(reqs) > 0 {
+			if mr, ok := pages[0].PanelPriors.(panelPriorMetaResolver); ok {
+				priors = resolvedPanelPriors{
+					meta:  mr.LookupMeta(reqs),
+					full:  pages[0].PanelPriors,
+					batch: new(panelPriorBatch),
+				}
+			} else {
+				priors = PanelPriorMap(pages[0].PanelPriors.Lookup(reqs))
+			}
+		} else {
+			priors = PanelPriorMap(nil)
+		}
+	}
 	var entries func([]ConvEntry)
 	entries = func(list []ConvEntry) {
 		for i := range list {
@@ -109,6 +155,7 @@ func attributeBoardNavigation(cv *ConversationView, targets BoardTargetResolver,
 				list[i].References = pages[0].References
 				list[i].ResolveReferences = pages[0].ResolveReferences
 				list[i].SystemEntries = pages[0].SystemEntries
+				list[i].PanelPriors = priors
 			}
 			entries(list[i].UserBlocks)
 		}
@@ -117,6 +164,55 @@ func attributeBoardNavigation(cv *ConversationView, targets BoardTargetResolver,
 	for i := range cv.Held {
 		cv.Held[i].BoardTargets = targets
 	}
+}
+
+func panelPriorRequestFor(effect wswhiteboard.Effect) (wswhiteboard.PanelPriorRequest, bool) {
+	if effect.Topic == "" || !conversationPanelID.MatchString(effect.PanelID) || !conversationEntryID.MatchString(effect.EntryID) {
+		return wswhiteboard.PanelPriorRequest{}, false
+	}
+	return wswhiteboard.PanelPriorRequest{
+		Topic:   effect.Topic,
+		PanelID: effect.PanelID,
+		EntryID: effect.EntryID,
+	}, true
+}
+
+func (e ConvEntry) panelPriorMetaFor(effect wswhiteboard.Effect) (wswhiteboard.PanelPriorRevision, bool) {
+	if e.PanelPriors == nil {
+		return wswhiteboard.PanelPriorRevision{}, false
+	}
+	req, ok := panelPriorRequestFor(effect)
+	if !ok {
+		return wswhiteboard.PanelPriorRevision{}, false
+	}
+	if rp, ok := e.PanelPriors.(resolvedPanelPriors); ok {
+		rev, found := rp.meta[req]
+		return rev, found
+	}
+	if m, ok := e.PanelPriors.(PanelPriorMap); ok {
+		rev, found := m[req]
+		return rev, found
+	}
+	resolved := e.PanelPriors.Lookup([]wswhiteboard.PanelPriorRequest{req})
+	rev, found := resolved[req]
+	return rev, found
+}
+
+func (e ConvEntry) panelPriorFor(effect wswhiteboard.Effect) (wswhiteboard.PanelPriorRevision, bool) {
+	if e.PanelPriors == nil {
+		return wswhiteboard.PanelPriorRevision{}, false
+	}
+	req, ok := panelPriorRequestFor(effect)
+	if !ok {
+		return wswhiteboard.PanelPriorRevision{}, false
+	}
+	if m, ok := e.PanelPriors.(PanelPriorMap); ok {
+		rev, found := m[req]
+		return rev, found
+	}
+	resolved := e.PanelPriors.Lookup([]wswhiteboard.PanelPriorRequest{req})
+	rev, found := resolved[req]
+	return rev, found
 }
 
 // Historical system projection requires both retained identity and exact source.
@@ -144,6 +240,13 @@ func boardNavigationKey(e ConvEntry) string {
 			// Include provenance even if its item is currently missing.
 			b.WriteString("\x00system:" + strconv.FormatBool(source != effect.After))
 			b.WriteString(e.referenceDependencyKey(source))
+			if effect.Kind == "panel" && effect.Field == "payload" {
+				if prior, ok := e.panelPriorMetaFor(effect); ok && prior.HasPrior && prior.EntryID != "" && !prior.Mockup {
+					b.WriteString("\x00rev:" + prior.EntryID)
+				} else {
+					b.WriteString("\x00rev:fallback")
+				}
+			}
 		}
 	}
 	for _, block := range e.UserBlocks {
