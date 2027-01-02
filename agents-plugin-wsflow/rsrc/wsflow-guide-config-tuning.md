@@ -63,8 +63,26 @@ proposals for the lead to verify and confirm with the user.
 | Kind | Knob and value | Selectors | Report |
 |---|---|---|---|
 | scalar | The knob, and the value the user chose from its catalog `value` field. | The scope the user named, otherwise one suggested by `On: explain knobs` and confirmed; the harness the user named when the catalog exposes a harness selector (omitted, the write applies to this session's harness only). | The stored value and scope. |
+| layered slot map (`review.rules.<slot>`, `preference.<slot>`) | A single-segment lowercase slot key (`[a-z0-9][a-z0-9_-]*`) and verbatim rule/preference text. An empty string (`""`) tombstones and hides an inherited slot without touching lower scopes; `reset: true` removes the selected scope's entry so lower scopes show through. | `scope` (`session`, `project`, `repo`, `global`; default `project`, no harness selector). | The slot key, stored text (or hidden/reset state), and winning scope. |
 | prompt override | A `prompt.<pointId>` knob listed in `config.list`; no other point id is valid, so if none matches, show prompt knobs and ask. The value is override text drafted or restated for user approval, proposing concise text when the user's desired wording is clear. State the model: a stored override replaces that point's seed block for the matching `(pointId, harness)`; a point shipped with an empty seed contributes new text at that point rather than replacing shipped guidance. | Every exposed selector field, including `harness` or `scope` when present; for harness, the option that applies across all harnesses unless the user names one. | The stored knob, harness, and scope; it applies at the next playbook render, not retroactively. |
 | model tier | `agents.tier`, with a `value` object of the required `tier` plus optional `backend`, `model`, and `effort`. An empty or `none` effort clears only effort and does not reset the alias. | Optional `harness` and scope from the catalog metadata. | Any warnings the write or reset returns; the tier and, when returned by the writer/catalog, its resolved backend/model. |
+
+## Layered Review Rules, Preferences, and Watermarks
+
+- **`review.rules.<slot>`:** Governs `review-router:small` across code reviews, range sweeps, and ticket Sage reviews through five built-in slots (`default_posture`, `high_risk`, `lenses`, `sage`, `sweep`) plus any custom slots. Overrides layer per slot (`session > project > repo > global > builtin`); set `value: ""` to hide an inherited slot at a higher scope or `reset: true` to clear a scope's override.
+  - **Kill-switches:** `review_phase`, `sage_review`, and `sage_review_design` remain 0-cost deterministic `off` kill-switches (`review_phase: full` acts as a direct 4-lens `:large` floor).
+  - **Precedence vs `ai-docs/_review.local.md`:** `review.rules.*` governs scope, lens, Sage, and sweep routing; `ai-docs/_review.local.md` retains project-local `Blocked Paths`, `Checklist`, `Landing Lens`, `Review Phases`, and `exclude:` pathspecs.
+  - **Repo-scope example (`.ws-workflow/config.json`):** commit per-slot overrides under `overrides`:
+    ```json
+    {
+      "overrides": {
+        "review.rules.default_posture": "Docs, test-only, and 1-2 file mechanical changes -> skip; multi-file logic -> lite; high-risk -> selective :large.",
+        "review.rules.custom_guard": "Database migration scripts always require selective correctness review."
+      }
+    }
+    ```
+- **`preference.<slot>`:** Layered standing user preference slots across `session > project > repo > global`, injected into lead prompts per slot (use `value: ""` to tombstone an inherited slot or `reset: true` to remove a scope entry).
+- **`review.watermark_*`:** Controls post-merge range sweep cadence and enforcement: `review.watermark_merges` (merge count threshold), `review.watermark_lines` (diff line threshold), and `review.watermark_mode` (`nudge` default, `require`, or `off`).
 
 - Model-tier reset: when the user wants a selected project or global scope to inherit its mapping again, offer reset; it removes only that scope's selected `(tier, harness)` alias. After confirmation, call `config.tune` with `reset: true` and `value` containing only `tier`, retaining the selected `harness` and `scope`.
 - The writer refuses a `backend` that names another harness in a harness's own slot and points to `agent.tier_routing`; tune that cross-harness case there.
@@ -86,7 +104,9 @@ proposals for the lead to verify and confirm with the user.
 
 ### judge: tune-target
 - The language the user wants responses in (for example "answer me in Korean") -> scalar knob `workflow.lang`, with the language name as the value.
-- User standing preferences, communication style, terminology, or wording conventions -> prompt override (`UserPreferenceSection`).
+- Review strictness, routing thresholds, skip rules, lens selection, ticket Sage routing, or range-sweep routing -> layered slot map `review.rules.<slot>` (or `review_phase`, `sage_review`, `sage_review_design` `off` kill-switches); for team-wide defaults -> commit `.ws-workflow/config.json` repo-scope overrides.
+- Post-merge sweep cadence, merge/line thresholds, or watermark enforcement mode -> `review.watermark_*` (`review.watermark_merges`, `review.watermark_lines`, `review.watermark_mode`).
+- Layered standing preferences, communication style, terminology, or wording conventions -> layered slot map `preference.<slot>` or prompt override (`UserPreferenceSection`).
 - Prompt wording or a named manual section -> prompt override for that named override point.
 - A named value for a named scalar knob (for example `"workflow.prefer_subagent"`, a Sage review stage, `review_phase`, `bootstrap_alarm`, or an `adapter_setting` knob) -> scalar knob; for the repo scope -> commit repo-scope setting.
 - A named tier with a named model or backend -> model tier (`agents.tier`).

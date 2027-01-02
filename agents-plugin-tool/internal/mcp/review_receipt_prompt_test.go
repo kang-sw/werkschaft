@@ -108,14 +108,35 @@ func TestReviewReceiptPromptWorkerCloseGate(t *testing.T) {
 				ns := namespace
 				requireReviewPromptClauses(t, name, body,
 					"`"+ns+"/tickets.close(stem: <stem>, status: \"done\")`",
-					"Closing a code-bearing branch to `done` requires at least one clean receipt in the clone-local project store from an independent same-daemon `read-only` reviewer (distinct from both the closing caller and the HEAD `commit_provenance` implementer)",
+					"Closing a code-bearing branch to `done` requires either at least one clean receipt in the clone-local project store from an independent same-daemon `read-only` reviewer (distinct from both the closing caller and the HEAD `commit_provenance` implementer) OR a same-daemon `read-only` `review-router` `routed_skip` receipt covering `HEAD` (or an ancestor of `HEAD` followed only by pure-docs commits such as `### Result`)",
 					"`status: \"dropped\"`, plain folders, `review_phase` set to `off`, and deterministic pure-docs or non-code diffs auto-allow.",
-					"Even after a lead-approved `review-scope` `skip` on a code-bearing diff, a receipt-gated server still refuses `tickets.close(status: \"done\")` without a receipt and requires the lead override when `review_gate_override` is supported.",
+					"An unreceipted `skip` on a code-bearing diff is still refused by a receipt-gated server without a receipt unless a top-level lead sets `review_gate_override: true` with a non-blank `reason` when `review_gate_override` is supported.",
 					"Never bypass a close refusal with raw `git mv`.",
-					"A refusal leaves the ticket unmoved, so either fix a local gap (run an independent same-daemon `read-only` reviewer or re-commit via `"+ns+"/git.commit` if HEAD lacks provenance) or stop and report the actionable refusal verbatim to the lead because only a top-level lead may set `review_gate_override: true` with a non-blank `reason` for rare exceptions when supported.",
+					"`"+ns+"/git.commit`",
+					"review_gate_override: true",
 				)
 			})
 		}
+	}
+}
+
+func TestReviewReceiptPromptReviewRouter(t *testing.T) {
+	for _, namespace := range []string{"ws", "wsflow"} {
+		t.Run(namespace, func(t *testing.T) {
+			body := renderReviewReceiptPrompt(t, namespace, "review-router")
+			ns := namespace
+			requireReviewPromptClauses(t, "review-router", body,
+				"default_posture [scope:builtin]:",
+				"high_risk [scope:builtin]:",
+				"lenses [scope:builtin]:",
+				"sage [scope:builtin]:",
+				"sweep [scope:builtin]:",
+				ns+"/review.receipt",
+				`verdict: "routed_skip"`,
+				"matched_rules:",
+				"rationale:",
+			)
+		})
 	}
 }
 
