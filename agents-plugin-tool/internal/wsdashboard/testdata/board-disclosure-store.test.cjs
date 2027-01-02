@@ -941,3 +941,57 @@ test('forgetOpen clears non-panel <details> from openState and disclosure while 
   assert.equal(sp.disclosure.get('session-a/panel:p7'), true, 'latest pN preserved in ws.wb.disclosure.v1');
   assert.equal(sp.disclosure.get('session-a/entry:e8:history'), true, 'historical panel preserved in ws.wb.disclosure.v1');
 });
+
+// 10. Batched deleteMany and O(1) idempotent tailKey set
+test('deleteMany batches multiple removals into one sessionStorage write and idempotent tail set skips redundant writes', () => {
+  const backing = makeStorage();
+  let writeCount = 0;
+  let failNext = false;
+  const sessionStorage = {
+    getItem(k) { return backing.getItem(k); },
+    setItem(k, v) {
+      writeCount++;
+      if (failNext) {
+        failNext = false;
+        throw new Error('QuotaExceededError');
+      }
+      backing.setItem(k, v);
+    },
+    removeItem(k) { backing.removeItem(k); },
+  };
+  const sp = loadStreamPanels({ htmlAttrs: { 'data-rid': 'session-a' }, sessionStorage });
+
+  sp.disclosure.set('session-a/doc:1', true);
+  sp.disclosure.set('session-a/doc:2', true);
+  sp.disclosure.set('session-a/doc:3', false);
+  assert.equal(writeCount, 3, 'initial distinct writes persist once each');
+
+  // Idempotent repeat of tailKey skips redundant serialize/write.
+  sp.disclosure.set('session-a/doc:3', false);
+  assert.equal(writeCount, 3, 'idempotent set on tailKey avoids redundant write');
+
+  // Changing tailKey value persists once.
+  sp.disclosure.set('session-a/doc:3', true);
+  assert.equal(writeCount, 4, 'changing tailKey value writes once');
+
+  // After a storage error, repeating tailKey retries persistence.
+  failNext = true;
+  sp.disclosure.set('session-a/doc:4', true);
+  assert.equal(writeCount, 5);
+  assert.ok(sp.disclosure.lastError, 'lastError records quota failure');
+  sp.disclosure.set('session-a/doc:4', true);
+  assert.equal(writeCount, 6, 'tailKey retry after lastError attempts persistence');
+  assert.equal(sp.disclosure.lastError, null, 'successful retry clears lastError');
+
+  // deleteMany with unknown keys performs zero writes.
+  assert.equal(sp.disclosure.deleteMany(['session-a/missing-1', 'session-a/missing-2']), false);
+  assert.equal(writeCount, 6, 'deleteMany no-op avoids sessionStorage write');
+
+  // deleteMany removes multiple keys including tailKey in one write.
+  assert.equal(sp.disclosure.deleteMany(['session-a/doc:1', 'session-a/doc:2', 'session-a/doc:4']), true);
+  assert.equal(writeCount, 7, 'deleteMany batches all removals into a single write');
+  assert.equal(sp.disclosure.has('session-a/doc:1'), false);
+  assert.equal(sp.disclosure.has('session-a/doc:2'), false);
+  assert.equal(sp.disclosure.has('session-a/doc:4'), false);
+  assert.equal(sp.disclosure.get('session-a/doc:3'), true);
+});
