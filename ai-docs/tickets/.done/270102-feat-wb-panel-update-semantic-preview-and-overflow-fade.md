@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e642212fd9a89b59
 sage-review-completeness-reviewed: e642212fd9a89b59
 promoted: 2027-01-02
+completed: 2027-01-02
 ---
 
 # Semantic Changed-Block Preview (Option 1) and Overflow-Gated 4-Line Fade for Conversation Whiteboard Panel Cards
@@ -138,3 +139,25 @@ Deliver retroactive Option 1 partial-change previews for conversation whiteboard
   - `node frontend/build.mjs --install`, `npm run --prefix frontend typecheck`, `npm test --prefix frontend`, and targeted Node/JS overflow-gating tests (1–4 line non-overflowing card hides fade including `<=1px` subpixel rounding; >4 line overflowing card enables fade; SSE append, `/history` prepend, resize, and hidden-document zero-work).
 - **Visual acceptance against approved mockup (`tickets.checklist` content #3):**
   - Headless Playwright capture on an isolated test server (never touching live daemon credentials) of rendered standalone (`.wbupdate-panel-wrap`) and paired (`.wbupdate-pair`) cards covering all 4 representative cases, new-panel fallback, and non-overflowing vs overflowing 4-line fade, verified side-by-side against **Option 1** in `ai-docs/assets/mockups/270102/wb-panel-update-preview-card-ux/index.html` (`1765a50f`, `p936`) with zero console/page errors. Post-landing live rollout requires Go rebuild + `scripts/dev.py rerun daemon` per `(11029)=ok` and `live-ui-workflow.md` Trap 4.
+
+### Result (463db6e565) - 2027-01-02
+
+Implemented server-side Option 1 semantic panel-revision previews and overflow-gated 4-line bottom fade masks across `internal/wswhiteboard`, `internal/wsdashboard`, `internal/mcp`, `internal/wsi18n`, and `frontend/src` (T0 transparent; zero changes to `<wb:panel>` XML, `wswhiteboard.Effect`, `wslive` ring v1, or SQLite DDL).
+
+- **Prior-revision lookup & Option 1 summary (`internal/wswhiteboard`):**
+  - Added `board_db_panel_prior.go` (`PanelPriorRequest`, `PanelPriorRevision`, `BoardDB.LookupPanelPriorMeta`, `BoardDB.LookupPanelPriors`, `BoardDisplayProjection.LookupPanelPriorMeta` / `LookupPanelPriors`) with generation-bound split metadata (`4096` entries / `1 MiB`) and body (`512` entries / `2 MiB`) LRU caches, batched per-topic SQLite queries (`entries_topic_seq` + `LEFT JOIN panels`, chunked by 500 params), full-memory fast path, and `BoardDB.logf` diagnostics for unexpected SQLite errors.
+  - Added `panel_preview_summary.go` (`SummarizePanelRevision`, bounded summary LRU `512` entries / `2 MiB`, reusing `diffPanelMemoized` and `diffWSViewPreservingWSTags`) supporting all 4 mockup archetypes (deep Markdown section edit, table edit, `<ws:view>` tab/metric/callout/article partial update, opaque `v:chart`/`v:mermaid` + inline omitted-change counts) with automatic fallback for new panels, mockups, delete-only partial diffs, `>=70%` rewrites, empty diffs, and diff-budget overruns; preserved `<ws:wref>`/`<ws:act>` chips across Markdown and `<ws:view><v:article>` while fencing code spans/blocks and escaping literal ws-tag prefixes via ASCII-only prefix matching.
+- **Dashboard rendering, cache plumbing, i18n, and MCP wiring (`internal/wsdashboard`, `internal/wsi18n`, `internal/mcp`):**
+  - Added `PanelPriorResolver`, `PanelPriorMap`, `ProjectedPanelPriors`, and `resolvedPanelPriors` (with non-zero-sized `*panelPriorBatch` token) wired into `DashboardSessionSource.readPageLangTiming` (`internal/mcp/dashboard_page.go`), `attributeBoardNavigation`, `boardNavigationKey` (`rev:<priorID>` / `rev:fallback`), and `switchReadsEqual`.
+  - Added two-pass `entryCache` pre-probing (`cacheKey`, `peekFragment`, `renderFragmentWithKey`) and `prefetchPanelPriorsForMisses` in `page_regions.go` to batch cold-miss prior body lookups once per group with one shared merged `PanelPriorMap` (O(M), 0 SQLite queries on cache-hit SSE ticks, 0 duplicate `>2 MiB` reads across `dashboard.tmpl`).
+  - Added `whiteboardPanelRevisionPreview` with sanitized Option 1 kicker (`p.wbupdate-preview-kicker`, `span.wbupdate-preview-kicker-sep`) and added 5 preview keys across all 11 locale tables under `internal/wsi18n/tables/`.
+- **CSS & standalone overflow-gating ESM module (`frontend/src`, `internal/wsdashboard/assets`):**
+  - Updated `dashboard-conversation-projections.css` to hide `.wbupdate-panel-body::after` by default and show it only on `[data-overflow="1"]` (covering both `.wbupdate-panel-wrap` and `.wbupdate-pair` without `:has()`), styled Option 1 kicker matching the approved mockup, and anchored `::after` with `bottom: 0` to avoid pseudo-element `scrollHeight` feedback loops on shorter cards.
+  - Added `frontend/src/lib/wbupdate-preview-overflow.ts` + `frontend/src/wbupdate-preview-overflow.ts` (loaded as standalone `<script type="module">` outside `dashboardScriptFiles` via `wbupdate_overflow_asset.go`, keeping `TestWhiteboardPanelPreviewCSSAndJSContract` untouched) using `LayoutScheduler` (`readPhase` `scrollHeight > clientHeight + 1`, `writePhase` attribute toggle), `#r-entries`-scoped `DocumentMutationHub`, `ResizeObserver` with detach cleanup, and `visibilitychange` zero-work deferral when hidden.
+- **Verification & Pre-Review (`pre_review: full`, clean across all 4 `:large` lenses):**
+  - Cross-OS `go vet` (`darwin`, `linux`, `windows`) on `./internal/wswhiteboard ./internal/wsdashboard ./internal/mcp ./internal/wsi18n`: pass.
+  - Targeted Go unit/race tests (`wswhiteboard` `-race`, `wsdashboard` `-race`, `mcp`, `wsi18n`, `frontendcontract`): pass.
+  - Static guards (`TestTestwaitRatchet`, `TestJSTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestCSSClassesDoNotCollideAcrossModules`, `TestBrowserTagGuard`, `TestCommonCodeHasNoHarnessNameBranch`, `TestWhiteboardPanelPreviewCSSAndJSContract`): pass (0 new ratchet baselines).
+  - Frontend build & tests (`node frontend/build.mjs --install`, `npm run --prefix frontend typecheck`, `npm test --prefix frontend` 5903/5906 pass 0 fail, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`): pass.
+  - Isolated-server Playwright browser test (`-tags browser`, `WS_REQUIRE_FRONTEND_BUILD=1`, `WS_ALLOW_PLAYWRIGHT_SKIP=0` `TestWbUpdatePreviewOverflowBrowser`): PASS (0 skips), and side-by-side visual capture compared against approved mockup `ai-docs/assets/mockups/270102/wb-panel-update-preview-card-ux/index.html`: match.
+  - Post-landing reminder: Go rebuild + `scripts/dev.py rerun daemon` required per Decision `(11029)=ok` and `live-ui-workflow.md` Trap 4.
