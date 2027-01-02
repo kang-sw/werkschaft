@@ -345,7 +345,7 @@
           agMeasure(bootGen, function () {
             // Let the destination box render with transitions disabled. The
             // first rAF may still run before initial boot's first paint.
-            sessionRaf(function () { sessionRaf(agRestoreTransition); });
+            sessionRaf(function () { sessionRaf(agRestoreTransition, "agRestoreTransition"); }, "agRestoreTransition:outer");
           });
         }, { owner: agPhaseOwner, key: "boot", gen: bootGen });
       }

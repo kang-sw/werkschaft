@@ -261,7 +261,7 @@
       function shown() {
         if (shHidden) return;
         doc.removeEventListener("ws-page-visibility", shown);
-        sessionRaf(function () { if (pendingTopicHash === clear) topicJumpFromHash(hash); });
+        sessionRaf(function () { if (pendingTopicHash === clear) topicJumpFromHash(hash); }, "topicJumpFromHash");
       }
       function clear() { cancel(); sessionUnscope(cancel); }
       pendingTopicHash = clear;

@@ -36,9 +36,24 @@
     d = sessionScoped(function () { clearTimeout(id); });
     return id;
   }
-  function sessionRaf(fn) {
-    if (typeof requestAnimationFrame !== "function") return sessionTimeout(fn, 16);
-    var d, id = requestAnimationFrame(function (t) { sessionUnscope(d); fn(t); });
+  function sessionRaf(fn, tag) {
+    var label = (typeof tag === "string" && tag) || (fn && fn.name) || "anonymous";
+    function run(t, hasArg) {
+      var now = (typeof performance === "object" && performance && typeof performance.now === "function")
+        ? function () { return performance.now(); }
+        : function () { return Date.now(); };
+      var t0 = now();
+      try {
+        if (hasArg) fn(t); else fn();
+      } finally {
+        var durMs = now() - t0;
+        if (durMs >= 16 && typeof WsJank !== "undefined" && WsJank && typeof WsJank.stage === "function") {
+          WsJank.stage("raf", { op: label, site: label }, t0, durMs);
+        }
+      }
+    }
+    if (typeof requestAnimationFrame !== "function") return sessionTimeout(function () { run(undefined, false); }, 16);
+    var d, id = requestAnimationFrame(function (t) { sessionUnscope(d); run(t, true); });
     d = sessionScoped(function () { cancelAnimationFrame(id); });
     return id;
   }
@@ -142,8 +157,8 @@
           var id = requestIdleCallback(slice, { timeout: 200 });
           dispose = sessionScoped(function () { cancelIdleCallback(id); });
         } else sessionTimeout(slice, 0);
-      });
-    });
+      }, "afterPaintWake:raf2");
+    }, "afterPaintWake:raf1");
   }
   onSessionReset(function () {
     afterPaintWork = []; afterPaintScheduled = false; afterPaintGeneration++;

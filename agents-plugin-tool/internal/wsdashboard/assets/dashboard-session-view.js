@@ -141,14 +141,14 @@
             if (el && (el.wbScrollOwner || w && w.keeping && w.keeping(el))) {
               // The owner's explicit jump measures and maintains its own
               // anchor. Let it run after this boot's final writes render.
-              sessionRaf(function () { placeSessionScroll(el, top); });
+              sessionRaf(function () { placeSessionScroll(el, top); }, "placeSessionScroll");
             } else placeSessionScroll(el, top);
           }
           targets.forEach(function (t) { place(t.el, t.top); });
           if (!sessionBoardReloadPending()) {
             // New views save card keys rather than board geometry. Honor a
             // legacy record through its owner's jump on a later frame.
-            if (Array.isArray(saved.board) && saved.board.length) sessionRaf(function () { restoreSessionBoard(saved.board); });
+            if (Array.isArray(saved.board) && saved.board.length) sessionRaf(function () { restoreSessionBoard(saved.board); }, "restoreSessionBoard");
             if (documentTop !== saved.top && (!Array.isArray(saved.board) || !saved.board.some(function (r) { return r && r.scroller === "document"; }))) place(doc.scrollingElement, saved.top);
           }
           sessionViewReady = true;

@@ -348,7 +348,7 @@
     sessionRaf(function () {
       if (pendingRegionFrame !== token) return;
       flushRegionApplies(true);
-    });
+    }, "flushRegionApplies");
   }
   function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
   doc.addEventListener("visibilitychange", pendingVisibility);
