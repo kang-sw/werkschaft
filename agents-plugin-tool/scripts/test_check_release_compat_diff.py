@@ -199,6 +199,149 @@ class CheckReleaseCompatDiffTest(unittest.TestCase):
             self.assertEqual(data["summary"], {"total": 1, "reviewed": 0, "unreviewed": 1})
             self.assertEqual(data["findings"][0]["status"], "unreviewed")
 
+    def test_reviewed_compat_then_unreviewed_compat_on_same_file_is_unreviewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            init_repo(repo)
+            reviewed_sha = write_and_commit(
+                repo,
+                {
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "const ddl1 = `CREATE TABLE alpha (id TEXT PRIMARY KEY);`\n"
+                    ),
+                },
+                "feat(wsmeta): add alpha table\n\n## AI Context\n- Compatibility tier: T0 transparent (additive table).",
+            )
+            unreviewed_sha = write_and_commit(
+                repo,
+                {
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "const ddl1 = `CREATE TABLE alpha (id TEXT PRIMARY KEY);`\n"
+                        "const ddl2 = `ALTER TABLE alpha ADD COLUMN note TEXT;`\n"
+                    ),
+                },
+                "feat(wsmeta): add note column to alpha",
+            )
+            proc = run_guard(repo, "--json", "--fail-on-unreviewed")
+            self.assertEqual(proc.returncode, 1, msg=proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            ddl_findings = [f for f in data["findings"] if f["category"] == "sqlite-ddl"]
+            self.assertEqual(len(ddl_findings), 1)
+            finding = ddl_findings[0]
+            self.assertEqual(finding["status"], "unreviewed")
+            self.assertEqual(finding["unreviewed_commits"], [unreviewed_sha])
+            self.assertNotIn(reviewed_sha, finding["unreviewed_commits"])
+
+    def test_reviewed_non_compat_refactor_then_unreviewed_alter_table_is_unreviewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            init_repo(repo)
+            write_and_commit(
+                repo,
+                {
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "func helper() string { return \"ok\" }\n"
+                    ),
+                },
+                "refactor(wsmeta): add helper\n\n## AI Context\n- Compatibility tier: T0 transparent (internal helper).",
+            )
+            unreviewed_sha = write_and_commit(
+                repo,
+                {
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "func helper() string { return \"ok\" }\n"
+                        "const mig = `ALTER TABLE items ADD COLUMN extra TEXT;`\n"
+                    ),
+                },
+                "feat(wsmeta): add extra column",
+            )
+            proc = run_guard(repo, "--json", "--fail-on-unreviewed")
+            self.assertEqual(proc.returncode, 1, msg=proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            ddl_findings = [f for f in data["findings"] if f["category"] == "sqlite-ddl"]
+            self.assertEqual(len(ddl_findings), 1)
+            finding = ddl_findings[0]
+            self.assertEqual(finding["status"], "unreviewed")
+            self.assertEqual(finding["unreviewed_commits"], [unreviewed_sha])
+
+    def test_reviewed_compat_then_unrelated_non_compat_edit_stays_reviewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            init_repo(repo)
+            write_and_commit(
+                repo,
+                {
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "const ddl = `CREATE TABLE alpha (id TEXT PRIMARY KEY);`\n"
+                    ),
+                },
+                "feat(wsmeta): add alpha table\n\n## AI Context\n- Compatibility tier: T0 transparent (additive table).",
+            )
+            write_and_commit(
+                repo,
+                {
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "const ddl = `CREATE TABLE alpha (id TEXT PRIMARY KEY);`\n"
+                        "// unrelated comment and helper\n"
+                        "func helper() int { return 42 }\n"
+                    ),
+                },
+                "refactor(wsmeta): add comment and helper",
+            )
+            proc = run_guard(repo, "--json", "--fail-on-unreviewed")
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            ddl_findings = [f for f in data["findings"] if f["category"] == "sqlite-ddl"]
+            self.assertEqual(len(ddl_findings), 1)
+            finding = ddl_findings[0]
+            self.assertEqual(finding["status"], "reviewed")
+            self.assertEqual(finding["unreviewed_commits"], [])
+
+    def test_two_reviewed_compat_commits_on_same_file_stay_reviewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            init_repo(repo)
+            write_and_commit(
+                repo,
+                {
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "const ddl1 = `CREATE TABLE alpha (id TEXT PRIMARY KEY);`\n"
+                    ),
+                },
+                "feat(wsmeta): add alpha table\n\n## AI Context\n- Compatibility tier: T0 transparent (additive table).",
+            )
+            write_and_commit(
+                repo,
+                {
+                    "ai-docs/tickets/ready/270104-feat-beta-table.md": (
+                        "# Beta table\n\n## Decisions\n\n"
+                        "- **(102)=a — T1 display-degraded:** old binary ignores beta table.\n"
+                    ),
+                    "agents-plugin-tool/internal/wsmeta/store.go": (
+                        "package wsmeta\n\nconst SchemaVersion = 1\n"
+                        "const ddl1 = `CREATE TABLE alpha (id TEXT PRIMARY KEY);`\n"
+                        "const ddl2 = `CREATE TABLE beta (id TEXT PRIMARY KEY);`\n"
+                    ),
+                },
+                "feat(wsmeta): add beta table\n\n## Ticket Updates\n- 270104-feat-beta-table",
+            )
+            proc = run_guard(repo, "--json", "--fail-on-unreviewed")
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            data = json.loads(proc.stdout)
+            ddl_findings = [f for f in data["findings"] if f["category"] == "sqlite-ddl"]
+            self.assertEqual(len(ddl_findings), 1)
+            finding = ddl_findings[0]
+            self.assertEqual(finding["status"], "reviewed")
+            self.assertEqual(finding["unreviewed_commits"], [])
+            self.assertEqual(finding["tiers"], ["T0", "T1"])
+
     def test_git_absent_skips_gracefully_exit_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             non_git = Path(tmp).resolve()

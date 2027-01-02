@@ -10,9 +10,11 @@ flags changes touching:
   - ``*config-manifest.json`` files (``config-manifest``)
 
 Each detected compatibility-surface touch is classified as:
-  - ``reviewed``: a touching commit message or linked ticket's ``## Decisions``
-    section records an explicit T0-T4 compatibility-tier assessment.
-  - ``unreviewed``: no explicit T0-T4 tier assessment was found.
+  - ``reviewed``: every compatibility-touching commit in ``<base>..<head>``
+    records an explicit T0-T4 compatibility-tier assessment in its commit
+    message or a linked ticket's ``## Decisions`` section.
+  - ``unreviewed``: one or more compatibility-touching commits lack an
+    explicit T0-T4 tier assessment (listed in ``unreviewed_commits``).
 
 By default this script runs in advisory report mode (always exits 0). Pass
 ``--fail-on-unreviewed`` or ``--fail-on-hit`` for release-gate/sweep checks.
@@ -130,6 +132,12 @@ class CommitInfo:
 
 
 @dataclass
+class CommitPatchInfo:
+    commit: CommitInfo
+    categories: Set[str]
+
+
+@dataclass
 class Finding:
     path: str
     category: str
@@ -137,6 +145,7 @@ class Finding:
     status: str = "unreviewed"
     tiers: List[str] = field(default_factory=list)
     evidence: List[dict] = field(default_factory=list)
+    unreviewed_commits: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -145,6 +154,7 @@ class Finding:
             "status": self.status,
             "tiers": self.tiers,
             "evidence": self.evidence,
+            "unreviewed_commits": self.unreviewed_commits,
             "matched_lines": self.matched_lines,
         }
 
@@ -391,64 +401,128 @@ def commits_touching_path(repo: Path, git_range: str, rel_path: str) -> List[Com
     return commits
 
 
+def commit_patches_touching_path(repo: Path, git_range: str, rel_path: str) -> List[CommitPatchInfo]:
+    proc = run_git(
+        repo,
+        [
+            "log",
+            "--no-merges",
+            "-p",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-renames",
+            "--format=%x1e%h%x00%H%x00%s%x00%b%x00",
+            git_range,
+            "--",
+            rel_path,
+        ],
+    )
+    if proc.returncode != 0:
+        return []
+    entries: List[CommitPatchInfo] = []
+    for record in proc.stdout.split("\x1e"):
+        if not record.strip():
+            continue
+        parts = record.split("\x00", 4)
+        if len(parts) < 5:
+            continue
+        commit = CommitInfo(
+            short_hash=parts[0].strip(),
+            full_hash=parts[1].strip(),
+            subject=parts[2].strip(),
+            body=parts[3].strip(),
+        )
+        changed = parse_diff_changed_lines(parts[4])
+        lines = changed.get(rel_path, [])
+        cats = set(classify_file_changes(rel_path, lines).keys()) if lines else set()
+        entries.append(CommitPatchInfo(commit=commit, categories=cats))
+    return entries
+
+
+def _commit_tier_evidence(
+    repo: Path,
+    commit: CommitInfo,
+    ticket_cache: Dict[str, Optional[List[Tuple[List[str], str]]]],
+) -> List[dict]:
+    found: List[dict] = []
+    msg_hits = find_tier_assessments(commit.full_message)
+    if msg_hits:
+        hit_tiers = sorted({t for ts, _ in msg_hits for t in ts})
+        found.append({
+            "source": "commit",
+            "ref": commit.short_hash,
+            "tiers": hit_tiers,
+            "snippet": msg_hits[0][1],
+        })
+
+    for stem in extract_ticket_stems(commit.full_message):
+        if stem not in ticket_cache:
+            tpath = locate_ticket(repo, stem)
+            if tpath is None:
+                ticket_cache[stem] = None
+            else:
+                decisions = extract_decisions_section(
+                    tpath.read_text(encoding="utf-8", errors="replace")
+                )
+                hits = find_tier_assessments(decisions)
+                ticket_cache[stem] = hits if hits else None
+        ticket_hits = ticket_cache[stem]
+        if ticket_hits:
+            hit_tiers = sorted({t for ts, _ in ticket_hits for t in ts})
+            found.append({
+                "source": "ticket",
+                "ref": f"{stem}##Decisions",
+                "tiers": hit_tiers,
+                "snippet": ticket_hits[0][1],
+            })
+    return found
+
+
 def classify_review_status(
     repo: Path,
     git_range: str,
     rel_path: str,
+    category: str,
+    patch_cache: Dict[str, List[CommitPatchInfo]],
     commit_cache: Dict[str, List[CommitInfo]],
     ticket_cache: Dict[str, Optional[List[Tuple[List[str], str]]]],
-) -> Tuple[str, List[str], List[dict]]:
-    if rel_path not in commit_cache:
-        commit_cache[rel_path] = commits_touching_path(repo, git_range, rel_path)
-    commits = commit_cache[rel_path]
+) -> Tuple[str, List[str], List[dict], List[str]]:
+    if rel_path not in patch_cache:
+        patch_cache[rel_path] = commit_patches_touching_path(repo, git_range, rel_path)
+    matching_commits = [
+        entry.commit for entry in patch_cache[rel_path] if category in entry.categories
+    ]
+
+    if not matching_commits:
+        # Fallback for evil merges where no non-merge commit matched the category directly.
+        if rel_path not in commit_cache:
+            commit_cache[rel_path] = commits_touching_path(repo, git_range, rel_path)
+        matching_commits = commit_cache[rel_path]
+
+    if not matching_commits:
+        return "unreviewed", [], [], []
 
     tiers_seen: Set[str] = set()
     evidence: List[dict] = []
     seen_evidence_keys: Set[Tuple[str, str]] = set()
+    unreviewed_commits: List[str] = []
 
-    for commit in commits:
-        msg_hits = find_tier_assessments(commit.full_message)
-        if msg_hits:
-            hit_tiers = sorted({t for ts, _ in msg_hits for t in ts})
-            key = ("commit", commit.short_hash)
+    for commit in matching_commits:
+        commit_ev = _commit_tier_evidence(repo, commit, ticket_cache)
+        if not commit_ev:
+            unreviewed_commits.append(commit.short_hash)
+            continue
+        for item in commit_ev:
+            key = (item["source"], item["ref"])
             if key not in seen_evidence_keys:
                 seen_evidence_keys.add(key)
-                tiers_seen.update(hit_tiers)
-                evidence.append({
-                    "source": "commit",
-                    "ref": commit.short_hash,
-                    "tiers": hit_tiers,
-                    "snippet": msg_hits[0][1],
-                })
+                tiers_seen.update(item["tiers"])
+                evidence.append(item)
 
-        for stem in extract_ticket_stems(commit.full_message):
-            if stem not in ticket_cache:
-                tpath = locate_ticket(repo, stem)
-                if tpath is None:
-                    ticket_cache[stem] = None
-                else:
-                    decisions = extract_decisions_section(
-                        tpath.read_text(encoding="utf-8", errors="replace")
-                    )
-                    hits = find_tier_assessments(decisions)
-                    ticket_cache[stem] = hits if hits else None
-            ticket_hits = ticket_cache[stem]
-            if ticket_hits:
-                hit_tiers = sorted({t for ts, _ in ticket_hits for t in ts})
-                key = ("ticket", stem)
-                if key not in seen_evidence_keys:
-                    seen_evidence_keys.add(key)
-                    tiers_seen.update(hit_tiers)
-                    evidence.append({
-                        "source": "ticket",
-                        "ref": f"{stem}##Decisions",
-                        "tiers": hit_tiers,
-                        "snippet": ticket_hits[0][1],
-                    })
-
-    if evidence:
-        return "reviewed", sorted(tiers_seen), evidence
-    return "unreviewed", [], []
+    if unreviewed_commits:
+        return "unreviewed", sorted(tiers_seen), evidence, unreviewed_commits
+    return "reviewed", sorted(tiers_seen), evidence, []
 
 
 def inspect_range(repo: Path, base: str, head: str) -> List[Finding]:
@@ -460,6 +534,7 @@ def inspect_range(repo: Path, base: str, head: str) -> List[Finding]:
 
     changed_lines_by_file = parse_diff_changed_lines(proc.stdout)
     findings: List[Finding] = []
+    patch_cache: Dict[str, List[CommitPatchInfo]] = {}
     commit_cache: Dict[str, List[CommitInfo]] = {}
     ticket_cache: Dict[str, Optional[List[Tuple[List[str], str]]]] = {}
 
@@ -467,10 +542,10 @@ def inspect_range(repo: Path, base: str, head: str) -> List[Finding]:
         cat_hits = classify_file_changes(path, changed_lines_by_file[path])
         if not cat_hits:
             continue
-        status, tiers, evidence = classify_review_status(
-            repo, git_range, path, commit_cache, ticket_cache
-        )
         for category in sorted(cat_hits):
+            status, tiers, evidence, unreviewed_commits = classify_review_status(
+                repo, git_range, path, category, patch_cache, commit_cache, ticket_cache
+            )
             findings.append(
                 Finding(
                     path=path,
@@ -479,6 +554,7 @@ def inspect_range(repo: Path, base: str, head: str) -> List[Finding]:
                     status=status,
                     tiers=tiers,
                     evidence=evidence,
+                    unreviewed_commits=unreviewed_commits,
                 )
             )
     return findings
@@ -501,7 +577,10 @@ def format_report(base: str, head: str, findings: Sequence[Finding]) -> str:
         lines.append(f"\n[{label}] ({len(group)})")
         for item in group:
             tier_text = ",".join(item.tiers) if item.tiers else "none"
-            ev_text = "; ".join(f"{e['source']}:{e['ref']}" for e in item.evidence) or "missing T0-T4 assessment"
+            ev_parts: List[str] = [f"{e['source']}:{e['ref']}" for e in item.evidence]
+            if item.unreviewed_commits:
+                ev_parts.append(f"unreviewed_commits={','.join(item.unreviewed_commits)}")
+            ev_text = "; ".join(ev_parts) or "missing T0-T4 assessment"
             lines.append(f"  - [{item.category}] {item.path} (tiers={tier_text}; {ev_text})")
             for sample in item.matched_lines[:2]:
                 lines.append(f"      {sample}")
