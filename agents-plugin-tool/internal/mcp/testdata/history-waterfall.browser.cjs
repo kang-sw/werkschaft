@@ -473,7 +473,17 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       }
     }
     automatic(restorePages, 'restore');
-    if (neighborPages.length) checkFill(neighborPages, 'long-a', 'restore neighbor');
+    if (neighborPages.length) {
+      // Compat Row 164 anchors long-a's 50-entry eager tail before /__update;
+      // after /__update imports legacy Body as an EntryPanel, remounting long-a
+      // legitimately issues one clamped restore page ([50, 200]) under
+      // automatic()'s contract (eager folds retain member units).
+      if (filled.has('long-a') && neighborPages.length === 1 && +new URLSearchParams(neighborPages[0].query).get('limit') !== 50) {
+        automatic(neighborPages, 'restore');
+      } else {
+        checkFill(neighborPages, 'long-a', 'restore neighbor');
+      }
+    }
     // A changed panel projection may still have off-tail targets that
     // were outside the viewport on append. Never refresh a target twice.
     assert(panelRefresh.length <= 2, 'panel refresh budget: ' + panelRefresh.map(r => r.query));

@@ -357,13 +357,22 @@
     if (!h || k === null) return false;
     var snap = o && o.snapshot ? o.snapshot : virtualCaptureForCollapse(s, !!(o && o.cold), o && o.preScrollTop);
     if (typeof doc.createElement !== "function") return false;
-    window.wbLatestLog?.cancel?.(s);
-    if (typeof unmountFrames === "function") unmountFrames(s);
     // Cold excluded bodies have no recency yet. Beyond the idle allowance
     // go straight to the demand stub, without serializing, indexing or
     // scanning the entire cache once per discarded body.
     var discard = o && o.excluded && virtualStore.size >= VIRTUAL_IDLE_BODIES && !virtualJumpPending();
-    var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], kept = 0;
+    var raw = vpSlice.call(s.childNodes || []), collapsible = 0;
+    for (var i = 0; i < raw.length; i++) {
+      var n = raw[i];
+      if (virtualIsClientOnly(n) || n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) continue;
+      if (!discard && n.nodeType !== 3 && n.nodeType !== 8 && (n.nodeType !== 1 || !("outerHTML" in n))) return false;
+      collapsible++;
+    }
+    if (!collapsible) return false;
+    window.wbLatestLog?.cancel?.(s);
+    if (typeof unmountFrames === "function") unmountFrames(s);
+    raw = vpSlice.call(s.childNodes || []);
+    var ch = [], segments = [], kept = 0;
     for (var i = 0; i < raw.length; i++) {
       var n = raw[i];
       if (virtualIsClientOnly(n)) continue;

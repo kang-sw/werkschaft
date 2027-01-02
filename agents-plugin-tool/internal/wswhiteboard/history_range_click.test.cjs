@@ -1905,3 +1905,38 @@ test('rangeDrop calls admitted once on empty gap drop and skips duplicate admitt
   }finally{window.wbBindBoard=origBind;}
   `);
 });
+
+test('remount restore with Row-164 eager foldable tail omits present tail entries and clamps shrunk tails by eager-fold units', () => {
+  stubCase('row164-eager-tail-restore', `
+  const seq = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  // Mirror long-a: 6 stubs (e2101..e3250) + Row-164 eager foldable tail (e3251..e3300, 50 entries, stub=false).
+  const beforeHtml = stub(seq(2101, 2250)) + stub(seq(2251, 2450)) + stub(seq(2451, 2650)) +
+    stub(seq(2651, 2850)) + stub(seq(2851, 3050)) + stub(seq(3051, 3250)) + eager(seq(3251, 3300));
+  freshHistory(full('a', beforeHtml));
+  await drain();
+  const saved = window.wbHistory.capture(root);
+  must('captured 6 stubs plus 1 eager fold', saved[0].folds.map(f => [f[0], f[1].stub, f[1].first, f[1].last]), [
+    ['system:e2101', true, 2101, 2250], ['system:e2251', true, 2251, 2450], ['system:e2451', true, 2451, 2650],
+    ['system:e2651', true, 2651, 2850], ['system:e2851', true, 2851, 3050], ['system:e3051', true, 3051, 3250],
+    ['system:e3251', false, 3251, 3300]
+  ]);
+  // 1. When the remounted tail preserves the Row-164 eager foldable tail
+  // (before=3251), none of e3251..e3300 are missing and restore asks only
+  // the 6 saved stubs at the 50-unit floor.
+  ranges = [];
+  root = templates(parse(lsec('a', 0, 3251, 1150, eager(seq(3251, 3300)))));
+  saved[0].shown = true;
+  window.wbHistory.restore(root, saved);
+  await drain();
+  must('preserved eager tail stays at floor', asked(), ['name=a&before=3251&limit=50&stubs=1']);
+
+  // 2. After a trailing panel import (e7246), the remounted tail shrinks to
+  // [e3300, e7246] with lazy gap before=3300; e3251..e3299 (49 eager members)
+  // are genuinely missing and keep member units (6 stubs + 49 = 55, one clamped page).
+  ranges = [];
+  root = templates(parse(lsec('a', 0, 3300, 1199, row(3300) + row(7246))));
+  window.wbHistory.restore(root, saved);
+  await drain();
+  must('shrunk eager tail issues one clamped restore page', asked(), ['name=a&before=3300&limit=55&stubs=1']);
+  `);
+});

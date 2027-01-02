@@ -122,7 +122,7 @@ func runBoardPillBrowser(t *testing.T, scenario string) {
 			command := fmt.Sprintf(`<wb:topic name="T%02d"><wb:log>Stable reading context for topic %02d.</wb:log><wb:log>Keep the visible review notes in place.</wb:log></wb:topic>`, i, i)
 			if scenario == "latest" && i > 2 && i < count {
 				// No other sticky footer at the column edge while T01 is docked.
-				command = fmt.Sprintf(`<wb:topic name="T%02d"><wb:body>Reading context</wb:body></wb:topic>`, i)
+				command = fmt.Sprintf(`<wb:topic name="T%02d"><wb:log>Reading context</wb:log></wb:topic>`, i)
 			} else if i == 4 {
 				command += `<wb:topic name="T04"><wb:panel recap="Reading panel"><p>Stable panel document.</p></wb:panel></wb:topic>`
 			}

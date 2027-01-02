@@ -1001,3 +1001,38 @@ test('Overview list reconciles one boundary separator before the trailing closed
   flush();
   assert.equal(seps().length, 0, 'all-closed board has no boundary separator');
 });
+
+test('Overview preview restore clears stale data-wbcv on topic children and notifies onRestorePreview', () => {
+  const restored = [];
+  const { win, board, topic, doc } = openPreview({
+    onRestorePreview(node) { restored.push(node); },
+  });
+  const topicBody = topic.querySelector('#body-alpha');
+  topicBody.setAttribute('data-wbcv', '');
+  assert.equal(topicBody.hasAttribute('data-wbcv'), true);
+
+  // Returning the previewed topic to #r-board drops stale narrow-width
+  // content-visibility marks before landing/settleBottom measures #bcol.
+  doc.dispatch('keydown', { key: 'Escape', target: doc.activeElement, preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal(topic.parentNode, board);
+  assert.equal(topicBody.hasAttribute('data-wbcv'), false);
+  assert.deepEqual(restored, [topic]);
+
+  // Discarding a preview on session remount must not invoke onRestorePreview.
+  const discarded = [];
+  const second = openPreview({
+    onRestorePreview(node) { discarded.push(node); },
+  });
+  const secondBody = second.topic.querySelector('#body-alpha');
+  secondBody.setAttribute('data-wbcv', '');
+  second.win.WsOverview.mount({
+    board: second.board,
+    toolbar: second.toolbar,
+    rid: 'next-rid',
+    place: () => {},
+    keep: () => {},
+    onRestorePreview(node) { discarded.push(node); },
+  });
+  assert.equal(secondBody.hasAttribute('data-wbcv'), true);
+  assert.deepEqual(discarded, []);
+});

@@ -2033,3 +2033,119 @@ test('deferred virtualHydratePost skips topics that were re-collapsed to data-wb
   assert.deepEqual(refreshed, ['live']);
   assert.equal(pending.size, 0, 'both sections removed from virtualPostPending');
 });
+
+test('unmountFrames releases doc-frame placeholder watchers and re-hydration with wbNear===true re-bands and mounts', () => {
+  const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
+  const reconcileSrc = readAssetSource('wsdashboard', 'dashboard-board-virtual-reconcile.js');
+  const extract = (src, name) => {
+    const m = src.match(new RegExp('^  function ' + name + '\\([\\s\\S]*?^  \\}', 'm'));
+    assert.ok(m, 'found ' + name);
+    return m[0];
+  };
+  const watches = new Map();
+  const retired = [], mounted = [];
+  let nextTimerId = 1;
+  const timers = new Map();
+  const makePlaceholder = (sec) => {
+    const p = {
+      tagName: 'DIV', nodeType: 1, isConnected: true, parentNode: sec,
+      attrs: { 'data-srcdoc': '<p>doc</p>' },
+      hasAttribute(a) { return a in this.attrs; },
+      getAttribute(a) { return this.attrs[a] ?? null; },
+      closest(sel) { return sel === 'section.topic[data-topic]' ? sec : null; },
+    };
+    return p;
+  };
+  const sec = {
+    tagName: 'SECTION', nodeType: 1, isConnected: true, parentNode: null,
+    wbBand: [{ unwatch() {} }, { unwatch() {} }],
+    wbNear: true,
+    _placeholders: [],
+    hasAttribute: () => false,
+    getAttribute: a => (a === 'data-topic' ? 'T03' : null),
+    matches: sel => sel === 'section.topic[data-topic]',
+    closest: sel => (sel === 'section.topic[data-topic]' ? sec : null),
+  };
+  const oldP = makePlaceholder(sec);
+  sec._placeholders.push(oldP);
+
+  const ctx = {
+    shHidden: false, shStaged: false, mpend: null,
+    mountList: [], mountTask: false, mountTimer: 0, mountGen: 1,
+    topicNear: { T03: true }, NEAR: '100%',
+    doc: { activeElement: null },
+    performance: { now: () => 0 },
+    setTimeout(fn) { const id = nextTimerId++; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    q(sel, root) {
+      if (sel.includes('iframe.doc-frame')) return [];
+      if (sel.includes('div.doc-frame')) return (root === sec ? sec._placeholders : []).slice();
+      return [];
+    },
+    convoFramesSync() {},
+    convoFrame: () => false,
+    frameInOverviewPreview: () => false,
+    frameShown: p => p.isConnected,
+    boardBands: () => true,
+    bandTopic() {},
+    cvWatch() {},
+    boardLandingRetire(p) { retired.push(p); },
+    mountFrame(p) {
+      mounted.push(p);
+      ctx.frameUnband(p);
+      p.tagName = 'IFRAME';
+      sec._placeholders = sec._placeholders.filter(x => x !== p);
+      return p;
+    },
+    virtualPostPending: new Set(),
+    topicKey: s => s.getAttribute('data-topic'),
+    fmtTimes() {},
+    virtualRefreshTopic() {},
+    window: {
+      wbHistory: {
+        bands: true,
+        watch(el, opts) {
+          const h = { el, opts, unwatched: false, unwatch() { this.unwatched = true; watches.delete(el); } };
+          watches.set(el, h);
+          return h;
+        },
+      },
+    },
+  };
+  vm.createContext(ctx);
+  for (const name of ['mountFramesPaced', 'mountSlice', 'frameNear', 'frameOwnNear', 'frameUnband', 'frameBand', 'bandBoard', 'unmountFrames']) {
+    vm.runInContext(extract(framesSrc, name), ctx);
+  }
+  vm.runInContext(extract(reconcileSrc, 'virtualHydratePost'), ctx);
+
+  // 1. Watching placeholder then collapsing via unmountFrames drops watcher + retires landing (4633d1eecd).
+  ctx.mountFramesPaced(sec);
+  assert.equal(watches.has(oldP), true, 'placeholder registered frame band watcher');
+  assert.equal(mounted.length, 0, 'awaits own band report before mounting');
+  ctx.unmountFrames(sec);
+  assert.equal(watches.has(oldP), false, 'unmountFrames unwatches div.doc-frame[data-srcdoc]');
+  assert.equal(oldP.wbFrameBand, null);
+  assert.equal('wbFrameNear' in oldP, false);
+  assert.deepEqual(retired, [oldP], 'unmountFrames retires pending landing placeholder');
+
+  // 2. Re-hydrating non-immediately while sec.wbBand and sec.wbNear===true remain set re-bands and mounts fresh placeholder.
+  const freshP = makePlaceholder(sec);
+  sec._placeholders = [freshP];
+  ctx.virtualHydratePost([sec], { immediate: false });
+  assert.equal(watches.has(freshP), true, 're-hydration re-registers frame band watcher despite existing sec.wbBand');
+  watches.get(freshP).opts.onChange({ visible: true, rect: { width: 300, height: 240 } });
+  for (const [id, fn] of Array.from(timers.entries())) { timers.delete(id); fn(); }
+  assert.deepEqual(mounted, [freshP], 'fresh placeholder mounts cleanly after re-hydration');
+  assert.equal(watches.has(freshP), false, 'mounted iframe drops its placeholder band watcher');
+});
+
+test('aborted virtualCollapse with no collapsible children does not unmount live topic frames', () => {
+  const w = world(['t0'], 1);
+  let unmounted = 0;
+  w.ctx.unmountFrames = () => { unmounted++; };
+  const sec = w.nodes[0];
+  // Remove body so only .tophead remains (nothing collapsible).
+  while (sec.children.length > 1) sec.removeChild(sec.children[sec.children.length - 1]);
+  assert.equal(w.ctx.virtualCollapse(sec), false, 'head-only topic aborts collapse');
+  assert.equal(unmounted, 0, 'aborted collapse does not call unmountFrames on live topic');
+});

@@ -817,3 +817,44 @@ test('post-apply unchanged-delta vpCardRO and vpColRO deliveries do not re-trigg
   w.flushMicrotasks();
   assert.equal(flushes, 1, 'changed col RO height triggers settle');
 });
+
+test('moved scrollend retires stale land() dest while unsignalled GEOMETRY motion preserves dest', () => {
+  const w = world(10), { ctx, bcol, nodes } = w;
+  for (const n of nodes) n.getClientRects = () => [n.getBoundingClientRect()];
+  ctx.WsBoardAnchor.select(nodes[0], { smooth: false });
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.land(nodes[0], 0, false), true);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t0', 'land() owns destination at T0');
+  assert.equal(bcol.scrollTop, 0);
+
+  // Unsignalled scrollTop drift on a GEOMETRY frame without a scroll event
+  // preserves destination ownership (board-scroll-ownership contract).
+  bcol.scrollTop = 8;
+  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.geometry);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t0', 'unsignalled GEOMETRY motion preserves dest');
+  assert.equal(bcol.scrollTop, 0, 'dest restores target position after unsignalled drift');
+
+  // A scrollend carrying a >1px offset change after echo expiry enters the
+  // SCROLLED final branch and must retire stale dest instead of snapping back.
+  w.clock.now += 500;
+  bcol.scrollTop = 600;
+  w.fire('scrollend');
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination(), null, 'moved scrollend retires stale dest');
+  assert.equal(bcol.scrollTop, 600, 'scrollTop stays at moved offset without snap-back');
+
+  // A scroll event after a landed smooth glide tail moves outside 1.5px also
+  // enters the SCROLLED final branch and retires stale dest.
+  const targetY = ctx.BoardViewport.model().cardY(5);
+  assert.equal(ctx.BoardScroll.land(nodes[5], targetY, false), true);
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination()?.key, 't:t5');
+  w.clock.now += 500;
+  bcol.scrollTop = 100;
+  w.fire('scroll');
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.destination(), null, 'post-echo scroll retires stale dest');
+  assert.equal(bcol.scrollTop, 100);
+});

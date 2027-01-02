@@ -166,8 +166,8 @@ func rangeRegressionBoard(finding string, reloaded bool) *wswhiteboard.State {
 	return st
 }
 
-// TestTopicRangeFoldBrowser keeps the server's latest log eager. The
-// preceding page contains a full 200-member run, two small runs and enough
+// TestTopicRangeFoldBrowser keeps the server's latest entry eager so the
+// preceding page contains a full 200-member run, one small run, and enough
 // replies to put the 80-row rolling limit under pressure on the next click.
 func TestTopicRangeFoldBrowser(t *testing.T) {
 	if testing.Short() {
