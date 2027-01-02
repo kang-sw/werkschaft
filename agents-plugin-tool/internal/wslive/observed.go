@@ -143,6 +143,8 @@ func (st *State) cleanObservation(o *ModelObservation) *ModelObservation {
 
 // SeedObserved restores durable evidence without creating agents, ring entries,
 // or activity. Reset keeps this evidence, just as a transcript keeps history.
+// Live observations are pruned immediately via observedKeep so restarting from
+// an uncompacted on-disk log bounds resident memory per agent.
 func (st *State) SeedObserved(records []ObservedRecord) {
 	for _, r := range records {
 		if r.AgentID != "" && !agentIDPattern.MatchString(r.AgentID) {
@@ -159,6 +161,20 @@ func (st *State) SeedObserved(records []ObservedRecord) {
 			}
 		}
 	}
+	if len(st.observations) > 0 {
+		all := make([]ObservedRecord, 0, len(st.observations))
+		for _, r := range st.observations {
+			all = append(all, r)
+		}
+		kept := observedKeep(all)
+		if len(kept) < len(all) {
+			pruned := make(map[string]ObservedRecord, len(kept))
+			for _, r := range kept {
+				pruned[observationKey(r)] = r
+			}
+			st.observations = pruned
+		}
+	}
 	st.observed = summarizeObserved(st.observations)
 }
 
@@ -172,12 +188,18 @@ func (st *State) SeedLastTurn(prev Snapshot) {
 	st.lastTurnOutput = st.cleanObservation(prev.Lead.LastTurnOutput)
 }
 
-// addObserved accepts a new identity and returns the fold-changing records
-// to append: each agent's first, model changes and latest. Replayed responses
-// and repeats inside the retained fold stay in memory alone. A late different-
-// model record also persists its successor when that becomes a return change.
-// Writers seed from the merged evidence store; compaction retains the bounded
-// late-arrival window described in observed_prune.go.
+// addObserved accepts a new identity that changes the agent's fold (first,
+// model change, or latest) and returns the fold-changing records to append.
+// Any replayed identity or same-model middle repeat (including inside the
+// recent-8 window) is rejected without mutating st.observations or rebuilding
+// st.observed, preserving commit 15c0409b18's zero-churn replay invariant
+// (res.Changed remains false at state.go:748-750) and keeping accepted ==
+// persisted by induction so live observedKeep pruning and durable SeedObserved
+// pruning operate on identical record sets across out-of-order arrivals. A late
+// different-model record also persists its successor when that becomes a return
+// change. Writers seed from the merged evidence store; live pruning and
+// compaction share observedKeepIndex and accept the bounded late-arrival window
+// described in observed_prune.go.
 func (st *State) addObserved(r ObservedRecord) (accepted bool, persist []ObservedRecord) {
 	if st.observations == nil {
 		st.observations = map[string]ObservedRecord{}
@@ -186,31 +208,56 @@ func (st *State) addObserved(r ObservedRecord) (accepted bool, persist []Observe
 	if _, exists := st.observations[key]; exists {
 		return false, nil
 	}
-	// r's neighbours in the agent's fold order, before r joins it.
-	var prev, next ObservedRecord
-	hasPrev, hasNext := false, false
+	var list []ObservedRecord
 	for _, o := range st.observations {
-		switch {
-		case o.AgentID != r.AgentID:
-		case observedBefore(o, r):
-			if !hasPrev || observedBefore(prev, o) {
-				prev, hasPrev = o, true
-			}
-		case !hasNext || observedBefore(o, next):
-			next, hasNext = o, true
+		if o.AgentID == r.AgentID {
+			list = append(list, o)
 		}
 	}
-	st.observations[key] = r
-	st.observed = summarizeObserved(st.observations)
-	// r is the first, the latest or a model change.
-	if !hasPrev || !hasNext || prev.Model != r.Model {
-		persist = append(persist, r)
+	sort.Slice(list, func(i, j int) bool { return observedBefore(list[i], list[j]) })
+	pos := sort.Search(len(list), func(i int) bool { return !observedBefore(list[i], r) })
+	list = append(list, ObservedRecord{})
+	copy(list[pos+1:], list[pos:])
+	list[pos] = r
+	hasPrev := pos > 0
+	hasNext := pos+1 < len(list)
+	var prev, next ObservedRecord
+	if hasPrev {
+		prev = list[pos-1]
 	}
+	if hasNext {
+		next = list[pos+1]
+	}
+	// Reject any non-fold-changing same-model middle repeat (strictly stronger
+	// than !observedKeepIndex, including inside the recent-8 window). Because
+	// every accepted record is also persisted below, live observedKeep pruning
+	// and durable SeedObserved pruning stay on identical record sets under
+	// arbitrary out-of-order arrivals (no phantom transitions) with zero extra
+	// disk writes. Normal in-order arrivals always have !hasNext, so the full
+	// recent-8 window in ObservedResponses is preserved for in-order streams.
+	if hasPrev && hasNext && prev.Model == r.Model {
+		return false, nil
+	}
+	// r is the first, the latest or a model change (so observedKeepIndex(list, pos) is true).
+	persist = append(persist, r)
 	// A late record of another model makes its successor a change point back;
 	// that successor may have been a repeat no append persisted.
 	if hasPrev && hasNext && next.Model != r.Model && next.Model == prev.Model {
 		persist = append(persist, next)
 	}
+	st.observations[key] = r
+	kept := make([]ObservedRecord, 0, len(list))
+	for i, o := range list {
+		if observedKeepIndex(list, i) {
+			kept = append(kept, o)
+		} else if i != pos {
+			delete(st.observations, observationKey(o))
+		}
+	}
+	if st.observed == nil {
+		st.observed = map[string]*ObservedModel{}
+	}
+	st.observed[r.AgentID] = summarizeAgentObserved(kept)
 	return true, persist
 }
 
@@ -222,11 +269,25 @@ func observedBefore(a, b ObservedRecord) bool {
 	return observationKey(a) < observationKey(b)
 }
 
+// summarizeAgentObserved builds one agent's read-only ObservedModel from a
+// fold-sorted non-empty slice. History is clipped to its length so a reader's
+// append reallocates rather than writing into a backing array another snapshot
+// shares.
+func summarizeAgentObserved(list []ObservedRecord) *ObservedModel {
+	model := &ObservedModel{}
+	for _, r := range list {
+		if model.Current.Model != r.Model {
+			model.History = append(model.History, ModelChange{Previous: model.Current.Model, Model: r.Model, At: r.At, Source: r.Source})
+		}
+		model.Current = r.ModelObservation
+	}
+	model.History = slices.Clip(model.History)
+	return model
+}
+
 // summarizeObserved builds every agent's model afresh. The models it returns
 // are published read-only: State replaces them whole on the next summary and
-// never writes into one, so Snapshot shares them instead of cloning. Each
-// History is clipped to its length so a reader's append reallocates rather
-// than writing into a backing array another snapshot shares.
+// never writes into one, so Snapshot shares them instead of cloning.
 func summarizeObserved(records map[string]ObservedRecord) map[string]*ObservedModel {
 	grouped := map[string][]ObservedRecord{}
 	for _, r := range records {
@@ -235,15 +296,7 @@ func summarizeObserved(records map[string]ObservedRecord) map[string]*ObservedMo
 	out := map[string]*ObservedModel{}
 	for id, list := range grouped {
 		sort.Slice(list, func(i, j int) bool { return observedBefore(list[i], list[j]) })
-		model := &ObservedModel{}
-		for _, r := range list {
-			if model.Current.Model != r.Model {
-				model.History = append(model.History, ModelChange{Previous: model.Current.Model, Model: r.Model, At: r.At, Source: r.Source})
-			}
-			model.Current = r.ModelObservation
-		}
-		model.History = slices.Clip(model.History)
-		out[id] = model
+		out[id] = summarizeAgentObserved(list)
 	}
 	return out
 }

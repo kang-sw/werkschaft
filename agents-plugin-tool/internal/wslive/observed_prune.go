@@ -13,6 +13,13 @@ import "sort"
 // the latest eight records per agent bounds the span, not the risk.
 const observedPruneRecent = 8
 
+// observedKeepIndex reports whether element i of one agent's fold-sorted
+// record slice is retained: the first record, every model change point, and
+// the latest observedPruneRecent records.
+func observedKeepIndex(list []ObservedRecord, i int) bool {
+	return i == 0 || list[i].Model != list[i-1].Model || i >= len(list)-observedPruneRecent
+}
+
 // observedKeep retains each agent's first, model change points and latest eight.
 // Input contains cleaned, deduplicated winners. Output is in fold order.
 func observedKeep(records []ObservedRecord) []ObservedRecord {
@@ -24,7 +31,7 @@ func observedKeep(records []ObservedRecord) []ObservedRecord {
 	for _, list := range grouped {
 		sort.Slice(list, func(i, j int) bool { return observedBefore(list[i], list[j]) })
 		for i, r := range list {
-			if i == 0 || r.Model != list[i-1].Model || i >= len(list)-observedPruneRecent {
+			if observedKeepIndex(list, i) {
 				out = append(out, r)
 			}
 		}

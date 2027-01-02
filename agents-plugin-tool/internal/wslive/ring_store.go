@@ -434,21 +434,79 @@ func CopyRingUnion(dest, archived, live string) error {
 	return errors.Join(err, writer.close())
 }
 
-func encodeSegmentLines(records []RingRecord, prevMax string) ([]byte, error) {
-	var buf bytes.Buffer
-	for i, rec := range records {
-		line := ringSegmentLine{Name: rec.Name, Entry: rec.RingEntry}
+func encodeSegmentLinesInto(buf *bytes.Buffer, records []RingRecord, prevMax string) error {
+	buf.Reset()
+	if len(records) == 0 {
+		return nil
+	}
+	est := len(prevMax)
+	if est > 0 {
+		est += 16 // ,"prevMax":"..."
+	}
+	for i := range records {
+		rec := &records[i]
+		// JSON framing overhead for name, entry, kind, and optional scalar keys.
+		est += 96 + len(rec.Name) + len(rec.Kind) + len(rec.Origin) +
+			len(rec.Cause) + len(rec.Source) + len(rec.Caption) +
+			len(rec.Text) + len(rec.Reason) + len(rec.Direction) +
+			len(rec.Peer) + len(rec.Title) + len(rec.HistoryKey) +
+			len(rec.Trigger) + len(rec.Command)
+		if pd := rec.PermissionDenial; pd != nil {
+			est += 112 + len(pd.Tool) + len(pd.ToolUseID) + len(pd.Command) +
+				len(pd.ReasonType) + len(pd.Reason) + len(pd.Message) +
+				len(pd.ChildID) + len(pd.ChildLabel)
+		}
+		if t := rec.Tools; t != nil {
+			est += 96 + len(t.Tools)*48 + len(t.Batches)*64
+			if t.Usage != nil {
+				est += 96
+			}
+		}
+		if c := rec.Card; c != nil {
+			est += 48 + len(c.Store) + len(c.Alias) + len(c.Title)
+		}
+		if u := rec.UI; u != nil {
+			est += 48 + len(u.Op) + len(u.Arg) + len(u.Comment)
+		}
+		if n := rec.Notice; n != nil {
+			est += 48 + len(n.Kind) + len(n.Text)
+		}
+		if sh := rec.SummaryHistory; sh != nil {
+			est += 48 + len(sh.Commit) + len(sh.Requests)*64
+		}
+	}
+	buf.Grow(est)
+	enc := json.NewEncoder(buf)
+	var line ringSegmentLine
+	for i := range records {
+		line.Name = records[i].Name
+		line.Entry = records[i].RingEntry
 		if i == 0 && prevMax != "" {
 			line.PrevMax = prevMax
+		} else {
+			line.PrevMax = ""
 		}
-		raw, err := json.Marshal(line)
-		if err != nil {
-			return nil, err
+		if err := enc.Encode(&line); err != nil {
+			return err
 		}
-		buf.Write(raw)
-		buf.WriteByte('\n')
+	}
+	return nil
+}
+
+func encodeSegmentLines(records []RingRecord, prevMax string) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := encodeSegmentLinesInto(&buf, records, prevMax); err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func (rm *ringMem) releaseEncodeBufLocked() {
+	if rm.encodeBuf.Cap() > ringEncodeBufMaxCap {
+		rm.encodeBuf = bytes.Buffer{}
+		return
+	}
+	rm.encodeBuf.Reset()
 }
 
 func (rm *ringMem) openSegmentLocked(seq uint64) error {
@@ -568,6 +626,7 @@ func (rm *ringMem) insertRecordsLocked(recs []RingRecord) []string {
 			}
 			dedup = append(dedup, rec)
 		}
+		clear(rm.records[len(dedup):])
 		rm.records = dedup
 	}
 	var evicted []string
@@ -577,7 +636,14 @@ func (rm *ringMem) insertRecordsLocked(recs []RingRecord) []string {
 		for i := 0; i < drop; i++ {
 			evicted[i] = rm.records[i].Name
 		}
-		rm.records = append([]RingRecord(nil), rm.records[drop:]...)
+		copy(rm.records, rm.records[drop:])
+		clear(rm.records[RingHistoryCap:])
+		rm.records = rm.records[:RingHistoryCap]
+		if cap(rm.records) > 2*RingHistoryCap {
+			shrunk := make([]RingRecord, RingHistoryCap)
+			copy(shrunk, rm.records)
+			rm.records = shrunk
+		}
 	}
 	if len(recs) > 0 {
 		rm.gen++
@@ -614,11 +680,12 @@ func (rm *ringMem) appendRecordsNLocked(records []RingRecord) (int, []string, er
 		if rm.segEntries == 0 && rm.segSeq > 1 {
 			prevMax = rm.segMaxName
 		}
-		raw, err := encodeSegmentLines(chunk, prevMax)
-		if err != nil {
+		if err := encodeSegmentLinesInto(&rm.encodeBuf, chunk, prevMax); err != nil {
+			rm.releaseEncodeBufLocked()
 			return pos, evicted, err
 		}
-		n, werr := rm.file.Write(raw)
+		n, werr := rm.file.Write(rm.encodeBuf.Bytes())
+		rm.releaseEncodeBufLocked()
 		rm.idle.noteUse()
 		if werr != nil {
 			if n > 0 {

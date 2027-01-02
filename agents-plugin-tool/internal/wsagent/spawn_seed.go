@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"slices"
-	"sort"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -291,7 +290,32 @@ func spawnMaterializationOrderInto(nodes []spawnNode, keep []bool, scratch *spaw
 			relevant[cur] = true
 		}
 	}
-	children := make(map[int][]int)
+	if keptCount == 0 {
+		scratch.order = scratch.order[:0]
+		return scratch.order
+	}
+	if scratch.childCounts == nil {
+		scratch.childCounts = make(map[int]int)
+	}
+	childCounts := scratch.childCounts
+	totalRelevant := 0
+	for i := range nodes {
+		if relevant[i] {
+			childCounts[nodes[i].parentIdx]++
+			totalRelevant++
+		}
+	}
+	if scratch.children == nil {
+		scratch.children = make(map[int][]int, len(childCounts))
+	}
+	children := scratch.children
+	childBuf := slices.Grow(scratch.childBuf[:0], totalRelevant)[:totalRelevant]
+	scratch.childBuf = childBuf
+	off := 0
+	for p, cnt := range childCounts {
+		children[p] = childBuf[off : off : off+cnt]
+		off += cnt
+	}
 	for i := range nodes {
 		if relevant[i] {
 			p := nodes[i].parentIdx
@@ -299,12 +323,21 @@ func spawnMaterializationOrderInto(nodes []spawnNode, keep []bool, scratch *spaw
 		}
 	}
 	sortSiblings := func(list []int) {
-		sort.Slice(list, func(x, y int) bool {
-			a, b := nodes[list[x]], nodes[list[y]]
+		slices.SortFunc(list, func(x, y int) int {
+			a, b := nodes[x], nodes[y]
 			if a.createdAt != b.createdAt {
-				return a.createdAt < b.createdAt
+				if a.createdAt < b.createdAt {
+					return -1
+				}
+				return 1
 			}
-			return a.id < b.id
+			if a.id < b.id {
+				return -1
+			}
+			if a.id > b.id {
+				return 1
+			}
+			return 0
 		})
 	}
 	for _, list := range children {
@@ -324,11 +357,14 @@ func spawnMaterializationOrderInto(nodes []spawnNode, keep []bool, scratch *spaw
 	}
 	walk(-1)
 	if len(order) < keptCount {
-		emitted := make(map[int]bool, len(order))
+		if scratch.emitted == nil {
+			scratch.emitted = make(map[int]bool, len(order))
+		}
+		emitted := scratch.emitted
 		for _, i := range order {
 			emitted[i] = true
 		}
-		var rest []int
+		rest := slices.Grow(scratch.rest[:0], keptCount-len(order))
 		for i := range nodes {
 			if keep[i] && !emitted[i] {
 				rest = append(rest, i)
@@ -336,6 +372,7 @@ func spawnMaterializationOrderInto(nodes []spawnNode, keep []bool, scratch *spaw
 		}
 		sortSiblings(rest)
 		order = append(order, rest...)
+		scratch.rest = rest
 	}
 	scratch.order = order
 	return order
