@@ -72,7 +72,7 @@ record it in the ticket's `## Decisions` before release.
 - T4 unreadable history: forbidden on durable stores (lower to T3 or below);
   regenerable caches may rebuild.
 
-Baseline: latest `main` release tag (now `v0.57.1`); surfaces added since are
+Baseline: latest `main` release tag (now `v0.57.3`); surfaces added since are
 exempt until first tagged. T0–T2 permit patches; prefer them (a minor bump
 locks out previous-minor plugin sessions until update + restart). Scenarios, 8
 LLM-refusal guardrails, launcher: `ai-docs/manuals/release-compatibility.md`.
