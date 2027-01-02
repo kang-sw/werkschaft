@@ -714,7 +714,14 @@
       "registered_at": "2027-01-01T23:58:18Z"
     },
     "270102-feat-devenv-review-rules-dogfood-and-static-guards": {
-      "registered_at": "2027-01-02T02:25:07Z"
+      "registered_at": "2027-01-02T02:25:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T07:44:11Z"
+      }
     },
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
       "registered_at": "2027-01-01T23:58:23Z"
