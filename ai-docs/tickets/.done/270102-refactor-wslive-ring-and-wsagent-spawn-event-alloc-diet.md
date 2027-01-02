@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 66efdd6aa71b6d07
 sage-review-completeness-reviewed: 66efdd6aa71b6d07
 promoted: 2027-01-02
+completed: 2027-01-02
 ---
 
 # Reduce `wslive` Ring Copy and `wsagent` Spawn-Event Allocation Bursts (Canary #151)
@@ -107,3 +108,39 @@ Implement all three T0 optimizations across `internal/wslive/`, `internal/wsagen
 - Targeted unit & concurrency tests (`go test -race`): targeted anchored `-run` tests across `./internal/wslive`, `./internal/wsagent`, `./internal/mcp` (`-run '^(TestObserved|TestHostedObserved)'`), and `./internal/wsdashboard` (verifying: full 2,000-entry ring eviction order, GC pointer clearing, cap-shrink above `2*RingHistoryCap`, and concurrent `sliceRingPage` safety; `notifyRingObservers` `cap == len` clipping and `onRingDelta`/`insightsHost.enqueueDelta` observer immutability without redundant copies; `encodeSegmentLines` byte-identical JSONL output; `seedSpawnRows` pre-skip parity and fail-closed fallback across `WSKey`, `pi.m.selection`, `parked`/`LiveExec`, compaction floors, eviction/restoration, `stateRev` drift, and batch/observation changes; `scratch.events` reuse above 256 events and reset above `spawnScratchEventLimit = 2048`; and live `addObserved`/`SeedObserved` `observedKeep` parity against log compaction/reload plus `15c0409b18` zero-churn replay returning `accepted = false` / `res.Changed = false` for pruned same-model middle repeats while still accepting genuine model-change transitions).
 - Allocation benchmarks (`go test -bench=... -benchmem -count=3`): dedicated `testing.B` benchmarks comparing pre-change `HEAD` vs post-change on the same host for (a) steady inserts into a full 2,000-entry `ringMem` (proving near-zero `B/op` vs ~640 KiB/insert baseline), (b) `encodeSegmentLines` (measurable `B/op` and `allocs/op` reduction), and (c) warm-soak `seedSpawnRows` with >256 total events across unchanged (target >=50% `B/op` reduction) and single-child-changed passes (extending `idle_churn_test.go` / `spawn_scratch_test.go`), with zero regression across all metrics and before/after `B/op` and `allocs/op` recorded in `### Result`.
 - Static guard checks: `go test ./internal/wstestutil -run '^(TestWindowsTestStaticGuards|TestTestwaitRatchet)$'` (confirming zero regressions and zero new ratchet rows).
+
+### Result (27aae95aa8) - 2027-01-02
+
+Implemented all three T0 transparent allocation-diet optimizations across `internal/wslive/`, `internal/wsagent/`, and `internal/wsdashboard/` on `impl/develop/arson-stank-last` (`bdc185b339be..27aae95aa8d6`), with zero wire/store/API/manifest changes, no `release-compatibility.md` Compat Row, and `GOMEMLIMIT`/`GOGC` untouched:
+
+- **Leaf 1 (`9b70bc9b49b9`) — `wslive` ring copy/encoding & `wsdashboard` observer ownership:**
+  - `ringMem.insertRecordsLocked` (`ring_store.go`): clear dropped tail after in-place dedup; on `len > RingHistoryCap`, shift in place (`copy`), clear vacated tail (`clear`), reslice, and shrink backing array back to `RingHistoryCap` only when `cap > 2*RingHistoryCap`.
+  - `encodeSegmentLinesInto` + bounded `rm.encodeBuf` (`ringEncodeBufMaxCap = 256 KiB`, `ring_store.go`, `ring_store_mem.go`): pre-sized buffer + single `json.NewEncoder(buf)` per call (byte-identical to `json.Marshal` + `'\n'`), reset/dropped when oversized and cleared in `ringMem.close()` (preserving `closeAppendLocked()` closing only `rm.file`).
+  - `RingObserver` & `notifyRingObservers` (`ring_store_mem.go`): documented read-only clipped exact-cap (`len == cap`, `[:len:len]`) shared-slice contract; replaced `append([]T(nil), ...)` with `make` + `copy` + `[:len:len]`; removed redundant slice copies in `wsdashboard/conv_host.go` (`onRingDelta`) and `wsdashboard/insights_backfill.go` (`enqueueDelta`).
+  - Added `ring_alloc_test.go`, `ring_alloc_bench_test.go`, and `ring_observer_ownership_test.go`.
+- **Leaf 2 (`c5a363daff36`) — `wslive` live & seeded `observedKeep` pruning:**
+  - Extracted shared `observedKeepIndex` (`observed_prune.go`) and `summarizeAgentObserved` (`observed.go`).
+  - Applied `observedKeep` at the end of `State.SeedObserved` and live inside `State.addObserved` (rebuilding only `r.AgentID`'s fresh immutable `*ObservedModel`).
+  - **Technical decision (Option C):** Reject out-of-order same-model middle repeats (`hasPrev && hasNext && prev.Model == r.Model`) immediately in `addObserved` (`accepted = false, persist = nil`). This guarantees by induction that every accepted live record is persisted with zero extra disk writes, eliminating a 10/200-round out-of-order phantom-transition divergence caught by `TestObservedStorageGetsOnlyFoldChanges` while preserving `15c0409b18` zero-churn replay (`res.Changed = false`), `TestObservedLogCompactionAndLateSuccessor`, and full in-order recent-8 retention in `ObservedResponses`.
+  - Added `observed_live_prune_test.go`.
+- **Leaf 3 (`63d89e6d20b4`) & test repair (`27aae95aa8d6`) — `wsagent` pre-skip, batch-JSON cache, and decoupled scratch:**
+  - Decoupled `scratch.events` retention ceiling as `spawnScratchEventLimit = 2048` (`spawn_scratch.go`, keeping `spawnScratchRowLimit = 256` for row containers); added CSR contiguous carving scratch (`childCounts`/`children`/`childBuf`) and `emitted`/`rest`/`candidates`/`restoreIDs` cleared and bounded in `release()`; updated `spawnMaterializationOrderInto` (`spawn_seed.go`) and `spawn_scratch_test.go`.
+  - Added lexically locked `conv.spawnProjectionState()`, `conv.compactionWarnings()`, `conv.wsKey()` (`runner_conv_state.go`), and `Runner.memoryWSKeyOf()` (`runner_closed_cache.go`) to skip unrelated slice/map clones on hot `seedSpawnRows` passes while matching `memoryState()` bit-for-bit on all spawn-projected fields (including `pi.m.selection.Load()` and `pendingCompanionChoice`).
+  - Added loop-owned bounded `seedBatchCache` (`<= 256` entries / `1 MiB` marshaled bytes, deep-cloned `BatchView` comparison, clipped read-only `[]json.RawMessage`, LRU eviction & active-pass pruning), `seedPrevFromSpawn` guard (zero added `AgentKindPi` references for `harness_name_scan_test.go`), fail-closed `seedCandidatesUnchanged` pre-materialization skip running strictly after `EvictSpawnRows`, `scheduleClosedHydration`, compaction floor seeding, and batched `RestoreSpawnRows`, plus `appendSpawnAgentEventsCached` for single-child-changed passes (leaving exported `SpawnAgentEvent`/`SpawnAgentEvents` fresh-ownership unchanged).
+  - Added `spawn_preskip_test.go` (strengthened in `27aae95aa8d6` to trigger real `EvictSpawnRows` fencing, fenced idle-ancestor restoration via `RestoreSpawnRows`, and direct `evicted=true`/`restoreMiss=true` fail-closed assertions) and warm-soak >256-event benchmarks in `idle_churn_test.go`.
+
+#### Verification Evidence
+
+- **Unit & `-race` tests (all PASS, 0 warnings):**
+  - `wsl-build`: `go test -race -count=1 ./internal/wslive` (23.87s), targeted `go test -race -count=1 ./internal/wsagent -run '^(TestSpawn|TestSeedSpawn|TestConvRecStaticGuard|TestCommonCodeHasNoHarnessNameBranch|TestAgentSpawnHostedWorkerRows|TestObserved|TestIdle|TestLive|TestRunner.*Spawn)'` (12.28s), `go test -race -count=1 ./internal/mcp -run '^(TestObserved|TestHostedObserved)'` (1.91s).
+  - Home Mac local: `go test -race -count=1 ./internal/wsdashboard -run '^(TestRingObserver|TestConvHost|TestInsights|TestOverviewAgents|TestRetiredPiRow)'` (31.11s); post-repair `go test -race -count=1 ./internal/wsagent -run '^(TestSeedSpawnRowsPreSkipParityAndFailClosed|TestCommonCodeHasNoHarnessNameBranch|TestConvRecStaticGuard)$'` (22.96s).
+- **Cross-OS `go vet`:** `GOOS=darwin`, `GOOS=linux`, `GOOS=windows` across `./internal/wslive ./internal/wsagent ./internal/wsdashboard` -> PASS (0 warnings).
+- **Static guards & PII check:** `TestWindowsTestStaticGuards`, `TestTestwaitRatchet` (0 new baselines), `TestCommonCodeHasNoHarnessNameBranch`, `TestConvRecStaticGuard` -> PASS; zero local username/email PII in tracked diff.
+- **Before vs After Benchmarks (`-benchmem -count=3`, darwin/arm64 Apple M3 Max, `bdc185b339be` vs `63d89e6d20b4`):**
+  - `BenchmarkRingMemInsertFullCap` (2,000-entry ring): `786,448 B/op, 2 allocs/op` -> `16 B/op, 1 allocs/op` (`-99.998%` B/op, `-50.0%` allocs/op)
+  - `BenchmarkEncodeSegmentLines` (16 records): `29,410 B/op, 37 allocs/op` -> `8,629 B/op, 3 allocs/op` (`-70.7%` B/op, `-91.9%` allocs/op)
+  - `BenchmarkIdleSeedSpawnRows` (2,000 idle children): `10,638 B/op, 104 allocs/op` -> `3,217 B/op, 3 allocs/op` (`-69.8%` B/op, `-97.1%` allocs/op)
+  - `BenchmarkSeedSpawnScratchIdentical`: `10,638 B/op, 104 allocs/op` -> `3,220 B/op, 3 allocs/op` (`-69.7%` B/op, `-97.1%` allocs/op)
+  - `BenchmarkSeedSpawnRowsWarmOver256Unchanged` (414 events): `1,003,995 B/op, 2,190 allocs/op` -> `59,695 B/op, 30 allocs/op` (`-94.1%` B/op [target >=50%], `-98.6%` allocs/op)
+  - `BenchmarkSeedSpawnRowsWarmOver256SingleChildChanged` (414 events): `1,599,809 B/op, 12,855 allocs/op` -> `733,350 B/op, 11,866 allocs/op` (`-54.2%` B/op, `-7.7%` allocs/op)
+- **Independent Pre-Review (`full`, 4 `:large` lenses):** `code-review-correctness:large` (clean, 1 minor), `code-review-fit:large` (clean, 3 minor), `code-review-performance:large` (clean, 3 minor), `code-review-test:large` (Round 1 1 Important fixed in `27aae95aa8d6`; Round 2 clean, 4 minor).
