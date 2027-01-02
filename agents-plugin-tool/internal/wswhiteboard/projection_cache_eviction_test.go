@@ -142,7 +142,7 @@ func buildSkipDeferredParityFixture() *State {
 	return st
 }
 
-func TestAllocDietLeaf2SkipDeferredParity(t *testing.T) {
+func TestBuildProjectedViewSkipDeferredParity(t *testing.T) {
 	st := buildSkipDeferredParityFixture()
 	dir := t.TempDir()
 	db, err := CreateBoardDB(dir, st, BoardDBOptions{})
@@ -339,7 +339,7 @@ func TestEstimateStreamBytesNoPanelRecapDoubleCount(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf2TimelineCacheConcurrentEvictionRace(t *testing.T) {
+func TestTimelineCacheConcurrentEvictionRace(t *testing.T) {
 	// Build a compact board with > maxCachedTimelineEntries (148) open topics
 	// whose combined byte size stays well under the 4 MiB byte cap, so a full
 	// 128-entry base projection hits the exact entry ceiling and evicts base
@@ -379,8 +379,8 @@ func TestAllocDietLeaf2TimelineCacheConcurrentEvictionRace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Populate p0 with a full 128-entry immutable base (topic-000..topic-127)
-	// via a harvested projection so p.timelineCache starts at exact capacity.
+	// Populate p with a full 128-entry seeded base (topic-000..topic-127)
+	// directly in p.warm.warmSnap so the snapshot starts at exact capacity.
 	baseSet := newTimelineCacheSet()
 	for i := 0; i < maxCachedTimelineEntries; i++ {
 		name := fmt.Sprintf("topic-%03d", i)
@@ -407,11 +407,11 @@ func TestAllocDietLeaf2TimelineCacheConcurrentEvictionRace(t *testing.T) {
 		topicRevs:       p0.topicRevs,
 		holdRev:         p0.holdRev,
 		epoch:           projectionEpochSeq.Add(1),
-		timelineLocs:    []*time.Location{time.UTC},
 		warm:            &timelineWarmCache{},
 	}
-	p.setTimelineBase(baseSet)
-	baseBefore := maps.Clone(p.timelineCache)
+	p.setTimelineBase(baseSet, time.UTC)
+	priorSnap := p.loadWarmSnapshot()
+	priorBefore := maps.Clone(priorSnap.entries)
 
 	const workers = 8
 	const iters = 6
@@ -480,9 +480,12 @@ func TestAllocDietLeaf2TimelineCacheConcurrentEvictionRace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Immutable base map must NEVER be mutated.
-	if !maps.Equal(p.timelineCache, baseBefore) {
-		t.Fatal("immutable p.timelineCache was mutated under concurrent eviction")
+	// Previously published snapshot must NEVER be mutated while readers hold it.
+	if !maps.Equal(priorSnap.entries, priorBefore) {
+		t.Fatal("previously published warmSnap was mutated under concurrent eviction")
+	}
+	if p.loadWarmSnapshot() == priorSnap {
+		t.Fatal("expected replacement warmSnap after concurrent evictions")
 	}
 
 	// Final combined residency must respect every hard ceiling and have admitted
@@ -527,6 +530,316 @@ func TestAllocDietLeaf2TimelineCacheConcurrentEvictionRace(t *testing.T) {
 	}
 	if !slices.Contains(p.loadWarmSnapshot().locs, time.UTC) {
 		t.Fatal("warm snapshot lost time.UTC location")
+	}
+}
+
+func TestTimelineCacheActiveSaturatedSkipsClosedIdleCloneAndRepublish(t *testing.T) {
+	at := time.Date(2027, 1, 2, 8, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
+
+	t.Run("entry_saturated_active_floor", func(t *testing.T) {
+		const activeCount = maxCachedTimelineEntries
+		const closedCount = 12
+		st := &State{
+			Seq:          1,
+			LoadedAt:     at,
+			CloseResults: map[string]string{},
+			Labels:       map[string]string{},
+		}
+		for i := 0; i < activeCount; i++ {
+			name := fmt.Sprintf("open-%03d", i)
+			st.EntrySeq++
+			st.Topics = append(st.Topics, TopicDoc{
+				Name: name,
+				Entries: []Entry{{
+					ID: fmt.Sprintf("e%d", st.EntrySeq), Kind: EntryAgent, Text: "active " + name, At: at, Seq: 1,
+				}},
+			})
+		}
+		for i := 0; i < closedCount; i++ {
+			name := fmt.Sprintf("closed-%02d", i)
+			st.EntrySeq++
+			st.Topics = append(st.Topics, TopicDoc{
+				Name: name,
+				Entries: []Entry{{
+					ID: fmt.Sprintf("e%d", st.EntrySeq), Kind: EntryAgent, Text: "closed body " + name, At: at, Seq: 1,
+				}},
+			})
+			st.ClosedTopics = append(st.ClosedTopics, name)
+			st.CloseResults[name] = "done"
+		}
+
+		db, err := CreateBoardDB(t.TempDir(), st, BoardDBOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+
+		p, _, held, err := db.DisplayProjectionErr()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Warm all 128 active topics; shown closedIdle topics cannot survive.
+		in := ViewInput{ReplyID: "lead", LazyHistory: true, SkipDeferredContent: true, Held: held, Location: time.UTC}
+		v1 := BuildProjectedView(p, in)
+		if len(v1.Topics) != activeCount+closedCount {
+			t.Fatalf("v1 topics=%d, want %d", len(v1.Topics), activeCount+closedCount)
+		}
+		snapAfterWarm := p.loadWarmSnapshot()
+		if snapAfterWarm == nil {
+			t.Fatal("expected warm snapshot after first render")
+		}
+		if got := snapAfterWarm.usage.activeEntries(); got != maxCachedTimelineEntries {
+			t.Fatalf("activeEntries=%d, want %d", got, maxCachedTimelineEntries)
+		}
+		if got := snapAfterWarm.usage.closed; got != 0 {
+			t.Fatalf("closed=%d, want 0 on active-saturated board", got)
+		}
+		if got := snapAfterWarm.usage.closedBytes; got != 0 {
+			t.Fatalf("closedBytes=%d, want 0 on active-saturated board", got)
+		}
+
+		// Tracker must immediately reject closedIdle entries before cloning.
+		tracker := newTimelineAdmissionTracker(time.UTC, snapAfterWarm.usage.activeEntries(), snapAfterWarm.usage.activeBytes())
+		if tracker.fits(64, true) {
+			t.Fatal("tracker.fits(closedIdle=true) returned true on entry-saturated active board")
+		}
+		tracker.admit("closed-00", &cachedTimelineView{entryRev: 1, itemsRev: 1, estBytes: 64, closedIdle: true})
+		if got := tracker.survivors(); len(got) != 0 {
+			t.Fatalf("tracker buffered %d un-admittable closedIdle survivors", len(got))
+		}
+
+		// Repeated BuildProjectedView and ClosedWindow (ReadClosedTopics) renders
+		// must NOT publish a new warmSnap pointer.
+		for i := 0; i < 3; i++ {
+			_ = BuildProjectedView(p, in)
+			if p.loadWarmSnapshot() != snapAfterWarm {
+				t.Fatalf("iter %d: BuildProjectedView published a redundant warmSnap on active-saturated board", i)
+			}
+			closedIn := ViewInput{
+				ReplyID:             "lead",
+				LazyHistory:         true,
+				SkipDeferredContent: true,
+				Closed:              &ClosedWindow{From: 0, N: closedCount},
+				Held:                held,
+				Location:            time.UTC,
+			}
+			cv := BuildProjectedView(p, closedIn)
+			if len(cv.Topics) != closedCount {
+				t.Fatalf("iter %d: closed window topics=%d, want %d", i, len(cv.Topics), closedCount)
+			}
+			if p.loadWarmSnapshot() != snapAfterWarm {
+				t.Fatalf("iter %d: ReadClosedTopics view published a redundant warmSnap on active-saturated board", i)
+			}
+		}
+
+		// Direct storeWarmedTimeline with only un-admittable closedIdle candidates
+		// must also skip publishing a new snapshot pointer.
+		rev := p.topicRevs["closed-00"]
+		p.storeWarmedTimeline(time.UTC, []timelineAdmission{{
+			topic: "closed-00",
+			view: &cachedTimelineView{
+				entryRev:   rev.entryRev,
+				itemsRev:   rev.itemsRev,
+				holdRev:    p.holdRev,
+				estBytes:   256,
+				closedIdle: true,
+			},
+		}})
+		if p.loadWarmSnapshot() != snapAfterWarm {
+			t.Fatal("storeWarmedTimeline published a redundant warmSnap for un-admittable closedIdle entry")
+		}
+	})
+
+	t.Run("byte_saturated_active_floor", func(t *testing.T) {
+		st := &State{
+			Seq:          1,
+			LoadedAt:     at,
+			CloseResults: map[string]string{},
+			Labels:       map[string]string{},
+		}
+		for i := 0; i < 4; i++ {
+			name := fmt.Sprintf("open-big-%d", i)
+			st.EntrySeq++
+			st.Topics = append(st.Topics, TopicDoc{
+				Name: name,
+				Entries: []Entry{{
+					ID: fmt.Sprintf("e%d", st.EntrySeq), Kind: EntryAgent, Text: "active " + name, At: at, Seq: 1,
+				}},
+			})
+		}
+		for i := 0; i < 5; i++ {
+			name := fmt.Sprintf("closed-small-%d", i)
+			st.EntrySeq++
+			st.Topics = append(st.Topics, TopicDoc{
+				Name: name,
+				Entries: []Entry{{
+					ID: fmt.Sprintf("e%d", st.EntrySeq), Kind: EntryAgent, Text: strings.Repeat("closed detail ", 32), At: at, Seq: 1,
+				}},
+			})
+			st.ClosedTopics = append(st.ClosedTopics, name)
+			st.CloseResults[name] = "done"
+		}
+
+		db, err := CreateBoardDB(t.TempDir(), st, BoardDBOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+
+		p, _, held, err := db.DisplayProjectionErr()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Seed resident active entries occupying nearly the entire 4 MiB byte cap
+		// (only 128 bytes left, smaller than any closedIdle timeline estimate).
+		base := newTimelineCacheSet()
+		perActive := (maxCachedTimelineBytes - 128) / 4
+		for i := 0; i < 4; i++ {
+			name := fmt.Sprintf("open-big-%d", i)
+			rev := p.topicRevs[name]
+			base.add(timelineTopicLocKey{topic: name, loc: time.UTC}, &cachedTimelineView{
+				entryRev: rev.entryRev,
+				itemsRev: rev.itemsRev,
+				holdRev:  p.holdRev,
+				estBytes: perActive,
+				admitSeq: timelineAdmitSeq.Add(1),
+			})
+		}
+		p.setTimelineBase(base, time.UTC)
+		snapBefore := p.loadWarmSnapshot()
+
+		in := ViewInput{ReplyID: "lead", LazyHistory: true, SkipDeferredContent: true, Held: held, Location: time.UTC}
+		_ = BuildProjectedView(p, in)
+		if p.loadWarmSnapshot() != snapBefore {
+			t.Fatal("BuildProjectedView published a redundant warmSnap on byte-saturated active board")
+		}
+		closedIn := ViewInput{
+			ReplyID:             "lead",
+			LazyHistory:         true,
+			SkipDeferredContent: true,
+			Closed:              &ClosedWindow{From: 0, N: 5},
+			Held:                held,
+			Location:            time.UTC,
+		}
+		_ = BuildProjectedView(p, closedIn)
+		if p.loadWarmSnapshot() != snapBefore {
+			t.Fatal("ReadClosedTopics view published a redundant warmSnap on byte-saturated active board")
+		}
+
+		// Tracker and storeWarmedTimeline must skip closedIdle candidates that
+		// exceed remaining active byte headroom.
+		tracker := newTimelineAdmissionTracker(time.UTC, snapBefore.usage.activeEntries(), snapBefore.usage.activeBytes())
+		if tracker.fits(512, true) {
+			t.Fatal("tracker.fits(512, closedIdle=true) returned true past 4 MiB active floor")
+		}
+		rev := p.topicRevs["closed-small-0"]
+		p.storeWarmedTimeline(time.UTC, []timelineAdmission{{
+			topic: "closed-small-0",
+			view: &cachedTimelineView{
+				entryRev:   rev.entryRev,
+				itemsRev:   rev.itemsRev,
+				holdRev:    p.holdRev,
+				estBytes:   512,
+				closedIdle: true,
+			},
+		}})
+		if p.loadWarmSnapshot() != snapBefore {
+			t.Fatal("storeWarmedTimeline published a redundant warmSnap on byte-saturated active board")
+		}
+	})
+
+	t.Run("closed_bytes_accounting_when_headroom_exists", func(t *testing.T) {
+		p := &BoardDisplayProjection{warm: &timelineWarmCache{}}
+		p.storeWarmedTimeline(time.UTC, []timelineAdmission{
+			{topic: "active-1", view: &cachedTimelineView{entryRev: 1, itemsRev: 1, estBytes: 1000, closedIdle: false}},
+			{topic: "closed-1", view: &cachedTimelineView{entryRev: 1, itemsRev: 1, estBytes: 400, closedIdle: true}},
+			{topic: "closed-2", view: &cachedTimelineView{entryRev: 1, itemsRev: 1, estBytes: 600, closedIdle: true}},
+		})
+		snap := p.loadWarmSnapshot()
+		if snap == nil {
+			t.Fatal("expected warm snapshot")
+		}
+		want := timelineCacheUsage{entries: 3, closed: 2, bytes: 2000, closedBytes: 1000}
+		if snap.usage != want {
+			t.Fatalf("usage = %+v, want %+v", snap.usage, want)
+		}
+		if snap.usage.activeEntries() != 1 || snap.usage.activeBytes() != 1000 {
+			t.Fatalf("active floor = (%d, %d), want (1, 1000)", snap.usage.activeEntries(), snap.usage.activeBytes())
+		}
+		if got := timelineUsageOf(snap.entries); got != snap.usage {
+			t.Fatalf("timelineUsageOf = %+v != snap.usage %+v", got, snap.usage)
+		}
+
+		// Admitting a large active entry evicts closedIdle entries first and
+		// decrements closedBytes to 0.
+		p.storeWarmedTimeline(time.UTC, []timelineAdmission{
+			{topic: "active-big", view: &cachedTimelineView{entryRev: 1, itemsRev: 1, estBytes: maxCachedTimelineBytes - 1100, closedIdle: false}},
+		})
+		snap2 := p.loadWarmSnapshot()
+		if snap2.usage.closed != 0 || snap2.usage.closedBytes != 0 {
+			t.Fatalf("after active eviction: closed=%d closedBytes=%d, want 0/0", snap2.usage.closed, snap2.usage.closedBytes)
+		}
+		if got := timelineUsageOf(snap2.entries); got != snap2.usage {
+			t.Fatalf("after active eviction: timelineUsageOf = %+v != snap2.usage %+v", got, snap2.usage)
+		}
+	})
+}
+
+func TestTimelineCacheSeededBaseSingleRetentionBound(t *testing.T) {
+	// Seed a projection at exact capacity (128 entries, ~4 MiB) directly into
+	// warmSnap via setTimelineBase, then replace all 128 entries on the same
+	// zero-commit projection. Verify strictly 1x retention (no separate pinned
+	// base snapshot remaining on p).
+	const entrySize = maxCachedTimelineBytes / maxCachedTimelineEntries
+	base := newTimelineCacheSet()
+	for i := 0; i < maxCachedTimelineEntries; i++ {
+		base.add(timelineTopicLocKey{topic: fmt.Sprintf("old-%03d", i), loc: time.UTC}, &cachedTimelineView{
+			entryRev: 1,
+			itemsRev: 1,
+			estBytes: entrySize,
+			admitSeq: uint64(i + 1),
+		})
+	}
+	p := &BoardDisplayProjection{warm: &timelineWarmCache{}}
+	p.setTimelineBase(base, time.UTC)
+
+	seededSnap := p.loadWarmSnapshot()
+	if seededSnap == nil || len(seededSnap.entries) != maxCachedTimelineEntries {
+		t.Fatalf("seeded warmSnap = %v, want %d entries", seededSnap, maxCachedTimelineEntries)
+	}
+	if seededSnap.usage != timelineUsageOf(seededSnap.entries) {
+		t.Fatalf("seeded usage %+v != recounted %+v", seededSnap.usage, timelineUsageOf(seededSnap.entries))
+	}
+
+	admissions := make([]timelineAdmission, 0, maxCachedTimelineEntries)
+	for i := 0; i < maxCachedTimelineEntries; i++ {
+		admissions = append(admissions, timelineAdmission{
+			topic: fmt.Sprintf("new-%03d", i),
+			view: &cachedTimelineView{
+				entryRev: 1,
+				itemsRev: 1,
+				estBytes: entrySize,
+			},
+		})
+	}
+	p.storeWarmedTimeline(time.UTC, admissions)
+
+	finalSnap := p.loadWarmSnapshot()
+	if finalSnap == nil || finalSnap == seededSnap {
+		t.Fatal("expected replacement warmSnap after admitting new entries")
+	}
+	if len(finalSnap.entries) != maxCachedTimelineEntries || finalSnap.usage.bytes > maxCachedTimelineBytes {
+		t.Fatalf("final residency %+v exceeds 1x cap", finalSnap.usage)
+	}
+	for i := 0; i < maxCachedTimelineEntries; i++ {
+		if finalSnap.entries[timelineTopicLocKey{topic: fmt.Sprintf("old-%03d", i), loc: time.UTC}] != nil {
+			t.Fatalf("old-%03d survived complete replacement", i)
+		}
+		if finalSnap.entries[timelineTopicLocKey{topic: fmt.Sprintf("new-%03d", i), loc: time.UTC}] == nil {
+			t.Fatalf("new-%03d missing after replacement", i)
+		}
 	}
 }
 

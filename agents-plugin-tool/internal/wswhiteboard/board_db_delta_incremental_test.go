@@ -67,7 +67,7 @@ func assertDeltaMatchesFullRows(t *testing.T, label string, before, after *State
 	return beforeRows, afterRows, delta
 }
 
-func TestAllocDietLeaf3BoardRowsDeltaParityAndCases(t *testing.T) {
+func TestBoardRowsDeltaIncrementalParityAndCases(t *testing.T) {
 	baseTime := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
 
 	t.Run("single_and_multi_topic_append_and_new_topic_via_apply", func(t *testing.T) {
@@ -376,9 +376,63 @@ func TestAllocDietLeaf3BoardRowsDeltaParityAndCases(t *testing.T) {
 			t.Fatal("authority entry failed to clear neutralAppends")
 		}
 	})
+
+	t.Run("multi_topic_metadata_only_items_unchanged", func(t *testing.T) {
+		// Verify lazy newItems map construction when itemsUnchanged == true and
+		// many topics have metaChanged (topic insert/reorder shifting position +
+		// label updates across topics that own items).
+		base := &State{
+			Seq:          5,
+			EntrySeq:     4,
+			LoadedAt:     baseTime.Format(reaskLayout),
+			Labels:       map[string]string{"b": "B", "c": "C", "d": "D"},
+			CloseResults: map[string]string{},
+			Topics: []TopicDoc{
+				{Name: "b", Body: "body-b", Entries: []Entry{{ID: "e1", Kind: EntryAgent, Text: "b1", At: "2027-01-02T10:00:00Z"}}},
+				{Name: "c", Body: "body-c", Entries: []Entry{{ID: "e2", Kind: EntryAgent, Text: "c1", At: "2027-01-02T10:00:01Z"}}},
+				{Name: "d", Body: "body-d", Entries: []Entry{{ID: "e3", Kind: EntryAgent, Text: "d1", At: "2027-01-02T10:00:02Z"}}},
+				{Name: "e", Body: "body-e", Entries: []Entry{{ID: "e4", Kind: EntryAgent, Text: "e1", At: "2027-01-02T10:00:03Z"}}},
+			},
+			Items: []Item{
+				{ID: 1, Topic: "b", Class: ClassTechnical, Title: "B item 1", Status: StatusOpen},
+				{ID: 2, Topic: "c", Class: ClassPolicy, Title: "C item 1", Status: StatusOpen},
+				{ID: 3, Topic: "d", Class: ClassTechnical, Title: "D item 1", Status: StatusAnswered, Answer: "ok"},
+				{ID: 4, Topic: "b", Class: ClassCheck, Title: "B item 2", Status: StatusOpen},
+				{ID: 5, Topic: "e", Class: ClassTechnical, Title: "E item 1", Status: StatusOpen},
+			},
+		}
+		known := map[string]string{"b": "t1", "c": "t2", "d": "t3", "e": "t4"}
+
+		// Insert topic "a" at position 0 (shifting positions of b, c, d, e) and
+		// update labels on c and d without touching State.Items at all.
+		after := base.cloneCoW()
+		after.Seq++
+		after.Labels["c"] = "C-updated"
+		after.Labels["d"] = "D-updated"
+		after.Topics = append([]TopicDoc{{Name: "a", Body: "body-a"}}, after.Topics...)
+
+		_, afterRows, delta := assertDeltaMatchesFullRows(t, "multi-meta-items-unchanged-cow", base, after, known, 4, false)
+		assertDeltaMatchesFullRows(t, "multi-meta-items-unchanged-detach", base, after, known, 4, true)
+		for _, topic := range []string{"a", "b", "c", "d", "e"} {
+			if !delta.changedTopics[topic] {
+				t.Fatalf("expected %q in changedTopics (position or label changed): %#v", topic, delta.changedTopics)
+			}
+		}
+		if len(delta.changedItemTopics) != 1 || !delta.changedItemTopics["a"] {
+			t.Fatalf("unexpected changedItemTopics = %#v, want only new topic 'a'", delta.changedItemTopics)
+		}
+		// Verify serialized topic metadata retained every topic's exact items.
+		var metaB boardDBTopic
+		if err := json.Unmarshal(afterRows.Topics["t1"].Data, &metaB); err != nil {
+			t.Fatal(err)
+		}
+		if len(metaB.Items) != 2 || metaB.Items[0].ID != 1 || metaB.Items[1].ID != 4 {
+			t.Fatalf("topic b serialized items = %+v, want IDs [1, 4]", metaB.Items)
+		}
+	})
 }
 
-func TestAllocDietLeaf3RollbackAndStateReplacementResetPanelOwners(t *testing.T) {
+func TestBoardDBRollbackAndStateReplacementResetPanelOwners(t *testing.T) {
 	baseTime := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	failCommit := false
@@ -527,7 +581,7 @@ func TestAllocDietLeaf3RollbackAndStateReplacementResetPanelOwners(t *testing.T)
 	db.mu.Unlock()
 }
 
-func TestAllocDietLeaf3DetachRejections(t *testing.T) {
+func TestBoardRowsDeltaDetachRejections(t *testing.T) {
 	baseFixture := func() *State {
 		return &State{
 			Seq:          1,
@@ -661,7 +715,7 @@ func TestAllocDietLeaf3DetachRejections(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf3TopicDocMetaEqualCoversAllFields(t *testing.T) {
+func TestTopicDocMetaEqualCoversAllFields(t *testing.T) {
 	base := TopicDoc{
 		Name:          "t",
 		Body:          "body",
@@ -717,7 +771,7 @@ func TestAllocDietLeaf3TopicDocMetaEqualCoversAllFields(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf3ItemEqualCoversAllFields(t *testing.T) {
+func TestItemEqualCoversAllFields(t *testing.T) {
 	base := Item{
 		ID:             1,
 		Class:          ClassTechnical,

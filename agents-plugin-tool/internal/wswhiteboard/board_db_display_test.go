@@ -1675,9 +1675,6 @@ func TestBoardDBDisplayTimelineCacheConcurrentRace(t *testing.T) {
 		assertDBProjectionAt(t, finalP, finalState, finalHeld, loc)
 	}
 	distinctLocs := map[*time.Location]bool{}
-	for k := range finalP.timelineCache {
-		distinctLocs[k.loc] = true
-	}
 	if warm := finalP.loadWarmSnapshot(); warm != nil {
 		for k := range warm.entries {
 			distinctLocs[k.loc] = true
@@ -2136,20 +2133,13 @@ func TestBoardDBProjectedViewMutationIsolatedFromTimelineCache(t *testing.T) {
 	assertDBProjection(t, p1, b.State(), held1)
 }
 
-// timelineCacheResidency returns the authoritative combined residency:
-// once warmSnap is published, it holds the complete combined cache;
-// otherwise the inherited immutable base map is authoritative.
+// timelineCacheResidency returns a copy of the projection's resident timeline
+// cache snapshot (seeded base plus any warm admissions).
 func timelineCacheResidency(p *BoardDisplayProjection) map[timelineTopicLocKey]*cachedTimelineView {
-	if warm := p.loadWarmSnapshot(); warm != nil {
-		if warm.entries == nil {
-			return map[timelineTopicLocKey]*cachedTimelineView{}
-		}
+	if warm := p.loadWarmSnapshot(); warm != nil && warm.entries != nil {
 		return maps.Clone(warm.entries)
 	}
-	if p.timelineCache == nil {
-		return map[timelineTopicLocKey]*cachedTimelineView{}
-	}
-	return maps.Clone(p.timelineCache)
+	return map[timelineTopicLocKey]*cachedTimelineView{}
 }
 
 func assertTimelineCacheBudget(t *testing.T, p *BoardDisplayProjection) map[timelineTopicLocKey]*cachedTimelineView {
@@ -2243,15 +2233,17 @@ func TestTimelineCacheBudgetEvictionOrderAndClosedTransition(t *testing.T) {
 		t.Fatalf("byte eviction kept %v, want big3 and big4", slices.Sorted(maps.Keys(topicsOf(all))))
 	}
 
-	// A base already at the entry cap evicts its oldest entry in the combined
-	// warm snapshot to admit a new active entry, without mutating full.timelineCache.
+	// A base already at the entry cap evicts its oldest entry in the replacement
+	// warm snapshot to admit a new active entry, without mutating the prior
+	// snapshot held by concurrent readers.
 	base := newTimelineCacheSet()
 	for i := 0; i < maxCachedTimelineEntries; i++ {
 		base.add(key(fmt.Sprintf("base%03d", i)), entry(uint64(10+i), false, 100))
 	}
 	full := &BoardDisplayProjection{warm: &timelineWarmCache{}}
 	full.setTimelineBase(base)
-	baseBefore := maps.Clone(full.timelineCache)
+	priorSnap := full.loadWarmSnapshot()
+	priorBefore := maps.Clone(priorSnap.entries)
 	full.storeWarmedTimeline(time.UTC, []timelineAdmission{{topic: "late", view: entry(1000, false, 100)}})
 	res := timelineCacheResidency(full)
 	if got := len(res); got != maxCachedTimelineEntries {
@@ -2263,8 +2255,8 @@ func TestTimelineCacheBudgetEvictionOrderAndClosedTransition(t *testing.T) {
 	if res[key("base000")] != nil {
 		t.Fatal("oldest base entry base000 was not evicted when admitting late")
 	}
-	if !maps.Equal(full.timelineCache, baseBefore) {
-		t.Fatal("storeWarmedTimeline mutated immutable full.timelineCache")
+	if !maps.Equal(priorSnap.entries, priorBefore) {
+		t.Fatal("storeWarmedTimeline mutated previously published warm snapshot")
 	}
 
 	// Harvest: closed idle entries retire first (oldest first), then active.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -12,16 +13,22 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-func TestAllocDietLeaf5BoardMemoLRUEntriesAndJSONEntries(t *testing.T) {
+func TestBoardMemoLRUEntriesAndJSONEntries(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>q one</wb:title></wb:add></wb:topic>`)
 
-	// Populate both memos with the real "en" key.
+	// Populate both memos with the real "en" key. ReadPageBoardJSON requires
+	// two calls to establish stampOK == true (the first call records the
+	// baseline watch set; the second confirms it is stable).
 	readPageOK(t, src, reg)
 	if _, ok, err := src.ReadPageBoardJSON(reg, "en", nil); !ok || err != nil {
-		t.Fatalf("ReadPageBoardJSON failed: ok=%t err=%v", ok, err)
+		t.Fatalf("first ReadPageBoardJSON failed: ok=%t err=%v", ok, err)
+	}
+	secondJSONPage, ok, err := src.ReadPageBoardJSON(reg, "en", nil)
+	if !ok || err != nil || secondJSONPage.BoardProjection == nil {
+		t.Fatalf("second ReadPageBoardJSON failed: ok=%t err=%v proj=%v", ok, err, secondJSONPage.BoardProjection)
 	}
 
 	// Capture keys and fill both maps to boardMemoMax with synthetic entries
@@ -35,11 +42,20 @@ func TestAllocDietLeaf5BoardMemoLRUEntriesAndJSONEntries(t *testing.T) {
 	for k := range src.boards.jsonEntries {
 		enJSONKey = k
 	}
-	// Make the real "en" key the oldest before refreshing it on cache hit.
+	// Confirm stampOK == true on both entries so the subsequent lookup takes
+	// the genuine cache-hit LRU promotion path instead of overwriting on miss.
 	e := src.boards.entries[enKey]
+	if !e.stampOK {
+		src.boards.mu.Unlock()
+		t.Fatal("expected entries[enKey].stampOK == true before LRU hit test")
+	}
 	e.lastUsed = 1
 	src.boards.entries[enKey] = e
 	je := src.boards.jsonEntries[enJSONKey]
+	if !je.stampOK {
+		src.boards.mu.Unlock()
+		t.Fatal("expected jsonEntries[enJSONKey].stampOK == true after second ReadPageBoardJSON")
+	}
 	je.lastUsed = 1
 	src.boards.jsonEntries[enJSONKey] = je
 
@@ -48,7 +64,8 @@ func TestAllocDietLeaf5BoardMemoLRUEntriesAndJSONEntries(t *testing.T) {
 		src.boards.entries[k] = boardMemoEntry{lastUsed: uint64(i + 2)}
 		src.boards.jsonEntries[k] = boardJSONMemoEntry{lastUsed: uint64(i + 2)}
 	}
-	src.boards.accessSeq = uint64(boardMemoMax + 10)
+	const seqFloor = uint64(boardMemoMax + 10)
+	src.boards.accessSeq = seqFloor
 	src.boards.mu.Unlock()
 
 	// Cache hits must bump lastUsed on both entries and jsonEntries so
@@ -58,8 +75,32 @@ func TestAllocDietLeaf5BoardMemoLRUEntriesAndJSONEntries(t *testing.T) {
 	if boardRenders(src) != beforeRenders {
 		t.Fatal("expected memo hit for en")
 	}
-	if _, ok, err := src.ReadPageBoardJSON(reg, "en", nil); !ok || err != nil {
+	hitTiming := &wsdashboard.ServerTiming{}
+	hitJSONPage, ok, err := src.ReadPageBoardJSON(reg, "en", hitTiming)
+	if !ok || err != nil {
 		t.Fatalf("expected json memo hit for en: ok=%t err=%v", ok, err)
+	}
+	if hitJSONPage.BoardProjection != secondJSONPage.BoardProjection {
+		t.Fatal("ReadPageBoardJSON returned a new BoardProjection pointer instead of a memo hit")
+	}
+	var boardMetric string
+	for _, metric := range strings.Split(hitTiming.String(), ", ") {
+		if strings.HasPrefix(metric, "board;") {
+			boardMetric = metric
+		}
+	}
+	if !strings.HasSuffix(boardMetric, `;desc="hit"`) {
+		t.Fatalf("expected board timing desc=\"hit\", got %q", hitTiming.String())
+	}
+	src.boards.mu.Lock()
+	bumpedEntryUse := src.boards.entries[enKey].lastUsed
+	bumpedJSONUse := src.boards.jsonEntries[enJSONKey].lastUsed
+	src.boards.mu.Unlock()
+	if bumpedEntryUse <= seqFloor {
+		t.Fatalf("entries[enKey].lastUsed = %d, want > %d after cache hit", bumpedEntryUse, seqFloor)
+	}
+	if bumpedJSONUse <= seqFloor {
+		t.Fatalf("jsonEntries[enJSONKey].lastUsed = %d, want > %d after cache hit", bumpedJSONUse, seqFloor)
 	}
 
 	// Inserting "ko" exceeds boardMemoMax: evicts "stale-00" and keeps "en" and "ko".
@@ -109,7 +150,94 @@ func TestAllocDietLeaf5BoardMemoLRUEntriesAndJSONEntries(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf5BoardNodeCacheDirectSizing(t *testing.T) {
+func TestBoardMemoConcurrentHitBumpAndLRUEvictionRace(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>concurrent lru</wb:title></wb:add></wb:topic>`)
+
+	// Warm "en" so both entries and jsonEntries have stampOK == true.
+	readPageOK(t, src, reg)
+	if _, ok, err := src.ReadPageBoardJSON(reg, "en", nil); !ok || err != nil {
+		t.Fatalf("first ReadPageBoardJSON failed: ok=%t err=%v", ok, err)
+	}
+	if _, ok, err := src.ReadPageBoardJSON(reg, "en", nil); !ok || err != nil {
+		t.Fatalf("second ReadPageBoardJSON failed: ok=%t err=%v", ok, err)
+	}
+
+	// Pre-fill both maps near boardMemoMax so concurrent language renders
+	// immediately trigger LRU eviction while sibling goroutines hammer the
+	// double-checked mutex hit-bump paths for "en".
+	src.boards.mu.Lock()
+	for i := 0; i < boardMemoMax-2; i++ {
+		k := fmt.Sprintf("pad-%02d\x00en", i)
+		src.boards.entries[k] = boardMemoEntry{lastUsed: uint64(i + 1)}
+		src.boards.jsonEntries[k] = boardJSONMemoEntry{lastUsed: uint64(i + 1)}
+	}
+	src.boards.accessSeq = uint64(boardMemoMax + 5)
+	src.boards.mu.Unlock()
+
+	langs := []string{"ko", "ja", "fr", "de", "es", "it", "pt", "zh"}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan string, 16)
+
+	// Hit-bump goroutines exercising dashboard_page.go:278-285 and dashboard_board_json.go:146-151.
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-start
+			for i := 0; i < 10; i++ {
+				if _, ok, err := src.ReadPageLangTiming(reg, "en", nil); !ok || err != nil {
+					errs <- fmt.Sprintf("hit html worker %d iter %d: ok=%t err=%v", id, i, ok, err)
+					return
+				}
+				if _, ok, err := src.ReadPageBoardJSON(reg, "en", nil); !ok || err != nil {
+					errs <- fmt.Sprintf("hit json worker %d iter %d: ok=%t err=%v", id, i, ok, err)
+					return
+				}
+			}
+		}(w)
+	}
+
+	// Eviction goroutines exercising dashboard_page.go:374-383 and dashboard_board_json.go:211-220.
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-start
+			for _, lang := range langs[id*2 : id*2+2] {
+				if _, ok, err := src.ReadPageLang(reg, lang); !ok || err != nil {
+					errs <- fmt.Sprintf("evict html worker %d lang %s: ok=%t err=%v", id, lang, ok, err)
+					return
+				}
+				if _, ok, err := src.ReadPageBoardJSON(reg, lang, nil); !ok || err != nil {
+					errs <- fmt.Sprintf("evict json worker %d lang %s: ok=%t err=%v", id, lang, ok, err)
+					return
+				}
+			}
+		}(w)
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatal(msg)
+	}
+
+	src.boards.mu.Lock()
+	defer src.boards.mu.Unlock()
+	if got := len(src.boards.entries); got > boardMemoMax {
+		t.Fatalf("entries len=%d exceeds boardMemoMax=%d", got, boardMemoMax)
+	}
+	if got := len(src.boards.jsonEntries); got > boardMemoMax {
+		t.Fatalf("jsonEntries len=%d exceeds boardMemoMax=%d", got, boardMemoMax)
+	}
+}
+
+func TestBoardNodeCacheDirectSizing(t *testing.T) {
 	t.Parallel()
 
 	var c boardNodeCache
@@ -171,7 +299,7 @@ func TestAllocDietLeaf5BoardNodeCacheDirectSizing(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf5StreamingHashInvalidation(t *testing.T) {
+func TestBoardMemoStreamingHashInvalidation(t *testing.T) {
 	origAlive := markerAlive
 	alive := true
 	markerAlive = func(int) bool { return alive }
@@ -301,7 +429,7 @@ func TestAllocDietLeaf5StreamingHashInvalidation(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf5ServedClosedTopicsParity(t *testing.T) {
+func TestBoardMemoServedClosedTopicsParity(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}

@@ -1,6 +1,7 @@
 package wswhiteboard
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -76,8 +77,8 @@ func TestOrderedAgentEntriesAndRelationsParity(t *testing.T) {
 			t.Fatalf("sorted[%d].ID=%q, want %q", i, gotSorted[i].ID, id)
 		}
 	}
-	if !bytesEqual(gotSorted[1].TopicRelation, sortedOrig[3].TopicRelation) ||
-		!bytesEqual(gotSorted[2].AgentEvent, sortedOrig[4].AgentEvent) {
+	if !bytes.Equal(gotSorted[1].TopicRelation, sortedOrig[3].TopicRelation) ||
+		!bytes.Equal(gotSorted[2].AgentEvent, sortedOrig[4].AgentEvent) {
 		t.Fatal("sorted equal-seq entries did not preserve input order")
 	}
 	if rel := topicAgentRelations(sortedDoc); !reflect.DeepEqual(rel, map[string]string{"agentB": "reviewer"}) {
@@ -126,10 +127,6 @@ func TestOrderedAgentEntriesAndRelationsParity(t *testing.T) {
 	if rels := topicRelations(unsortedDoc); len(rels) != 1 || rels[0].Topic != "topic-a" || rels[0].Role != "new" {
 		t.Fatalf("unsorted topicRelations=%+v", rels)
 	}
-}
-
-func bytesEqual(a, b []byte) bool {
-	return string(a) == string(b)
 }
 
 func TestForEachTimelineEntryMatchesTimelineEntries(t *testing.T) {

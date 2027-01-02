@@ -576,7 +576,8 @@ func TestViewChurnStreamCacheBudgetsAndHarvest(t *testing.T) {
 	for i := 0; i < maxCachedTimelineLocs-1; i++ {
 		locs = append(locs, time.FixedZone(fmt.Sprintf("loc%d", i), i*3600))
 	}
-	limited := &BoardDisplayProjection{warm: &timelineWarmCache{}, timelineLocs: locs}
+	limited := &BoardDisplayProjection{warm: &timelineWarmCache{}}
+	limited.setTimelineBase(nil, locs...)
 	limited.storeWarmedTimeline(time.FixedZone("fifth", 5*3600), []timelineAdmission{{topic: "t", view: mkEntry(100, cs)}})
 	if snap := limited.loadWarmSnapshot(); snap != nil && len(snap.entries) > 0 {
 		t.Fatalf("fifth location admitted %d entries", len(snap.entries))

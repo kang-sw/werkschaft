@@ -877,6 +877,27 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			}
 		}
 	}
+	metaItemScans := 0
+	itemsForTopic := func(topic string) []Item {
+		if !itemsUnchanged {
+			return newItems[topic]
+		}
+		if len(after.Items) == 0 {
+			return nil
+		}
+		if newItems != nil {
+			return newItems[topic]
+		}
+		metaItemScans++
+		if metaItemScans == 1 {
+			return collectTopicItems(after.Items, topic)
+		}
+		newItems = make(map[string][]Item, min(len(after.Items), max(len(keys), 1)))
+		for _, item := range after.Items {
+			newItems[item.Topic] = append(newItems[item.Topic], item)
+		}
+		return newItems[topic]
+	}
 	for pos, key := range keys {
 		dir := ""
 		for _, old := range goneKnown {
@@ -920,7 +941,7 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			itemsChanged = true
 		} else if itemsUnchanged {
 			if oldT.key != key {
-				itemsChanged = !itemsSliceEqual(collectTopicItems(before.Items, oldT.key), collectTopicItems(after.Items, key))
+				itemsChanged = !itemsSliceEqual(itemsForTopic(oldT.key), itemsForTopic(key))
 			}
 		} else {
 			itemsChanged = !itemsSliceEqual(oldT.items, afterItems)
@@ -938,7 +959,7 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 		row := boardDBTopicRow{Dir: dir, Key: key, Position: pos, MetaChanged: metaChanged, EntryCount: len(afterEntries)}
 		if metaChanged {
 			if itemsUnchanged {
-				afterItems = collectTopicItems(after.Items, key)
+				afterItems = itemsForTopic(key)
 			}
 			meta := boardDBTopic{
 				Closed: afterIsClosed,

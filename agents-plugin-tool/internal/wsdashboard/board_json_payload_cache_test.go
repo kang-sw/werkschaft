@@ -10,23 +10,41 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-func TestAllocDietLeaf5BoardJSONPayloadParity(t *testing.T) {
+func TestBoardJSONPayloadCacheParity(t *testing.T) {
 	first := boardJSONPage(t, "one", 1).BoardProjection
 	second := boardJSONPage(t, "two", 2).BoardProjection
 	third := boardJSONPage(t, "three", 3).BoardProjection
 
 	var cache boardJSONPayloadCache
-	for _, theme := range []string{"", "light", "dark"} {
+	themes := []string{"", "light", "dark"}
+	for themeIdx, theme := range themes {
 		uncached := &boardJSONState{initial: true}
 		cachedA := &boardJSONState{initial: true, cache: &cache}
 		cachedB := &boardJSONState{initial: true, cache: &cache}
 
-		for _, proj := range []*wswhiteboard.BoardProjection{first, first, second, third, third} {
+		steps := []struct {
+			proj        *wswhiteboard.BoardProjection
+			wantEntries int
+		}{
+			{first, themeIdx*3 + 1},  // snapshot cached
+			{first, themeIdx*3 + 1},  // unchanged rev -> no-op
+			{second, themeIdx*3 + 2}, // first->second delta cached
+			{third, themeIdx*3 + 3},  // second->third delta cached
+			{third, themeIdx*3 + 3},  // unchanged rev -> no-op
+		}
+
+		for stepIdx, step := range steps {
 			sU, sA, sB := &boardJSONFlushSink{}, &boardJSONFlushSink{}, &boardJSONFlushSink{}
 			var rU, rA, rB []string
-			sentU, okU := uncached.send(sU, proj, theme, &rU)
-			sentA, okA := cachedA.send(sA, proj, theme, &rA)
-			sentB, okB := cachedB.send(sB, proj, theme, &rB)
+			sentU, okU := uncached.send(sU, step.proj, theme, &rU)
+			sentA, okA := cachedA.send(sA, step.proj, theme, &rA)
+			if got := len(cache.entries); got != step.wantEntries {
+				t.Fatalf("theme=%q step=%d after cachedA.send: len(cache.entries)=%d, want %d", theme, stepIdx, got, step.wantEntries)
+			}
+			sentB, okB := cachedB.send(sB, step.proj, theme, &rB)
+			if got := len(cache.entries); got != step.wantEntries {
+				t.Fatalf("theme=%q step=%d after cachedB.send hit: len(cache.entries)=%d, want %d", theme, stepIdx, got, step.wantEntries)
+			}
 			if sentU != sentA || sentU != sentB || !okU || !okA || !okB {
 				t.Fatalf("theme=%q mismatch sent=(%t,%t,%t) ok=(%t,%t,%t)", theme, sentU, sentA, sentB, okU, okA, okB)
 			}
@@ -40,9 +58,85 @@ func TestAllocDietLeaf5BoardJSONPayloadParity(t *testing.T) {
 			}
 		}
 	}
+
+	// Verify exact total cache population (3 themes x [1 snapshot + 2 deltas] = 9)
+	// and direct lookup hits for both snapshot and delta keys.
+	if got := len(cache.entries); got != 9 {
+		t.Fatalf("final len(cache.entries) = %d, want 9", got)
+	}
+	if cache.bytes <= 0 {
+		t.Fatalf("final cache.bytes = %d, want > 0", cache.bytes)
+	}
+	for _, theme := range themes {
+		if _, ok := cache.get(boardJSONPayloadKey{delta: false, rev: first.Rev, theme: theme}); !ok {
+			t.Fatalf("missing cached snapshot key for theme=%q", theme)
+		}
+		if _, ok := cache.get(boardJSONPayloadKey{delta: true, baseRev: first.Rev, rev: second.Rev, theme: theme}); !ok {
+			t.Fatalf("missing cached delta(first->second) key for theme=%q", theme)
+		}
+		if _, ok := cache.get(boardJSONPayloadKey{delta: true, baseRev: second.Rev, rev: third.Rev, theme: theme}); !ok {
+			t.Fatalf("missing cached delta(second->third) key for theme=%q", theme)
+		}
+	}
 }
 
-func TestAllocDietLeaf5BoardJSONPayloadCacheCapsAndLRU(t *testing.T) {
+func TestBoardJSONPayloadCacheEmptyRevSnapshotVsDeltaDistinct(t *testing.T) {
+	base := boardJSONPage(t, "one", 1).BoardProjection
+	next := boardJSONPage(t, "two", 2).BoardProjection
+
+	// Synthetic projection with empty Rev so baseRev == "" on delta.
+	emptyPrev := *base
+	emptyPrev.Rev = ""
+
+	var cache boardJSONPayloadCache
+
+	// 1. Send next as a snapshot.
+	snapState := &boardJSONState{initial: true, cache: &cache}
+	snapSink := &boardJSONFlushSink{}
+	var resumed []string
+	if sent, ok := snapState.send(snapSink, next, "", &resumed); !sent || !ok {
+		t.Fatalf("snapshot send failed: sent=%t ok=%t", sent, ok)
+	}
+	if len(snapSink.events) != 1 || snapSink.events[0].name != wswhiteboard.BoardJSONSnapshotEvent {
+		t.Fatalf("unexpected snapshot event: %+v", snapSink.events)
+	}
+
+	// 2. Send next as a delta from emptyPrev (baseRev == ""). Must NOT alias
+	// the cached snapshot key for next.Rev.
+	deltaState := &boardJSONState{previous: &emptyPrev, cache: &cache}
+	deltaSink := &boardJSONFlushSink{}
+	if sent, ok := deltaState.send(deltaSink, next, "", &resumed); !sent || !ok {
+		t.Fatalf("delta send failed: sent=%t ok=%t", sent, ok)
+	}
+	if len(deltaSink.events) != 1 || deltaSink.events[0].name != wswhiteboard.BoardJSONDeltaEvent {
+		t.Fatalf("unexpected delta event: %+v", deltaSink.events)
+	}
+	if deltaSink.events[0].data == snapSink.events[0].data {
+		t.Fatal("delta payload aliased cached snapshot payload when baseRev was empty")
+	}
+
+	// Compare against uncached delta to confirm byte parity.
+	uncachedDelta := &boardJSONState{previous: &emptyPrev}
+	uncachedSink := &boardJSONFlushSink{}
+	if sent, ok := uncachedDelta.send(uncachedSink, next, "", &resumed); !sent || !ok {
+		t.Fatalf("uncached delta send failed: sent=%t ok=%t", sent, ok)
+	}
+	if deltaSink.events[0] != uncachedSink.events[0] {
+		t.Fatalf("cached vs uncached empty-baseRev delta mismatch:\ncached:   %+v\nuncached: %+v", deltaSink.events[0], uncachedSink.events[0])
+	}
+
+	if got := len(cache.entries); got != 2 {
+		t.Fatalf("len(cache.entries) = %d, want 2 (distinct snapshot and delta keys)", got)
+	}
+	if _, ok := cache.get(boardJSONPayloadKey{delta: false, baseRev: "", rev: next.Rev, theme: ""}); !ok {
+		t.Fatal("missing snapshot cache key")
+	}
+	if _, ok := cache.get(boardJSONPayloadKey{delta: true, baseRev: "", rev: next.Rev, theme: ""}); !ok {
+		t.Fatal("missing delta cache key")
+	}
+}
+
+func TestBoardJSONPayloadCacheCapsAndLRU(t *testing.T) {
 	t.Parallel()
 
 	var c boardJSONPayloadCache
@@ -107,7 +201,7 @@ func TestAllocDietLeaf5BoardJSONPayloadCacheCapsAndLRU(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf5BoardJSONPayloadCacheConcurrent(t *testing.T) {
+func TestBoardJSONPayloadCacheConcurrent(t *testing.T) {
 	first := boardJSONPage(t, "alpha", 1).BoardProjection
 	second := boardJSONPage(t, "beta", 2).BoardProjection
 	third := boardJSONPage(t, "gamma", 3).BoardProjection

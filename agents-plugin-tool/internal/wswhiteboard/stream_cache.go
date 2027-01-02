@@ -5,10 +5,9 @@ import "time"
 // cachedStreamView is the immutable per-topic master of one
 // streamViewFacts result (PanelRecaps/latest, Stream and Older pages) for
 // one (entryRev, itemsRev, holdRev, loc) revision. It rides inside
-// cachedTimelineView so the stream shares the timeline cache's published
-// base map, atomic warm snapshot, harvest across generations, filtered
-// projections, retirement, and the shared 128-entry / 4 MiB / 30-closed /
-// 4-loc budgets. Readers always receive a fresh deep clone (cloneOut);
+// cachedTimelineView so the stream shares the timeline cache's atomic
+// warm snapshot, harvest across generations, filtered projections,
+// retirement, and the shared 128-entry / 4 MiB / 30-closed / 4-loc budgets. Readers always receive a fresh deep clone (cloneOut);
 // nothing here aliases a returned View, and the master never aliases the
 // view it was captured from: admission clones on the way in, hits clone on
 // the way out, both through cloneEntryView (Entry payloads, Item,
@@ -49,8 +48,8 @@ func (s *cachedStreamView) cloneOut() ([]EntryView, EntryPage, []EntryPage) {
 }
 
 // lookupStreamCached resolves the stream master for one topic through the
-// same published-base plus warm-snapshot lookup as the timeline cache,
-// additionally requiring a retained stream whose closed flag matches.
+// same atomic warm-snapshot lookup as the timeline cache, additionally
+// requiring a retained stream whose closed flag matches.
 // A nil loc normalizes to time.Local, exactly as the timeline key does.
 func (p *BoardDisplayProjection) lookupStreamCached(warm *timelineWarmSnapshot, topic string, loc *time.Location, rev topicRevision, closed bool) *cachedStreamView {
 	if loc == nil {

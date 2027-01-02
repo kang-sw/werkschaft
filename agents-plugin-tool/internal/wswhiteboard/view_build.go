@@ -343,12 +343,15 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 		if in.Closed == nil && tlCache.warm != nil {
 			tlCache.warm.rendered.Store(true)
 		}
-		locs := tlCache.timelineLocs
+		var locs []*time.Location
+		var activeEntries, activeBytes int
 		if warm != nil {
 			locs = warm.locs
+			activeEntries = warm.usage.activeEntries()
+			activeBytes = warm.usage.activeBytes()
 		}
 		if slices.Contains(locs, loc) || len(locs) < maxCachedTimelineLocs {
-			tracker = newTimelineAdmissionTracker(loc)
+			tracker = newTimelineAdmissionTracker(loc, activeEntries, activeBytes)
 		}
 	}
 	for _, name := range shown {

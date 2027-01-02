@@ -16,6 +16,7 @@ const (
 )
 
 type boardJSONPayloadKey struct {
+	delta   bool
 	baseRev string
 	rev     string
 	theme   string
@@ -112,7 +113,7 @@ func (s *boardJSONState) send(sink streamSink, next *wswhiteboard.BoardProjectio
 	var payload []byte
 	var cached bool
 	if s.previous == nil {
-		key = boardJSONPayloadKey{rev: next.Rev, theme: theme}
+		key = boardJSONPayloadKey{delta: false, rev: next.Rev, theme: theme}
 		if s.cache != nil {
 			payload, cached = s.cache.get(key)
 		}
@@ -134,7 +135,7 @@ func (s *boardJSONState) send(sink streamSink, next *wswhiteboard.BoardProjectio
 			return false, true
 		}
 		event = wswhiteboard.BoardJSONDeltaEvent
-		key = boardJSONPayloadKey{baseRev: s.previous.Rev, rev: next.Rev, theme: theme}
+		key = boardJSONPayloadKey{delta: true, baseRev: s.previous.Rev, rev: next.Rev, theme: theme}
 		if s.cache != nil {
 			payload, cached = s.cache.get(key)
 		}

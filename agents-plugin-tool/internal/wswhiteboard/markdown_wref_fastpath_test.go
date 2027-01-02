@@ -61,7 +61,7 @@ func legacyBlockPipeline(p *pageData, opts blockMarkdownOpts) goldmark.Markdown 
 	)
 }
 
-func TestAllocDietLeaf4SharedParserSingletonWiring(t *testing.T) {
+func TestMarkdownSharedParserSingletonWiring(t *testing.T) {
 	if got := sharedBlockParser(false, blockMarkdownOpts{rawHTML: true, panel: true, noIndentedCode: true}); got != panelDiffParser {
 		t.Fatal("sharedBlockParser(false, rawHTML/panel) did not return panelDiffParser")
 	}
@@ -76,7 +76,7 @@ func TestAllocDietLeaf4SharedParserSingletonWiring(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf4SharedParserParity(t *testing.T) {
+func TestMarkdownSharedParserParity(t *testing.T) {
 	samples := []struct {
 		name string
 		src  string
@@ -208,7 +208,7 @@ func TestAllocDietLeaf4SharedParserParity(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf4ConcurrentRenderRace(t *testing.T) {
+func TestMarkdownSharedParserConcurrentRenderRace(t *testing.T) {
 	const workers = 12
 	const iters = 8
 	oldPanel := "Intro\n\n- [ ] item\n\nRef[^1]\n\n[^1]: Prior note\n"
@@ -248,7 +248,7 @@ func TestAllocDietLeaf4ConcurrentRenderRace(t *testing.T) {
 	}
 }
 
-func TestAllocDietLeaf4CanFastRestoreHTMLAndEquivalence(t *testing.T) {
+func TestCanFastRestoreHTMLAndEquivalence(t *testing.T) {
 	refSource := `See <ws:wref q="1"/> here`
 	refLookup := ReferenceLookup{
 		"q:1": {Kind: "q", ID: "1", Label: "Q-1", Anchor: "item-1", Topic: "topic-1", Resolved: true},
