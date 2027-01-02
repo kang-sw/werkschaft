@@ -131,7 +131,8 @@ class WindowsVersionInfoTest(unittest.TestCase):
                          "POSIX shell failure test requires sh and python3")
     def test_finish_signing_cleans_up_temp_sums_on_failure(self):
         with tempfile.TemporaryDirectory(prefix="runtime checksum fail ") as folder:
-            tool, dist, signed, _windows, env, version = self.release_fixture(folder)
+            tool, dist, signed, windows, env, version = self.release_fixture(folder)
+            prepared = {name: (dist / name).read_bytes() for name in windows}
             script = tool / "scripts/build-release-assets.sh"
             original = script.read_text(encoding="utf-8")
             script.write_text(
@@ -146,8 +147,11 @@ class WindowsVersionInfoTest(unittest.TestCase):
             self.assertNotEqual(failed.returncode, 0)
             self.assertFalse((dist / "SHA256SUMS").exists())
             self.assertEqual(list(dist.glob(".SHA256SUMS.tmp.*")), [])
-            # Restoring the script allows a clean retry on the same dist/.
+            # Restoring the unsigned prepared binaries allows a clean retry because
+            # no stale SHA256SUMS marker was left behind to trigger "already finished".
             script.write_text(original, encoding="utf-8")
+            for name, raw in prepared.items():
+                (dist / name).write_bytes(raw)
             retried = subprocess.run(command, cwd=tool, env=env, capture_output=True, text=True)
             self.assertEqual(retried.returncode, 0, retried.stderr)
             self.assertTrue((dist / "SHA256SUMS").exists())
