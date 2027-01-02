@@ -668,7 +668,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T04:59:31Z"
+        "touched_at": "2027-01-02T05:00:32Z",
+        "impl": {
+          "branch": "impl/develop/twig-afoot-foe"
+        }
       }
     },
     "270102-epic-generic-review-routing-and-static-guards": {
