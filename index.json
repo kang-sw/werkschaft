@@ -671,7 +671,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T06:40:11Z"
+        "touched_at": "2027-01-02T06:42:04Z",
+        "impl": {
+          "branch": "impl/develop/curry-pecan-zesty"
+        }
       }
     },
     "270102-bug-wb-panel-auto-collapse-and-session-disclosure-persistence": {
