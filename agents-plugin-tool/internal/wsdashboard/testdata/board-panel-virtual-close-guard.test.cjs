@@ -512,8 +512,11 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
           return id ? 'sess-a/' + id : null;
         },
         get: k => discMap.has(k) ? discMap.get(k) : undefined,
+        delete: k => discMap.delete(k),
       },
     },
+    virtualGeneration: () => 1,
+    fmtTimes() {},
     WsCards: {
       weave: w => ({ pins: [], board: w }),
       settle: (el, p) => { el.childNodes = p.board.slice(); },
@@ -567,7 +570,9 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   vm.runInContext([
     extractFn(dashSrc, 'forgetOpen'),
     extractFn(virtualSrc, 'virtualIsSessionOpenedPanel'),
+    extractFn(virtualSrc, 'virtualForgetClosedMeta'),
     extractFn(virtualSrc, 'virtualSyncAttrs'),
+    extractFn(virtualSrc, 'virtualStashHeader'),
     extractFn(virtualSrc, 'virtualStashUpdate'),
     extractFn(stagingKeepSrc, 'boardOrderClose'),
     extractFn(stagingKeepSrc, 'boardOrderFinish'),
@@ -672,13 +677,18 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   ctx.virtualIsSessionOpenedPanel = savedHelper;
   ctx.forgetOpen = origForget;
 
-  // 4. boardOrderClose preserves session-opened panels when delayed && data-wb-virtual.
-  const ordNode = attachQsa(makeEl('section', { class: 'topic', 'data-topic': 'ORD', 'data-wb-virtual': '1', 'data-wb-delay-fold': '' }));
+  // 4. boardOrderClose preserves session-opened panels and forgets non-panel details
+  //    from openState + disclosure on virtualized topics (delayed or offscreen non-delayed).
+  openState['k:doc:ORD'] = true;
+  discMap.set('sess-a/doc:ORD', true);
+  discMap.set('sess-a/settlement:ORD', true);
+  const ordNode = attachQsa(makeEl('section', { class: 'topic', 'data-topic': 'ORD', 'data-wb-virtual': '1' }));
   const ordDetails = [
     { key: 'doc:ORD', id: '', open: true, panel: false },
     { key: 'entry:e-default', id: '', open: true, panel: true },
     { key: 'entry:e-sess', id: '', open: true, panel: true },
     { key: 'entry:e-disc', id: '', open: true, panel: true },
+    { key: 'settlement:ORD', id: '', open: true, panel: false },
   ];
   virtualStore.set('ORD', { openDetails: ordDetails });
   const ordView = { visible: new Map(), folds: new Set(), saved: new Map(), watch: new Set() };
@@ -687,6 +697,33 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   assert.equal(ordDetails[1].open, false);
   assert.equal(ordDetails[2].open, true);
   assert.equal(ordDetails[3].open, true);
+  assert.equal(ordDetails[4].open, false);
+  assert.equal('k:doc:ORD' in openState, false, 'boardOrderClose drops virtualized non-panel openState');
+  assert.equal(discMap.has('sess-a/doc:ORD'), false, 'boardOrderClose drops virtualized tdoc from disclosure');
+  assert.equal(discMap.has('sess-a/settlement:ORD'), false, 'boardOrderClose drops virtualized sx from disclosure');
+  assert.equal(discMap.get('sess-a/entry:e-disc'), true, 'boardOrderClose preserves session-opened panel in disclosure');
+
+  // 4b. virtualStashHeader (headerOnly close) forgets virtualized non-panel details and keeps session-opened panels.
+  openState['k:system:H1'] = true;
+  discMap.set('sess-a/system:H1', true);
+  const hdrHeadLive = makeEl('div', { class: 'tophead' });
+  hdrHeadLive.replaceChildren = function () {};
+  const hdrHeadInc = makeEl('div', { class: 'tophead' });
+  const liveHdr = attachQsa(makeEl('section', { class: 'topic', 'data-topic': 'HDR', 'data-wb-virtual': '1', 'data-th': 'rev1' }, [hdrHeadLive]));
+  const incHdr = attachQsa(makeEl('section', { class: 'topic closed', 'data-topic': 'HDR', 'data-th': 'rev2' }, [hdrHeadInc]));
+  virtualStore.set('HDR', {
+    revision: 'rev1',
+    generation: 1,
+    openDetails: [
+      { key: 'system:H1', id: '', open: true, panel: false },
+      { key: 'entry:e-disc', id: '', open: true, panel: true },
+    ],
+  });
+  assert.equal(ctx.virtualStashHeader(liveHdr, incHdr), true);
+  assert.equal('k:system:H1' in openState, false, 'virtualStashHeader drops non-panel openState');
+  assert.equal(discMap.has('sess-a/system:H1'), false, 'virtualStashHeader drops non-panel disclosure');
+  assert.equal(discMap.get('sess-a/entry:e-disc'), true, 'virtualStashHeader preserves session-opened panel in disclosure');
+  assert.deepEqual(virtualStore.get('HDR').openDetails.map(x => x.key), ['entry:e-disc']);
 
   // 5. boardOrderFinish (!saved) preserves session-opened .entry-panel while folding default panels and <details>.
   const finTdoc = makeDetails('doc:FIN', 'tdoc', true);

@@ -145,6 +145,12 @@
           if (!taken && typeof virtualDropCollapsed === "function") virtualDropCollapsed(k);
           if (taken) {
             if (newlyClosed && !view?.folds.has(k)) {
+              if (typeof virtualForgetClosedMeta === "function") {
+                virtualForgetClosedMeta(taken);
+              } else {
+                if (taken.stashed) forgetOpen(taken.stashed);
+                if (taken.children) taken.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
+              }
               var keptOpen = Array.isArray(taken.openDetails) ? taken.openDetails.filter(function (x) {
                 if (!x || !x.open) return false;
                 if (typeof virtualIsSessionOpenedPanel === "function") return virtualIsSessionOpenedPanel(x);
@@ -153,8 +159,6 @@
                 return !!(isRecPanel && rk && typeof openState === "object" && openState && openState["k:" + rk] === true);
               }) : [];
               taken.openDetails = keptOpen.length ? keptOpen : null;
-              if (taken.stashed) forgetOpen(taken.stashed);
-              if (taken.children) taken.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
             }
             n.__wbVirtualTaken = taken;
           }

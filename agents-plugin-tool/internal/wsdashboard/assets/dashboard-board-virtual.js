@@ -466,6 +466,33 @@
     if (Math.abs(idx - ci) <= (tight ? Math.max(0, slots) : virtualNearSlots)) return true;
     return !tight && !!anchorSized.bounded && virtualIsItemExempt(virtualDescribeFlags(s));
   }
+  function virtualForgetClosedMeta(rec) {
+    if (!rec) return;
+    if (typeof forgetOpen === "function") {
+      if (rec.stashed) forgetOpen(rec.stashed);
+      if (rec.children) rec.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
+    }
+    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+    var scope = "";
+    if (disc && typeof disc.delete === "function") {
+      if (typeof doc !== "undefined" && doc && doc.documentElement && typeof doc.documentElement.getAttribute === "function") {
+        scope = doc.documentElement.getAttribute("data-rid") || doc.documentElement.getAttribute("data-wb-reply") || "";
+      }
+      if (!scope && typeof rid === "string") scope = rid;
+    }
+    function dropNonPanel(list) {
+      if (!Array.isArray(list)) return;
+      list.forEach(function (x) {
+        if (!x || !x.key) return;
+        var isRecPanel = typeof x.panel === "boolean" ? x.panel : !!((x.key.indexOf("entry:") === 0) || /^p[1-9][0-9]*$/.test(x.id || ""));
+        if (isRecPanel) return;
+        if (typeof openState === "object" && openState) delete openState["k:" + x.key];
+        if (disc && typeof disc.delete === "function") disc.delete(scope ? scope + "/" + x.key : x.key);
+      });
+    }
+    dropNonPanel(rec.openDetails);
+    dropNonPanel(rec.disclosureState);
+  }
   // The JSON patcher has proved every non-header branch unchanged. Preserve
   // serialized history (including expanded ranges) and the live placeholder.
   function virtualStashHeader(live, inc) {
@@ -477,6 +504,26 @@
         (rec && (rec.revision !== prior || rec.generation !== virtualGeneration())) ||
         (cached && (!rec || cached.revision !== prior || cached.generation !== rec.generation))) return false;
     virtualDrainTransition(k);
+    var closed = !!(live.classList && !live.classList.contains("closed") && inc.classList && inc.classList.contains("closed"));
+    if (closed) {
+      if (typeof forgetOpen === "function") { forgetOpen(live); forgetOpen(inc); }
+      if (rec) {
+        if (typeof virtualForgetClosedMeta === "function") {
+          virtualForgetClosedMeta(rec);
+        } else if (typeof forgetOpen === "function") {
+          if (rec.stashed) forgetOpen(rec.stashed);
+          if (rec.children) rec.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
+        }
+        if (Array.isArray(rec.openDetails)) {
+          var keptH = rec.openDetails.filter(function (x) { return x && x.open && virtualIsSessionOpenedPanel(x); });
+          rec.openDetails = keptH.length ? keptH : null;
+        }
+        if (Array.isArray(rec.disclosureState)) {
+          var keptD = rec.disclosureState.filter(function (x) { return x && x.open && virtualIsSessionOpenedPanel(x); });
+          rec.disclosureState = keptD.length ? keptD : null;
+        }
+      }
+    }
     if (rec) {
       rec.revision = revision;
       if (rec.hash === prior) rec.hash = revision;
@@ -520,13 +567,19 @@
     var closed = !!(live.classList && !live.classList.contains("closed") && inc.classList && inc.classList.contains("closed"));
     var rec = virtualStore.get(k) || virtualEvictedMeta.get(k) || { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: null };
     if (closed) {
-      if (typeof forgetOpen === "function") {
-        forgetOpen(live); forgetOpen(inc);
+      if (typeof forgetOpen === "function") { forgetOpen(live); forgetOpen(inc); }
+      if (typeof virtualForgetClosedMeta === "function") {
+        virtualForgetClosedMeta(rec);
+      } else if (typeof forgetOpen === "function") {
         if (rec.stashed) forgetOpen(rec.stashed);
         if (rec.children) rec.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
       }
       var kept = Array.isArray(rec.openDetails) ? rec.openDetails.filter(function (x) { return x && x.open && virtualIsSessionOpenedPanel(x); }) : [];
       rec.openDetails = kept.length ? kept : null;
+      if (Array.isArray(rec.disclosureState)) {
+        var keptDS = rec.disclosureState.filter(function (x) { return x && x.open && virtualIsSessionOpenedPanel(x); });
+        rec.disclosureState = keptDS.length ? keptDS : null;
+      }
     }
     var oldH = live.querySelector && live.querySelector(":scope > .tophead"), ans = oldH && typeof readAnswers === "function" ? readAnswers(oldH) : null;
     virtualSyncAttrs(live, inc);

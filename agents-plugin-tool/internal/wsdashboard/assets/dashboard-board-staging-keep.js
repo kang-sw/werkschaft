@@ -276,13 +276,17 @@
     }
     node.removeAttribute("data-wb-delay-fold");
     forgetOpen(node);
-    // The virtualizer may have parked this body between the scroll and
-    // its queued release. A later hydrate must not reopen its saved folds.
-    if (delayed && node.hasAttribute("data-wb-virtual")) {
+    // The virtualizer may have parked this body (delayed or already offscreen).
+    // Forget parked non-panel details and fold default entries so a later
+    // hydrate or swapSession does not reopen them.
+    if (node.hasAttribute("data-wb-virtual")) {
       var rec = virtualStore.get(key) || virtualEvictedMeta.get(key);
-      (rec?.openDetails || rec?.disclosureState || []).forEach(function (d) {
-        if (d.key && !(typeof virtualIsSessionOpenedPanel === "function" && virtualIsSessionOpenedPanel(d))) d.open = false;
-      });
+      if (rec) {
+        if (typeof virtualForgetClosedMeta === "function") virtualForgetClosedMeta(rec);
+        (rec.openDetails || rec.disclosureState || []).forEach(function (d) {
+          if (d.key && !(typeof virtualIsSessionOpenedPanel === "function" && virtualIsSessionOpenedPanel(d))) d.open = false;
+        });
+      }
     }
     // The morph can replace the panel in a retained section, then restore
     // its pre-swap history. Apply the fold to the final mounted disclosures.
