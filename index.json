@@ -663,19 +663,6 @@
     },
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
       "registered_at": "2027-01-01T23:58:23Z"
-    },
-    "270103-bug-m33-closing-browser-regressions-parent-rich-anchor": {
-      "registered_at": "2027-01-02T16:47:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-02T17:03:10Z",
-        "impl": {
-          "branch": "impl/develop/why-brink-rigor"
-        }
-      }
     }
   }
 }
