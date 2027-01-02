@@ -96,13 +96,58 @@ func (m PanelPriorMap) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhite
 	return out
 }
 
-type panelPriorFunc func([]wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+type panelPriorMetaResolver interface {
+	LookupMeta([]wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+}
 
-func (f panelPriorFunc) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
-	if f == nil || len(reqs) == 0 {
+type projectedPanelPriorResolver struct {
+	projection *wswhiteboard.BoardDisplayProjection
+}
+
+func (r projectedPanelPriorResolver) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	if r.projection == nil || len(reqs) == 0 {
 		return nil
 	}
-	return f(reqs)
+	return r.projection.LookupPanelPriors(reqs)
+}
+
+func (r projectedPanelPriorResolver) LookupMeta(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	if r.projection == nil || len(reqs) == 0 {
+		return nil
+	}
+	return r.projection.LookupPanelPriorMeta(reqs)
+}
+
+// resolvedPanelPriors keeps batched lightweight metadata for cache-key checks
+// while deferring full prior body text lookups to cache-miss renders.
+type resolvedPanelPriors struct {
+	meta map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+	full PanelPriorResolver
+}
+
+func (r resolvedPanelPriors) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make(map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision, len(reqs))
+	var need []wswhiteboard.PanelPriorRequest
+	for _, req := range reqs {
+		rev, ok := r.meta[req]
+		if !ok {
+			continue
+		}
+		if rev.HasPrior && !rev.Mockup && rev.Text == "" && r.full != nil {
+			need = append(need, req)
+			continue
+		}
+		out[req] = rev
+	}
+	if len(need) > 0 {
+		for req, rev := range r.full.Lookup(need) {
+			out[req] = rev
+		}
+	}
+	return out
 }
 
 // ProjectedPanelPriors delegates batched prior-revision lookups to the
@@ -111,7 +156,7 @@ func ProjectedPanelPriors(p *wswhiteboard.BoardDisplayProjection) PanelPriorReso
 	if p == nil {
 		return nil
 	}
-	return panelPriorFunc(p.LookupPanelPriors)
+	return projectedPanelPriorResolver{projection: p}
 }
 
 // pageReplyMarkdown resolves only tokens appearing in the requested reply.

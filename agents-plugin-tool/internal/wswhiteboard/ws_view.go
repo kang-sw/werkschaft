@@ -275,6 +275,14 @@ func preprocessView(source string, p *pageData) (string, bool, bool) {
 	return resolved, mermaid, math
 }
 
+func expandSelfClosingWSTag(raw, tag string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasSuffix(trimmed, "/>") {
+		return trimmed[:len(trimmed)-2] + "></" + tag + ">"
+	}
+	return raw
+}
+
 func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool, string) {
 	if p == nil {
 		p = &pageData{}
@@ -348,21 +356,38 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool
 			continue
 		}
 		if !literal && !inDiagramSource {
-			if token, n := ParseAction(source[i:]); n > 0 {
-				b.WriteString(source[last:i])
-				blocked := !p.allowActions || controls.blocked > 0
-				b.WriteString(actionHTML(token, blocked, nil, "", actToken))
-				usedAction = usedAction || !blocked && token.Valid
-				i += n
-				last = i
-				continue
-			}
-			if token, n := ParseReference(source[i:]); n > 0 {
-				b.WriteString(source[last:i])
-				b.WriteString(referenceHTML(lookup.Resolve(token), controls.blocked > 0, nil, ""))
-				i += n
-				last = i
-				continue
+			if p.preserveWSTags {
+				if _, n := ParseAction(source[i:]); n > 0 {
+					b.WriteString(source[last:i])
+					b.WriteString(expandSelfClosingWSTag(source[i:i+n], "ws:act"))
+					i += n
+					last = i
+					continue
+				}
+				if _, n := ParseReference(source[i:]); n > 0 {
+					b.WriteString(source[last:i])
+					b.WriteString(expandSelfClosingWSTag(source[i:i+n], "ws:wref"))
+					i += n
+					last = i
+					continue
+				}
+			} else {
+				if token, n := ParseAction(source[i:]); n > 0 {
+					b.WriteString(source[last:i])
+					blocked := !p.allowActions || controls.blocked > 0
+					b.WriteString(actionHTML(token, blocked, nil, "", actToken))
+					usedAction = usedAction || !blocked && token.Valid
+					i += n
+					last = i
+					continue
+				}
+				if token, n := ParseReference(source[i:]); n > 0 {
+					b.WriteString(source[last:i])
+					b.WriteString(referenceHTML(lookup.Resolve(token), controls.blocked > 0, nil, ""))
+					i += n
+					last = i
+					continue
+				}
 			}
 		}
 		if _, n := ParseAction(source[i:]); n > 0 {

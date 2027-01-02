@@ -17,6 +17,33 @@ func (p *BoardDisplayProjection) LookupEntries(ids []string) map[string]EntryTar
 	return p.lookup(ids)
 }
 
+// LookupPanelPriorMeta resolves lightweight prior-revision metadata (EntryID,
+// HasPrior, Mockup) without reading panel bodies from SQLite on cold boards.
+func (p *BoardDisplayProjection) LookupPanelPriorMeta(reqs []PanelPriorRequest) map[PanelPriorRequest]PanelPriorRevision {
+	if p == nil || len(reqs) == 0 {
+		return nil
+	}
+	if p.priorMetaLookup != nil {
+		return p.priorMetaLookup(reqs)
+	}
+	if p.priorLookup == nil {
+		return nil
+	}
+	full := p.priorLookup(reqs)
+	if len(full) == 0 {
+		return nil
+	}
+	out := make(map[PanelPriorRequest]PanelPriorRevision, len(full))
+	for req, rev := range full {
+		out[req] = PanelPriorRevision{
+			EntryID:  rev.EntryID,
+			HasPrior: rev.HasPrior,
+			Mockup:   rev.Mockup,
+		}
+	}
+	return out
+}
+
 // LookupPanelPriors resolves the immediately preceding immutable revision of
 // each requested (Topic, PanelID, EntryID) tuple at this projection's
 // generation.

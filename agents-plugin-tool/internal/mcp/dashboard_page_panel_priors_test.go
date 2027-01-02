@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -96,10 +97,10 @@ func TestDashboardPagePanelPriors(t *testing.T) {
 		t.Fatalf("warm prior = %+v, want %+v", again[req], got)
 	}
 	observer.mu.Lock()
-	priorStages := observer.stages["panel-prior-lookup"]
+	priorStages := observer.stages["panel-prior-meta-lookup"] + observer.stages["panel-prior-body-lookup"]
 	observer.mu.Unlock()
 	if priorStages != 0 {
-		t.Fatalf("expected 0 SQLite panel-prior-lookup queries on warm cache hit, got %d", priorStages)
+		t.Fatalf("expected 0 SQLite panel-prior queries on warm cache hit, got %d", priorStages)
 	}
 
 	// Confirm the ring entry renders Option 1 preview (not top-lead fallback) through wsdashboard.
@@ -120,24 +121,8 @@ func TestDashboardPagePanelPriors(t *testing.T) {
 		t.Fatal("empty PreviewHTML")
 	}
 	for _, want := range []string{`class="wbupdate-preview-kicker"`, "3. Stages", "24-hour soak"} {
-		if !containsAll(preview, want) {
+		if !strings.Contains(preview, want) {
 			t.Errorf("missing %q in preview: %s", want, preview)
 		}
 	}
-}
-
-func containsAll(s string, subs ...string) bool {
-	for _, sub := range subs {
-		found := false
-		for i := 0; i+len(sub) <= len(s); i++ {
-			if s[i:i+len(sub)] == sub {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
 }

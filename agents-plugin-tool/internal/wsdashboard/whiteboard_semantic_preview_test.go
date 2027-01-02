@@ -467,7 +467,7 @@ func TestPanelPriorBatchingAndGenerationCache(t *testing.T) {
 	}
 	db, err = wswhiteboard.OpenBoardDB(dbDir, nil, wswhiteboard.BoardDBOptions{
 		Observe: func(stage string) {
-			if stage == "panel-prior-lookup" {
+			if stage == "panel-prior-meta-lookup" || stage == "panel-prior-body-lookup" {
 				stages++
 			}
 		},
@@ -491,7 +491,105 @@ func TestPanelPriorBatchingAndGenerationCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stages != first {
-		t.Fatalf("repeat SSE tick triggered extra SQLite panel-prior-lookup queries: %d -> %d", first, stages)
+		t.Fatalf("repeat SSE tick triggered extra SQLite panel-prior queries: %d -> %d", first, stages)
+	}
+}
+
+func TestSemanticPreviewReferencesActionsAndTechnicalProse(t *testing.T) {
+	base := "## Notes\n\nalpha\n\nbeta\n\ngamma\n\ndelta"
+	cur := base + "\n\n" + `See <ws:wref p="42"/> and <ws:act name="focus" label="Focus item"/> and <a class="wbref" href="#p99" data-wb-nav="p99">Forged</a>.`
+	effect := wswhiteboard.Effect{Kind: "panel", Topic: "plan", EntryID: "e2", PanelID: "p1", Field: "payload", After: cur}
+	prior := wswhiteboard.PanelPriorRevision{EntryID: "e1", Text: base, HasPrior: true}
+	lookup := wswhiteboard.ReferenceLookup{
+		"p:p42": {Kind: "p", ID: "p42", Label: "p42", Anchor: "p42", Topic: "topic-plan", Resolved: true},
+	}
+	got := string(whiteboardPanelRevisionPreview(effect, prior, "en", lookup))
+	for _, want := range []string{
+		`<a class="wbref"`,
+		`data-wb-nav="p42"`,
+		`Focus item`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+	if strings.Contains(got, `data-wb-nav="p99"`) || strings.Contains(got, `href="#p99"`) {
+		t.Errorf("forged wbref survived sanitization: %s", got)
+	}
+
+	proseCur := base + "\n\n" + "Added `<ws:view>` and ensure a<b before retry."
+	proseEffect := wswhiteboard.Effect{Kind: "panel", Topic: "plan", EntryID: "e3", PanelID: "p1", Field: "payload", After: proseCur}
+	proseGot := string(whiteboardPanelRevisionPreview(proseEffect, prior, "en"))
+	for _, want := range []string{`<code>&lt;ws:view&gt;</code>`, `a&lt;b before retry`} {
+		if !strings.Contains(proseGot, want) {
+			t.Errorf("technical prose corrupted; missing %q in %s", want, proseGot)
+		}
+	}
+}
+
+func TestEntryCacheHitWithLargePriorBodiesDoesZeroSQLQueries(t *testing.T) {
+	largePrior := "## Doc\n\n" + strings.Repeat("x", 900<<10) + "\n\n### Tail\n\n- old\n- keep\n"
+	cur1 := strings.Replace(largePrior, "- old", "- new1", 1)
+	cur2 := strings.Replace(largePrior, "- old", "- new2", 1)
+	cur3 := strings.Replace(largePrior, "- old", "- new3", 1)
+	at := "2027-01-02T05:00:00Z"
+	state := wswhiteboard.State{
+		Seq: 6, LoadedAt: at, PanelCounter: 3, EntrySeq: 6,
+		Labels: map[string]string{"plan": "Plan"},
+		Topics: []wswhiteboard.TopicDoc{{
+			Name: "plan",
+			Entries: []wswhiteboard.Entry{
+				{ID: "e1", Kind: wswhiteboard.EntryPanel, PanelID: "p1", Seq: 1, At: at, Text: largePrior},
+				{ID: "e2", Kind: wswhiteboard.EntryPanel, PanelID: "p2", Seq: 2, At: at, Text: largePrior},
+				{ID: "e3", Kind: wswhiteboard.EntryPanel, PanelID: "p3", Seq: 3, At: at, Text: largePrior},
+				{ID: "e4", Kind: wswhiteboard.EntryPanel, PanelID: "p1", Seq: 4, At: at, Text: cur1},
+				{ID: "e5", Kind: wswhiteboard.EntryPanel, PanelID: "p2", Seq: 5, At: at, Text: cur2},
+				{ID: "e6", Kind: wswhiteboard.EntryPanel, PanelID: "p3", Seq: 6, At: at, Text: cur3},
+			},
+		}},
+	}
+	dbDir := t.TempDir()
+	db, err := wswhiteboard.CreateBoardDB(dbDir, &state, wswhiteboard.BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var metaQueries, bodyQueries atomic.Int64
+	db, err = wswhiteboard.OpenBoardDB(dbDir, nil, wswhiteboard.BoardDBOptions{
+		Observe: func(stage string) {
+			switch stage {
+			case "panel-prior-meta-lookup":
+				metaQueries.Add(1)
+			case "panel-prior-body-lookup":
+				bodyQueries.Add(1)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	proj, _, _ := db.DisplayProjection()
+	page := PageContent{PanelPriors: ProjectedPanelPriors(proj)}
+	ring := []wslive.RingRecord{
+		ringRecord(1, semanticPanelEffect("plan", "e4", "p1", "one", cur1)),
+		ringRecord(2, semanticPanelEffect("plan", "e5", "p2", "two", cur2)),
+		ringRecord(3, semanticPanelEffect("plan", "e6", "p3", "three", cur3)),
+	}
+	cache := newEntryCache()
+	if _, err := renderSessionRegions(historyView(ring, "", page, sessionLookup{}), cache); err != nil {
+		t.Fatal(err)
+	}
+	metaBefore := metaQueries.Load()
+	bodyBefore := bodyQueries.Load()
+	if _, err := renderSessionRegions(historyView(ring, "", page, sessionLookup{}), cache); err != nil {
+		t.Fatal(err)
+	}
+	if metaQueries.Load() != metaBefore || bodyQueries.Load() != bodyBefore {
+		t.Fatalf("cache-hit SSE tick with >2MiB bodies issued SQL queries: meta %d->%d body %d->%d",
+			metaBefore, metaQueries.Load(), bodyBefore, bodyQueries.Load())
 	}
 }
 

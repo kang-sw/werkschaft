@@ -207,8 +207,9 @@ type BoardDisplayProjection struct {
 	board       State
 	topics      []displayTopic
 	references  ReferenceLookup
-	lookup      EntryLookup
-	priorLookup PanelPriorLookup
+	lookup          EntryLookup
+	priorLookup     PanelPriorLookup
+	priorMetaLookup PanelPriorLookup
 	held        []int
 	tail        int
 	imagePaths  []string
@@ -288,8 +289,23 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 		}
 		return out
 	}
+	priorMetaLookup := func(reqs []PanelPriorRequest) map[PanelPriorRequest]PanelPriorRevision {
+		if len(reqs) == 0 {
+			return nil
+		}
+		out := make(map[PanelPriorRequest]PanelPriorRevision, len(reqs))
+		for _, req := range reqs {
+			if _, done := out[req]; done {
+				continue
+			}
+			rev := findPanelPriorInState(&stateCopy, req)
+			out[req] = PanelPriorRevision{EntryID: rev.EntryID, HasPrior: rev.HasPrior, Mockup: rev.Mockup}
+		}
+		return out
+	}
 	p := newDisplayProjection(metadata, topics, newNonEntryReferenceLookup(&s), lookup, nil, tail, FileImagePaths(&s))
 	p.priorLookup = priorLookup
+	p.priorMetaLookup = priorMetaLookup
 	return p
 }
 
@@ -485,6 +501,7 @@ func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProje
 		references:        p.references,
 		lookup:            p.lookup,
 		priorLookup:       p.priorLookup,
+		priorMetaLookup:   p.priorMetaLookup,
 		held:              p.held,
 		tail:              p.tail,
 		imagePaths:        p.imagePaths,

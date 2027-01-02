@@ -255,19 +255,21 @@ func whiteboardPanelRevisionPreview(effect wswhiteboard.Effect, prior wswhiteboa
 		}
 	}
 
-	var combined strings.Builder
+	var kickerHTML string
 	if summary.Kicker != "" || summary.OtherChanges > 0 {
-		combined.WriteString(`<p class="wbupdate-preview-kicker">`)
+		var kb strings.Builder
+		kb.WriteString(`<p class="wbupdate-preview-kicker">`)
 		if summary.Kicker != "" {
-			combined.WriteString(html.EscapeString(summary.Kicker))
+			kb.WriteString(html.EscapeString(summary.Kicker))
 		}
 		if summary.OtherChanges > 0 {
 			if summary.Kicker != "" {
-				combined.WriteString(`<span class="wbupdate-preview-kicker-sep">·</span>`)
+				kb.WriteString(`<span class="wbupdate-preview-kicker-sep">·</span>`)
 			}
-			combined.WriteString(html.EscapeString(wsi18n.Plural(lang, "entry.whiteboard.preview.other_changes", summary.OtherChanges)))
+			kb.WriteString(html.EscapeString(wsi18n.Plural(lang, "entry.whiteboard.preview.other_changes", summary.OtherChanges)))
 		}
-		combined.WriteString("</p>\n")
+		kb.WriteString("</p>")
+		kickerHTML = kb.String()
 	}
 
 	isSingleBullet := func(s string) bool {
@@ -278,6 +280,7 @@ func whiteboardPanelRevisionPreview(effect wswhiteboard.Effect, prior wswhiteboa
 		return strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "+ ")
 	}
 
+	var body strings.Builder
 	var mdRun []string
 	hasBlock := false
 	flushMD := func() {
@@ -311,8 +314,14 @@ func whiteboardPanelRevisionPreview(effect wswhiteboard.Effect, prior wswhiteboa
 		if err := getPreviewMarkdown().Convert([]byte(prepared), &rawBuf); err != nil {
 			return
 		}
-		if out := substituteSentinels(rawBuf.String(), labels); strings.TrimSpace(out) != "" {
-			combined.WriteString(out)
+		out := substituteSentinels(rawBuf.String(), labels)
+		if strings.TrimSpace(out) == "" {
+			return
+		}
+		rendered := string(refs.HTML(string(sanitizePreviewHTML(string(acts.HTML(out))))))
+		if strings.TrimSpace(rendered) != "" {
+			body.WriteString(rendered)
+			body.WriteByte('\n')
 			hasBlock = true
 		}
 	}
@@ -328,18 +337,18 @@ func whiteboardPanelRevisionPreview(effect wswhiteboard.Effect, prior wswhiteboa
 				badgeText = labels.diagram
 				statusText = labels.diagramUpdated
 			}
-			combined.WriteString(`<p><span class="wbupdate-preview-badge">`)
-			combined.WriteString(html.EscapeString(badgeText))
-			combined.WriteString(`</span> <span class="wbupdate-preview-alt">`)
+			body.WriteString(`<p><span class="wbupdate-preview-badge">`)
+			body.WriteString(html.EscapeString(badgeText))
+			body.WriteString(`</span> <span class="wbupdate-preview-alt">`)
 			if title := strings.TrimSpace(block.VisualTitle); title != "" {
-				combined.WriteString(html.EscapeString(title))
-				combined.WriteString(`</span> — `)
-				combined.WriteString(html.EscapeString(statusText))
+				body.WriteString(html.EscapeString(title))
+				body.WriteString(`</span> — `)
+				body.WriteString(html.EscapeString(statusText))
 			} else {
-				combined.WriteString(html.EscapeString(statusText))
-				combined.WriteString(`</span>`)
+				body.WriteString(html.EscapeString(statusText))
+				body.WriteString(`</span>`)
 			}
-			combined.WriteString("</p>\n")
+			body.WriteString("</p>\n")
 			hasBlock = true
 		default:
 			mdRun = append(mdRun, mdParts[mdIdx])
@@ -347,16 +356,14 @@ func whiteboardPanelRevisionPreview(effect wswhiteboard.Effect, prior wswhiteboa
 		}
 	}
 	flushMD()
-	if !hasBlock {
+	bodyOut := strings.TrimSpace(body.String())
+	if !hasBlock || !previewHasVisibleText(bodyOut) {
 		return whiteboardPanelPreview(effect.After, lang, lookups...)
 	}
-
-	sanitized := sanitizePreviewHTML(string(acts.HTML(combined.String())))
-	out := refs.HTML(string(sanitized))
-	if !previewHasVisibleText(string(out)) {
-		return whiteboardPanelPreview(effect.After, lang, lookups...)
+	if kickerHTML != "" {
+		return template.HTML(kickerHTML + "\n" + bodyOut)
 	}
-	return out
+	return template.HTML(bodyOut)
 }
 
 // replacePreviewViews projects only physical-line ws:view blocks, matching the

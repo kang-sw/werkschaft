@@ -217,6 +217,9 @@ type pageData struct {
 	allowActions      bool
 	actionViewToken   string
 	actionViewUsed    bool
+	// preserveWSTags keeps literal <ws:wref>/<ws:act> tags for semantic summary
+	// extraction instead of lowering them to HTML chips or plain labels.
+	preserveWSTags    bool
 	enclosingControls *inlineRestoreContext
 	View
 	// docs holds each topic body's sandboxed frame, keyed by topic name.

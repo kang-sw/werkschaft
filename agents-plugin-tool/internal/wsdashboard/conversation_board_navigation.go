@@ -134,7 +134,14 @@ func attributeBoardNavigation(cv *ConversationView, targets BoardTargetResolver,
 		}
 		collect(cv.Entries)
 		if len(reqs) > 0 {
-			priors = PanelPriorMap(pages[0].PanelPriors.Lookup(reqs))
+			if mr, ok := pages[0].PanelPriors.(panelPriorMetaResolver); ok {
+				priors = resolvedPanelPriors{
+					meta: mr.LookupMeta(reqs),
+					full: pages[0].PanelPriors,
+				}
+			} else {
+				priors = PanelPriorMap(pages[0].PanelPriors.Lookup(reqs))
+			}
 		} else {
 			priors = PanelPriorMap(nil)
 		}
@@ -158,14 +165,45 @@ func attributeBoardNavigation(cv *ConversationView, targets BoardTargetResolver,
 	}
 }
 
-func (e ConvEntry) panelPriorFor(effect wswhiteboard.Effect) (wswhiteboard.PanelPriorRevision, bool) {
-	if e.PanelPriors == nil || effect.Topic == "" || !conversationPanelID.MatchString(effect.PanelID) || !conversationEntryID.MatchString(effect.EntryID) {
-		return wswhiteboard.PanelPriorRevision{}, false
+func panelPriorRequestFor(effect wswhiteboard.Effect) (wswhiteboard.PanelPriorRequest, bool) {
+	if effect.Topic == "" || !conversationPanelID.MatchString(effect.PanelID) || !conversationEntryID.MatchString(effect.EntryID) {
+		return wswhiteboard.PanelPriorRequest{}, false
 	}
-	req := wswhiteboard.PanelPriorRequest{
+	return wswhiteboard.PanelPriorRequest{
 		Topic:   effect.Topic,
 		PanelID: effect.PanelID,
 		EntryID: effect.EntryID,
+	}, true
+}
+
+func (e ConvEntry) panelPriorMetaFor(effect wswhiteboard.Effect) (wswhiteboard.PanelPriorRevision, bool) {
+	if e.PanelPriors == nil {
+		return wswhiteboard.PanelPriorRevision{}, false
+	}
+	req, ok := panelPriorRequestFor(effect)
+	if !ok {
+		return wswhiteboard.PanelPriorRevision{}, false
+	}
+	if rp, ok := e.PanelPriors.(resolvedPanelPriors); ok {
+		rev, found := rp.meta[req]
+		return rev, found
+	}
+	if m, ok := e.PanelPriors.(PanelPriorMap); ok {
+		rev, found := m[req]
+		return rev, found
+	}
+	resolved := e.PanelPriors.Lookup([]wswhiteboard.PanelPriorRequest{req})
+	rev, found := resolved[req]
+	return rev, found
+}
+
+func (e ConvEntry) panelPriorFor(effect wswhiteboard.Effect) (wswhiteboard.PanelPriorRevision, bool) {
+	if e.PanelPriors == nil {
+		return wswhiteboard.PanelPriorRevision{}, false
+	}
+	req, ok := panelPriorRequestFor(effect)
+	if !ok {
+		return wswhiteboard.PanelPriorRevision{}, false
 	}
 	if m, ok := e.PanelPriors.(PanelPriorMap); ok {
 		rev, found := m[req]
@@ -202,7 +240,7 @@ func boardNavigationKey(e ConvEntry) string {
 			b.WriteString("\x00system:" + strconv.FormatBool(source != effect.After))
 			b.WriteString(e.referenceDependencyKey(source))
 			if effect.Kind == "panel" && effect.Field == "payload" {
-				if prior, ok := e.panelPriorFor(effect); ok && prior.HasPrior && prior.EntryID != "" && !prior.Mockup {
+				if prior, ok := e.panelPriorMetaFor(effect); ok && prior.HasPrior && prior.EntryID != "" && !prior.Mockup {
 					b.WriteString("\x00rev:" + prior.EntryID)
 				} else {
 					b.WriteString("\x00rev:fallback")

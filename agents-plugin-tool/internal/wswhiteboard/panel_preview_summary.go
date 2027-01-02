@@ -3,9 +3,12 @@ package wswhiteboard
 import (
 	"container/list"
 	"encoding/json"
+	"html"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
@@ -233,7 +236,7 @@ func (g *summaryGroup) flushMetrics() {
 }
 
 func (g *summaryGroup) addMetric(text string) {
-	text = cleanSummaryInline(text)
+	text = normalizeSummaryInline(text)
 	if text == "" {
 		return
 	}
@@ -260,7 +263,7 @@ func newSummaryCollector() *summaryCollector {
 }
 
 func (c *summaryCollector) group(kicker string) *summaryGroup {
-	kicker = truncateSummaryRunes(cleanSummaryInline(kicker), panelSummaryMaxKickerRunes)
+	kicker = truncateSummaryRunes(normalizeSummaryInline(kicker), panelSummaryMaxKickerRunes)
 	if g, ok := c.index[kicker]; ok {
 		return g
 	}
@@ -345,8 +348,8 @@ func computePanelRevisionSummary(prior, cur Entry) (*PanelRevisionSummary, bool)
 				if vd == nil {
 					return nil, false
 				}
-				oldTree := parseWSView(oldViewRaw, &pageData{})
-				curTree := parseWSView(curViewRaw, &pageData{})
+				oldTree := parseWSView(oldViewRaw, &pageData{preserveWSTags: true})
+				curTree := parseWSView(curViewRaw, &pageData{preserveWSTags: true})
 				if oldTree == nil || curTree == nil {
 					return nil, false
 				}
@@ -390,7 +393,7 @@ func computePanelRevisionSummary(prior, cur Entry) (*PanelRevisionSummary, bool)
 		unit := curUnits[edit.Block]
 		kicker := nearestMDHeading(curUnits, curSrc, edit.Block)
 		if unit.node.Kind() == ast.KindHeading {
-			headingText := cleanSummaryInline(mdPlainText(unit.node, curSrc))
+			headingText := normalizeSummaryInline(mdPlainText(unit.node, curSrc))
 			if headingText != "" {
 				g := collector.group(headingText)
 				if g.headingFallback == "" {
@@ -412,19 +415,23 @@ func computePanelRevisionSummary(prior, cur Entry) (*PanelRevisionSummary, bool)
 			continue
 		}
 		if unit.node.Kind() == ast.KindListItem {
-			body := cleanSummaryInline(mdPlainText(unit.node, curSrc))
+			body := normalizeSummaryInline(mdPlainText(unit.node, curSrc))
 			if body != "" {
 				g.addBlock(PanelRevisionBlock{Markdown: "- " + truncateSummaryRunes(body, panelSummaryMaxBlockRunes)})
 			}
 			continue
 		}
 		if wsBlock, ok := unit.node.(*wsViewBlock); ok {
-			if tree := parseWSView(wsBlock.source(curSrc), &pageData{}); tree != nil {
+			if tree := parseWSView(wsBlock.source(curSrc), &pageData{preserveWSTags: true}); tree != nil {
 				extractNewWSViewRootSummary(g, tree)
 			}
 			continue
 		}
-		body := cleanSummaryInline(mdPlainText(unit.node, curSrc))
+		if fcb, ok := unit.node.(*ast.FencedCodeBlock); ok && strings.EqualFold(strings.TrimSpace(string(fcb.Language(curSrc))), "mermaid") {
+			g.addBlock(PanelRevisionBlock{VisualKind: PanelRevisionVisualMermaid})
+			continue
+		}
+		body := normalizeSummaryInline(mdPlainText(unit.node, curSrc))
 		if body != "" {
 			g.addBlock(PanelRevisionBlock{Markdown: truncateSummaryRunes(body, panelSummaryMaxBlockRunes)})
 		}
@@ -460,7 +467,7 @@ func wsvLeafUnitCount(u *wsvUnit) int {
 func nearestMDHeading(units []bodyUnit, src []byte, blockIdx int) string {
 	for i := blockIdx - 1; i >= 0; i-- {
 		if units[i].node.Kind() == ast.KindHeading {
-			if h := cleanSummaryInline(mdPlainText(units[i].node, src)); h != "" {
+			if h := normalizeSummaryInline(mdPlainText(units[i].node, src)); h != "" {
 				return h
 			}
 		}
@@ -481,7 +488,12 @@ func mdPlainText(root ast.Node, src []byte) string {
 			rh := n.(*ast.RawHTML)
 			for i := 0; i < rh.Segments.Len(); i++ {
 				seg := rh.Segments.At(i)
-				updateDangerousTagStack(&skipStack, string(seg.Value(src)))
+				raw := string(seg.Value(src))
+				if len(skipStack) == 0 && isPreservedWSTag(raw) {
+					b.WriteString(raw)
+					continue
+				}
+				updateDangerousTagStack(&skipStack, raw)
 			}
 			return
 		case ast.KindList:
@@ -508,12 +520,34 @@ func mdPlainText(root ast.Node, src []byte) string {
 			if len(skipStack) > 0 {
 				return
 			}
+			var inner strings.Builder
 			for c := n.FirstChild(); c != nil; c = c.NextSibling() {
-				walk(c)
+				if tn, ok := c.(*ast.Text); ok {
+					inner.Write(tn.Segment.Value(src))
+					if tn.SoftLineBreak() || tn.HardLineBreak() {
+						inner.WriteByte(' ')
+					}
+				} else if sn, ok := c.(*ast.String); ok {
+					inner.Write(sn.Value)
+				}
 			}
+			code := inner.String()
+			ticks := codeSpanFence(code)
+			b.WriteString(ticks)
+			if strings.HasPrefix(code, "`") || strings.HasSuffix(code, "`") {
+				b.WriteByte(' ')
+				b.WriteString(code)
+				b.WriteByte(' ')
+			} else {
+				b.WriteString(code)
+			}
+			b.WriteString(ticks)
 			return
 		case ast.KindFencedCodeBlock, ast.KindCodeBlock:
 			if len(skipStack) > 0 {
+				return
+			}
+			if fcb, ok := n.(*ast.FencedCodeBlock); ok && strings.EqualFold(strings.TrimSpace(string(fcb.Language(src))), "mermaid") {
 				return
 			}
 			if n.Lines().Len() > 0 {
@@ -531,6 +565,92 @@ func mdPlainText(root ast.Node, src []byte) string {
 	}
 	walk(root)
 	return b.String()
+}
+
+func codeSpanFence(code string) string {
+	maxRun := 0
+	run := 0
+	for i := 0; i < len(code); i++ {
+		if code[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	return strings.Repeat("`", maxRun+1)
+}
+
+func isSafeWSTagAttrName(name string) bool {
+	if name == "" {
+		return false
+	}
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "on") {
+		return false
+	}
+	for i := 0; i < len(lower); i++ {
+		c := lower[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func isPreservedWSTag(raw string) bool {
+	if len(raw) < 9 || raw[0] != '<' || raw[len(raw)-1] != '>' {
+		return false
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "</ws:wref") || strings.HasPrefix(lower, "</ws:act") {
+		prefixLen := len("</ws:act")
+		if strings.HasPrefix(lower, "</ws:wref") {
+			prefixLen = len("</ws:wref")
+		}
+		return strings.TrimSpace(lower[prefixLen:len(lower)-1]) == ""
+	}
+	var prefixLen int
+	switch {
+	case strings.HasPrefix(lower, "<ws:wref"):
+		prefixLen = len("<ws:wref")
+	case strings.HasPrefix(lower, "<ws:act"):
+		prefixLen = len("<ws:act")
+	default:
+		return false
+	}
+	if prefixLen >= len(lower) {
+		return false
+	}
+	next := lower[prefixLen]
+	if next != ' ' && next != '\t' && next != '\n' && next != '\r' && next != '/' && next != '>' {
+		return false
+	}
+	// Require exactly one complete HTML tag token with safe attributes so
+	// trailing markup (e.g. <script>) cannot ride along in the same segment.
+	z := xhtml.NewTokenizer(strings.NewReader(raw))
+	tt := z.Next()
+	if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
+		return false
+	}
+	if len(z.Raw()) != len(raw) {
+		return false
+	}
+	name, hasAttr := z.TagName()
+	tag := strings.ToLower(string(name))
+	if tag != "ws:wref" && tag != "ws:act" {
+		return false
+	}
+	for hasAttr {
+		key, _, more := z.TagAttr()
+		hasAttr = more
+		if !isSafeWSTagAttrName(string(key)) {
+			return false
+		}
+	}
+	return true
 }
 
 func updateDangerousTagStack(stack *[]string, raw string) {
@@ -569,7 +689,7 @@ func extractMDTableRows(table ast.Node, src []byte) ([]string, [][]string) {
 			if c.Kind() != extast.KindTableCell {
 				continue
 			}
-			cells = append(cells, cleanSummaryInline(mdPlainText(c, src)))
+			cells = append(cells, normalizeSummaryInline(mdPlainText(c, src)))
 		}
 		if r.Kind() == extast.KindTableHeader {
 			header = cells
@@ -623,7 +743,7 @@ func extractMDTableSummary(g *summaryGroup, oldTable ast.Node, oldSrc []byte, cu
 			changed = append(changed, curHeader)
 		}
 	}
-	if len(changed) == 0 && len(curHeader) > 0 {
+	if oldTable == nil && len(changed) == 0 && len(curHeader) > 0 {
 		changed = append(changed, curHeader)
 	}
 	emitted := 0
@@ -646,11 +766,11 @@ func extractNewWSViewRootSummary(g *summaryGroup, tree *wsvTree) {
 		return
 	}
 	node := tree.root.node
-	if title := cleanSummaryInline(wsvAttr(node, "title")); title != "" {
+	if title := normalizeSummaryInline(wsvAttr(node, "title")); title != "" {
 		g.addBlock(PanelRevisionBlock{Markdown: truncateSummaryRunes(title, panelSummaryMaxBlockRunes)})
 		return
 	}
-	if body := cleanSummaryInline(wsvSummaryPlain(node)); body != "" {
+	if body := normalizeSummaryInline(wsvSummaryPlain(node)); body != "" {
 		g.addBlock(PanelRevisionBlock{Markdown: truncateSummaryRunes(body, panelSummaryMaxBlockRunes)})
 	}
 }
@@ -690,7 +810,7 @@ func extractWSViewSummary(collector *summaryCollector, oldTree, curTree *wsvTree
 			title := extractChartTitle(node, curTree)
 			g.addBlock(PanelRevisionBlock{
 				VisualKind:  PanelRevisionVisualChart,
-				VisualTitle: truncateSummaryRunes(cleanSummaryInline(title), panelSummaryMaxKickerRunes),
+				VisualTitle: truncateSummaryRunes(normalizeSummaryInline(title), panelSummaryMaxKickerRunes),
 			})
 		case "v:mermaid":
 			g := collector.group(kicker)
@@ -698,7 +818,7 @@ func extractWSViewSummary(collector *summaryCollector, oldTree, curTree *wsvTree
 			title := extractMermaidTitle(node, curTree)
 			g.addBlock(PanelRevisionBlock{
 				VisualKind:  PanelRevisionVisualMermaid,
-				VisualTitle: truncateSummaryRunes(cleanSummaryInline(title), panelSummaryMaxKickerRunes),
+				VisualTitle: truncateSummaryRunes(normalizeSummaryInline(title), panelSummaryMaxKickerRunes),
 			})
 		case "v:metric":
 			g := collector.group(kicker)
@@ -728,7 +848,7 @@ func extractWSViewSummary(collector *summaryCollector, oldTree, curTree *wsvTree
 		case "li":
 			g := collector.group(kicker)
 			g.flushMetrics()
-			if text := cleanSummaryInline(wsvSummaryPlain(node)); text != "" {
+			if text := normalizeSummaryInline(wsvSummaryPlain(node)); text != "" {
 				g.addBlock(PanelRevisionBlock{Markdown: "- " + truncateSummaryRunes(text, panelSummaryMaxBlockRunes)})
 			}
 		case "v:figure":
@@ -738,7 +858,7 @@ func extractWSViewSummary(collector *summaryCollector, oldTree, curTree *wsvTree
 				g.addBlock(visual)
 				continue
 			}
-			title := cleanSummaryInline(firstNonEmpty(wsvAttr(node, "title"), wsvAttr(node, "caption"), wsvSummaryPlain(node)))
+			title := normalizeSummaryInline(firstNonEmpty(wsvAttr(node, "title"), wsvAttr(node, "caption"), wsvSummaryPlain(node)))
 			if title != "" {
 				g.addBlock(PanelRevisionBlock{Markdown: truncateSummaryRunes(title, panelSummaryMaxBlockRunes)})
 			}
@@ -752,7 +872,7 @@ func extractWSViewSummary(collector *summaryCollector, oldTree, curTree *wsvTree
 				g.addBlock(visual)
 				continue
 			}
-			if text := cleanSummaryInline(wsvSummaryPlain(node)); text != "" {
+			if text := normalizeSummaryInline(wsvSummaryPlain(node)); text != "" {
 				g.addBlock(PanelRevisionBlock{Markdown: truncateSummaryRunes(text, panelSummaryMaxBlockRunes)})
 			}
 		}
@@ -762,7 +882,7 @@ func extractWSViewSummary(collector *summaryCollector, oldTree, curTree *wsvTree
 func wsvLocationKicker(tree *wsvTree, node *xhtml.Node) string {
 	var parts []string
 	add := func(label string) {
-		label = cleanSummaryInline(label)
+		label = normalizeSummaryInline(label)
 		if label == "" || slices.Contains(parts, label) {
 			return
 		}
@@ -802,7 +922,7 @@ func wsvLocationKicker(tree *wsvTree, node *xhtml.Node) string {
 		add(articleTitle)
 	}
 	if len(parts) == 0 && isHTMLHeadingTag(strings.ToLower(node.Data)) {
-		return cleanSummaryInline(wsvSummaryPlain(node))
+		return normalizeSummaryInline(wsvSummaryPlain(node))
 	}
 	if len(parts) > 2 {
 		parts = parts[:2]
@@ -826,14 +946,14 @@ func wsvHeadSummary(node *xhtml.Node, oldTree *wsvTree, loc string) string {
 		if oldTree != nil && oldTree.nodes[loc] != nil {
 			for c := oldTree.nodes[loc].FirstChild; c != nil; c = c.NextSibling {
 				if c.Type == xhtml.ElementNode && strings.ToLower(c.Data) == "v:tab" {
-					oldLabels[wsvAttr(c, "value")] = cleanSummaryInline(wsvAttr(c, "label"))
+					oldLabels[wsvAttr(c, "value")] = normalizeSummaryInline(wsvAttr(c, "label"))
 				}
 			}
 		}
 		for c := node.FirstChild; c != nil; c = c.NextSibling {
 			if c.Type == xhtml.ElementNode && strings.ToLower(c.Data) == "v:tab" {
 				val := wsvAttr(c, "value")
-				label := cleanSummaryInline(wsvAttr(c, "label"))
+				label := normalizeSummaryInline(wsvAttr(c, "label"))
 				if label != "" && oldLabels[val] != label {
 					return label
 				}
@@ -841,7 +961,7 @@ func wsvHeadSummary(node *xhtml.Node, oldTree *wsvTree, loc string) string {
 		}
 		return ""
 	}
-	return cleanSummaryInline(firstNonEmpty(
+	return normalizeSummaryInline(firstNonEmpty(
 		wsvAttr(node, "title"),
 		wsvAttr(node, "label"),
 		wsvAttr(node, "subtitle"),
@@ -850,10 +970,10 @@ func wsvHeadSummary(node *xhtml.Node, oldTree *wsvTree, loc string) string {
 }
 
 func wsvMetricSummary(node *xhtml.Node) string {
-	label := cleanSummaryInline(wsvAttr(node, "label"))
-	value := cleanSummaryInline(wsvAttr(node, "value"))
-	unit := cleanSummaryInline(wsvAttr(node, "unit"))
-	note := cleanSummaryInline(firstNonEmpty(wsvAttr(node, "note"), wsvAttr(node, "delta")))
+	label := normalizeSummaryInline(wsvAttr(node, "label"))
+	value := normalizeSummaryInline(wsvAttr(node, "value"))
+	unit := normalizeSummaryInline(wsvAttr(node, "unit"))
+	note := normalizeSummaryInline(firstNonEmpty(wsvAttr(node, "note"), wsvAttr(node, "delta")))
 	val := value
 	if unit != "" && value != "" && !strings.Contains(value, unit) {
 		val = value + " " + unit
@@ -867,7 +987,7 @@ func wsvMetricSummary(node *xhtml.Node) string {
 	case val != "":
 		out = val
 	default:
-		out = cleanSummaryInline(wsvSummaryPlain(node))
+		out = normalizeSummaryInline(wsvSummaryPlain(node))
 	}
 	if note != "" && out != "" && utf8.RuneCountInString(note) <= 24 {
 		out += " (" + note + ")"
@@ -876,8 +996,8 @@ func wsvMetricSummary(node *xhtml.Node) string {
 }
 
 func wsvKVSummary(node *xhtml.Node) string {
-	k := cleanSummaryInline(firstNonEmpty(wsvAttr(node, "k"), wsvAttr(node, "label")))
-	v := cleanSummaryInline(firstNonEmpty(wsvAttr(node, "v"), wsvAttr(node, "value")))
+	k := normalizeSummaryInline(firstNonEmpty(wsvAttr(node, "k"), wsvAttr(node, "label")))
+	v := normalizeSummaryInline(firstNonEmpty(wsvAttr(node, "v"), wsvAttr(node, "value")))
 	switch {
 	case k != "" && v != "":
 		return k + ": " + v
@@ -886,13 +1006,13 @@ func wsvKVSummary(node *xhtml.Node) string {
 	case v != "":
 		return v
 	default:
-		return cleanSummaryInline(wsvSummaryPlain(node))
+		return normalizeSummaryInline(wsvSummaryPlain(node))
 	}
 }
 
 func wsvTitledContainerSummary(node *xhtml.Node) string {
-	title := cleanSummaryInline(firstNonEmpty(wsvAttr(node, "title"), wsvAttr(node, "label")))
-	body := cleanSummaryInline(wsvSummaryPlain(node))
+	title := normalizeSummaryInline(firstNonEmpty(wsvAttr(node, "title"), wsvAttr(node, "label")))
+	body := normalizeSummaryInline(wsvSummaryPlain(node))
 	switch {
 	case title != "" && body != "":
 		return title + ": " + body
@@ -916,7 +1036,7 @@ func wsvNestedVisualChange(node *xhtml.Node, curTree, oldTree *wsvTree, loc stri
 	}
 	// If prose text inside an atomic card/callout is unchanged and an embedded
 	// chart or mermaid source changed, report the visual update instead.
-	if cleanSummaryInline(wsvSummaryPlain(node)) != cleanSummaryInline(wsvSummaryPlain(oldNode)) {
+	if normalizeSummaryInline(wsvSummaryPlain(node)) != normalizeSummaryInline(wsvSummaryPlain(oldNode)) {
 		return PanelRevisionBlock{}, false
 	}
 	curVisuals := collectWSVVisualSources(node, curTree)
@@ -928,7 +1048,7 @@ func wsvNestedVisualChange(node *xhtml.Node, curTree, oldTree *wsvTree, loc stri
 		if i >= len(oldVisuals) || cv.kind != oldVisuals[i].kind || cv.raw != oldVisuals[i].raw {
 			return PanelRevisionBlock{
 				VisualKind:  cv.kind,
-				VisualTitle: truncateSummaryRunes(cleanSummaryInline(cv.title), panelSummaryMaxKickerRunes),
+				VisualTitle: truncateSummaryRunes(normalizeSummaryInline(cv.title), panelSummaryMaxKickerRunes),
 			}, true
 		}
 	}
@@ -976,7 +1096,7 @@ func collectWSVVisualSources(root *xhtml.Node, tree *wsvTree) []wsvVisualSource 
 }
 
 func wsvNestedVisualOnly(node *xhtml.Node, tree *wsvTree) (PanelRevisionBlock, bool) {
-	if cleanSummaryInline(wsvSummaryPlain(node)) != "" {
+	if normalizeSummaryInline(wsvSummaryPlain(node)) != "" {
 		return PanelRevisionBlock{}, false
 	}
 	var found *xhtml.Node
@@ -1003,12 +1123,12 @@ func wsvNestedVisualOnly(node *xhtml.Node, tree *wsvTree) (PanelRevisionBlock, b
 	if strings.ToLower(found.Data) == "v:chart" {
 		return PanelRevisionBlock{
 			VisualKind:  PanelRevisionVisualChart,
-			VisualTitle: truncateSummaryRunes(cleanSummaryInline(extractChartTitle(found, tree)), panelSummaryMaxKickerRunes),
+			VisualTitle: truncateSummaryRunes(normalizeSummaryInline(extractChartTitle(found, tree)), panelSummaryMaxKickerRunes),
 		}, true
 	}
 	return PanelRevisionBlock{
 		VisualKind:  PanelRevisionVisualMermaid,
-		VisualTitle: truncateSummaryRunes(cleanSummaryInline(extractMermaidTitle(found, tree)), panelSummaryMaxKickerRunes),
+		VisualTitle: truncateSummaryRunes(normalizeSummaryInline(extractMermaidTitle(found, tree)), panelSummaryMaxKickerRunes),
 	}, true
 }
 
@@ -1020,8 +1140,8 @@ func extractChartTitle(node *xhtml.Node, tree *wsvTree) string {
 	if tree == nil || idxStr == "" {
 		return ""
 	}
-	idx := -1
-	if err := json.Unmarshal([]byte(idxStr), &idx); err != nil || idx < 0 || idx >= len(tree.charts) {
+	idx, err := strconv.Atoi(idxStr)
+	if err != nil || idx < 0 || idx >= len(tree.charts) {
 		return ""
 	}
 	var spec map[string]any
@@ -1093,7 +1213,7 @@ func extractHTMLTableRows(root *xhtml.Node) [][]string {
 				if c.Type == xhtml.ElementNode {
 					t := strings.ToLower(c.Data)
 					if t == "td" || t == "th" {
-						cells = append(cells, cleanSummaryInline(wsvSummaryPlain(c)))
+						cells = append(cells, normalizeSummaryInline(wsvSummaryPlain(c)))
 					}
 				}
 			}
@@ -1126,6 +1246,10 @@ func wsvSummaryPlain(root *xhtml.Node) string {
 				b.WriteString(firstNonEmpty(wsvAttr(n, "label"), wsvAttr(n, "title")))
 				return
 			}
+			if tag == "ws:wref" || tag == "ws:act" {
+				b.WriteString(serializeWSTag(n, tag))
+				return
+			}
 		}
 		if n.Type == xhtml.TextNode {
 			b.WriteString(n.Data)
@@ -1144,6 +1268,34 @@ func wsvSummaryPlain(root *xhtml.Node) string {
 	return b.String()
 }
 
+func serializeWSTag(n *xhtml.Node, tag string) string {
+	var b strings.Builder
+	b.WriteByte('<')
+	b.WriteString(tag)
+	for _, a := range n.Attr {
+		if a.Namespace != "" || !isSafeWSTagAttrName(a.Key) {
+			continue
+		}
+		b.WriteByte(' ')
+		b.WriteString(strings.ToLower(a.Key))
+		b.WriteString(`="`)
+		b.WriteString(html.EscapeString(a.Val))
+		b.WriteByte('"')
+	}
+	if n.FirstChild == nil {
+		b.WriteString("/>")
+		return b.String()
+	}
+	b.WriteByte('>')
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		b.WriteString(html.EscapeString(wsvSummaryPlain(c)))
+	}
+	b.WriteString("</")
+	b.WriteString(tag)
+	b.WriteByte('>')
+	return b.String()
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
@@ -1153,18 +1305,37 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// cleanSummaryInline strips any HTML tags/dangerous subtrees via the HTML
-// tokenizer and collapses whitespace into a single clean line.
-func cleanSummaryInline(s string) string {
+// normalizeSummaryInline strips NUL/ASCII control characters and collapses
+// whitespace into a single line without running an HTML tokenizer, keeping
+// technical prose containing '<' and preserved <ws:wref>/<ws:act> tokens intact.
+func normalizeSummaryInline(s string) string {
 	if s == "" {
 		return ""
 	}
-	if strings.ContainsRune(s, '<') {
-		s = stripSummaryHTMLTags(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	inSpace := false
+	for _, r := range s {
+		if r == 0 || (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0x7f {
+			continue
+		}
+		if unicode.IsSpace(r) {
+			if b.Len() > 0 {
+				inSpace = true
+			}
+			continue
+		}
+		if inSpace {
+			b.WriteByte(' ')
+			inSpace = false
+		}
+		b.WriteRune(r)
 	}
-	return strings.Join(strings.Fields(s), " ")
+	return b.String()
 }
 
+// stripSummaryHTMLTags strips raw HTML tags and dangerous subtrees; use only on
+// actual raw HTML inputs, never on already-parsed AST or attribute plain text.
 func stripSummaryHTMLTags(s string) string {
 	z := xhtml.NewTokenizer(strings.NewReader(s))
 	var b strings.Builder

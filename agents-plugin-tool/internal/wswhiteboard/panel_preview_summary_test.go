@@ -196,6 +196,135 @@ A->>B: new</v:mermaid></ws:view>`,
 			t.Fatalf("raw mermaid leaked: %q", mSum.Blocks[0].Markdown)
 		}
 	})
+
+	t.Run("atomic card and callout nested visual change", func(t *testing.T) {
+		cardOld := Entry{
+			ID: "e40", Kind: EntryPanel, PanelID: "p950",
+			Text: `<ws:view><v:article title="Report"><p>one</p><p>two</p><p>three</p><v:card title="Latency"><v:chart title="P95 trend">{"mark":"line","data":{"values":[{"x":1,"y":10}]}}</v:chart><p>Steady state note.</p></v:card></v:article></ws:view>`,
+		}
+		cardNew := Entry{
+			ID: "e41", Kind: EntryPanel, PanelID: "p950",
+			Text: strings.Replace(cardOld.Text, `{"x":1,"y":10}`, `{"x":1,"y":99}`, 1),
+		}
+		cardSum, cardOK := SummarizePanelRevision(cardOld, cardNew)
+		if !cardOK || len(cardSum.Blocks) != 1 || cardSum.Blocks[0].VisualKind != PanelRevisionVisualChart || cardSum.Blocks[0].VisualTitle != "P95 trend" {
+			t.Fatalf("card nested chart summary = %+v ok=%v", cardSum, cardOK)
+		}
+
+		callOld := Entry{
+			ID: "e42", Kind: EntryPanel, PanelID: "p951",
+			Text: `<ws:view><v:article title="Report"><p>one</p><p>two</p><p>three</p><v:callout title="Flow"><v:mermaid title="Retry path">flowchart LR
+A-->B</v:mermaid><p>Unchanged caption.</p></v:callout></v:article></ws:view>`,
+		}
+		callNew := Entry{
+			ID: "e43", Kind: EntryPanel, PanelID: "p951",
+			Text: strings.Replace(callOld.Text, `A-->B`, `A-->C`, 1),
+		}
+		callSum, callOK := SummarizePanelRevision(callOld, callNew)
+		if !callOK || len(callSum.Blocks) != 1 || callSum.Blocks[0].VisualKind != PanelRevisionVisualMermaid || callSum.Blocks[0].VisualTitle != "Retry path" {
+			t.Fatalf("callout nested mermaid summary = %+v ok=%v", callSum, callOK)
+		}
+		if strings.Contains(callSum.Blocks[0].Markdown, "flowchart") {
+			t.Fatalf("raw mermaid leaked: %q", callSum.Blocks[0].Markdown)
+		}
+	})
+
+	t.Run("fenced mermaid block emits visual without leaking DSL", func(t *testing.T) {
+		prior := Entry{
+			ID: "e50", Kind: EntryPanel, PanelID: "p960",
+			Text: "## Architecture\n\nIntro paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n\n```mermaid\nflowchart LR\nA-->B\n```\n",
+		}
+		cur := Entry{
+			ID: "e51", Kind: EntryPanel, PanelID: "p960",
+			Text: strings.Replace(prior.Text, "A-->B", "A-->C", 1),
+		}
+		sum, ok := SummarizePanelRevision(prior, cur)
+		if !ok || sum == nil || len(sum.Blocks) != 1 {
+			t.Fatalf("expected mermaid visual summary, got %+v ok=%v", sum, ok)
+		}
+		if sum.Blocks[0].VisualKind != PanelRevisionVisualMermaid {
+			t.Fatalf("VisualKind = %v, want PanelRevisionVisualMermaid", sum.Blocks[0].VisualKind)
+		}
+		if strings.Contains(sum.Blocks[0].Markdown, "flowchart LR") || strings.Contains(sum.Blocks[0].Markdown, "sequenceDiagram") {
+			t.Fatalf("raw mermaid DSL leaked: %q", sum.Blocks[0].Markdown)
+		}
+	})
+
+	t.Run("markdown table row deletion falls back", func(t *testing.T) {
+		prior := Entry{
+			ID: "e60", Kind: EntryPanel, PanelID: "p970",
+			Text: "## Checks\n\nIntro.\n\nSecond.\n\n### Matrix\n\n| Item | Status |\n|---|---|\n| A | Done |\n| B | Open |\n",
+		}
+		cur := Entry{
+			ID: "e61", Kind: EntryPanel, PanelID: "p970",
+			Text: "## Checks\n\nIntro.\n\nSecond.\n\n### Matrix\n\n| Item | Status |\n|---|---|\n| A | Done |\n",
+		}
+		if sum, ok := SummarizePanelRevision(prior, cur); ok || sum != nil {
+			t.Fatalf("row-deletion-only markdown table edit should fall back, got %+v ok=%v", sum, ok)
+		}
+	})
+
+	t.Run("technical prose and preserved ws tags", func(t *testing.T) {
+		baseProse := Entry{
+			ID: "e70", Kind: EntryPanel, PanelID: "p980",
+			Text: "# Notes\n\nalpha\n\nbeta\n\ngamma\n\ndelta",
+		}
+		cases := []struct {
+			name string
+			line string
+			want string
+		}{
+			{"ws view in code span", "Added `<ws:view>` partial diff", "Added `<ws:view>` partial diff"},
+			{"generic type in code span", "Changed `Map<string, int>`", "Changed `Map<string, int>`"},
+			{"comparison lt", "Ensure a<b before retry", "Ensure a<b before retry"},
+			{"script tag in code span", "Reject `<script>` tags in previews", "Reject `<script>` tags in previews"},
+		}
+		for _, tc := range cases {
+			cur := Entry{ID: "e71", Kind: EntryPanel, PanelID: "p980", Text: baseProse.Text + "\n\n" + tc.line}
+			sum, ok := SummarizePanelRevision(baseProse, cur)
+			if !ok || sum == nil || len(sum.Blocks) != 1 || sum.Blocks[0].Markdown != tc.want {
+				t.Errorf("%s: got %+v ok=%v, want %q", tc.name, sum, ok, tc.want)
+			}
+		}
+
+		// Preserved <ws:wref> and <ws:act> in Markdown partial edit.
+		wsCur := Entry{
+			ID: "e72", Kind: EntryPanel, PanelID: "p980",
+			Text: baseProse.Text + "\n\n" + `See <ws:wref kind="panel" id="p42"/> and <ws:act name="focus" label="Focus item"/>.`,
+		}
+		wsSum, wsOK := SummarizePanelRevision(baseProse, wsCur)
+		if !wsOK || len(wsSum.Blocks) != 1 {
+			t.Fatalf("ws tag markdown summary failed: %+v ok=%v", wsSum, wsOK)
+		}
+		for _, want := range []string{`<ws:wref kind="panel" id="p42"/>`, `<ws:act name="focus" label="Focus item"/>`} {
+			if !strings.Contains(wsSum.Blocks[0].Markdown, want) {
+				t.Errorf("missing %q in %q", want, wsSum.Blocks[0].Markdown)
+			}
+		}
+
+		// Preserved <ws:wref> and <ws:act> inside <ws:view>.
+		viewOld := Entry{
+			ID: "e73", Kind: EntryPanel, PanelID: "p981",
+			Text: `<ws:view><p>one</p><p>two</p><p>three</p><p>old line</p></ws:view>`,
+		}
+		viewNew := Entry{
+			ID: "e74", Kind: EntryPanel, PanelID: "p981",
+			Text: `<ws:view><p>one</p><p>two</p><p>three</p><p>Link <ws:wref q="42"/> <ws:act name="focus">Focus</ws:act> <script>alert(1)</script></p></ws:view>`,
+		}
+		vSum, vOK := SummarizePanelRevision(viewOld, viewNew)
+		if !vOK || len(vSum.Blocks) != 1 {
+			t.Fatalf("ws:view tag summary failed: %+v ok=%v", vSum, vOK)
+		}
+		got := vSum.Blocks[0].Markdown
+		for _, want := range []string{`<ws:wref q="42"/>`, `<ws:act name="focus">Focus</ws:act>`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("ws:view missing %q in %q", want, got)
+			}
+		}
+		if strings.Contains(got, "<script") || strings.Contains(got, "alert(1)") {
+			t.Errorf("ws:view leaked script tag: %q", got)
+		}
+	})
 }
 
 func TestSummarizePanelRevisionFallbacksAndSanitization(t *testing.T) {

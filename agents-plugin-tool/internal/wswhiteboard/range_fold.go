@@ -77,7 +77,7 @@ func (b *BoardDB) TopicFoldRange(topic string, first, last int) (*TopicRangeRows
 		doc = *d
 	}
 	p := newDisplayProjection(meta, nil, b.display.References, b.generationLookupLocked(), slices.Clone(held), foldStubMax, nil)
-	p.priorLookup = b.generationPanelPriorLookupLocked()
+	b.attachPanelPriorLookupsLocked(p)
 	p.topics = []displayTopic{{Metadata: doc, Entries: entries, Facts: selectTopicFacts(facts, entries)}}
 	return &TopicRangeRows{FirstSeq: &first, LastSeq: &last, Remaining: older, projection: p, name: topic, members: members}, gen, held, nil
 }

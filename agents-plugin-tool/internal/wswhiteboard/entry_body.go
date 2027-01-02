@@ -33,7 +33,7 @@ func (b *BoardDB) TopicEntryBody(topic, id string) (*TopicRangeRows, uint64, []i
 	}
 	meta := boardMetadata(b.state)
 	p := newDisplayProjection(meta, nil, b.display.References, b.generationLookupLocked(), slices.Clone(held), 1, b.display.ImagePaths)
-	p.priorLookup = b.generationPanelPriorLookupLocked()
+	b.attachPanelPriorLookupsLocked(p)
 	doc := TopicDoc{Name: topic}
 	if d := folderDoc(&meta, topic); d != nil {
 		doc = *d

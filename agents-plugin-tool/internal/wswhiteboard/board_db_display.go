@@ -997,7 +997,7 @@ func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int
 		b.displayTopicRebuilds++
 	}
 	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
-	p.priorLookup = b.generationPanelPriorLookupLocked()
+	b.attachPanelPriorLookupsLocked(p)
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)
@@ -1088,7 +1088,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	nextTimelineCache, nextTimelineLocs := harvestTimelineCache(prev, &meta, topicRevs, b.holdRev)
 
 	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
-	p.priorLookup = b.generationPanelPriorLookupLocked()
+	b.attachPanelPriorLookupsLocked(p)
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)
