@@ -723,7 +723,14 @@
       }
     },
     "270102-refactor-wslive-ring-and-wsagent-spawn-event-alloc-diet": {
-      "registered_at": "2027-01-02T04:51:35Z"
+      "registered_at": "2027-01-02T04:51:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T05:17:47Z"
+      }
     },
     "270102-refactor-wswhiteboard-projection-cache-and-delta-alloc-diet": {
       "registered_at": "2027-01-02T04:51:30Z"
