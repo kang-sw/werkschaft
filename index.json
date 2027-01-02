@@ -665,7 +665,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T09:12:39Z"
+        "touched_at": "2027-01-02T09:13:18Z",
+        "impl": {
+          "branch": "impl/develop/java-apron-erupt"
+        }
       }
     },
     "270102-bug-wb-panel-auto-collapse-and-session-disclosure-persistence": {
