@@ -347,7 +347,7 @@ const [base, controls] = process.argv.slice(2);
 
     await page.locator('.entry-panel[data-max] > .entry-panel-tools > .d-min').click();
     await page.waitForFunction(() => !document.querySelector('#p1')?.hasAttribute('data-max'));
-    await page.locator('#e1 .entry-panel > .entry-panel-head').click();
+    await page.locator('#e1 .entry-panel > .entry-panel-tools > .pchev').click();
     await page.waitForFunction(() => {
       const p = document.querySelector('#e1 .entry-panel');
       if (!p || p.hasAttribute('data-open')) return false;
