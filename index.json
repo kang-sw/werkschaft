@@ -658,18 +658,8 @@
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
     },
-    "270102-bug-wb-panel-auto-collapse-and-session-disclosure-persistence": {
-      "registered_at": "2027-01-02T03:07:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-02T07:34:23Z",
-        "impl": {
-          "branch": "impl/develop/gone-wife-ducky"
-        }
-      }
+    "270102-bug-m33-sweep-wb-hydrator-dest-restore-and-test-drift": {
+      "registered_at": "2027-01-02T11:18:47Z"
     },
     "270102-epic-generic-review-routing-and-static-guards": {
       "registered_at": "2027-01-01T23:58:18Z"
