@@ -37,6 +37,7 @@ func (b *BoardDB) historyTopicsLocked(names []string, tail int) (*BoardDisplayPr
 		tail = ClampDisplayLimit(tail)
 	}
 	p := newDisplayProjection(meta, nil, b.display.References, b.generationLookupLocked(), slices.Clone(held), tail, b.display.ImagePaths)
+	p.priorLookup = b.generationPanelPriorLookupLocked()
 	p.history = context
 	seen := map[string]bool{}
 	for _, name := range names {

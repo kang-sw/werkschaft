@@ -49,6 +49,7 @@ func (b *BoardDB) topicRange(topic string, cursor, limit int, before, stubs bool
 	limit = ClampDisplayLimit(limit)
 	meta := boardMetadata(b.state)
 	p := newDisplayProjection(meta, nil, b.display.References, b.generationLookupLocked(), slices.Clone(held), limit, nil)
+	p.priorLookup = b.generationPanelPriorLookupLocked()
 	out := &TopicRangeRows{projection: p, name: topic}
 	summary := b.display.Topics[topic]
 	if summary == nil || before && cursor == 0 {

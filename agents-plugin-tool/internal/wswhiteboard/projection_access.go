@@ -17,6 +17,16 @@ func (p *BoardDisplayProjection) LookupEntries(ids []string) map[string]EntryTar
 	return p.lookup(ids)
 }
 
+// LookupPanelPriors resolves the immediately preceding immutable revision of
+// each requested (Topic, PanelID, EntryID) tuple at this projection's
+// generation.
+func (p *BoardDisplayProjection) LookupPanelPriors(reqs []PanelPriorRequest) map[PanelPriorRequest]PanelPriorRevision {
+	if p == nil || len(reqs) == 0 || p.priorLookup == nil {
+		return nil
+	}
+	return p.priorLookup(reqs)
+}
+
 // ReferenceLookup is the exact lookup consumed by BuildProjectedView.
 func (p *BoardDisplayProjection) ReferenceLookup(in ViewInput) ReferenceLookup {
 	return p.projectedReferences(p.board, in)

@@ -204,14 +204,15 @@ type timelineWarmCache struct {
 // callers may build views concurrently. Entry payloads are immutable values;
 // ProjectState shares those payloads rather than cloning the complete ledger.
 type BoardDisplayProjection struct {
-	board      State
-	topics     []displayTopic
-	references ReferenceLookup
-	lookup     EntryLookup
-	held       []int
-	tail       int
-	imagePaths []string
-	history    *historyContext
+	board       State
+	topics      []displayTopic
+	references  ReferenceLookup
+	lookup      EntryLookup
+	priorLookup PanelPriorLookup
+	held        []int
+	tail        int
+	imagePaths  []string
+	history     *historyContext
 
 	topicRevs         map[string]topicRevision
 	holdRev           uint64
@@ -273,7 +274,23 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 		}
 		return out
 	}
-	return newDisplayProjection(metadata, topics, newNonEntryReferenceLookup(&s), lookup, nil, tail, FileImagePaths(&s))
+	stateCopy := s
+	priorLookup := func(reqs []PanelPriorRequest) map[PanelPriorRequest]PanelPriorRevision {
+		if len(reqs) == 0 {
+			return nil
+		}
+		out := make(map[PanelPriorRequest]PanelPriorRevision, len(reqs))
+		for _, req := range reqs {
+			if _, done := out[req]; done {
+				continue
+			}
+			out[req] = findPanelPriorInState(&stateCopy, req)
+		}
+		return out
+	}
+	p := newDisplayProjection(metadata, topics, newNonEntryReferenceLookup(&s), lookup, nil, tail, FileImagePaths(&s))
+	p.priorLookup = priorLookup
+	return p
 }
 
 type projectionEntryLocation struct {
@@ -467,6 +484,7 @@ func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProje
 		topics:            topics,
 		references:        p.references,
 		lookup:            p.lookup,
+		priorLookup:       p.priorLookup,
 		held:              p.held,
 		tail:              p.tail,
 		imagePaths:        p.imagePaths,
