@@ -386,7 +386,7 @@
       if (el.tagName === 'DETAILS' || (el.tagName === 'DIV' && el.classList && el.classList.contains('entry-panel'))) restoreOne(el);
       if (el.querySelectorAll) el.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(restoreOne);
     }
-    if (doc && doc.addEventListener) {
+    if (doc && doc.addEventListener && !(html && html.getAttribute && html.getAttribute('data-rid'))) {
       doc.addEventListener('click', function (e) {
         var t = e && e.target;
         if (t && t.nodeType === 3) t = t.parentElement;

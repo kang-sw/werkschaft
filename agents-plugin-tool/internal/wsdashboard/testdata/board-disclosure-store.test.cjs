@@ -804,6 +804,15 @@ test('programmatic <details> toggles are suppressed while explicit user toggles 
   assert.equal(dash.openState['k:doc:t1'], true);
   assert.equal(sp.disclosure.has('session-a/doc:t1'), true);
 
+  // M2: on dashboard pages (data-rid present), disclosureKit does not bind a duplicate click listener;
+  // dashboard.js owns clearing _wbProgToggle on summary clicks.
+  const dashOnly = loadStreamPanels({ htmlAttrs: { 'data-rid': 'session-b' } });
+  const dd = makeDetailsFixture('doc:dash-only', 'tdoc', false);
+  dashOnly.doc.body.appendChild(dd.det);
+  dd.det._wbProgToggle = { open: true };
+  dashOnly.doc.click(dd.sum);
+  assert.deepEqual(dd.det._wbProgToggle, { open: true }, 'M2: disclosureKit skips duplicate click listener when data-rid is present');
+
   // Standalone stream-panels.js toggle listener (no data-rid) obeys the same guard.
   const standalone = loadStreamPanels({ htmlAttrs: { 'data-wb-reply': 'solo' } });
   const sd = makeDetailsFixture('doc:solo', 'tdoc', false);
@@ -816,6 +825,7 @@ test('programmatic <details> toggles are suppressed while explicit user toggles 
   assert.equal(standalone.disclosure.get('solo/doc:solo'), false);
   sd.det._wbProgToggle = { open: true };
   standalone.doc.click(sd.sum);
+  assert.equal(sd.det._wbProgToggle, undefined, 'M2: standalone disclosureKit clears _wbProgToggle on summary click');
   sd.det.open = true;
   standalone.doc.flush();
   assert.equal(standalone.disclosure.get('solo/doc:solo'), true);
@@ -838,7 +848,9 @@ test('restoreDisclosures lets disclosure override stale saved.folds while keepin
     makeEl('div', { class: 'wb-entry', 'data-entry': 'e30' }),
     makeEl('div', { class: 'wb-entry', 'data-entry': 'e35' }),
   ]);
-  [dClose, dOpen, hClose, hOpen, latestP.article, sysOverlap, sysDisc].forEach(n => h.appendChild(n));
+  const sysStubExpand = makeEl('details', { class: 'system-run', 'data-key': 'system:e40', 'data-stub': '1', 'data-entries': 'e40 e41' });
+  const sysStubRestored = makeEl('details', { class: 'system-run', 'data-key': 'system:e50', 'data-stub': '1', 'data-entries': 'e50 e51' });
+  [dClose, dOpen, hClose, hOpen, latestP.article, sysOverlap, sysDisc, sysStubExpand, sysStubRestored].forEach(n => h.appendChild(n));
   sp.doc.body.appendChild(h);
 
   // Persist explicit Tier 1 fold on latest p5.
@@ -856,7 +868,11 @@ test('restoreDisclosures lets disclosure override stale saved.folds while keepin
   sp.disclosure.set('session-a/entry:e2:history', true);
   sp.disclosure.set('session-a/panel:p5', true);
   sp.disclosure.set('session-a/system:e30', false);
+  sp.disclosure.set('session-a/system:e40', true);
+  sp.disclosure.set('session-a/system:e50', true);
 
+  const restoreFoldCalls = [];
+  const expandFoldCalls = [];
   const navCtx = vm.createContext({
     window: sp.win,
     isPanelOpen: sp.isPanelOpen,
@@ -871,8 +887,15 @@ test('restoreDisclosures lets disclosure override stale saved.folds while keepin
       const ids = fold.querySelectorAll('.wb-entry').map(n => n.getAttribute('data-entry')).filter(id => /^e[1-9][0-9]*$/.test(id || ''));
       return ids.length ? { first: +ids[0].slice(1), last: +ids[ids.length - 1].slice(1) } : null;
     },
-    restoreFold: () => true,
-    expandFold: () => {},
+    restoreFold: fold => {
+      restoreFoldCalls.push(fold.getAttribute('data-key'));
+      if (fold === sysStubRestored) {
+        fold.appendChild(makeEl('div', { class: 'wb-entry', 'data-entry': 'e50' }));
+        return true;
+      }
+      return false;
+    },
+    expandFold: fold => { expandFoldCalls.push(fold.getAttribute('data-key')); },
     Map, Array,
   });
   vm.runInContext(
@@ -893,10 +916,11 @@ test('restoreDisclosures lets disclosure override stale saved.folds while keepin
       ['system:e30', { first: 30, last: 35, stub: false, open: true, show: false }],
     ],
   };
-  navCtx.restoreDisclosures(h, saved);
+  const changed = navCtx.restoreDisclosures(h, saved);
   // Drain queued toggle events and verify programmatic replay wrote nothing extra.
   sp.doc.flush();
 
+  assert.equal(changed, true, 'M7: stub restoration mutating children reports changed=true');
   assert.equal(dClose.open, false, 'explicit false disclosure overrides stale saved.folds true on <details>');
   assert.equal(dOpen.open, true, 'explicit true disclosure overrides stale saved.folds false on <details>');
   assert.equal(sp.isPanelOpen(hClose), false, 'explicit false disclosure overrides stale saved.folds true on :history');
@@ -905,6 +929,10 @@ test('restoreDisclosures lets disclosure override stale saved.folds while keepin
   assert.equal(sysOverlap.open, true, 'coalesced system: [first,last] overlap still opens when no disclosure entry exists');
   assert.equal(sp.disclosure.has('session-a/system:e20'), false, 'programmatic restoreSystems open must not pollute disclosure');
   assert.equal(sysDisc.open, false, 'explicit disclosure false overrides coalesced system: saved open');
+  assert.deepEqual(restoreFoldCalls, ['system:e40', 'system:e50'], 'M7: stubbed system-run folds with dv===true call restoreFold');
+  assert.deepEqual(expandFoldCalls, ['system:e40'], 'M7: expandFold invoked only when restoreFold returns false');
+  assert.equal(sysStubExpand.open, true, 'M7: stubbed system-run with dv===true opens via expandFold');
+  assert.equal(sysStubRestored.open, true, 'M7: stubbed system-run with dv===true opens via restoreFold');
 });
 
 // 9. forgetOpen ((11070)=a)

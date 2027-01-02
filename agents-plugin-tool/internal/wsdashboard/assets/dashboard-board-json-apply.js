@@ -122,13 +122,32 @@
     return /(^|\s)closed(\s|$)/.test(attrs.class || "") !== section.classList.contains("closed") ||
       ["data-order-seq", "data-order-at"].some(function (attr) { return (attrs[attr] ?? null) !== section.getAttribute(attr); });
   }
-  function boardJsonCaptureVisiblePanels(changes, reset) {
+  function boardJsonTopicMayTransferPanel(name, input, previous) {
+    var next = input && input.projections && input.projections[name];
+    if (!next) return false;
+    if (boardJsonRetryPending || boardPending[name]) return true;
+    var prior = previous && previous.projections && previous.projections[name];
+    if (!prior || !prior.entries || !next.entries) return true;
+    var nextEntries = next.entries, prevEntries = prior.entries;
+    for (var key in nextEntries) {
+      var fact = nextEntries[key];
+      if (!fact || !fact.panel || fact.historical) continue;
+      var prevPanel = prevEntries[fact.panel];
+      if (!prevPanel || prevPanel.node !== fact.node) return true;
+    }
+    return false;
+  }
+  function boardJsonCaptureVisiblePanels(changes, reset, input, previous) {
     if (reset || !doc || doc.hidden || !changes || !changes.size) return null;
+    var col = typeof $ === "function" ? $("bcol") : null;
+    var board = typeof region === "function" ? region("board") : null;
+    if (!col || !board || typeof boardReadingBand !== "function" || typeof col.getBoundingClientRect !== "function") return null;
     var ovHolding = !!(typeof window !== "undefined" && window.WsOverview && window.WsOverview.holding && window.WsOverview.holding());
     var ovPreview = ovHolding && window.WsOverview.previewNode ? window.WsOverview.previewNode() : null;
     var freeCanvas = typeof BoardViewport !== "undefined" && BoardViewport && typeof BoardViewport.free === "function" && BoardViewport.free();
     var candidates = [];
     changes.forEach(function (name) {
+      if (input && !boardJsonTopicMayTransferPanel(name, input, previous)) return;
       var section = boardJsonSection(name);
       if (!section || !section.isConnected || section.hidden ||
           section.hasAttribute("data-state-filtered") || section.hasAttribute("data-wb-offwindow") ||
@@ -136,22 +155,25 @@
       if (ovHolding && section !== ovPreview) return;
       // Omit slots so free-canvas isNear checks mounted.has(section) rather
       // than readingIndex() +/- 0, which would drop other viewport-visible topics.
-      if (freeCanvas && !section.hasAttribute("data-has-panel-max") &&
+      // Docked cards and Quick Look previews are released from mounted, so apply
+      // the free-canvas mounted fast-path only to sections inside #r-board.
+      if (freeCanvas && board.contains(section) && !section.hasAttribute("data-has-panel-max") &&
           typeof BoardViewport.isNear === "function" && !BoardViewport.isNear(section)) return;
       if (!section.querySelectorAll) return;
-      var openPanels = section.querySelectorAll("div.entry-panel[data-open]");
+      var openPanels = section.querySelectorAll("div.entry-panel[id][data-open]");
       if (openPanels && openPanels.length) candidates.push({ section: section, panels: openPanels });
     });
     if (!candidates.length) return null;
-    var col = typeof $ === "function" ? $("bcol") : null;
-    var board = typeof region === "function" ? region("board") : null;
-    if (!col || !board || typeof boardReadingBand !== "function" || typeof col.getBoundingClientRect !== "function") return null;
     function measure() {
       var set = new WeakSet(), bands = new Map();
       var main = col.closest && col.closest(".dgrid.board") ? (doc.scrollingElement || doc.documentElement) : col;
       for (var i = 0; i < candidates.length; i++) {
         var cand = candidates[i], section = cand.section, openPanels = cand.panels;
-        var box = board.contains(section) ? main : section.querySelector(":scope > .gal-pbody");
+        var box = board.contains(section)
+          ? main
+          : (section === ovPreview || section.hasAttribute("data-overview-live"))
+            ? ((section.closest && section.closest(".overview-preview-stage")) || section.parentElement || main)
+            : section.querySelector(":scope > .gal-pbody");
         for (var j = 0; j < openPanels.length; j++) {
           var panel = openPanels[j];
           if (panel.hasAttribute("data-max")) { set.add(panel); continue; }
@@ -225,26 +247,30 @@
     });
     if (closing) layout = true;
     var needView = !reset && (closing || reorder || shellChanged);
-    var view = null, visiblePanels = null;
+    var needPanels = !reset && !doc.hidden && changes.size > 0 &&
+      Array.from(changes).some(function (name) { return boardJsonTopicMayTransferPanel(name, input, previous); });
+    var view = null, visiblePanels = null, token = null;
     var prepSched = typeof window !== "undefined" && window.wsLayoutScheduler;
-    if (needView && prepSched && typeof prepSched.phase === "function" && !prepSched.phase() &&
+    if ((needView || (needPanels && layout)) && prepSched && typeof prepSched.phase === "function" && !prepSched.phase() &&
         typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
       var capDone = false;
       boardFlushCapture(wsReadPhase(function () {
-        view = boardPresentation();
-        visiblePanels = boardJsonCaptureVisiblePanels(changes, reset);
+        if (needView) view = boardPresentation();
+        if (needPanels) visiblePanels = boardJsonCaptureVisiblePanels(changes, reset, input, previous);
+        if (layout) token = BoardScroll.beginUpdate("board");
         capDone = true;
       }), function () { return capDone; });
       if (!capDone) {
-        view = boardPresentation();
+        if (needView) view = boardPresentation();
         visiblePanels = null;
+        if (layout) token = BoardScroll.beginUpdate("board");
       }
     } else {
       view = needView ? boardPresentation() : null;
-      visiblePanels = boardJsonCaptureVisiblePanels(changes, reset);
+      visiblePanels = needPanels ? boardJsonCaptureVisiblePanels(changes, reset, input, previous) : null;
+      token = layout ? BoardScroll.beginUpdate("board") : null;
     }
     if (reconcileOrder && view) view.reconcileOrder = true;
-    var token = layout ? BoardScroll.beginUpdate("board") : null;
     var done = false;
     function finish() {
       if (done) return;

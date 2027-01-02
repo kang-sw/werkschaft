@@ -295,19 +295,30 @@ test('non-free virtualReconcile merges viewport-intersecting cards beyond virtua
   let phase = '';
   let rectReads = 0;
   let rectReadsInWrite = 0;
+  let flushCalls = 0;
   const reads = [];
+  const cancelledOwners = [];
+  const docListeners = new Map();
   const w = loadVirtualWorld(nodes, false, {
+    doc: {
+      hidden: false,
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+    },
     ctx: {
       wsLayoutScheduler: {
         version: 1,
         phase: () => phase,
-        readPhase(fn) {
-          const s = { fn, active: true, cancel() { s.active = false; } };
+        readPhase(fn, meta) {
+          const s = { fn, meta, active: true, cancel() { s.active = false; } };
           reads.push(s);
           return s;
         },
         writePhase(fn) { return { fn, active: true, cancel() {} }; },
         flush() {
+          flushCalls++;
           const prev = phase;
           phase = 'read';
           const batch = reads.splice(0);
@@ -317,10 +328,10 @@ test('non-free virtualReconcile merges viewport-intersecting cards beyond virtua
             phase = prev;
           }
         },
-        cancelOwner() {},
+        cancelOwner(owner) { cancelledOwners.push(owner); },
       },
-      wsReadPhase(fn) {
-        const s = { fn, active: true, cancel() { s.active = false; } };
+      wsReadPhase(fn, meta) {
+        const s = { fn, meta, active: true, cancel() { s.active = false; } };
         reads.push(s);
         return s;
       },
@@ -360,6 +371,29 @@ test('non-free virtualReconcile merges viewport-intersecting cards beyond virtua
   assert.equal(nodes[4].hasAttribute('data-wb-virtual'), false, 'cached visible t4 stays protected in write phase');
   assert.equal(nodes[5].hasAttribute('data-wb-virtual'), true, 'uncached t5 collapses in write phase');
 
+  // M7: virtualCaptureNonFreeVisible returns cached connected nodes in write phase without rect reads,
+  // and captures fresh visible nodes via single read flush in idle phase.
+  const writeSnap = ctx.virtualCaptureNonFreeVisible();
+  assert.ok(writeSnap instanceof Set && writeSnap.has(nodes[4]), 'write-phase capture reuses cached visible set');
+  assert.equal(rectReads, readsBeforeWrite, 'write-phase virtualCaptureNonFreeVisible does zero rect reads');
+
+  phase = '';
+  const flushesBeforeCap = flushCalls;
+  const idleSnap = ctx.virtualCaptureNonFreeVisible();
+  assert.ok(idleSnap instanceof Set && idleSnap.has(nodes[4]) && !idleSnap.has(nodes[5]));
+  assert.equal(flushCalls, flushesBeforeCap + 1, 'idle virtualCaptureNonFreeVisible runs one read-phase flush');
+
+  // M7: resumable reconcile reuses cached virtualNonFreeVisible without flushing or sync rect reads.
+  ctx.virtualHydrate(nodes[5]);
+  const readsBeforeResumable = rectReads;
+  const flushesBeforeResumable = flushCalls;
+  const steps = ctx.WsBoardVirtual.reconcile({ full: true, resumable: true });
+  while (!steps.next().done) {}
+  assert.equal(flushCalls, flushesBeforeResumable, 'resumable reconcile never forces a flush');
+  assert.equal(rectReads, readsBeforeResumable, 'resumable reconcile reuses cached visibility without rect reads');
+  assert.equal(nodes[4].hasAttribute('data-wb-virtual'), false, 'resumable reconcile keeps cached visible t4 hydrated');
+  assert.equal(nodes[5].hasAttribute('data-wb-virtual'), true, 'resumable reconcile collapses offscreen t5');
+
   // o.visibleSet short-circuits layout reads directly.
   ctx.virtualHydrate(nodes[5]);
   phase = '';
@@ -368,8 +402,38 @@ test('non-free virtualReconcile merges viewport-intersecting cards beyond virtua
   assert.equal(rectReads, readsBeforeOverride, 'explicit visibleSet skips layout reads');
   assert.equal(nodes[5].hasAttribute('data-wb-virtual'), false, 'explicit visibleSet protects t5');
 
-  // virtualReset clears cached virtualNonFreeVisible.
+  // M1: virtualPruneSteps prunes detached elements from virtualNonFreeVisible.
+  nodes[5].isConnected = false;
+  ctx.WsBoardVirtual.prune();
+  nodes[5].isConnected = true;
+  phase = 'write';
+  assert.equal(ctx.virtualCaptureNonFreeVisible().has(nodes[5]), false, 'virtualPrune drops detached section from virtualNonFreeVisible');
+
+  // M1: visibilitychange when doc.hidden === true clears virtualNonFreeVisible.
+  phase = '';
+  ctx.virtualCaptureNonFreeVisible();
+  ctx.doc.hidden = true;
+  for (const fn of docListeners.get('visibilitychange') || []) fn();
+  ctx.doc.hidden = false;
+  phase = 'write';
+  assert.equal(ctx.virtualCaptureNonFreeVisible().size, 0, 'doc.hidden visibilitychange clears virtualNonFreeVisible');
+
+  // M7: resumable reconcile with empty cache schedules an async board-virtual read instead of flushing.
+  phase = '';
+  reads.length = 0;
+  const flushesBeforeEmptyResumable = flushCalls;
+  const stepsEmpty = ctx.WsBoardVirtual.reconcile({ full: true, resumable: true });
+  while (!stepsEmpty.next().done) {}
+  assert.equal(flushCalls, flushesBeforeEmptyResumable, 'resumable reconcile with empty cache does not flush');
+  assert.ok(reads.some(r => r.meta && r.meta.owner === 'board-virtual' && r.meta.key === 'non-free-visible'),
+    'resumable reconcile with empty cache schedules async board-virtual read');
+
+  // M1: virtualReset clears cached virtualNonFreeVisible and cancels both board-counts and board-virtual.
+  ctx.virtualCaptureNonFreeVisible();
+  cancelledOwners.length = 0;
   ctx.virtualReset();
+  assert.ok(cancelledOwners.includes('board-counts'), 'virtualReset cancels board-counts');
+  assert.ok(cancelledOwners.includes('board-virtual'), 'virtualReset cancels board-virtual');
   ctx.virtualHydrate(nodes[4]);
   phase = 'write';
   const readsAfterReset = rectReads;
@@ -482,6 +546,8 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
     'k:entry:e-sess': true,
   };
   const discMap = new Map([['sess-a/entry:e-disc', true]]);
+  const deleteManyCalls = [];
+  const deleteCalls = [];
   const forgotNodes = [];
   const doc = {
     documentElement: makeEl('html', { 'data-rid': 'sess-a' }),
@@ -512,7 +578,13 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
           return id ? 'sess-a/' + id : null;
         },
         get: k => discMap.has(k) ? discMap.get(k) : undefined,
-        delete: k => discMap.delete(k),
+        delete: k => { deleteCalls.push(k); return discMap.delete(k); },
+        deleteMany: keys => {
+          deleteManyCalls.push(Array.from(keys));
+          let changed = false;
+          for (const k of keys) if (discMap.delete(k)) changed = true;
+          return changed;
+        },
       },
     },
     virtualGeneration: () => 1,
@@ -569,8 +641,11 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   vm.createContext(ctx);
   vm.runInContext([
     extractFn(dashSrc, 'forgetOpen'),
+    extractFn(virtualSrc, 'virtualDisclosureScope'),
+    extractFn(virtualSrc, 'virtualIsPanelRecord'),
     extractFn(virtualSrc, 'virtualIsSessionOpenedPanel'),
     extractFn(virtualSrc, 'virtualForgetClosedMeta'),
+    extractFn(virtualSrc, 'virtualFilterClosedRecord'),
     extractFn(virtualSrc, 'virtualSyncAttrs'),
     extractFn(virtualSrc, 'virtualStashHeader'),
     extractFn(virtualSrc, 'virtualStashUpdate'),
@@ -678,7 +753,9 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   ctx.forgetOpen = origForget;
 
   // 4. boardOrderClose preserves session-opened panels and forgets non-panel details
-  //    from openState + disclosure on virtualized topics (delayed or offscreen non-delayed).
+  //    from openState + disclosure via batched deleteMany on virtualized topics.
+  deleteManyCalls.length = 0;
+  deleteCalls.length = 0;
   openState['k:doc:ORD'] = true;
   discMap.set('sess-a/doc:ORD', true);
   discMap.set('sess-a/settlement:ORD', true);
@@ -699,11 +776,15 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   assert.equal(ordDetails[3].open, true);
   assert.equal(ordDetails[4].open, false);
   assert.equal('k:doc:ORD' in openState, false, 'boardOrderClose drops virtualized non-panel openState');
+  assert.deepEqual(deleteManyCalls, [['sess-a/doc:ORD', 'sess-a/settlement:ORD']], 'M6: virtualForgetClosedMeta batches non-panel keys into deleteMany');
+  assert.deepEqual(deleteCalls, [], 'M6: deleteMany avoids per-key delete fallback');
   assert.equal(discMap.has('sess-a/doc:ORD'), false, 'boardOrderClose drops virtualized tdoc from disclosure');
   assert.equal(discMap.has('sess-a/settlement:ORD'), false, 'boardOrderClose drops virtualized sx from disclosure');
   assert.equal(discMap.get('sess-a/entry:e-disc'), true, 'boardOrderClose preserves session-opened panel in disclosure');
 
-  // 4b. virtualStashHeader (headerOnly close) forgets virtualized non-panel details and keeps session-opened panels.
+  // 4b. virtualStashHeader (headerOnly close) forgets virtualized non-panel details via deleteMany and keeps session-opened panels.
+  deleteManyCalls.length = 0;
+  deleteCalls.length = 0;
   openState['k:system:H1'] = true;
   discMap.set('sess-a/system:H1', true);
   const hdrHeadLive = makeEl('div', { class: 'tophead' });
@@ -721,6 +802,8 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   });
   assert.equal(ctx.virtualStashHeader(liveHdr, incHdr), true);
   assert.equal('k:system:H1' in openState, false, 'virtualStashHeader drops non-panel openState');
+  assert.deepEqual(deleteManyCalls, [['sess-a/system:H1']], 'M6: virtualStashHeader uses batched deleteMany');
+  assert.deepEqual(deleteCalls, []);
   assert.equal(discMap.has('sess-a/system:H1'), false, 'virtualStashHeader drops non-panel disclosure');
   assert.equal(discMap.get('sess-a/entry:e-disc'), true, 'virtualStashHeader preserves session-opened panel in disclosure');
   assert.deepEqual(virtualStore.get('HDR').openDetails.map(x => x.key), ['entry:e-disc']);

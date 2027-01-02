@@ -80,7 +80,12 @@ function makeEl(tag, opts = {}) {
     matches(sel) {
       return sel.split(',').some(part => matchSingle(node, part));
     },
-    closest() { return null; },
+    closest(sel) {
+      for (let cur = node; cur; cur = cur.parentNode) {
+        if (cur.matches && cur.matches(sel)) return cur;
+      }
+      return null;
+    },
     querySelectorAll(sel) {
       queryAllCalls++;
       const s = sel.trim();
@@ -122,6 +127,7 @@ function createHarness(overrides = {}) {
   const rectPhases = [];
   const bandCalls = [];
   let phase = '';
+  let flushCalls = 0;
   const readQueue = [];
   let ctrlOpts = null;
   const openState = {};
@@ -134,6 +140,7 @@ function createHarness(overrides = {}) {
   const scheduler = {
     phase: () => phase,
     flush() {
+      flushCalls++;
       const batch = readQueue.splice(0);
       if (!batch.length) return;
       const prev = phase;
@@ -323,6 +330,8 @@ function createHarness(overrides = {}) {
       const pbody = opts.pbody || makeEl('div', { cls: ['gal-pbody'] });
       for (const p of panels) pbody.appendChild(p);
       sec.appendChild(pbody);
+    } else if (opts.parent) {
+      opts.parent.appendChild(sec);
     } else {
       board.appendChild(sec);
     }
@@ -331,7 +340,7 @@ function createHarness(overrides = {}) {
   }
 
   function makePanel(id, key, rect, opts = {}) {
-    const attrs = Object.assign({ id, 'data-key': key }, opts.closed ? {} : { 'data-open': '' }, opts.attrs);
+    const attrs = Object.assign({ 'data-key': key }, id ? { id } : {}, opts.closed ? {} : { 'data-open': '' }, opts.attrs);
     return makeEl('div', {
       cls: ['entry-panel'],
       attrs,
@@ -340,16 +349,19 @@ function createHarness(overrides = {}) {
     });
   }
 
-  function makeInput(names, rev = 'r2') {
+  function makeInput(names, rev = 'r2', opts = {}) {
     const hashes = Object.create(null);
     const projections = Object.create(null);
     const topics = Object.create(null);
     for (const n of names) {
-      hashes[n] = rev;
-      projections[n] = { th: rev, nodes: {}, entries_order: [], items_order: [] };
+      hashes[n] = (opts.hashes && opts.hashes[n]) || rev;
+      projections[n] = Object.assign(
+        { th: hashes[n], nodes: {}, entries_order: [], items_order: [] },
+        opts.projections && opts.projections[n] ? opts.projections[n] : {}
+      );
       topics[n] = sections.get(n);
     }
-    const input = { boardJson: true, order: names.slice(), hashes, projections, topics, rev, shellHTML: '' };
+    const input = { boardJson: true, order: names.slice(), hashes, projections, topics, rev, shellHTML: opts.shellHTML || '' };
     ctx.boardJsonInput = input;
     return input;
   }
@@ -359,6 +371,8 @@ function createHarness(overrides = {}) {
     openState, disclosureMap, disclosureCalls, loadEntryCalls, hydrateCalls,
     boardMotionArgs,
     setPhase: p => { phase = p; },
+    getFlushCalls: () => flushCalls,
+    resetFlushCalls: () => { flushCalls = 0; },
     getOpts: () => ctrlOpts,
     addSection, makePanel, makeInput,
   };
@@ -570,4 +584,236 @@ test('onHistoricalOpen records openState + disclosure and conditionally loads on
   assert.equal(h.hydrateCalls.length, 0, 'fallback defers off the synchronous patch loop');
   await Promise.resolve();
   assert.equal(h.hydrateCalls.length, 1, 'fallback calls boardJsonHydrate when loadEntry is absent');
+});
+
+test('F1: docked topics under freeCanvas with isNear===false and Quick Look previews outside #r-board are captured', () => {
+  const nearCalls = [];
+  const stage = makeEl('div', { cls: ['overview-preview-stage'] });
+  const pbody = makeEl('div', { cls: ['gal-pbody'] });
+  const h = createHarness({
+    band: box => {
+      if (box === pbody) return { top: 40, bot: 160, left: 0, right: 400 };
+      if (box === stage) return { top: 20, bot: 220, left: 0, right: 600 };
+      return { top: 0, bot: 800, left: 0, right: 800 };
+    },
+    ctx: {
+      BoardViewport: {
+        free: () => true,
+        isNear: sec => {
+          nearCalls.push(sec.getAttribute('data-topic'));
+          return false;
+        },
+      },
+    },
+  });
+
+  // (a) Docked card under freeCanvas=true where BoardViewport.isNear(docked) === false.
+  const pDockVis = h.makePanel('p1', 'entry:e1', { top: 100, bottom: 180, height: 80 });
+  const pDockOff = h.makePanel('p2', 'entry:e2', { top: 170, bottom: 240, height: 70 });
+  h.addSection('docked-free', [pDockVis, pDockOff], { docked: true, pbody });
+
+  const dockSet = h.ctx.boardJsonCaptureVisiblePanels(new Set(['docked-free']), false);
+  assert.ok(dockSet instanceof WeakSet, 'docked topic captured even when freeCanvas=true and isNear=false');
+  assert.equal(dockSet.has(pDockVis), true, 'visible panel in docked card captured');
+  assert.equal(dockSet.has(pDockOff), false, 'offscreen panel in docked card rejected');
+  assert.deepEqual(nearCalls, [], 'BoardViewport.isNear is not applied to sections outside #r-board');
+  assert.equal(h.bandCalls[0].box, pbody, 'docked section resolves :scope > .gal-pbody');
+
+  // (b) Quick Look preview mounted inside .overview-preview-stage outside #r-board (freeCanvas=true + ovHolding=true).
+  const pPrevVis = h.makePanel('p3', 'entry:e3', { top: 120, bottom: 200, height: 80 });
+  const pPrevOff = h.makePanel('p4', 'entry:e4', { top: 230, bottom: 320, height: 90 });
+  const sPrev = h.addSection('preview-ql', [pPrevVis, pPrevOff], { parent: stage, attrs: { 'data-overview-live': '' } });
+  h.win.WsOverview = { holding: () => true, previewNode: () => sPrev };
+  h.bandCalls.length = 0;
+
+  const prevSet = h.ctx.boardJsonCaptureVisiblePanels(new Set(['preview-ql']), false);
+  assert.ok(prevSet instanceof WeakSet, 'Quick Look preview captured outside #r-board');
+  assert.equal(prevSet.has(pPrevVis), true, 'visible non-maximized panel in Quick Look preview captured');
+  assert.equal(prevSet.has(pPrevOff), false, 'offscreen panel in Quick Look preview rejected');
+  assert.deepEqual(nearCalls, [], 'BoardViewport.isNear skipped for Quick Look preview outside #r-board');
+  assert.equal(h.bandCalls.length, 1);
+  assert.equal(h.bandCalls[0].box, stage, 'Quick Look preview resolves .overview-preview-stage band');
+
+  // Also works when freeCanvas=false and ovHolding=false via data-overview-live attribute.
+  h.ctx.BoardViewport.free = () => false;
+  h.win.WsOverview = { holding: () => false, previewNode: () => null };
+  h.bandCalls.length = 0;
+  const prevSetNonFree = h.ctx.boardJsonCaptureVisiblePanels(new Set(['preview-ql']), false);
+  assert.equal(prevSetNonFree.has(pPrevVis), true);
+  assert.equal(prevSetNonFree.has(pPrevOff), false);
+  assert.equal(h.bandCalls[0].box, stage);
+});
+
+test('F2 & M7: boardJsonPrepare skips panel geometry on non-transfer SSE updates, ignores historical panels, and runs at most one scheduler flush', () => {
+  const beginUpdatePhases = [];
+  const presPhases = [];
+  const h = createHarness({
+    ctx: {
+      boardPresentation: () => {
+        presPhases.push(h.win.wsLayoutScheduler.phase());
+        return { visible: new Map(), watch: new Map(), paged: new Set(), missing: new Set(), folds: new Set(), saved: new Map(), reorder: false };
+      },
+      BoardScroll: {
+        generation: () => 1,
+        beginUpdate: reason => {
+          const st = h.win.wsLayoutScheduler.phase();
+          let captured = false;
+          const cap = () => { captured = true; beginUpdatePhases.push(h.win.wsLayoutScheduler.phase()); };
+          if (!st && (reason === 'board' || reason === 'keep')) {
+            h.ctx.boardFlushCapture(h.ctx.wsReadPhase(cap), () => captured);
+          } else if (st !== 'write') {
+            cap();
+          }
+          return { gen: 1 };
+        },
+        commitUpdate() {},
+      },
+    },
+  });
+
+  const pCurr = h.makePanel('p1', 'entry:e1', { top: 150, bottom: 250, height: 100 });
+  const pHist = h.makePanel('', 'entry:e0:history', { top: 150, bottom: 250, height: 100 });
+  const sec = h.addSection('t1', [pCurr, pHist]);
+
+  // Direct capture narrows DOM query to div.entry-panel[id][data-open], ignoring open historical panels.
+  const direct = h.ctx.boardJsonCaptureVisiblePanels(new Set(['t1']), false);
+  assert.equal(direct.has(pCurr), true, 'current panel with id captured');
+  assert.equal(direct.has(pHist), false, 'historical panel without id ignored');
+  assert.equal(pHist._rectCalls, 0, 'historical panel never measured');
+
+  // Seed previous rendered projection with current panel p1 -> e1.
+  const prevEntries = {
+    e0: { node: 'e0', kind: 'panel', panel: 'p1', historical: true },
+    e1: { node: 'e1', kind: 'panel', panel: 'p1' },
+    p1: { node: 'e1', kind: 'panel', panel: 'p1', parent: 'e1' },
+  };
+  h.ctx.boardRendered = {
+    boardJson: true,
+    order: ['t1'],
+    hashes: { t1: 'r1' },
+    projections: { t1: { th: 'r1', nodes: {}, entries_order: ['e0', 'e1'], entries: prevEntries, items_order: [] } },
+    shellHTML: '',
+  };
+  h.ctx.boardLatest = { hash: 'r1', html: h.ctx.boardRendered };
+  h.ctx.boardJsonModule.boardUpdateFacts = () => ({ layout: true, arrivals: [] });
+
+  // 1) Routine live SSE update (new log entry e2, panel p1 still at e1): zero panel geometry reads, <= 1 flush.
+  pCurr.resetCounts();
+  pHist.resetCounts();
+  sec.resetCounts();
+  h.resetFlushCalls();
+  beginUpdatePhases.length = 0;
+  h.ctx.boardJsonDirty.add('t1');
+  const routineInput = h.makeInput(['t1'], 'r2', {
+    projections: {
+      t1: {
+        entries_order: ['e0', 'e1', 'e2'],
+        entries: Object.assign({}, prevEntries, { e2: { node: 'e2', kind: 'log' } }),
+      },
+    },
+  });
+  const applyRoutine = h.ctx.boardJsonPrepare('r2', routineInput);
+  assert.equal(pCurr._rectCalls, 0, 'routine non-transfer SSE does zero panel getBoundingClientRect reads');
+  assert.equal(pHist._rectCalls, 0, 'routine non-transfer SSE does zero historical panel reads');
+  assert.equal(sec._queryAllCalls, 0, 'routine non-transfer SSE does zero section panel queries');
+  assert.equal(h.getFlushCalls(), 1, 'routine SSE triggers at most one scheduler flush (from BoardScroll.beginUpdate)');
+  assert.deepEqual(beginUpdatePhases, ['read']);
+  applyRoutine.dispose();
+
+  // 2) Live same-panel transfer (p1 moves e1 -> e3) with needView=false and layout=true:
+  //    captures pCurr AND runs BoardScroll.beginUpdate in ONE single scheduler flush!
+  pCurr.resetCounts();
+  pHist.resetCounts();
+  h.resetFlushCalls();
+  beginUpdatePhases.length = 0;
+  h.ctx.boardJsonDirty.add('t1');
+  const transferInput = h.makeInput(['t1'], 'r3', {
+    projections: {
+      t1: {
+        entries_order: ['e0', 'e1', 'e3'],
+        entries: {
+          e0: { node: 'e0', kind: 'panel', panel: 'p1', historical: true },
+          e1: { node: 'e1', kind: 'panel', panel: 'p1', historical: true },
+          e3: { node: 'e3', kind: 'panel', panel: 'p1' },
+          p1: { node: 'e3', kind: 'panel', panel: 'p1', parent: 'e3' },
+        },
+      },
+    },
+  });
+  let seenTransferKeep = null;
+  h.ctx.boardJsonCtrl.patchTopic = () => {
+    seenTransferKeep = h.getOpts().keepHistoricalOpen(pCurr);
+    return { status: 'patched', mutations: 0, inserted: [] };
+  };
+  const applyTransfer = h.ctx.boardJsonPrepare('r3', transferInput);
+  assert.equal(h.getFlushCalls(), 1, 'needView=false panel transfer + BoardScroll.beginUpdate uses ONE flush');
+  assert.equal(pCurr._rectCalls, 1, 'current panel measured once on panel transfer');
+  assert.equal(pHist._rectCalls, 0, 'historical panel still skipped on panel transfer');
+  assert.deepEqual(beginUpdatePhases, ['read'], 'BoardScroll.beginUpdate captured inline inside the same read phase');
+  assert.equal(applyTransfer(), true);
+  assert.equal(seenTransferKeep, true, 'transferred current panel kept open via captured WeakSet');
+
+  // 3) Combined single-flush needView=true path (closing topic + panel transfer + layout=true):
+  //    merges boardPresentation(), boardJsonCaptureVisiblePanels(), and BoardScroll.beginUpdate() into ONE flush (M7).
+  h.ctx.boardRendered = {
+    boardJson: true,
+    order: ['t1'],
+    hashes: { t1: 'r1' },
+    projections: { t1: { th: 'r1', closed: false, nodes: {}, entries_order: ['e0', 'e1'], entries: prevEntries, items_order: [] } },
+    shellHTML: '',
+  };
+  h.ctx.boardLatest = { hash: 'r1', html: h.ctx.boardRendered };
+  pCurr.resetCounts();
+  h.resetFlushCalls();
+  beginUpdatePhases.length = 0;
+  presPhases.length = 0;
+  h.ctx.boardJsonDirty.add('t1');
+  const closingTransferInput = h.makeInput(['t1'], 'r4', {
+    projections: {
+      t1: {
+        closed: true,
+        entries_order: ['e0', 'e1', 'e4'],
+        entries: {
+          e0: { node: 'e0', kind: 'panel', panel: 'p1', historical: true },
+          e1: { node: 'e1', kind: 'panel', panel: 'p1', historical: true },
+          e4: { node: 'e4', kind: 'panel', panel: 'p1' },
+          p1: { node: 'e4', kind: 'panel', panel: 'p1', parent: 'e4' },
+        },
+      },
+    },
+  });
+  let seenClosingKeep = null;
+  h.ctx.boardJsonCtrl.patchTopic = () => {
+    seenClosingKeep = h.getOpts().keepHistoricalOpen(pCurr);
+    return { status: 'patched', mutations: 0, inserted: [] };
+  };
+  const applyClosing = h.ctx.boardJsonPrepare('r4', closingTransferInput);
+  assert.equal(h.getFlushCalls(), 1, 'needView=true + panel transfer + BoardScroll.beginUpdate uses ONE flush');
+  assert.deepEqual(presPhases, ['read'], 'boardPresentation ran inside the shared read phase');
+  assert.deepEqual(beginUpdatePhases, ['read'], 'BoardScroll.beginUpdate ran inside the shared read phase');
+  assert.equal(pCurr._rectCalls, 1);
+  assert.equal(applyClosing(), true);
+  assert.equal(seenClosingKeep, true);
+
+  // 4) boardJsonRetryPending still captures even when entries match previous.
+  h.ctx.boardRendered = {
+    boardJson: true,
+    order: ['t1'],
+    hashes: { t1: 'r1' },
+    projections: { t1: { th: 'r1', nodes: {}, entries_order: ['e0', 'e1'], entries: prevEntries, items_order: [] } },
+    shellHTML: '',
+  };
+  h.ctx.boardLatest = { hash: 'r1', html: h.ctx.boardRendered };
+  pCurr.resetCounts();
+  h.resetFlushCalls();
+  h.ctx.boardJsonRetryPending = true;
+  h.ctx.boardJsonDirty.add('t1');
+  const retryInput = h.makeInput(['t1'], 'r5', {
+    projections: { t1: { entries_order: ['e0', 'e1'], entries: prevEntries } },
+  });
+  const applyRetry = h.ctx.boardJsonPrepare('r5', retryInput);
+  assert.equal(pCurr._rectCalls, 1, 'boardJsonRetryPending forces panel visibility capture');
+  assert.equal(h.getFlushCalls(), 1);
+  applyRetry.dispose();
+  h.ctx.boardJsonRetryPending = false;
 });

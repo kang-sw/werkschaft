@@ -312,6 +312,10 @@
     virtualStats.prunes++; anchorCache = null;
     virtualExemptSet.forEach(function (n) { if (!n || !n.isConnected) virtualExemptSet.delete(n); });
     virtualExemptDirty.forEach(function (n) { if (!n || !n.isConnected || !virtualExemptSet.has(n)) virtualExemptDirty.delete(n); });
+    if (virtualNonFreeVisible) {
+      virtualNonFreeVisible.forEach(function (n) { if (!n || !n.isConnected) virtualNonFreeVisible.delete(n); });
+      if (!virtualNonFreeVisible.size) virtualNonFreeVisible = null;
+    }
     var p = new Set(pKeys instanceof Set || Array.isArray(pKeys) ? pKeys : []);
     if (!(pKeys instanceof Set) && !Array.isArray(pKeys)) {
       var b = typeof region === "function" ? region("board") : null;
@@ -403,6 +407,11 @@
     if (load && typeof boardStubFlow === "function") boardStubFlow();
   }
   var virtualNonFreeVisible = null;
+  if (doc && doc.addEventListener) {
+    doc.addEventListener("visibilitychange", function () {
+      if (doc.hidden) virtualNonFreeVisible = null;
+    });
+  }
   function virtualScanNonFreeVisible(list, cur) {
     var col = typeof $ === "function" ? $("bcol") : null;
     var board = typeof region === "function" ? region("board") : null;
@@ -434,10 +443,19 @@
     return found;
   }
   function virtualCanMeasureNonFree() {
-    if (BoardViewport.free() || doc.hidden || typeof boardReadingBand !== "function") return false;
+    if (doc.hidden) { virtualNonFreeVisible = null; return false; }
+    if (BoardViewport.free() || typeof boardReadingBand !== "function") return false;
     var col = typeof $ === "function" ? $("bcol") : null;
     var board = typeof region === "function" ? region("board") : null;
     return !!(col && board && typeof col.getBoundingClientRect === "function");
+  }
+  function virtualMeasureNonFreeVisible(list, cur, scheduler, phase) {
+    var measured = false, found = null;
+    function measure() { measured = true; found = virtualScanNonFreeVisible(list, cur); }
+    if (scheduler && !phase && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
+      boardFlushCapture(wsReadPhase(measure), function () { return measured; });
+    } else measure();
+    return found;
   }
   function virtualCaptureNonFreeVisible() {
     if (BoardViewport.free()) { virtualNonFreeVisible = null; return null; }
@@ -451,14 +469,9 @@
       if (virtualNonFreeVisible) virtualNonFreeVisible.forEach(function (nd) { if (nd && nd.isConnected) cached.add(nd); });
       return cached;
     }
-    var measured = false, found = null;
-    function measure() { measured = true; found = virtualScanNonFreeVisible(list, cur); }
-    if (scheduler && !phase && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
-      boardFlushCapture(wsReadPhase(measure), function () { return measured; });
-    } else measure();
+    var found = virtualMeasureNonFreeVisible(list, cur, scheduler, phase);
     if (!found) return null;
-    var vis = new Set();
-    for (var i = 0; i < found.length; i++) vis.add(found[i]);
+    var vis = new Set(found);
     virtualNonFreeVisible = vis;
     return vis;
   }
@@ -489,11 +502,7 @@
       }
       return;
     }
-    var measured = false, found = null;
-    function measure() { measured = true; found = virtualScanNonFreeVisible(list, cur); }
-    if (scheduler && !phase && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
-      boardFlushCapture(wsReadPhase(measure), function () { return measured; });
-    } else measure();
+    var found = virtualMeasureNonFreeVisible(list, cur, scheduler, phase);
     if (found) {
       var vis = new Set();
       for (var j = 0; j < found.length; j++) { near.add(found[j]); vis.add(found[j]); }
@@ -613,7 +622,10 @@
     Array.from(virtualTransitionNodes.keys()).forEach(virtualDrainTransition);
     virtualComposing = null; virtualSelectionKeys.clear(); virtualLastEditor = null; virtualSelectionLive = null; virtualCountQueued = virtualHasRemovals = false;
     if (virtualCountObserver) virtualCountObserver.disconnect();
-    if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner("board-counts");
+    if (window.wsLayoutScheduler) {
+      window.wsLayoutScheduler.cancelOwner("board-counts");
+      window.wsLayoutScheduler.cancelOwner("board-virtual");
+    }
     virtualPostPending = new WeakSet(); virtualEditLeased = new WeakSet();
     virtualResetting = true;
     try {

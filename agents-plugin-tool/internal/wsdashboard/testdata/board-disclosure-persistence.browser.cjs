@@ -365,20 +365,40 @@ const SHUT_KEY = 'ws.dashboard.panelshut.v2';
       return mh && window.wbPanel.isOpen(mh) && sd && sd.open;
     }, { mdHist: aMdHistSel, swapDet: aSwapDetSel });
 
-    const s3Back = await page.evaluate(({ closeDet, mdHist, swapDet }) => {
-      const cd = document.querySelector(closeDet);
-      const ct = document.querySelector('section.topic[data-topic="closing-a"] details.tdoc');
-      return {
-        mdHistOpen: window.wbPanel.isOpen(document.querySelector(mdHist)),
-        swapOpen: !!document.querySelector(swapDet)?.open,
-        closeItemOpen: cd ? cd.open : null,
-        closeTdocOpen: ct ? ct.open : null,
-      };
-    }, { closeDet: aCloseDetSel, mdHist: aMdHistSel, swapDet: aSwapDetSel });
+    async function assertClosingTopicFolded(frame, phaseLabel) {
+      await frame.locator('section.topic[data-topic="closing-a"]').evaluate(el => {
+        window.WsBoardAnchor.select(el, { smooth: false });
+      });
+      await frame.waitForFunction(closeDet => {
+        const sec = document.querySelector('section.topic[data-topic="closing-a"]');
+        return !!sec && !sec.hasAttribute('data-wb-virtual') && !!document.querySelector(closeDet);
+      }, aCloseDetSel);
+      const state = await frame.evaluate(closeDet => {
+        const sec = document.querySelector('section.topic[data-topic="closing-a"]');
+        const cd = document.querySelector(closeDet);
+        const allDetails = sec ? Array.from(sec.querySelectorAll('details')) : [];
+        return {
+          closed: !!(sec && sec.classList.contains('closed')),
+          hasItem: !!cd,
+          closeItemOpen: cd ? cd.open : null,
+          detailsCount: allDetails.length,
+          openDetails: allDetails.filter(d => d.open).map(d => d.getAttribute('data-key') || d.className),
+        };
+      }, aCloseDetSel);
+      assert.equal(state.closed, true, `Scenario 3: closing-a is closed after ${phaseLabel}`);
+      assert.equal(state.hasItem, true, `Scenario 3: closed-topic .sx exists after ${phaseLabel}`);
+      assert.equal(state.closeItemOpen, false, `Scenario 3: closed-topic .sx stays closed after ${phaseLabel}`);
+      assert(state.detailsCount >= 1, `Scenario 3: closed-topic has hydrated <details> after ${phaseLabel}`);
+      assert.deepEqual(state.openDetails, [], `Scenario 3: all closed-topic <details> stay closed after ${phaseLabel}`);
+    }
+
+    const s3Back = await page.evaluate(({ mdHist, swapDet }) => ({
+      mdHistOpen: window.wbPanel.isOpen(document.querySelector(mdHist)),
+      swapOpen: !!document.querySelector(swapDet)?.open,
+    }), { mdHist: aMdHistSel, swapDet: aSwapDetSel });
     assert.equal(s3Back.mdHistOpen, true, 'Scenario 3: Session A :history stays open after A -> B -> A');
     assert.equal(s3Back.swapOpen, true, 'Scenario 3: Session A <details class="sx"> stays open after A -> B -> A');
-    assert.notEqual(s3Back.closeItemOpen, true, 'Scenario 3: closed-topic .sx stays closed after swap');
-    assert.notEqual(s3Back.closeTdocOpen, true, 'Scenario 3: closed-topic .tdoc stays closed after swap');
+    await assertClosingTopicFolded(page, 'swap');
 
     stores = await readStores(page);
     assert.equal(discHas(stores, `livepeer/entry:${ids.bMdV1}:history`, true), true, 'Scenario 3: Session B key retained alongside Session A');
@@ -399,13 +419,7 @@ const SHUT_KEY = 'ws.dashboard.panelshut.v2';
       const sd = document.querySelector(swapDet);
       return mh && window.wbPanel.isOpen(mh) && sd && sd.open;
     }, { mdHist: aMdHistSel, swapDet: aSwapDetSel });
-    const s3Reload = await page.evaluate(({ closeDet }) => {
-      const cd = document.querySelector(closeDet);
-      const ct = document.querySelector('section.topic[data-topic="closing-a"] details.tdoc');
-      return { closeItemOpen: cd ? cd.open : null, closeTdocOpen: ct ? ct.open : null };
-    }, { closeDet: aCloseDetSel });
-    assert.notEqual(s3Reload.closeItemOpen, true, 'Scenario 3: closed-topic .sx stays closed after reload');
-    assert.notEqual(s3Reload.closeTdocOpen, true, 'Scenario 3: closed-topic .tdoc stays closed after reload');
+    await assertClosingTopicFolded(page, 'reload');
     console.log('Scenario 3: PASS');
 
     // === SCENARIO 4: Eviction guard on visible open panel & virtualize/restore preserves open state ===
