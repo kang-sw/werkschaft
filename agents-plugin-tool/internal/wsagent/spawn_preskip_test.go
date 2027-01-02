@@ -300,24 +300,59 @@ func TestSeedSpawnRowsPreSkipParityAndFailClosed(t *testing.T) {
 		if parent.live.stateRev != rev {
 			t.Fatal("unchanged bounded selection re-applied")
 		}
+		if _, ok := seedRow(parent, "pi:kid-02"); !ok {
+			t.Fatal("expected kid-02 in initial newest-5 idle window")
+		}
 
-		// Promote an omitted older child to running: triggers EvictSpawnRows on
-		// oldest kept idle + restoreMiss on newly restored child.
-		r.convs["kid-00"].turn = true
+		// Adding a newer idle child pushes kid-02 out of FinishedAgentCap, so
+		// omitted includes pi:kid-02 and EvictSpawnRows evicts and fences it.
+		addSeedChild(r, "kid-07", "parent", "2026-01-01T00:07:00Z")
 		seedNow(parent)
 		if parent.live.stateRev == rev {
-			t.Fatal("evict/restore pass was skipped")
+			t.Fatal("evict pass was skipped")
 		}
-		if _, ok := seedRow(parent, "pi:kid-00"); !ok {
-			t.Fatal("promoted child was not restored")
+		if _, ok := seedRow(parent, "pi:kid-02"); ok {
+			t.Fatal("omitted older idle child pi:kid-02 was not evicted")
+		}
+		if _, ok := seedRow(parent, "pi:kid-07"); !ok {
+			t.Fatal("newer idle child pi:kid-07 was not added")
+		}
+		// Prove pi:kid-02 is genuinely fenced in wslive.State.evicted: a direct
+		// non-running event must be dropped while the eviction fence is active.
+		fencedRes, err := parent.live.st.Apply(SpawnAgentEvent(r.convs["kid-02"].spawnProjectionState(), "kid-02-key"), 1_000_000)
+		if err != nil {
+			t.Fatalf("Apply(fenced idle row): %v", err)
+		}
+		if fencedRes.Changed {
+			t.Fatal("expected evicted fence to drop non-running event for pi:kid-02")
+		}
+		if _, ok := seedRow(parent, "pi:kid-02"); ok {
+			t.Fatal("fenced pi:kid-02 re-entered AgentRows without RestoreSpawnRows")
 		}
 
-		// Explicit RestoreSpawnRows side effect: even when pre-skip triggers,
-		// kept rows are unmarked from evicted fences before pre-skip returns.
+		// Attach a running grandchild under idle kid-02: kid-02 itself stays
+		// non-running (StatusDone) but becomes a protected ancestor, so
+		// seedSpawnRows must set restoreMiss=true and call RestoreSpawnRows to
+		// clear pi:kid-02's eviction fence before applying its idle event.
+		rev = parent.live.stateRev
+		gc := addSeedChild(r, "gc-02", "kid-02", "2026-01-01T00:08:00Z")
+		gc.turn = true
+		seedNow(parent)
+		if parent.live.stateRev == rev {
+			t.Fatal("restore pass for fenced idle ancestor was skipped")
+		}
+		if _, ok := seedRow(parent, "pi:kid-02"); !ok {
+			t.Fatal("fenced idle ancestor pi:kid-02 was not restored via RestoreSpawnRows")
+		}
+		if _, ok := seedRow(parent, "pi:gc-02"); !ok {
+			t.Fatal("running grandchild pi:gc-02 was not materialized")
+		}
+
+		// Steady pass after restoration pre-skips cleanly.
 		rev = parent.live.stateRev
 		seedNow(parent)
 		if parent.live.stateRev != rev {
-			t.Fatal("steady pass after promotion re-applied")
+			t.Fatal("steady pass after restoration re-applied")
 		}
 	})
 
@@ -388,6 +423,15 @@ func TestSeedSpawnRowsPreSkipParityAndFailClosed(t *testing.T) {
 		}}
 		if !parent.live.seedCandidatesUnchanged(cands, false, rows, false) {
 			t.Fatal("expected pre-skip hit on identical candidate")
+		}
+
+		// evicted=true and restoreMiss=true must fail closed even when candidates,
+		// stateRev, and rows otherwise match.
+		if parent.live.seedCandidatesUnchanged(cands, true, rows, false) {
+			t.Fatal("evicted=true did not fail closed")
+		}
+		if parent.live.seedCandidatesUnchanged(cands, false, rows, true) {
+			t.Fatal("restoreMiss=true did not fail closed")
 		}
 
 		// stateRev drift fails closed.
