@@ -117,7 +117,7 @@ function validate(files, label) {
       assert.ok(!/\/s\/livesession(?:\/|$)/.test(e.path), label + ': ' + rlabel + ' resourceRing redacts session reply id: ' + e.path);
     }
   }
-  assert.ok(perf.frames[0].data.resourceRing.entries.some((e) => e.path.includes('e2e-missing-asset') && (e.status === 404 || e.status === 0)), label + ': frame0 resourceRing captured failed asset');
+  assert.ok(perf.frames[0].data.resourceRing.entries.some((e) => e.path === '/s/{session}' && e.initiatorType === 'img' && (e.status === 404 || e.status === 0)), label + ': frame0 resourceRing captured and redacted failed /s/ asset');
   const srvLat = perf.shell.serverLatency;
   assert.ok(srvLat && typeof srvLat === 'object', label + ': shell serverLatency present');
   assert.notEqual(srvLat.status, 'not_fetched', label + ': shell serverLatency was fetched');

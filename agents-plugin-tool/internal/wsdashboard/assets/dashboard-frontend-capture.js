@@ -48,7 +48,7 @@
     var hasStatus = typeof e.responseStatus === "number" && isFinite(e.responseStatus);
     var status = hasStatus ? Math.max(0, Math.floor(e.responseStatus)) : 0;
     var omittedScheme = path === "data:{omitted}" || path === "blob:{omitted}";
-    var aborted = !omittedScheme && e.responseStatus === 0 && !(e.transferSize > 0 || e.decodedBodySize > 0 || e.encodedBodySize > 0);
+    var aborted = !omittedScheme && e.responseStatus === 0;
     var dur = typeof e.duration === "number" && isFinite(e.duration) && e.duration >= 0 ? Math.round(e.duration * 10) / 10 : 0;
     if (!RES_PATH_RE.test(path) && status < 400 && !aborted && dur < RES_SLOW_MS) return;
     var origin = 0;
