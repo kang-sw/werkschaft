@@ -658,6 +658,9 @@
     "261231-feat-ws-prepare-bundle-spill-drain-and-telemetry": {
       "registered_at": "2026-12-30T15:40:22Z"
     },
+    "270102-bug-wb-topic-load-stub-recovery-layout-and-dump-observability": {
+      "registered_at": "2027-01-02T02:01:44Z"
+    },
     "270102-epic-generic-review-routing-and-static-guards": {
       "registered_at": "2027-01-01T23:58:18Z"
     },
