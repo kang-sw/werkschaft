@@ -129,11 +129,19 @@ func TestReplyEntryTxGenericParityAndNoops(t *testing.T) {
 					t.Fatal(err)
 				}
 				if tc.changed {
-					if next.Reply != rev.Reply+1 || reflect.DeepEqual(reapRingListing(t, f.ring), ring) {
-						t.Fatalf("changed entry did not append once/bump revision: %+v -> %+v", rev, next)
+					if next.Reply != rev.Reply+1 {
+						t.Fatalf("changed entry did not bump revision: %+v -> %+v", rev, next)
 					}
-				} else if next != rev || !reflect.DeepEqual(reapRingListing(t, f.ring), ring) {
-					t.Fatalf("no-op changed revisions or ring: %+v -> %+v", rev, next)
+					if afterRing := reapRingListing(t, f.ring); reflect.DeepEqual(afterRing, ring) {
+						t.Fatalf("changed entry did not append to ring: %v -> %v", ring, afterRing)
+					}
+				} else {
+					if next != rev {
+						t.Fatalf("no-op changed revisions: %+v -> %+v", rev, next)
+					}
+					if afterRing := reapRingListing(t, f.ring); !reflect.DeepEqual(afterRing, ring) {
+						t.Fatalf("no-op changed ring bytes: %v -> %v", ring, afterRing)
+					}
 				}
 				// Empty Contacts may decode as nil, so assert logical equality
 				// across replay while the in-memory assertion above is exact.
@@ -500,8 +508,11 @@ func TestReplyEntryTxExpiryBoundRefreshWithoutDeletions(t *testing.T) {
 					if after := replyEntryTxLoad(t, store); !reflect.DeepEqual(after, before) {
 						t.Fatalf("no-deletion transaction changed entries/queues: %+v", after)
 					}
-					if next, err := store.Revisions(); err != nil || next != rev || !reflect.DeepEqual(reapRingListing(t, f.ring), ring) {
-						t.Fatalf("metadata-only/failed transaction changed revisions/ring: %+v -> %+v, %v", rev, next, err)
+					if next, err := store.Revisions(); err != nil || next != rev {
+						t.Fatalf("metadata-only/failed transaction changed revisions: %+v -> %+v, %v", rev, next, err)
+					}
+					if afterRing := reapRingListing(t, f.ring); !reflect.DeepEqual(afterRing, ring) {
+						t.Fatalf("metadata-only/failed transaction changed ring bytes: %v -> %v", ring, afterRing)
 					}
 				})
 			}
@@ -661,8 +672,11 @@ func TestReplyEntryTxTemporaryQueueProtectionRestoresBound(t *testing.T) {
 			if after := replyEntryTxLoad(t, store); !reflect.DeepEqual(after, before) {
 				t.Fatalf("temporary queue failed to restore committed state: %+v", after)
 			}
-			if next, err := store.Revisions(); err != nil || next != rev || !reflect.DeepEqual(reapRingListing(t, f.ring), ring) {
-				t.Fatalf("net unchanged queue appended/bumped revisions: %+v -> %+v, %v", rev, next, err)
+			if next, err := store.Revisions(); err != nil || next != rev {
+				t.Fatalf("net unchanged queue bumped revisions: %+v -> %+v, %v", rev, next, err)
+			}
+			if afterRing := reapRingListing(t, f.ring); !reflect.DeepEqual(afterRing, ring) {
+				t.Fatalf("net unchanged queue changed ring bytes: %v -> %v", ring, afterRing)
 			}
 			if err := store.ReapReply(now.Add(time.Hour + time.Second)); err != nil {
 				t.Fatal(err)

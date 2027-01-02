@@ -4,12 +4,14 @@ package wsharnessupdate
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +21,84 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/sys/windows"
 )
+
+const (
+	minJobProcessSlots = 8
+	maxJobProcessSlots = 256
+)
+
+type jobProcessIDListHeader struct {
+	Assigned uint32
+	Listed   uint32
+}
+
+// queryJobProcessIDs grows an aligned JobObjectBasicProcessIdList buffer on
+// ERROR_MORE_DATA until it holds the complete member list.
+func queryJobProcessIDs() ([]uintptr, error) {
+	headerBytes := int(unsafe.Sizeof(uint32(0)) * 2)
+	pidBytes := int(unsafe.Sizeof(uintptr(0)))
+	slots := minJobProcessSlots
+	for {
+		words := make([]uintptr, (headerBytes+slots*pidBytes+pidBytes-1)/pidBytes)
+		size := uint32(headerBytes + slots*pidBytes)
+		err := windows.QueryInformationJobObject(0, windows.JobObjectBasicProcessIdList,
+			uintptr(unsafe.Pointer(&words[0])), size, nil)
+		if err != nil {
+			if errors.Is(err, windows.ERROR_MORE_DATA) && slots < maxJobProcessSlots {
+				slots *= 2
+				if slots > maxJobProcessSlots {
+					slots = maxJobProcessSlots
+				}
+				continue
+			}
+			return nil, fmt.Errorf("query installer job members (slots %d): %w", slots, err)
+		}
+		header := (*jobProcessIDListHeader)(unsafe.Pointer(&words[0]))
+		if header.Listed != header.Assigned || int(header.Assigned) > slots {
+			return nil, fmt.Errorf("incomplete installer job member list: assigned %d, listed %d, slots %d",
+				header.Assigned, header.Listed, slots)
+		}
+		listed := unsafe.Slice((*uintptr)(unsafe.Add(unsafe.Pointer(&words[0]), headerBytes)), int(header.Listed))
+		pids := make([]uintptr, len(listed))
+		copy(pids, listed)
+		return pids, nil
+	}
+}
+
+func snapshotProcessNames() (map[uint32]string, error) {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil, fmt.Errorf("create process snapshot: %w", err)
+	}
+	defer windows.CloseHandle(snap)
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Process32First(snap, &entry); err != nil {
+		return nil, fmt.Errorf("first process entry: %w", err)
+	}
+	names := make(map[uint32]string)
+	for {
+		names[entry.ProcessID] = windows.UTF16ToString(entry.ExeFile[:])
+		if err := windows.Process32Next(snap, &entry); err != nil {
+			if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+				return names, nil
+			}
+			return nil, fmt.Errorf("next process entry: %w", err)
+		}
+	}
+}
+
+func formatJobMembers(pids []uintptr, names map[uint32]string) string {
+	members := make([]string, len(pids))
+	for i, pid := range pids {
+		name, ok := names[uint32(pid)]
+		if !ok {
+			name = "<missing from snapshot>"
+		}
+		members[i] = fmt.Sprintf("%d(%s)", pid, name)
+	}
+	return "[" + strings.Join(members, ", ") + "]"
+}
 
 var installTestConsoleWindow = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow")
 
@@ -42,25 +122,61 @@ func TestHarnessInstallWindowsHelper(t *testing.T) {
 			os.Exit(20)
 		}
 		// Query the child's innermost job, not merely any ancestor host job.
-		var members struct {
-			Assigned, Listed uint32
-			PIDs             [64]uintptr
+		// Require root and this child in the kill-on-close job, plus at most
+		// one hidden conhost.exe created by CREATE_NO_WINDOW.
+		var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
+			fmt.Fprintf(os.Stderr, "helper child query job limits failed: %v\n", err)
+			os.Exit(22)
 		}
-		err = windows.QueryInformationJobObject(0, windows.JobObjectBasicProcessIdList,
-			uintptr(unsafe.Pointer(&members)), uint32(unsafe.Sizeof(members)), nil)
-		if err != nil || members.Assigned != 2 || members.Listed != 2 {
+		flags := limits.BasicLimitInformation.LimitFlags
+		if flags&windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0 {
+			fmt.Fprintf(os.Stderr, "helper child job lacks kill-on-close: flags=%#x\n", flags)
+			os.Exit(22)
+		}
+		pids, err := queryJobProcessIDs()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "helper child %v flags=%#x\n", err, flags)
 			os.Exit(21)
 		}
-		rootMember, childMember := false, false
-		for _, pid := range members.PIDs[:members.Listed] {
-			rootMember = rootMember || pid == uintptr(root)
-			childMember = childMember || pid == uintptr(os.Getpid())
+		names, err := snapshotProcessNames()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "helper child job members %s flags=%#x: %v\n", formatJobMembers(pids, nil), flags, err)
+			os.Exit(21)
 		}
-		var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-		err = windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
-			uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil)
-		if err != nil || !rootMember || !childMember || limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0 {
-			os.Exit(22)
+		members := formatJobMembers(pids, names)
+		rootPID := uintptr(root)
+		childPID := uintptr(os.Getpid())
+		var rootMember, childMember bool
+		var extras []uintptr
+		for _, pid := range pids {
+			if _, ok := names[uint32(pid)]; !ok {
+				fmt.Fprintf(os.Stderr, "helper child job members %s flags=%#x: PID %d missing from process snapshot\n", members, flags, pid)
+				os.Exit(21)
+			}
+			switch pid {
+			case rootPID:
+				rootMember = true
+			case childPID:
+				childMember = true
+			default:
+				extras = append(extras, pid)
+			}
+		}
+		if !rootMember || !childMember || len(extras) > 1 {
+			fmt.Fprintf(os.Stderr, "helper child job members %s flags=%#x, want root %d, child %d, and at most one conhost.exe\n",
+				members, flags, rootPID, childPID)
+			os.Exit(21)
+		}
+		if len(extras) == 1 {
+			extra := extras[0]
+			extraName := names[uint32(extra)]
+			if !strings.EqualFold(filepath.Base(extraName), "conhost.exe") {
+				fmt.Fprintf(os.Stderr, "helper child job members %s flags=%#x: unexpected extra PID %d (%q), want only conhost.exe\n",
+					members, flags, extra, extraName)
+				os.Exit(21)
+			}
 		}
 		fmt.Printf("child %d %d\n", os.Getpid(), console)
 		installWindowsHold()
@@ -85,15 +201,26 @@ func TestHarnessInstallWindowsHelper(t *testing.T) {
 	child := exec.Command(self, "-test.run=^TestHarnessInstallWindowsHelper$", "--", "child", strconv.Itoa(os.Getpid()))
 	child.Env = os.Environ()
 	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	child.Stderr = io.Discard
+	var childStderr bytes.Buffer
+	child.Stderr = &childStderr
 	pipe, err := child.StdoutPipe()
-	if err != nil || child.Start() != nil {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "helper root stdout pipe failed: %v\n", err)
+		os.Exit(28)
+	}
+	if err := child.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "helper root child start failed: %v\n", err)
 		os.Exit(28)
 	}
 	line, err := bufio.NewReader(pipe).ReadString('\n')
 	if err != nil {
-		_ = child.Process.Kill()
-		_ = child.Wait()
+		var killErr error
+		if !errors.Is(err, io.EOF) {
+			killErr = child.Process.Kill()
+		}
+		waitErr := child.Wait()
+		fmt.Fprintf(os.Stderr, "helper root child read failed: read_err=%v kill_err=%v wait_err=%v stderr=%q\n",
+			err, killErr, waitErr, childStderr.String())
 		os.Exit(29)
 	}
 	// The descendant owns only its private pipe, so root exit can be reaped

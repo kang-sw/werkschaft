@@ -1,7 +1,10 @@
 package wsmailbox
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -126,19 +129,28 @@ func TestReplyReapNoExpiryNoRevisionWriteOrAlloc(t *testing.T) {
 	}
 }
 
-func reapRingListing(t *testing.T, ring string) map[string]int64 {
+type ringFileSnapshot struct {
+	Size   int
+	SHA256 string
+}
+
+func reapRingListing(t *testing.T, ring string) map[string]ringFileSnapshot {
 	t.Helper()
 	entries, err := os.ReadDir(ring)
 	if err != nil {
 		t.Fatal(err)
 	}
-	listing := make(map[string]int64, len(entries))
+	listing := make(map[string]ringFileSnapshot, len(entries))
 	for _, e := range entries {
-		info, err := e.Info()
+		if e.IsDir() {
+			t.Fatalf("unexpected directory in ring: %s", e.Name())
+		}
+		raw, err := os.ReadFile(filepath.Join(ring, e.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
-		listing[e.Name()] = info.Size()
+		sum := sha256.Sum256(raw)
+		listing[e.Name()] = ringFileSnapshot{Size: len(raw), SHA256: hex.EncodeToString(sum[:])}
 	}
 	return listing
 }

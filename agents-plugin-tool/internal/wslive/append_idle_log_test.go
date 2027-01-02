@@ -75,6 +75,16 @@ func appendIdleLogRaw(t *testing.T, path string) []byte {
 	return b
 }
 
+func assertClosedFileHandle(t *testing.T, f *os.File, msg string) {
+	t.Helper()
+	if _, err := f.Stat(); !isClosedHandleStatErr(err) {
+		t.Fatalf("%s: stat err = %v", msg, err)
+	}
+	if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("%s: repeat close err = %v, want os.ErrClosed", msg, err)
+	}
+}
+
 func TestAppendIdleLogLazyOpenAndUse(t *testing.T) {
 	for _, kind := range []string{"observed", "rate"} {
 		t.Run(kind, func(t *testing.T) {
@@ -173,9 +183,7 @@ func TestAppendIdleLogCloseFailureClearsHandle(t *testing.T) {
 			if *f.file != nil || f.idle.entry != nil || appendIdleTestQueueLen(q) != 0 || *f.bytes != count || f.log.stamp == nil {
 				t.Fatal("close error retained released handle or lost accounting/capture")
 			}
-			if _, err := old.Stat(); !errors.Is(err, os.ErrClosed) {
-				t.Fatalf("actual handle was not closed: %v", err)
-			}
+			assertClosedFileHandle(t, old, "actual handle was not closed")
 			appendIdleLogMust(t, q.expire(clock.now()))
 			appendIdleLogMust(t, f.append(1))
 			if f.log.stamp != nil || f.idle.entry == nil || *f.bytes <= count {
@@ -223,9 +231,7 @@ func TestAppendIdleLogReopenStatFailureRetainsCapture(t *testing.T) {
 			if reopened == nil {
 				t.Fatal("reopen stat was not attempted")
 			}
-			if _, err := reopened.Stat(); !errors.Is(err, os.ErrClosed) {
-				t.Fatalf("failed reopen handle leaked: %v", err)
-			}
+			assertClosedFileHandle(t, reopened, "failed reopen handle leaked")
 			if !bytes.Equal(raw, appendIdleLogRaw(t, f.path)) || wsstate.FileIOCounters()["file_io_write"] != writes {
 				t.Fatal("failed reopen wrote under unverified accounting")
 			}

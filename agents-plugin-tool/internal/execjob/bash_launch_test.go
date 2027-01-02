@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -193,6 +194,9 @@ func TestBashRace(t *testing.T) {
 }
 
 func TestBashStoreCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix extensionless bash launch fixture requires POSIX exec semantics")
+	}
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	root := gitRoot(t)
 	token := liveValue("stderr")

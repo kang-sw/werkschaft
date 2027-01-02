@@ -146,9 +146,7 @@ func TestRingAppendIdlePreservesResidentStateAndReopens(t *testing.T) {
 	if f.rm.file != nil || f.rm.idle.entry != nil || appendIdleTestQueueLen(q) != 0 {
 		t.Fatal("idle append handle remains registered")
 	}
-	if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("expired descriptor is still usable: %v", err)
-	}
+	assertClosedFileHandle(t, file, "expired descriptor is still usable")
 	if after := ringAppendIdleCapture(f.rm); !reflect.DeepEqual(after, before) {
 		t.Fatalf("idle close changed resident state:\nbefore: %+v\nafter: %+v", before, after)
 	}
