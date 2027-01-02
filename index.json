@@ -662,7 +662,14 @@
       "registered_at": "2027-01-02T03:07:19Z"
     },
     "270102-bug-wb-topic-load-stub-recovery-layout-and-dump-observability": {
-      "registered_at": "2027-01-02T02:01:44Z"
+      "registered_at": "2027-01-02T02:01:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T04:59:31Z"
+      }
     },
     "270102-epic-generic-review-routing-and-static-guards": {
       "registered_at": "2027-01-01T23:58:18Z"
