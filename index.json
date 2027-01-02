@@ -671,7 +671,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T17:02:21Z"
+        "touched_at": "2027-01-02T17:03:10Z",
+        "impl": {
+          "branch": "impl/develop/why-brink-rigor"
+        }
       }
     }
   }
