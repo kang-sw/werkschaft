@@ -391,7 +391,7 @@
         getEffectiveWorkflowSnapshot: () => effectiveWorkflowSnapshot(),
         refreshWorkflowModeSnapshot,
         getActiveSection: () => state.activeSection, getAccount: () => state.account, getFilter: () => state.filter,
-        getPreferenceEditor: () => state.preferenceEditor, getReviewRulesEditor: () => state.reviewRulesEditor, getFocusedTierProvider: () => state.focusedTierProvider,
+        getPreferenceEditor: () => state.preferenceEditor, getFocusedTierProvider: () => state.focusedTierProvider,
         setFocusedTierProvider: v => { state.focusedTierProvider = v; },
         setAdapter: v => { state.adapter = v; state.adapterTouched = true; },
         setCompactionRole: v => { state.compactionRole = v; }

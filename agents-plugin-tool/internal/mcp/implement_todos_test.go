@@ -338,12 +338,12 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 		t.Fatalf("lite review title = %q, want the lite allocation mode", item.Title)
 	}
 	review := requireInstruction(t, item)
-	for _, want := range []string{"`review-router:small`", "`routed_skip`", "`ws/review.receipt`", "`code-review-lite`", "`code-review-performance:medium`", "`selective`", "`full`", "unresolved:", "review.stamp"} {
+	for _, want := range []string{"`review-router:small`", "`routed_skip`", "`review.receipt`", "`code-review-lite`", "`code-review-performance:medium`", "`selective`", "`full`", "unresolved:", "review.stamp"} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("lite review instruction missing %q: %q", want, review)
 		}
 	}
-	for _, forbidden := range []string{"`reviewer`", "review-scope"} {
+	for _, forbidden := range []string{"`reviewer`", "review-scope", "ws/review.receipt", "T3/T4"} {
 		if strings.Contains(review, forbidden) {
 			t.Fatalf("lite review instruction carries %q: %q", forbidden, review)
 		}
@@ -477,9 +477,14 @@ func TestImplementReviewFullFastPathAndLiteRouter(t *testing.T) {
 	if strings.Contains(lite, "review-scope") {
 		t.Fatalf("lite router path must not contain review-scope: %s", lite)
 	}
-	for _, token := range []string{"review-router:small", "routed_skip", "ws/review.receipt", "code-review-lite", "code-review-performance:medium", "selective", "full", "unresolved:", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:", "review.stamp", "durable storage", "auth, credentials", "public API/wire/protocol", "destructive operations"} {
+	for _, token := range []string{"review-router:small", "routed_skip", "review.receipt", "code-review-lite", "code-review-performance:medium", "selective", "full", "unresolved:", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:", "review.stamp", "durable storage", "cross-version compatibility", "auth, credentials", "public API/wire/protocol", "destructive operations"} {
 		if !strings.Contains(lite, token) {
 			t.Fatalf("lite missing %q: %s", token, lite)
+		}
+	}
+	for _, forbidden := range []string{"ws/review.receipt", "T3/T4"} {
+		if strings.Contains(lite, forbidden) {
+			t.Fatalf("lite carries forbidden %q: %s", forbidden, lite)
 		}
 	}
 }

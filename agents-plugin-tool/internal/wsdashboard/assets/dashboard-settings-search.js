@@ -446,12 +446,13 @@
           var tierCard = content.querySelector("[data-bucket-key='agents.tier']") || content.querySelector(".tier-group");
           if (tierCard) return tierCard.closest(".sgroup") || tierCard;
         }
-        var byAttr = Array.from(content.querySelectorAll("[data-config-key]")).find(function (node) {
+        var byConfigKey = Array.from(content.querySelectorAll("[data-config-key]"));
+        var byAttr = byConfigKey.find(function (node) {
           return node.dataset.configKey === item.key;
         });
         if (byAttr) return byAttr;
         if (item.key.startsWith("review.rules.")) {
-          var reviewRulesCard = Array.from(content.querySelectorAll("[data-config-key]")).find(function (node) {
+          var reviewRulesCard = byConfigKey.find(function (node) {
             return node.dataset.configKey === "review.rules.*";
           });
           if (reviewRulesCard) return reviewRulesCard;

@@ -45,11 +45,12 @@ type reviewReceiptJSON struct {
 }
 
 type reviewReceiptCaller struct {
-	ReplyID  string
-	Root     string
-	Playbook string
-	Tier     string
-	Worktree string
+	ReplyID          string
+	Root             string
+	Playbook         string
+	VerifiedPlaybook string
+	Tier             string
+	Worktree         string
 }
 
 func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, args, _ map[string]any, _ string) response {
@@ -113,8 +114,11 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	if verdict == "routed_skip" && caller.Playbook != "review-router" {
-		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires an authenticated read-only review-router session (got playbook %q)", caller.Playbook))
+	if verdict == "routed_skip" && caller.VerifiedPlaybook != "review-router" {
+		if caller.Playbook == "review-router" {
+			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires a server-verified authenticated read-only review-router session (playbook %q is display-only metadata from an unverified prompt; spawn via agent.spawn_playbook)", caller.Playbook))
+		}
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires a server-verified authenticated read-only review-router session (got playbook %q)", caller.Playbook))
 	}
 	root := strings.TrimSpace(caller.Root)
 	if root == "" {
@@ -314,10 +318,11 @@ func (s *Server) resolveReviewReceiptCaller(key string) (reviewReceiptCaller, er
 		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: authenticated reply-id %q does not match daemon agent record reply-id %q", replyID, rec.ReplyID)
 	}
 	caller := reviewReceiptCaller{
-		ReplyID:  replyID,
-		Root:     entry.root,
-		Playbook: s.callerPlaybookStem(key, rec, recFound),
-		Tier:     rec.Tier,
+		ReplyID:          replyID,
+		Root:             entry.root,
+		Playbook:         s.callerPlaybookStem(key, rec, recFound),
+		VerifiedPlaybook: s.verifiedPlaybookStem(key, rec, recFound),
+		Tier:             rec.Tier,
 	}
 	caller.Worktree, _ = wsstate.WorktreeHash(s.stateOptions(), caller.Root)
 	return caller, nil

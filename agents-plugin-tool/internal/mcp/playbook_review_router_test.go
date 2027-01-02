@@ -58,6 +58,12 @@ func TestPlaybookRenderGoldenReviewRouterAndBoundary(t *testing.T) {
 			t.Errorf("review-router missing built-in slot %q:\n%s", want, body)
 		}
 	}
+	if !strings.Contains(body, "cross-version compatibility") {
+		t.Errorf("review-router high_risk default missing downstream-neutral cross-version compatibility:\n%s", body)
+	}
+	if strings.Contains(body, "T3/T4") {
+		t.Errorf("review-router leaked devenv-internal T3/T4 vocabulary:\n%s", body)
+	}
 	for _, field := range []string{"decision:", "lenses:", "tier:", "matched_rules:", "rationale:", "escalate:", "omitted:"} {
 		if !strings.Contains(body, field) {
 			t.Errorf("review-router missing structured output field %q", field)

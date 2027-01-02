@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -90,5 +91,79 @@ func TestPlaybookMetaCoexistsWithMailboxMarker(t *testing.T) {
 	}
 	if stem, role, ok := ParsePlaybookMeta(system); !ok || stem != "explore" || role != "leaf" {
 		t.Fatalf("coexisting metadata = %q, %q, %v", stem, role, ok)
+	}
+}
+
+func TestRecordPlaybookVerifiedT0RoundTrip(t *testing.T) {
+	t.Parallel()
+	verified := Record{
+		SchemaVersion:    1,
+		ReplyID:          "reply-verified",
+		Profile:          "claude-worker",
+		Backend:          "claude",
+		Root:             "/tmp/repo",
+		WSKey:            "key-verified",
+		CreatedAt:        "2027-01-02T00:00:00Z",
+		Playbook:         "review-router",
+		Role:             "delegate",
+		PlaybookVerified: true,
+	}
+	raw, err := json.Marshal(verified)
+	if err != nil {
+		t.Fatalf("marshal verified: %v", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("unmarshal verified map: %v", err)
+	}
+	if string(fields["playbook_verified"]) != "true" {
+		t.Fatalf("playbook_verified JSON = %s, want true", fields["playbook_verified"])
+	}
+
+	// Simulate v0.57.1 Record codec rewrite: mutates a known field while preserving
+	// unknown top-level members verbatim in rec.unknown.
+	legacyKnown := map[string]bool{
+		"schema_version": true, "reply_id": true, "profile": true, "backend": true,
+		"root": true, "ws_session_key": true, "created_at": true, "playbook": true,
+		"role": true, "last_active_at": true,
+	}
+	unknown := map[string]json.RawMessage{}
+	for k, v := range fields {
+		if !legacyKnown[k] {
+			unknown[k] = v
+		}
+	}
+	fields["last_active_at"] = json.RawMessage(`"2027-01-02T01:00:00Z"`)
+	for k, v := range unknown {
+		fields[k] = v
+	}
+	rewritten, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatalf("marshal simulated v0.57.1 rewrite: %v", err)
+	}
+
+	var reopened Record
+	if err := json.Unmarshal(rewritten, &reopened); err != nil {
+		t.Fatalf("reopen after v0.57.1 rewrite: %v", err)
+	}
+	if !reopened.PlaybookVerified || reopened.Playbook != "review-router" {
+		t.Fatalf("reopened PlaybookVerified=%v Playbook=%q, want true/review-router", reopened.PlaybookVerified, reopened.Playbook)
+	}
+
+	// Legacy v0.57.1 record lacking playbook_verified decodes as false (fail closed)
+	// and omits playbook_verified on write (omitempty).
+	var legacy Record
+	if err := json.Unmarshal([]byte(`{"schema_version":1,"reply_id":"reply-old","profile":"claude-worker","backend":"claude","root":"/tmp/repo","ws_session_key":"key-old","created_at":"2026-12-30T00:00:00Z","playbook":"review-router","role":"delegate"}`), &legacy); err != nil {
+		t.Fatalf("unmarshal legacy: %v", err)
+	}
+	if legacy.PlaybookVerified {
+		t.Fatal("legacy record without playbook_verified decoded as true")
+	}
+	legacyOut, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatalf("marshal legacy: %v", err)
+	}
+	if strings.Contains(string(legacyOut), "playbook_verified") {
+		t.Fatalf("false PlaybookVerified was not omitted: %s", legacyOut)
 	}
 }

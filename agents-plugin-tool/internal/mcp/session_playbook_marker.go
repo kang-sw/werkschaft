@@ -39,3 +39,26 @@ func (s *Server) callerPlaybookStem(key string, rec wsagent.Record, recFound boo
 	stem, _ := s.sessions.subleadPlaybook(key)
 	return stem
 }
+
+// verifiedPlaybookStem returns the server-verified playbook stem for
+// privilege-gating checks (such as review.receipt verdict: "routed_skip").
+// Unlike callerPlaybookStem (which also reflects display-only
+// ParsePlaybookMeta metadata from raw agent.spawn prompts), it trusts only a
+// daemon agent record launched via server-side inline playbook rendering
+// (rec.PlaybookVerified) or, when no daemon agent record exists for key, a
+// server-minted playbook.render session key (sessions.playbookMarkerOf).
+func (s *Server) verifiedPlaybookStem(key string, rec wsagent.Record, recFound bool) string {
+	if recFound {
+		if rec.PlaybookVerified && rec.Playbook != "" {
+			return rec.Playbook
+		}
+		return ""
+	}
+	if s.sessions == nil {
+		return ""
+	}
+	if stem, ok := s.sessions.playbookMarkerOf(key); ok {
+		return stem
+	}
+	return ""
+}

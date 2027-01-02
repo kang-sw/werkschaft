@@ -438,6 +438,11 @@ func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner
 			reasons.selfImplementer = true
 			continue
 		}
+		// Skip redundant git subprocesses (ancestry and PureDocsBetween) once a
+		// valid receipt is already found that outranks this candidate.
+		if found && !reviewReceiptBetter(row, best, trimmedHead) {
+			continue
+		}
 		reviewedHead := strings.ToLower(row.ReviewedHead)
 		ancestor, cached := ancestorCache[reviewedHead]
 		if !cached {
@@ -461,10 +466,8 @@ func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner
 				continue
 			}
 		}
-		if !found || reviewReceiptBetter(row, best, trimmedHead) {
-			best = row
-			found = true
-		}
+		best = row
+		found = true
 	}
 	if found {
 		return &best, nil

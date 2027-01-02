@@ -131,6 +131,7 @@ func TestServeStdioSageStampSkipped(t *testing.T) {
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 9821, root, nil))
 
 	missingMeta := callToolWithKey(t, server, 9822, key, "tickets.sage_stamp", map[string]any{

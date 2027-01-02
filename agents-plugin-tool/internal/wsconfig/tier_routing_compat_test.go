@@ -246,7 +246,7 @@ func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
 		} else if role == fileEditorTierRole {
 			parent = "implement:*"
 		} else if role == "review-router" {
-			parent = "review:*"
+			parent = "triage:*"
 		}
 		roles := []TierRole{{Name: role, Parent: parent, Size: "small"}}
 		for shape, bundle := range legacyBundleShapes {

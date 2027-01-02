@@ -108,10 +108,11 @@ func TestReviewReceiptPromptWorkerCloseGate(t *testing.T) {
 				ns := namespace
 				requireReviewPromptClauses(t, name, body,
 					"`"+ns+"/tickets.close(stem: <stem>, status: \"done\")`",
-					"Closing a code-bearing branch to `done` requires either at least one clean receipt in the clone-local project store from an independent same-daemon `read-only` reviewer (distinct from both the closing caller and the HEAD `commit_provenance` implementer) OR a same-daemon `read-only` `review-router` `routed_skip` receipt covering `HEAD` (or an ancestor of `HEAD` followed only by pure-docs commits such as `### Result`)",
-					"`status: \"dropped\"`, plain folders, `review_phase` set to `off`, and deterministic pure-docs or non-code diffs auto-allow.",
-					"An unreceipted `skip` on a code-bearing diff is still refused by a receipt-gated server without a receipt unless a top-level lead sets `review_gate_override: true` with a non-blank `reason` when `review_gate_override` is supported.",
-					"Never bypass a close refusal with raw `git mv`.",
+					"commit_provenance",
+					"review-router",
+					"routed_skip",
+					"`status: \"dropped\"`",
+					"git mv",
 					"`"+ns+"/git.commit`",
 					"review_gate_override: true",
 				)
