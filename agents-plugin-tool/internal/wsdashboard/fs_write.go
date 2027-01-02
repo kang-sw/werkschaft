@@ -416,6 +416,7 @@ func copyFile(ctx context.Context, deny *denySet, from, to string, planned fs.Fi
 		return err
 	}
 	defer in.Close()
+	// resource-close:allow fillFile takes ownership and closes out before Chtimes/Remove
 	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm(info.Mode()))
 	if err != nil {
 		return err
