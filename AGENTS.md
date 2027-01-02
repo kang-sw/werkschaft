@@ -194,7 +194,7 @@ backlog, `ready/` = implementation-ready.
 
 ## Project Orientation
 
-- **Repo identity.** Sole package `agents-plugin-wsflow/` (`wsflow@0.57.2`):
+- **Repo identity.** Sole package `agents-plugin-wsflow/` (`wsflow@0.57.3`):
   conservative defaults, agentless standalone; hosted Werkschaft enables
   agent/exec. Native MCP/tooling source: `agents-plugin-tool/`. Retired
   Claude material: `ai-docs/ref/claude-home-legacy.md`, git history.
