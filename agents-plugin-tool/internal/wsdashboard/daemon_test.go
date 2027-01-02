@@ -27,6 +27,48 @@ func testClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second, Transport: localhostTestHTTPTransport()}
 }
 
+var (
+	testDaemonsMu    sync.Mutex
+	testDaemonsByDir = map[string][]*Daemon{}
+)
+
+func registerTestDaemon(t *testing.T, dir string, d *Daemon) {
+	t.Helper()
+	if d == nil {
+		return
+	}
+	testDaemonsMu.Lock()
+	testDaemonsByDir[dir] = append(testDaemonsByDir[dir], d)
+	testDaemonsMu.Unlock()
+	t.Cleanup(func() {
+		d.Close()
+		waitDone(t, d)
+		testDaemonsMu.Lock()
+		defer testDaemonsMu.Unlock()
+		list := testDaemonsByDir[dir]
+		for i, item := range list {
+			if item == d {
+				list = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		if len(list) == 0 {
+			delete(testDaemonsByDir, dir)
+		} else {
+			testDaemonsByDir[dir] = list
+		}
+	})
+}
+
+func closeRegisteredTestDaemons(dir string) {
+	testDaemonsMu.Lock()
+	list := append([]*Daemon(nil), testDaemonsByDir[dir]...)
+	testDaemonsMu.Unlock()
+	for _, d := range list {
+		d.Close()
+	}
+}
+
 func startTestDaemon(t *testing.T, dir, version string) *Daemon {
 	t.Helper()
 	if testing.Short() {
@@ -36,7 +78,7 @@ func startTestDaemon(t *testing.T, dir, version string) *Daemon {
 	if err != nil {
 		t.Fatalf("StartDaemon(%s): %v", version, err)
 	}
-	t.Cleanup(d.Close)
+	registerTestDaemon(t, dir, d)
 	return d
 }
 
@@ -286,36 +328,61 @@ type inProcessSpawner struct {
 	versions []string // version per call; the last repeats
 	lockWait time.Duration
 
-	mu      sync.Mutex
-	calls   [][]string
-	daemons []*Daemon
-	errs    []error
+	cleanupOnce sync.Once
+	wg          sync.WaitGroup
+
+	mu       sync.Mutex
+	calls    [][]string
+	daemons  []*Daemon
+	errs     []error
+	inFlight int
+	closed   bool
 }
 
 func (s *inProcessSpawner) spawn(args []string) error {
+	s.cleanupOnce.Do(func() {
+		if s.t != nil {
+			s.t.Cleanup(s.closeAll)
+		}
+	})
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return errors.New("spawner closed")
+	}
 	n := len(s.calls)
 	s.calls = append(s.calls, append([]string(nil), args...))
-	s.mu.Unlock()
 	port, lan, buildTime, intent, belowFloor, ok := parseSpawnArgs(args)
 	if !ok {
-		s.t.Errorf("spawn args = %v", args)
+		s.mu.Unlock()
+		if s.t != nil {
+			s.t.Errorf("spawn args = %v", args)
+		}
 		return errors.New("bad args")
 	}
+	s.inFlight++
+	s.wg.Add(1)
+	s.mu.Unlock()
 	version := s.versions[min(n, len(s.versions)-1)]
 	wait := s.lockWait
 	if wait == 0 {
 		wait = 2 * time.Second
 	}
 	go func() {
+		defer s.wg.Done()
 		d, err := StartDaemon(DaemonOptions{Dir: s.dir, Port: port, Version: version, StartIntent: intent, BelowFloor: belowFloor, LockWait: wait, LAN: lan, BuildTime: buildTime, bindHost: "127.0.0.1"})
 		s.mu.Lock()
-		defer s.mu.Unlock()
+		s.inFlight--
 		if err != nil {
 			s.errs = append(s.errs, err)
-			return
+		} else {
+			s.daemons = append(s.daemons, d)
 		}
-		s.daemons = append(s.daemons, d)
+		closing := s.closed
+		s.mu.Unlock()
+		if d != nil && closing {
+			d.Close()
+		}
 	}()
 	return nil
 }
@@ -363,9 +430,29 @@ func parseSpawnArgs(args []string) (port int, lan bool, buildTime int64, intent 
 
 func (s *inProcessSpawner) closeAll() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, d := range s.daemons {
+	s.closed = true
+	inFlight := s.inFlight
+	daemons := append([]*Daemon(nil), s.daemons...)
+	s.mu.Unlock()
+	for _, d := range daemons {
 		d.Close()
+	}
+	if inFlight > 0 {
+		closeRegisteredTestDaemons(s.dir)
+	}
+	s.wg.Wait()
+	s.mu.Lock()
+	daemons = append([]*Daemon(nil), s.daemons...)
+	s.mu.Unlock()
+	for _, d := range daemons {
+		d.Close()
+	}
+	for _, d := range daemons {
+		if s.t != nil {
+			waitDone(s.t, d)
+		} else {
+			<-d.Done()
+		}
 	}
 }
 
@@ -402,6 +489,86 @@ func positiveEnsureOpts(dir, version string, sp *inProcessSpawner) (EnsureOption
 
 func ensureFailureDetails(sp *inProcessSpawner, logBuf *bytes.Buffer) string {
 	return fmt.Sprintf("spawn_errs=%v log=%q", sp.spawnErrs(), strings.TrimSpace(logBuf.String()))
+}
+
+func TestInProcessSpawnerCloseAllJoinsAndUnblocksPredecessor(t *testing.T) {
+	t.Run("joins in-flight spawn and closes successor", func(t *testing.T) {
+		dir := t.TempDir()
+		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
+		if err := sp.spawn(ensureDaemonArgs(0, false, 0, StartIntentAbsence, false)); err != nil {
+			t.Fatalf("spawn: %v", err)
+		}
+		sp.closeAll()
+		sp.mu.Lock()
+		closed := sp.closed
+		inFlight := sp.inFlight
+		daemons := append([]*Daemon(nil), sp.daemons...)
+		errs := append([]error(nil), sp.errs...)
+		sp.mu.Unlock()
+		if !closed || inFlight != 0 || len(errs) != 0 || len(daemons) != 1 {
+			t.Fatalf("after closeAll: closed=%v inFlight=%d daemons=%d errs=%v", closed, inFlight, len(daemons), errs)
+		}
+		for _, d := range daemons {
+			select {
+			case <-d.Done():
+			default:
+				t.Fatal("successor daemon Done() not closed after closeAll")
+			}
+		}
+		if err := sp.spawn(ensureDaemonArgs(0, false, 0, StartIntentAbsence, false)); err == nil {
+			t.Fatal("spawn after closeAll succeeded, want error")
+		}
+		lock := flock.New(filepath.Join(dir, lockFileName))
+		ok, err := lock.TryLock()
+		if err != nil || !ok {
+			t.Fatalf("dashboard lock still held after closeAll: ok=%v err=%v", ok, err)
+		}
+		_ = lock.Unlock()
+	})
+
+	var capturedDir string
+	t.Run("unblocks registered predecessor before t.Cleanup", func(t *testing.T) {
+		dir := t.TempDir()
+		capturedDir = dir
+		old := startTestDaemon(t, dir, "0.48.0")
+		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}, lockWait: time.Until(wstestutil.WaitDeadline(t))}
+		if err := sp.spawn(ensureDaemonArgs(0, false, 0, StartIntentReplace, false)); err != nil {
+			t.Fatalf("spawn: %v", err)
+		}
+		sp.closeAll()
+		select {
+		case <-old.Done():
+		default:
+			t.Fatal("registered predecessor was not closed by closeAll")
+		}
+		sp.mu.Lock()
+		inFlight := sp.inFlight
+		daemons := append([]*Daemon(nil), sp.daemons...)
+		errs := append([]error(nil), sp.errs...)
+		sp.mu.Unlock()
+		if inFlight != 0 || len(errs) != 0 {
+			t.Fatalf("after closeAll: inFlight=%d daemons=%d errs=%v", inFlight, len(daemons), errs)
+		}
+		for _, d := range daemons {
+			select {
+			case <-d.Done():
+			default:
+				t.Fatal("successor daemon Done() not closed after closeAll")
+			}
+		}
+		lock := flock.New(filepath.Join(dir, lockFileName))
+		ok, err := lock.TryLock()
+		if err != nil || !ok {
+			t.Fatalf("dashboard lock still held after closeAll: ok=%v err=%v", ok, err)
+		}
+		_ = lock.Unlock()
+	})
+	testDaemonsMu.Lock()
+	remaining := len(testDaemonsByDir[capturedDir])
+	testDaemonsMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("registered daemons remaining after cleanup = %d, want 0", remaining)
+	}
 }
 
 func TestEnsureStartsADaemonWithTheConfiguredPort(t *testing.T) {
@@ -521,7 +688,7 @@ func TestEnsureHandoffAppliesAChangedLANMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(old.Close)
+		registerTestDaemon(t, dir, old)
 		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 		opts, logBuf := positiveEnsureOpts(dir, "0.48.0", sp)
 		opts.LAN = lan
@@ -577,7 +744,7 @@ func startBuiltDaemon(t *testing.T, dir, version string, buildTime int64, conten
 	if err != nil {
 		t.Fatalf("StartDaemon(%s): %v", version, err)
 	}
-	t.Cleanup(d.Close)
+	registerTestDaemon(t, dir, d)
 	return d
 }
 
