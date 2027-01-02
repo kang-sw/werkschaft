@@ -1576,9 +1576,17 @@ test('residency overshoot stays bounded within one settle slice and next slice s
   await flush();
   assert.equal(sliceHydrates.length, 0, 'hydration waits for settle slices');
 
-  // Slice 1 hydrates 2 topics (t2, t3), crossing ceiling 10 -> post-slice pass updates ledger to 16.
+  // Slice 1 hydrates 2 topics (t2, t3), exhausting the 6 ms slice budget so
+  // their post-hydration (and ledger refresh) defers to slice 2.
   w.runFrame();
   assert.deepEqual(sliceHydrates, ['t2', 't3'], 'first slice hydrates one 2-topic slice');
+  assert.equal(c.stubSt().post.length, 2, 'post-hydration defers when mount spends STUB_SLICE_MS');
+  assert.equal(c.wsResidencyLedger.canAutoExpand('board'), true, 'gate updates only after deferred post runs');
+
+  // Slice 2 drains deferred post-hydration BEFORE mounting more topics,
+  // updating the ledger to 16 (> 10) and blocking t4..t9.
+  w.runFrame();
+  assert.equal(c.stubSt().post.length, 0, 'slice 2 drains deferred post-hydration');
   assert.equal(c.wsResidencyLedger.canAutoExpand('board'), false, 'next slice sees updated counts and closed gate');
 
   // Drain remaining slices; gate must block auto-expansion of t4..t9.
@@ -1716,4 +1724,228 @@ test('same-hash stub canonical replacement intentionally updates both lazy input
     assert.equal(input.topics[key].hasAttribute('data-wb-stub'),false);
     assert.notEqual(input.topics[key],filled);
   }
+});
+
+test('idle-fill hash_mismatch does not poison boardStubWant and avoids refetch storms', async () => {
+  const w = world(names, 8, { server: { t9: 'v2' } });
+  const c = w.ctx, sec9 = w.nodes[9];
+  w.runTimers();
+  await flush();
+  assert.equal(stub(w.nodes[8]), false, 'matching sibling fills');
+  assert.equal(stub(sec9), true, 'mismatched background stub remains a stub');
+  assert.equal(c.stubSt().unavailable.has('t9'), false, 'bg hash_mismatch must not poison st.unavailable');
+  assert.equal(c.stubSt().bgMismatch.get('t9'), 'v1', 'bg hash_mismatch tracks skipped hash separately');
+  assert.equal(w.calls.timers.length, 0, 'background mismatch schedules no retry timer');
+  assert.equal(w.calls.fetches.length, 1);
+  // Subsequent automatic loads must NOT refetch the mismatched hash (no storm).
+  assert.equal(await c.boardStubLoadAll(), 0);
+  await flush();
+  assert.equal(w.calls.fetches.length, 1, 'automatic batch skips matching bgMismatch hash');
+  assert.equal(w.calls.timers.length, 0);
+  // Scrolling near / wanting t9 clears bgMismatch and performs a real fresh fetch instead of failing closed.
+  w.server.t9 = 'v1';
+  w.ctx.virtualIsNearNode = s => s === sec9;
+  c.boardStubWant(sec9);
+  assert.equal(c.stubSt().bgMismatch.has('t9'), false, 'boardStubWant clears bgMismatch');
+  assertFailed(sec9, false);
+  await flush();
+  assert.equal(w.calls.fetches.length, 2, 'wanted stub fetches fresh');
+  assert.equal(stub(sec9) || collapsed(sec9), false, 'fresh fetch hydrates t9');
+  assert.ok(sec9.querySelector('.tdoc'));
+  // Stream reopen clears bgMismatch for non-wanted stubs and reschedules.
+  const w2 = world(names, 9, { server: { t9: 'v2' } });
+  w2.runTimers();
+  await flush();
+  assert.equal(w2.ctx.stubSt().bgMismatch.get('t9'), 'v1');
+  assert.equal(w2.calls.timers.length, 0);
+  w2.ctx.boardStubStreamOpen();
+  assert.equal(w2.ctx.stubSt().bgMismatch.size, 0, 'stream reopen clears bgMismatch');
+  assert.equal(w2.calls.timers.length, 1, 'stream reopen schedules retry');
+});
+
+test('wanted stub wakes immediately over in-flight background batch, error backoff, and idle timer', async () => {
+  // (1) Wanted stub arrives while background STUB_BATCH=12 fetch is in flight and succeeds.
+  const w1 = world(many(20), 0, { raf: true });
+  const c1 = w1.ctx, pending1 = [];
+  let idleCalls1 = 0;
+  c1.requestIdleCallback = fn => { idleCalls1++; return 1; };
+  c1.fetch = url => {
+    w1.calls.fetches.push(url);
+    return new Promise(resolve => pending1.push({ url, resolve }));
+  };
+  c1.boardStubLoadAll();
+  assert.equal(pending1.length, 1);
+  assert.equal(new URL(pending1[0].url, 'http://x').searchParams.getAll('name').length, 12);
+  c1.boardStubWant(w1.nodes[18]);
+  assert.equal(c1.stubSt().wantDirty, true);
+  assert.equal(pending1.length, 1, 'stays single-flight while batch 1 is active');
+  const firstNames = new URL(pending1[0].url, 'http://x').searchParams.getAll('name');
+  pending1[0].resolve({
+    ok: true, status: 200,
+    json: () => Promise.resolve({ topics: firstNames.map(n => ({ name: n, hash: 'v1', html: `<section data-topic="${n}" data-th="v1"></section>` })) }),
+  });
+  await flush();
+  assert.equal(pending1.length, 2, 'wanted stub immediately starts next fetch bypassing idle callback');
+  assert.equal(idleCalls1, 0, 'requestIdleCallback bypassed for wanted stub');
+  assert.equal(new URL(pending1[1].url, 'http://x').searchParams.getAll('name')[0], 't18');
+
+  // (2) Wanted stub arrives while background fetch is in flight and fails (503) -> bypasses STUB_RETRY_MS backoff.
+  const w2 = world(many(20), 0, { raf: true });
+  const c2 = w2.ctx, pending2 = [];
+  c2.fetch = url => {
+    w2.calls.fetches.push(url);
+    return new Promise((resolve, reject) => pending2.push({ url, resolve, reject }));
+  };
+  w2.runTimers();
+  assert.equal(pending2.length, 1);
+  c2.boardStubWant(w2.nodes[19]);
+  assert.equal(c2.stubSt().wantDirty, true);
+  pending2[0].resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
+  await flush();
+  assert.equal(c2.stubSt().fails, 1);
+  assert.equal(pending2.length, 2, 'new wanted stub bypasses 2000ms background retry backoff');
+  assert.equal(new URL(pending2[1].url, 'http://x').searchParams.getAll('name')[0], 't19');
+  assert.equal(w2.calls.timers.length, 0, 'no redundant backoff timer scheduled on immediate wanted wakeup');
+  // A failure on the request that already included t19 backs off instead of tight-looping.
+  pending2[1].resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
+  await flush();
+  assert.equal(c2.stubSt().fails, 2);
+  assert.equal(pending2.length, 2, 'already-requested failed wanted stub does not tight-loop');
+  assert.deepEqual(w2.calls.timers.map(t => t.ms), [4000]);
+
+  // (3) Wanted stub arrives while !st.load and idle/backoff timer is pending -> cancels timer and fetches immediately.
+  const w3 = world(names, 6, { failures: 1 });
+  w3.runTimers();
+  await flush();
+  assert.equal(w3.calls.fetches.length, 1);
+  assert.equal(w3.ctx.stubSt().idle, true);
+  assert.deepEqual(w3.calls.timers.map(t => t.ms), [2000]);
+  w3.ctx.boardStubWant(w3.nodes[9]);
+  assert.equal(w3.calls.fetches.length, 2, 'boardStubWant cancels pending backoff timer and fetches immediately');
+  assert.equal(w3.ctx.stubSt().idle, false);
+  w3.runTimers(); // stale backoff timer must be a no-op
+  await flush();
+  assert.equal(w3.calls.fetches.length, 2, 'cancelled backoff timer does not double-fire');
+  assert.equal(stub(w3.nodes[9]), false);
+
+  // (4) More than 12 wanted stubs immediately fetch the second batch without requestIdleCallback.
+  const w4 = world(many(15), 0, { raf: true });
+  let idleCalls4 = 0;
+  w4.ctx.requestIdleCallback = () => { idleCalls4++; return 1; };
+  for (const n of w4.nodes) w4.ctx.stubSt().want.add(w4.ctx.topicKey(n));
+  w4.ctx.boardStubLoadAll();
+  await flush();
+  assert.equal(w4.calls.fetches.length, 2, 'remaining wanted stubs fetch immediately across batches');
+  assert.equal(idleCalls4, 0, 'no idle wait between wanted batches');
+});
+
+test('STUB_SLICE_MS pacing defers virtualHydratePost overflow to next rAF slice', async () => {
+  const w = world(many(6), 2, { raf: true, ledger: true });
+  const c = w.ctx, postEvents = [];
+  let refreshes = 0;
+  c.virtualIsNearNode = () => true;
+  c.bandBoard = sec => { postEvents.push('post:' + c.topicKey(sec)); w.clock.t += 4; };
+  c.wbRail = { refresh() { refreshes++; postEvents.push('refresh'); } };
+  w.runTimers();
+  await flush();
+  // Slice 1 (start=0, budgetEnd=6): mounts t2..t5 (0 ms), then post processes t2 (4 ms) + t3 (4 ms -> 8 ms >= 6 ms).
+  // Remaining t4, t5 must defer to st.post with virtualPostPending intact.
+  w.runFrame();
+  assert.deepEqual(postEvents, ['post:t2', 'post:t3', 'refresh'], 'first slice stops virtualHydratePost at STUB_SLICE_MS');
+  assert.equal(c.stubSt().post.length, 2, 't4 and t5 deferred to st.post');
+  assert.equal(refreshes, 1);
+  assert.equal(w.calls.frames.length, 1, 'next rAF scheduled for st.post overflow');
+  // Slice 2 (start=8, budgetEnd=14): drains t4 (4 ms) + t5 (4 ms -> 16 ms).
+  w.runFrame();
+  assert.deepEqual(postEvents, ['post:t2', 'post:t3', 'refresh', 'post:t4', 'post:t5', 'refresh']);
+  assert.equal(c.stubSt().post.length, 0);
+  assert.equal(refreshes, 2);
+  assert.equal(w.calls.frames.length, 0);
+  // Budget already exhausted during mount defers ALL post items and skips wbRail.refresh.
+  const w2 = world(many(4), 2, { raf: true, ledger: true });
+  const c2 = w2.ctx;
+  let r2 = 0;
+  c2.virtualIsNearNode = () => true;
+  const origHyd = c2.virtualHydrate;
+  c2.virtualHydrate = (sec, opts) => { w2.clock.t += 4; return origHyd(sec, opts); };
+  c2.wbRail = { refresh() { r2++; } };
+  w2.runTimers();
+  await flush();
+  w2.runFrame();
+  assert.equal(c2.stubSt().post.length, 2, 'exhausted mount budget defers all post items');
+  assert.equal(r2, 0, 'wbRail.refresh skipped when 0 sections processed');
+  w2.runFrame();
+  assert.equal(c2.stubSt().post.length, 0, 'next frame drains deferred post items');
+  assert.equal(r2, 1, 'wbRail.refresh runs once overflow drains');
+});
+
+test('stubMiss ring is bounded CAP=64 privacy-safe and emits at most one summary console.warn', async () => {
+  // Reading availability before session start must never initialize stubState.
+  const idleW = world(names, 10);
+  const pre = idleW.ctx.WsBoardStubAvailability([idleW.nodes[9]]);
+  assert.equal(idleW.ctx.stubState, undefined, 'probe must not start a session');
+  assert.deepEqual(JSON.parse(JSON.stringify(pre)), { unavailable: 0, flags: [false], stubMiss: { cap: 64, total: 0, dropped: 0, entries: [] } });
+
+  // Use 32-char hex slug/hash to prove #598 privacy invariant holds everywhere.
+  const hexSlug = 'deadbeef0123456789abcdef01234567';
+  const hexHash = 'cafebabe89abcdef0123456789abcdef';
+  const warns = [];
+  const w = world([hexSlug], 0, { server: { [hexSlug]: hexHash } });
+  w.nodes[0].setAttribute('data-th', '11111111111111111111111111111111');
+  w.ctx.console = { warn: msg => warns.push(String(msg)) };
+
+  // Background hash_mismatch records cleanly with zero warnings.
+  w.runTimers();
+  await flush();
+  assert.equal(warns.length, 0, 'transient/bg mismatch emits no console.warn');
+  const snap1 = w.ctx.WsBoardStubAvailability([w.nodes[0]]);
+  assert.equal(snap1.stubMiss.total, 1);
+  assert.equal(snap1.stubMiss.entries[0].reason, 'hash_mismatch');
+  assert.equal(snap1.stubMiss.entries[0].httpStatus, 200);
+  assert.equal(snap1.stubMiss.entries[0].hashMatched, false);
+  assert.equal(snap1.stubMiss.entries[0].failed, false);
+  assert.deepEqual(Object.keys(snap1.stubMiss.entries[0]).sort(), ['failed', 'hashMatched', 'httpStatus', 'reason', 'retryCount', 't']);
+
+  // Transport failures: retries 1..3 emit 0 warns; 4th trips breaker with exactly 1 warn.
+  w.ctx.fetch = url => {
+    w.calls.fetches.push(url);
+    return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
+  };
+  w.ctx.boardStubWant(w.nodes[0]);
+  await flush();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(warns.length, 0, `transport retry ${i + 1} emits no console.warn`);
+    w.runTimers();
+    await flush();
+  }
+  assert.equal(warns.length, 1, 'circuit-breaker trip emits exactly one summary console.warn');
+  // Calling boardStubWant again on the already-failed stub emits no extra warn.
+  w.ctx.boardStubWant(w.nodes[0]);
+  assert.equal(warns.length, 1, 'already-failed stub does not repeat console.warn');
+
+  // Reconnect preserves ring evidence (does not wipe diagnostics).
+  w.ctx.boardStubStreamOpen();
+  const afterOpen = w.ctx.WsBoardStubAvailability([w.nodes[0]]);
+  assert.ok(afterOpen.stubMiss.total >= 6, 'stream reopen retains miss ring diagnostics');
+  assert.ok(afterOpen.stubMiss.entries.some(e => e.reason === 'http_error' && e.httpStatus === 503));
+  assert.ok(afterOpen.stubMiss.entries.some(e => e.reason === 'circuit_breaker' && e.failed === true));
+
+  // Verify circular O(1) CAP=64 bound and #598 privacy across all entries and warnings.
+  for (let i = 0; i < 70; i++) {
+    w.ctx.stubMissRecord(w.ctx.stubSt(), i % 2 ? 'omitted' : 'network_error', 0, false, i, false);
+  }
+  const capped = w.ctx.WsBoardStubAvailability([w.nodes[0]]).stubMiss;
+  assert.equal(capped.cap, 64);
+  assert.equal(capped.entries.length, 64);
+  assert.equal(capped.total, afterOpen.stubMiss.total + 70);
+  assert.equal(capped.dropped, capped.total - 64);
+  const serialized = JSON.stringify({ capped, warns });
+  assert.equal(serialized.includes(hexSlug), false, 'no raw topic slug leaked');
+  assert.equal(serialized.includes(hexHash), false, 'no raw server hash leaked');
+  assert.equal(/[0-9a-f]{32,}/i.test(serialized), false, 'no >=32-char hex string leaked');
+
+  // Session reset clears the ring cleanly.
+  w.ctx.stubSessionReset();
+  const afterReset = w.ctx.WsBoardStubAvailability([w.nodes[0]]).stubMiss;
+  assert.deepEqual(JSON.parse(JSON.stringify(afterReset)), { cap: 64, total: 0, dropped: 0, entries: [] });
 });

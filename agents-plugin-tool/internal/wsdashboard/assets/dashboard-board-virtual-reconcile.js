@@ -59,9 +59,16 @@
   });
   function virtualHydratePost(secs, o) {
     var list = Array.isArray(secs) ? secs : (secs ? [secs] : []);
-    if (!list.length) return;
+    if (!list.length) return 0;
     var immAll = !!(o && o.immediate), immSet = o && o.immediateSet;
     var deferred = !!(o && o.deferred);
+    var hasBudget = !!(o && typeof o.budgetEnd === "number");
+    var overflow = o && Array.isArray(o.overflow) ? o.overflow : null;
+    var forceFirst = !!(o && o.forceFirst);
+    var nowFn = typeof stubNow === "function" ? stubNow : function () {
+      return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+    };
+    var processed = 0;
     var queueRich = function (s, k) {
       var run = function () {
         if (s && s.isConnected === false) return;
@@ -72,6 +79,10 @@
       else run();
     };
     for (var i = 0; i < list.length; i++) {
+      if (hasBudget && (processed > 0 || !forceFirst) && nowFn() >= o.budgetEnd) {
+        if (overflow) for (var j = i; j < list.length; j++) overflow.push(list[j]);
+        break;
+      }
       var s = list[i];
       virtualPostPending.delete(s);
       if (!s || (deferred && s.isConnected === false)) continue;
@@ -83,8 +94,10 @@
       if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(s);
       virtualRefreshTopic(s);
       queueRich(s, k);
+      processed++;
     }
-    if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+    if (processed && window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+    return processed;
   }
   function virtualHydrate(s, o) {
     if (typeof s === "string") s = virtualFindTopic(s);
