@@ -1,14 +1,16 @@
-// args: three.html four.html resize.html mockup.html [shots]. Fold Bar B and
-// the compact reply card (history_fold_bar_browser_test.go): window accounting
-// at the visible height (also across resizes), keyboard toggles with
-// aria-expanded, expand/collapse all, the system toggle, jump reveal, swap
-// restore, the live-tail run, the reply insets and inline clocks, plus
+// args: three.html four.html resize.html mockup.html liveUrl [shots]. Fold Bar B
+// and the compact reply card (history_fold_bar_browser_test.go): window
+// accounting at the visible height (also across resizes), keyboard toggles
+// with aria-expanded, expand/collapse all, the system toggle, jump reveal,
+// swap restore, the coalesced contiguous tail run, B1 1-event system-only
+// inline summaries, live A1 coalescing through board-json.mjs and
+// window.wbHistory.labelFold, the reply insets and inline clocks, plus
 // measurements of each toggle and load.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [three, four, resize, mockup, shots] = process.argv.slice(2);
+const [three, four, resize, mockup, liveUrl, shots] = process.argv.slice(2);
 const T = '.topic[data-topic="t"]';
 const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
@@ -47,12 +49,12 @@ async function measure(b, p, act) {
   return { mutations, forcedLayouts: forced(trace), requests: reqs.length };
 }
 
-// Tags the live folds (A, B, C and the live tail's run L) and returns the
+// Tags the live folds (A, B and the coalesced tail fold C) and returns the
 // topic's shape.
 const shape = p => p.evaluate(sel => {
   const t = document.querySelector(sel), live = t.querySelector('.history-live');
   const folds = [...live.querySelectorAll('details.wb-lfold')];
-  folds.forEach((f, i) => f.setAttribute('data-tf', 'ABCL'[i + 4 - folds.length] || 'X'));
+  folds.forEach((f, i) => f.setAttribute('data-tf', 'ABC'[i + 3 - folds.length] || 'X'));
   const fall = t.querySelector('.wb-fall');
   return {
     folds: folds.map(f => ({ tf: f.getAttribute('data-tf'), open: f.open, aria: f.querySelector('summary').getAttribute('aria-expanded'), n: f.querySelectorAll('.wb-entry').length,
@@ -69,10 +71,11 @@ const ready = p => p.waitForFunction(() => {
   return h?._wbHistoryBound && !h._wbHistoryFilling && !h._wbHistoryPending.length;
 });
 
-async function open(b, file, scheme, tall = false) {
+async function open(b, target, scheme, tall = false, trackConsole = false) {
   const p = await b.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
   p.__errors = [];
   p.on('pageerror', e => p.__errors.push(e.message));
+  if (trackConsole) p.on('console', m => { if (m.type() === 'error') p.__errors.push('console: ' + m.text()); });
   await p.addInitScript(() => {
     const raf = window.requestAnimationFrame.bind(window);
     window.__raf = 0;
@@ -85,7 +88,7 @@ async function open(b, file, scheme, tall = false) {
     sheet.replaceSync('.timeline-row:has(.wb-fsys) { min-height: 1000px }');
     document.adoptedStyleSheets = [sheet];
   });
-  await p.goto(pathToFileURL(file).href);
+  await p.goto(/^https?:\/\//.test(target) ? target : pathToFileURL(target).href);
   await p.evaluate(value => document.documentElement.setAttribute('data-theme', value), scheme);
   await ready(p);
   return p;
@@ -130,13 +133,12 @@ async function rails(p) {
       // A and B hold over 100 entries, but the entire closed history fits.
       const s = await shape(p);
       assert.deepEqual(s.folds.map(f => [f.tf, f.open, f.aria, f.n, f.sys]),
-        [['A', false, 'false', 42, true], ['B', false, 'false', 61, true], ['C', false, 'false', 5, false], ['L', false, 'false', 1, false]],
+        [['A', false, 'false', 42, true], ['B', false, 'false', 61, true], ['C', false, 'false', 6, false]],
         scheme + ' live folds ' + JSON.stringify(s));
       assert.equal(s.gapRows, 0);
       assert.deepEqual(s.shown, [], scheme + ': no log shows outside a fold');
-      const [, , c, tail] = s.folds;
-      assert(/^5 events · /.test(c.lbl) && c.pv.startsWith('log 105: '), scheme + ' fold C bar ' + JSON.stringify(c));
-      assert(/^1 events · /.test(tail.lbl) && tail.pv.startsWith('log 106: '), scheme + ' live tail bar ' + JSON.stringify(tail));
+      const [, , c] = s.folds;
+      assert(/^6 events · /.test(c.lbl) && c.pv.startsWith('log 106: '), scheme + ' fold C bar ' + JSON.stringify(c));
       assert.deepEqual(s.fall, { text: 'Expand all', aria: 'false', shown: true }, scheme + ' expand-all control');
       res.window = await p.evaluate(sel => [...document.querySelectorAll(sel + ' .history-live > .timeline-row')]
         .reduce((sum, r) => sum + r.getBoundingClientRect().height, 0), T);
@@ -171,10 +173,10 @@ async function rails(p) {
       res.expandAll = await measure(b, p, () => p.click(T + ' .wb-fall'));
       const all = () => p.evaluate(sel => ({ open: [...document.querySelectorAll(sel + ' .history-live details.wb-lfold')].map(f => f.open && f.querySelector('summary').getAttribute('aria-expanded') === 'true'),
         text: document.querySelector(sel + ' .wb-fall').textContent, aria: document.querySelector(sel + ' .wb-fall').getAttribute('aria-expanded') }), T);
-      assert.deepEqual(await all(), { open: [true, true, true, true], text: 'Collapse all', aria: 'true' }, scheme + ': expand all');
+      assert.deepEqual(await all(), { open: [true, true, true], text: 'Collapse all', aria: 'true' }, scheme + ': expand all');
       if (shots) await p.locator(T + ' details[data-tf="C"]').screenshot({ path: path.join(shots, `fold-open-${scheme}.png`) });
       await p.click(T + ' .wb-fall');
-      assert.deepEqual(await all(), { open: [false, false, false, false], text: 'Expand all', aria: 'false' }, scheme + ': collapse all');
+      assert.deepEqual(await all(), { open: [false, false, false], text: 'Expand all', aria: 'false' }, scheme + ': collapse all');
       // Prose aligns with the icon centre. The clock leads the quote or plain text.
       const rl = res.rails = await rails(p);
       assert.equal(rl.pad, '12px', scheme + ' card padding');
@@ -217,7 +219,7 @@ async function rails(p) {
       await settle(p);
       await shape(p);
       const back = await p.evaluate(() => [...document.querySelectorAll('details[data-tf]')].map(f => [f.getAttribute('data-tf'), f.open, f.querySelector('summary').getAttribute('aria-expanded'), f.classList.contains('wb-show-sys')]));
-      assert.deepEqual(back, [['A', false, 'false', false], ['B', true, 'true', true], ['C', true, 'true', false], ['L', false, 'false', false]], scheme + ' restore ' + JSON.stringify(back));
+      assert.deepEqual(back, [['A', false, 'false', false], ['B', true, 'true', true], ['C', true, 'true', false]], scheme + ' restore ' + JSON.stringify(back));
       await p.close();
       // A jump into a folded log, then into a folded system event.
       for (const [what, find] of [['log', e => e.matches('.agent') && /log 5:/.test(e.textContent)], ['system', e => e.matches('.system')]]) {
@@ -240,11 +242,199 @@ async function rails(p) {
         assert.deepEqual(at, { live: true, visible: true, open: true, aria: 'true' }, `${scheme} ${what} jump reveals ${id}`);
         await p.close();
       }
-      // A further log becomes the live tail's run; the prior tail joins C.
+      // A further log coalesces into fold C with zero trailing 1-event split fold.
       p = await open(b, four, scheme);
       const s4 = await shape(p);
       assert.deepEqual(s4.shown, [], scheme + ': a further log folds too');
-      assert.deepEqual(s4.folds.slice(-2).map(f => [f.n, f.pv.slice(0, 9)]), [[6, 'log 106: '], [1, 'log 107: ']], scheme + ' log 106 moved into fold C ' + JSON.stringify(s4.folds));
+      assert.deepEqual(s4.folds.map(f => [f.tf, f.n, f.sys]), [['A', 42, true], ['B', 61, true], ['C', 7, false]], scheme + ' log 107 coalesced into fold C ' + JSON.stringify(s4.folds));
+      assert(/^7 events · /.test(s4.folds[2].lbl) && s4.folds[2].pv.startsWith('log 107: '), scheme + ' fold C bar after log 107 ' + JSON.stringify(s4.folds[2]));
+      await p.close();
+      // B1 single-event system-only inline summary between replies + live A1
+      // coalescing through real board-json.mjs and window.wbHistory.labelFold.
+      p = await open(b, liveUrl, scheme, false, true);
+      const b1Initial = await p.evaluate(sel => {
+        const live = document.querySelector(sel + ' .history-live');
+        const seq = [...live.children].map(row => {
+          if (row.querySelector('.wb-reply')) return 'reply';
+          const fold = row.querySelector('details.system-run.wb-lfold');
+          if (!fold) return 'other';
+          return 'fold:' + fold.getAttribute('data-key');
+        });
+        const info = key => {
+          const f = live.querySelector(`details.system-run.wb-lfold[data-key="${key}"]`);
+          const lbl = f.querySelector('.lbl');
+          const rangeAt = lbl.querySelector('.wb-range-at');
+          const pv = f.querySelector('.wb-fpv');
+          return {
+            tag: f.tagName.toLowerCase(),
+            open: f.open,
+            lblText: lbl.textContent,
+            rangeText: rangeAt ? rangeAt.textContent : '',
+            pvText: pv.textContent,
+            pvNone: pv.classList.contains('wb-fpv-none'),
+            hasSysBtn: !!f.querySelector('.wb-fsys'),
+          };
+        };
+        return { seq, e2: info('system:e2'), e4: info('system:e4') };
+      }, T);
+      assert.deepEqual(b1Initial.seq, ['reply', 'fold:system:e2', 'reply', 'fold:system:e4'], scheme + ' B1 chronological order ' + JSON.stringify(b1Initial));
+      for (const [k, wantPv] of [['e2', 'State -> researching'], ['e4', 'Waiting on: owner']]) {
+        const f = b1Initial[k];
+        assert.equal(f.tag, 'details', scheme + ` B1 ${k} uses details`);
+        assert.equal(f.open, false, scheme + ` B1 ${k} starts closed`);
+        assert(!/1 events/.test(f.lblText) && f.lblText === f.rangeText && f.rangeText.length > 0, scheme + ` B1 ${k} omits count prefix ` + JSON.stringify(f));
+        assert(f.pvText.includes(wantPv) && !f.pvNone, scheme + ` B1 ${k} inline summary ` + JSON.stringify(f));
+        assert.equal(f.hasSysBtn, false, scheme + ` B1 ${k} omits sys toggle`);
+      }
+      await p.click(T + ' details[data-key="system:e2"] > summary');
+      await settle(p);
+      const e2Opened = await p.evaluate(() => {
+        const f = document.querySelector('details[data-key="system:e2"]');
+        const e = document.getElementById('e2');
+        return { open: f.open, aria: f.querySelector('summary').getAttribute('aria-expanded'), visible: !!e && e.getBoundingClientRect().height > 0 };
+      });
+      assert.deepEqual(e2Opened, { open: true, aria: 'true', visible: true }, scheme + ' B1 click reveals e2');
+      await p.click(T + ' details[data-key="system:e2"] > summary');
+      await settle(p);
+
+      // Apply real Go ProjectBoard deltas (e5 sys, then e6 log) through board-json.mjs.
+      const liveRes = await p.evaluate(async sel => {
+        const mod = await import('/s/board-json.mjs');
+        const steps = await (await fetch('/live-steps.json')).json();
+        const section = document.querySelector(sel);
+        let labelFoldCalls = 0;
+        const origLabelFold = window.wbHistory.labelFold;
+        const ctrl = mod.createBoardJson({
+          wsT: (...args) => window.wsT(...args),
+          labelFold: (fold, from, to) => { labelFoldCalls++; origLabelFold(fold, from, to); },
+        });
+        const snap = ctrl.applySnapshot(steps.snapshot);
+        const adopted = ctrl.adopt(section);
+        const readFolds = () => [...section.querySelectorAll('.history-live details.system-run.wb-lfold')].map(f => ({
+          key: f.getAttribute('data-key'),
+          entries: [...f.querySelectorAll('.wb-entry')].map(e => e.id),
+          lbl: f.querySelector('.lbl').textContent,
+          range: f.querySelector('.wb-range-at')?.textContent || '',
+          pv: f.querySelector('.wb-fpv').textContent,
+          pvNone: f.querySelector('.wb-fpv').classList.contains('wb-fpv-none'),
+          sysBtn: f.querySelector('.wb-fsys')?.textContent || null,
+        }));
+        const d1 = ctrl.applyDelta(steps.delta1);
+        const p1 = ctrl.patchTopic(section, 't');
+        const after1 = { calls: labelFoldCalls, status: p1.status, folds: readFolds() };
+        const d2 = ctrl.applyDelta(steps.delta2);
+        const p2 = ctrl.patchTopic(section, 't');
+        const after2 = { calls: labelFoldCalls, status: p2.status, folds: readFolds() };
+        return { snapOk: snap.ok, adopted, d1Ok: d1.ok, d2Ok: d2.ok, after1, after2 };
+      }, T);
+      assert(liveRes.snapOk && liveRes.adopted && liveRes.d1Ok && liveRes.d2Ok, scheme + ' live board-json setup ' + JSON.stringify(liveRes));
+      assert.equal(liveRes.after1.status, 'patched', scheme + ' live delta1 patched');
+      assert(liveRes.after1.calls >= 1, scheme + ' live delta1 called window.wbHistory.labelFold');
+      assert.equal(liveRes.after1.folds.length, 2, scheme + ' live delta1 keeps 2 folds (no stacked 1-event row)');
+      assert.deepEqual(liveRes.after1.folds[1].entries, ['e4', 'e5'], scheme + ' live delta1 merged e4+e5');
+      assert(/^2 events · /.test(liveRes.after1.folds[1].lbl) && liveRes.after1.folds[1].pvNone && liveRes.after1.folds[1].pv === 'System events only', scheme + ' live delta1 upgraded B1 to 2-event system fold ' + JSON.stringify(liveRes.after1));
+      assert.equal(liveRes.after2.status, 'patched', scheme + ' live delta2 patched');
+      assert(liveRes.after2.calls > liveRes.after1.calls, scheme + ' live delta2 called window.wbHistory.labelFold');
+      assert.equal(liveRes.after2.folds.length, 2, scheme + ' live delta2 keeps 2 folds');
+      assert.deepEqual(liveRes.after2.folds[1].entries, ['e4', 'e5', 'e6'], scheme + ' live delta2 merged e4+e5+e6');
+      assert(/^3 events · /.test(liveRes.after2.folds[1].lbl) && !liveRes.after2.folds[1].pvNone && liveRes.after2.folds[1].pv === 'live log arrival 3' && /^Show 2 /.test(liveRes.after2.folds[1].sysBtn || ''), scheme + ' live delta2 upgraded to 3-event log fold ' + JSON.stringify(liveRes.after2));
+      assert.deepEqual(p.__errors, [], scheme + ': live board-json errors');
+      await p.close();
+
+      // Post-pass coalesceAdjacentFolds with separate consecutive live rows.
+      // Blur summary after opening so focus protection does not pin e4 split.
+      p = await open(b, liveUrl, scheme, false, true);
+      await p.click(T + ' details[data-key="system:e4"] > summary');
+      await p.evaluate(() => document.activeElement?.blur?.());
+      await settle(p);
+      const splitRes = await p.evaluate(async sel => {
+        const mod = await import('/s/board-json.mjs');
+        const steps = await (await fetch('/live-steps.json')).json();
+        const section = document.querySelector(sel);
+        let labelFoldCalls = 0;
+        const origLabelFold = window.wbHistory.labelFold;
+        const ctrl = mod.createBoardJson({
+          wsT: (...args) => window.wsT(...args),
+          labelFold: (fold, from, to) => { labelFoldCalls++; origLabelFold(fold, from, to); },
+        });
+        ctrl.applySnapshot(steps.snapshot);
+        const adopted = ctrl.adopt(section);
+        const baseTopic = steps.snapshot.topics.t;
+        const row4 = baseTopic.nodes['row:e4'];
+        const fold4Key = row4.children.find(k => baseTopic.nodes[k]?.kind === 'fold');
+        const fold4 = baseTopic.nodes[fold4Key];
+        const row4Frag = steps.snapshot.content_dict[row4.ref];
+        const fold4Frag = steps.snapshot.content_dict[fold4.ref];
+        const mkSplit = (prevTopic, baseRev, rev, th, gapAfter, gapBefore, gapCount, srcDelta, entryId) => {
+          const dict = { ...srcDelta.content_dict };
+          const srcTopic = srcDelta.topic_upserts.t;
+          const rowRef = 'split_row_' + entryId;
+          const foldRef = 'split_fold_' + entryId;
+          const gapRef = 'split_gap_' + entryId;
+          const newFoldKey = 'split-fold:' + entryId;
+          dict[rowRef] = { hash: rowRef, kind: 'node', html: row4Frag.html.replaceAll('e4', entryId).replace(/data-count="\d+"/, 'data-count="1"').replace(/data-to="[^"]*"/, 'data-to=""') };
+          dict[foldRef] = { hash: foldRef, kind: 'node', html: fold4Frag.html.replaceAll('e4', entryId) };
+          dict[gapRef] = { hash: gapRef, kind: 'node', html: `<div class="history-gap" data-after="${gapAfter}" data-before="${gapBefore}" data-count="${gapCount}"></div>` };
+          const nextTopic = structuredClone(prevTopic);
+          nextTopic.th = th;
+          nextTopic.nodes['gap:' + gapAfter + ':' + gapBefore] = { kind: 'gap', ref: gapRef, match: '.history-gap' };
+          nextTopic.nodes['row:' + entryId] = { kind: 'row', ref: rowRef, match: row4.match.replaceAll('e4', entryId), children: [newFoldKey] };
+          nextTopic.nodes[newFoldKey] = { kind: 'fold', ref: foldRef, match: fold4.match.replaceAll('e4', entryId), children: [entryId] };
+          nextTopic.nodes[entryId] = srcTopic.nodes[entryId];
+          nextTopic.entries[entryId] = srcTopic.entries[entryId];
+          nextTopic.entries_order = [...srcTopic.entries_order];
+          nextTopic.nodes.live = {
+            ...nextTopic.nodes.live,
+            children: ['gap:' + gapAfter + ':' + gapBefore, 'row:' + entryId],
+          };
+          return {
+            delta: { base_rev: baseRev, rev, topic_upserts: { t: nextTopic }, content_dict: dict },
+            topic: nextTopic,
+          };
+        };
+        const readTrailing = () => {
+          const folds = [...section.querySelectorAll('.history-live details.system-run.wb-lfold')];
+          const f = folds[folds.length - 1];
+          return {
+            count: folds.length,
+            rows: section.querySelectorAll('.history-live > .timeline-row').length,
+            key: f.getAttribute('data-key'),
+            open: f.open,
+            entries: [...f.querySelectorAll('.wb-entry')].map(e => e.id),
+            lbl: f.querySelector('.lbl').textContent,
+            pv: f.querySelector('.wb-fpv').textContent,
+            pvNone: f.querySelector('.wb-fpv').classList.contains('wb-fpv-none'),
+            sysBtn: f.querySelector('.wb-fsys')?.textContent || null,
+          };
+        };
+        const s1 = mkSplit(steps.snapshot.topics.t, steps.snapshot.rev, 'bj1:split-e5', 'deadbeef00000005', 3, 5, 1, steps.delta1, 'e5');
+        const d1 = ctrl.applyDelta(s1.delta);
+        const p1 = ctrl.patchTopic(section, 't');
+        const after1 = { calls: labelFoldCalls, status: p1.status, tail: readTrailing() };
+        const s2 = mkSplit(s1.topic, 'bj1:split-e5', 'bj1:split-e6', 'deadbeef00000006', 3, 6, 2, steps.delta2, 'e6');
+        const d2 = ctrl.applyDelta(s2.delta);
+        const p2 = ctrl.patchTopic(section, 't');
+        const after2 = { calls: labelFoldCalls, status: p2.status, tail: readTrailing() };
+        return { adopted, d1, d2, after1, after2 };
+      }, T);
+      assert(splitRes.adopted && splitRes.d1.ok && splitRes.d2.ok, scheme + ' split setup ' + JSON.stringify(splitRes));
+      assert.equal(splitRes.after1.status, 'patched', scheme + ' split1 patched');
+      assert(splitRes.after1.calls >= 1, scheme + ' split1 invoked labelFold');
+      assert.deepEqual(splitRes.after1.tail, {
+        count: 2, rows: 4, key: 'system:e4', open: true, entries: ['e4', 'e5'],
+        lbl: splitRes.after1.tail.lbl, pv: 'System events only', pvNone: true, sysBtn: null,
+      }, scheme + ' split1 coalesced e5 into open e4 ' + JSON.stringify(splitRes.after1));
+      assert(/^2 events · /.test(splitRes.after1.tail.lbl), scheme + ' split1 label ' + JSON.stringify(splitRes.after1));
+      assert.equal(splitRes.after2.status, 'patched', scheme + ' split2 patched');
+      assert(splitRes.after2.calls > splitRes.after1.calls, scheme + ' split2 invoked labelFold');
+      assert.equal(splitRes.after2.tail.count, 2, scheme + ' split2 kept 2 folds');
+      assert.equal(splitRes.after2.tail.rows, 4, scheme + ' split2 kept 4 rows');
+      assert.equal(splitRes.after2.tail.key, 'system:e4', scheme + ' split2 kept system:e4 identity');
+      assert.equal(splitRes.after2.tail.open, true, scheme + ' split2 kept open state');
+      assert.deepEqual(splitRes.after2.tail.entries, ['e4', 'e5', 'e6'], scheme + ' split2 coalesced e6');
+      assert(/^3 events · /.test(splitRes.after2.tail.lbl) && !splitRes.after2.tail.pvNone && splitRes.after2.tail.pv === 'live log arrival 3' && /^Show 2 /.test(splitRes.after2.tail.sysBtn || ''), scheme + ' split2 bar ' + JSON.stringify(splitRes.after2));
+      assert.deepEqual(p.__errors, [], scheme + ': split coalesce errors');
+      res.live = { b1Initial, after1: liveRes.after1, after2: liveRes.after2, split2: splitRes.after2.tail };
       await p.close();
       // Mockup references (v3 padding, rail guide off).
       if (shots) {
