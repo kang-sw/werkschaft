@@ -220,7 +220,7 @@
       if (pass) {
         panelDirty = false;
         finishPanels(pass);
-      } else {
+      } else if (deferred) {
         pruneDisconnectedTargets();
       }
       drawPanels(line, !!pass);
@@ -443,9 +443,18 @@
       });
     }
     if (panelRows.length) {
-      panelRows = panelRows.filter(function (r) {
-        return r && r.panel && !targetDetached(r.panel);
-      });
+      var hasDetached = false;
+      for (var pi = 0; pi < panelRows.length; pi++) {
+        if (!panelRows[pi] || !panelRows[pi].panel || targetDetached(panelRows[pi].panel)) {
+          hasDetached = true;
+          break;
+        }
+      }
+      if (hasDetached) {
+        panelRows = panelRows.filter(function (r) {
+          return r && r.panel && !targetDetached(r.panel);
+        });
+      }
     }
     if (panelStuck && targetDetached(panelStuck)) {
       clearPanel(panelStuck);
@@ -469,6 +478,7 @@
     }
     observedLayoutTargets = next;
   }
+  st.prune = pruneDisconnectedTargets;
   st.refresh = function () {
     if (stopped) return;
     if (st.host !== host || host.isConnected === false || st.sessionID !== sessionID) {
@@ -498,6 +508,7 @@
     }
     // Keep off callable without rooting this installation through window.
     st.off = inactive;
+    st.prune = null;
     st.refresh = null;
     st.host = null;
     st.sessionID = null;

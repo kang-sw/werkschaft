@@ -678,11 +678,55 @@ test('settle() keeps scrollTop, mounted-card style.top, and minHeight before pai
   assert.deepEqual(logs.roOps, [], 'vpSyncObserved deferred out of settle microtask');
   assert.deepEqual(logs.attrWrites, [], 'offwindow/inert transitions deferred out of settle microtask');
 
-  // Next animation frame completes deferred writes cleanly.
-  bcol.clientHeight = 820;
-  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.viewport);
+  // Step 1's settlePostJob drains on the next rAF with no invalidate().
   w.flushRaf();
-  assert.ok(logs.boardVars.some(([k, v]) => k === '--board-h' && v === '820px'), 'next frame applies deferred --board-* sizes');
+  logs.boardVars.length = 0;
+  logs.roOps.length = 0;
+  logs.attrWrites.length = 0;
+
+  // Step 2: resize column and a card enough to shift the mount window; verify
+  // settlePostJob itself completes ALL deferred writes WITHOUT any invalidate().
+  bcol.clientHeight = 820;
+  const colRO = w.ros.find(r => r.observed.has(bcol));
+  assert.ok(colRO, 'column ResizeObserver is attached');
+  colRO.cb([{ target: bcol, borderBoxSize: [{ inlineSize: 800, blockSize: 820 }] }]);
+  w.fireCardResize(nodes[2], nodes[2].offsetHeight + 1200);
+  w.flushMicrotasks();
+  // During settle microtask itself, all deferred writes remain untouched.
+  assert.deepEqual(logs.boardVars, [], 'anchorApplySizes still deferred during settle microtask');
+  assert.deepEqual(logs.roOps, [], 'vpSyncObserved still deferred during settle microtask');
+  assert.deepEqual(logs.attrWrites, [], 'offwindow/inert transitions still deferred during settle microtask');
+
+  // Flushing rAF directly runs settlePostJob with no invalidate() call.
+  w.flushRaf();
+  assert.ok(logs.boardVars.some(([k, v]) => k === '--board-h' && v === '820px'), 'settlePostJob applies deferred --board-* sizes');
+  assert.ok(logs.attrWrites.some(([, , k]) => k === 'data-wb-offwindow'), 'settlePostJob applies deferred offwindow transitions');
+  assert.ok(logs.roOps.length > 0, 'settlePostJob runs deferred vpSyncObserved updates');
+});
+
+test('settle() defers flowPending -> applyFlow into settlePostJob on next frame', () => {
+  const w = world(10), { ctx, bcol, nodes } = w;
+  ctx.WsBoardAnchor.select(nodes[4], { smooth: false });
+  w.flushRaf();
+  w.fire('scroll');
+  w.flushRaf();
+  assert.equal(bcol.hasAttribute('data-board-free'), true, 'starts in free mode');
+
+  const colRO = w.ros.find(r => r.observed.has(bcol));
+  assert.ok(colRO, 'column ResizeObserver is attached');
+  let flowCalls = 0;
+  const origApplyFlow = ctx.BoardViewportDOM.applyFlow;
+  ctx.BoardViewportDOM.applyFlow = function () { flowCalls++; return origApplyFlow.apply(this, arguments); };
+
+  bcol.overflowY = 'visible';
+  colRO.cb([{ target: bcol, borderBoxSize: [{ inlineSize: 800, blockSize: 800 }] }]);
+  w.flushMicrotasks();
+  assert.equal(flowCalls, 0, 'applyFlow deferred out of settle microtask');
+  assert.equal(bcol.hasAttribute('data-board-free'), true, 'data-board-free stays until settlePostJob');
+
+  w.flushRaf();
+  assert.equal(flowCalls, 1, 'settlePostJob executes deferred applyFlow on next frame');
+  assert.equal(bcol.hasAttribute('data-board-free'), false, 'data-board-free cleared after applyFlow');
 });
 
 test('settle() near-bottom !early growth expands minHeight before paint so scrollTop clamping works', () => {
@@ -693,13 +737,35 @@ test('settle() near-bottom !early growth expands minHeight before paint so scrol
   w.flushRaf();
   const beforeScroll = bcol.scrollTop;
   const beforeMinH = parseFloat(board.style.minHeight);
-  // Make scrollHeight reflect board.style.minHeight so !early clamping is exercised.
+  assert.ok(beforeScroll + 100 > beforeMinH - bcol.clientHeight, 'fixture exercises !early path where target exceeds old max scroll');
+
+  const writes = [];
+  const mhDesc = Object.getOwnPropertyDescriptor(board.style, 'minHeight');
+  Object.defineProperty(board.style, 'minHeight', {
+    configurable: true,
+    get: mhDesc.get,
+    set(v) { writes.push(['minHeight', parseFloat(v) || 0]); mhDesc.set(v); },
+  });
+  // Make scrollHeight reflect board.style.minHeight and clamp scrollTop like the browser.
   Object.defineProperty(bcol, 'scrollHeight', {
     configurable: true,
     get() { return Math.max(800, parseFloat(board.style.minHeight) || 0); },
   });
+  let actualTop = beforeScroll;
+  Object.defineProperty(bcol, 'scrollTop', {
+    configurable: true,
+    get() { return actualTop; },
+    set(v) {
+      writes.push(['scrollTop', v]);
+      actualTop = Math.max(0, Math.min(v, Math.max(0, bcol.scrollHeight - bcol.clientHeight)));
+    },
+  });
   w.fireCardResize(nodes[7], nodes[7].offsetHeight + 100);
   w.flushMicrotasks();
+  const minHIdx = writes.findIndex(([k, v]) => k === 'minHeight' && v === beforeMinH + 100);
+  const scrollIdx = writes.findIndex(([k, v]) => k === 'scrollTop' && v === beforeScroll + 100);
+  assert.ok(minHIdx >= 0, 'board minHeight expanded before paint');
+  assert.ok(scrollIdx > minHIdx, 'board minHeight expanded strictly before !early scrollTop write: ' + JSON.stringify(writes));
   assert.equal(parseFloat(board.style.minHeight), beforeMinH + 100, 'board minHeight expanded before !early scrollTop write');
   assert.equal(bcol.scrollTop, beforeScroll + 100, '!early scrollTop compensation lands before paint');
 });

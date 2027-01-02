@@ -1155,12 +1155,20 @@ test('resourceRing: OR-union filter, fixed schema, redaction, O(1) circular cap 
     { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-2/topic?name=slug2', responseStatus: 200, duration: 3, startTime: 130, transferSize: 100, initiatorType: 'fetch' },
     { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-3/history', responseStatus: 200, duration: 4, startTime: 140, transferSize: 200, initiatorType: 'fetch' },
     { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-4/fragment?k=v', responseStatus: 200, duration: 6, startTime: 150, transferSize: 300, initiatorType: 'fetch' },
-    // Branch (b): status >= 400 or aborted (responseStatus === 0)
+    // Branch (b): status >= 400 or aborted (responseStatus === 0 on non-omitted scheme with 0 bytes)
     { entryType: 'resource', name: 'http://127.0.0.1:29417/api/blob/' + hex + '?secret=S', responseStatus: 404, duration: 10, startTime: 160, transferSize: 0, initiatorType: 'img' },
     { entryType: 'resource', name: 'http://127.0.0.1:29417/api/cancel', responseStatus: 0, duration: 8, startTime: 170, transferSize: 0, initiatorType: 'fetch' },
-    { entryType: 'resource', name: 'data:image/png;base64,SECRETBODY', responseStatus: 0, duration: 1, startTime: 175, transferSize: 0, initiatorType: 'img' },
+    // Slow data: entry exercises omitted-scheme redaction via duration >= 200ms
+    { entryType: 'resource', name: 'data:image/png;base64,SECRETBODY', responseStatus: 0, duration: 200, startTime: 175, transferSize: 0, initiatorType: 'img' },
+    // Fast omitted schemes (data:, blob:), undefined responseStatus, and opaque byte-bearing responseStatus=0 are NOT aborted
+    { entryType: 'resource', name: 'data:image/png;base64,FASTSECRET', responseStatus: 0, duration: 1, startTime: 176, transferSize: 0, initiatorType: 'img' },
+    { entryType: 'resource', name: 'blob:http://127.0.0.1:29417/uuid-secret', responseStatus: 0, duration: 1, startTime: 177, transferSize: 0, initiatorType: 'img' },
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/static/opaque.js', responseStatus: 0, duration: 5, startTime: 178, transferSize: 128, initiatorType: 'script' },
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/static/no-status.js', duration: 5, startTime: 179, transferSize: 0, initiatorType: 'script' },
     // Branch (c): duration >= 200ms on non-matching fast-200-excluded path
     { entryType: 'resource', name: 'http://127.0.0.1:29417/static/slow.js?v=1', responseStatus: 200, duration: 200, startTime: 180, transferSize: 4096, initiatorType: 'script' },
+    // Trailing-slash-free session URL (e.g. iframe src /s/<reply-id>?frame=1) redacts reply id
+    { entryType: 'resource', name: 'http://127.0.0.1:29417/s/reply-secret-noslash?frame=1', responseStatus: 404, duration: 10, startTime: 185, transferSize: 0, initiatorType: 'iframe' },
     // Long path clip to 200 chars
     { entryType: 'resource', name: 'http://127.0.0.1:29417' + longPath, responseStatus: 200, duration: 1, startTime: 190, transferSize: 1, initiatorType: 'fetch' },
     // Excluded: fast 200 non-matching path (including /board/topics-other suffix)
@@ -1171,9 +1179,9 @@ test('resourceRing: OR-union filter, fixed schema, redaction, O(1) circular cap 
   ]);
   const snap = win.WsFrontendLog.resourceSnapshot();
   assert.equal(snap.cap, 128);
-  assert.equal(snap.total, 9);
+  assert.equal(snap.total, 10);
   assert.equal(snap.dropped, 0);
-  assert.equal(snap.entries.length, 9);
+  assert.equal(snap.entries.length, 10);
   assert.equal(win.WsFrontendLog.snapshot().total, beforeMain, 'resource entries never enter WsFrontendLog 500-entry ring');
   for (const e of snap.entries) {
     assert.deepEqual(Object.keys(e).sort(), ['durationMs', 'initiatorType', 'path', 'status', 't', 'transferSize']);
@@ -1194,7 +1202,8 @@ test('resourceRing: OR-union filter, fixed schema, redaction, O(1) circular cap 
   assert.equal(snap.entries[6].path, 'data:{omitted}');
   assert.equal(snap.entries[7].path, '/static/slow.js');
   assert.equal(snap.entries[7].durationMs, 200);
-  assert.equal(snap.entries[8].path.length, 200);
+  assert.equal(snap.entries[8].path, '/s/{session}');
+  assert.equal(snap.entries[9].path.length, 200);
 
   // Circular eviction beyond RES_CAP = 128
   win.WsFrontendLog.clear();

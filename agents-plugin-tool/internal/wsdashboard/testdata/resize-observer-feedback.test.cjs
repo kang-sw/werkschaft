@@ -358,6 +358,80 @@ test('wbWatchChanges in chg.js delta-guards RO and schedules read/write phases (
   }
 });
 
+test('wbWatchChanges in chg.js creates missing layer in wsWritePhase and defers measurement to next read phase', () => {
+  const chgSrc = readAssetSource('wswhiteboard', 'chg.js');
+  let roCb = null, inWrite = false, writePhaseReads = 0;
+  const reads = [], writes = [];
+  const makeNode = (cls = '') => {
+    const n = {
+      className: cls,
+      classList: { contains: c => n.className.split(/\s+/).includes(c) },
+      style: { opacity: '' },
+      children: [],
+      _text: '',
+      get textContent() { return this._text; },
+      set textContent(v) { this._text = v; this.children = []; },
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener() {},
+      querySelector: () => null,
+      getBoundingClientRect() { if (inWrite) writePhaseReads++; return n._rect; },
+      _rect: { left: 20, top: 0, bottom: 200, width: 300, height: 200 },
+    };
+    return n;
+  };
+  const itemEl = makeNode();
+  itemEl._rect = { left: 30, top: 10, bottom: 50, width: 260, height: 40 };
+  const marks = [{ data: 'wbchg:new', nextElementSibling: itemEl }];
+  const body = makeNode('doc-body');
+  body.isConnected = true;
+  body.nextElementSibling = null;
+  body.parentNode = { insertBefore(node) { body.nextElementSibling = node; return node; } };
+  const doc = {
+    body: makeNode('body'),
+    createElement: () => makeNode(),
+    createTreeWalker: () => { let i = 0; return { nextNode: () => marks[i++] || null }; },
+  };
+  const win = {
+    document: doc,
+    innerWidth: 400, innerHeight: 400,
+    addEventListener() {},
+    getComputedStyle() { if (inWrite) writePhaseReads++; return { paddingLeft: '14px' }; },
+    ResizeObserver: class { constructor(cb) { roCb = cb; } observe() {} },
+    wsReadPhase: fn => reads.push(fn),
+    wsWritePhase: fn => writes.push(fn),
+  };
+  win.window = win;
+  const ctx = { ...win, window: win, document: doc, NodeFilter: { SHOW_COMMENT: 128 } };
+  vm.createContext(ctx);
+  vm.runInContext(chgSrc, ctx);
+
+  ctx.wbWatchChanges(body);
+  assert.ok(roCb && body.nextElementSibling, 'initial layer mounted');
+
+  // Remove layer so next read phase returns { needsLayer: true }.
+  body.nextElementSibling = null;
+  body._rect = { left: 20, top: 0, bottom: 240, width: 320, height: 240 };
+  roCb([{ target: body, borderBoxSize: [{ inlineSize: 320, blockSize: 240 }] }]);
+  assert.equal(reads.length, 1);
+  reads.shift()();
+  assert.equal(writes.length, 1);
+
+  inWrite = true;
+  writes.shift()();
+  inWrite = false;
+  assert.equal(writePhaseReads, 0, 'zero getBoundingClientRect/getComputedStyle reads inside wsWritePhase when creating layer');
+  assert.equal(body.nextElementSibling && body.nextElementSibling.className, 'wb-chg-layer', 'layer created in wsWritePhase');
+  assert.equal(reads.length, 1, 'follow-up wsReadPhase scheduled to measure bars');
+
+  reads.shift()();
+  assert.equal(writes.length, 1);
+  inWrite = true;
+  writes.shift()();
+  inWrite = false;
+  assert.equal(writePhaseReads, 0, 'zero geometry reads inside follow-up wsWritePhase');
+  assert.equal(body.nextElementSibling.children.length, 1, 'bar rendered cleanly on follow-up frame');
+});
+
 test('dashboard-composer-input.js RO reads borderBoxSize/contentRect instead of offsetWidth and delta-guards on rounded width', () => {
   const src = readAssetSource('wsdashboard', 'dashboard-composer-input.js');
   const m = src.match(/  if \(ctext && !ctext\.wsc && !ctextFieldSizing\) \{[\s\S]*?\n  \}/);
@@ -561,5 +635,90 @@ test('rail.js unobserves and prunes detached layout targets when topics collapse
   livePanels = [head];
   roCb([{ target: panel, borderBoxSize: [{ inlineSize: 0, blockSize: 0 }] }]);
   assert.equal(observed.has(panel), false, 'detached panel immediately unobserved inside RO callback');
+  assert.ok(unobserved.includes(panel));
+});
+
+test('rail.js skips pruneDisconnectedTargets on steady-state scroll frames and cleans detached targets on wbRail.prune()', () => {
+  const layoutPhaseSrc = readAssetSource('wswhiteboard', 'layout-phase.js');
+  const railSrc = readAssetSource('wswhiteboard', 'rail.js');
+
+  let seq = 0, containsCalls = 0;
+  const frames = new Map(), scrollListeners = [];
+  const observed = new Set(), unobserved = [];
+  const makeEl = (tag, opts = {}) => {
+    const cls = new Set(opts.cls || []);
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const el = {
+      nodeType: 1, tagName: tag.toUpperCase(), id: opts.id || '', children: [],
+      isConnected: true, hidden: false,
+      scrollTop: 0, scrollHeight: 2400, clientHeight: 800, offsetHeight: opts.h || 40,
+      classList: { contains: c => cls.has(c), add: c => cls.add(c), remove: c => cls.delete(c), toggle: (c, f) => (f ? cls.add(c) : cls.delete(c)) },
+      hasAttribute: k => attrs.has(k), getAttribute: k => attrs.get(k) || null, setAttribute: (k, v) => attrs.set(k, String(v)),
+      addEventListener(t, fn) { if (t === 'scroll') scrollListeners.push(fn); },
+      removeEventListener() {},
+      style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+      getBoundingClientRect: () => ({ top: 0, bottom: opts.h || 40, height: opts.h || 40, width: 600 }),
+      querySelector: () => null,
+      querySelectorAll(sel) { return el._qsa ? el._qsa(sel) : []; },
+      contains(n) { containsCalls++; return !!n && n.isConnected !== false; },
+    };
+    return el;
+  };
+  const host = makeEl('div', { id: 'bcol', h: 800 });
+  const board = makeEl('div', { id: 'r-board', cls: ['r-board'], h: 1600 });
+  const topic = makeEl('section', { cls: ['topic'], attrs: { 'data-topic': 't1' }, h: 500 });
+  const head = makeEl('div', { cls: ['tophead'], h: 36 });
+  const panel = makeEl('div', { cls: ['entry-panel'], h: 200 });
+  let livePanels = [head, panel];
+  topic.children = [head, panel];
+  topic.querySelector = sel => (sel === ':scope > .tophead' ? head : null);
+  board.children = [topic];
+  host.children = [board];
+  host.querySelector = sel => (sel === '#r-board, .r-board' ? board : null);
+  host._qsa = sel => {
+    if (sel === 'section.topic[data-topic], div.bcard[data-rail]') return [topic];
+    if (sel === '.entry-panel, .tophead') return livePanels.slice();
+    return [];
+  };
+  const document = {
+    body: makeEl('body'),
+    getElementById: id => (id === 'bcol' ? host : null),
+    querySelector: () => null,
+    createElement: t => makeEl(t),
+  };
+  const win = {
+    document, innerHeight: 800, performance: { now: () => 0 },
+    addEventListener() {}, removeEventListener() {},
+    getComputedStyle: e => ({ overflowY: e === host ? 'auto' : 'visible', paddingTop: '0px', getPropertyValue: () => '' }),
+    requestAnimationFrame(fn) { const id = ++seq; frames.set(id, fn); return id; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    ResizeObserver: class {
+      observe(t) { observed.add(t); }
+      unobserve(t) { observed.delete(t); unobserved.push(t); }
+      disconnect() { observed.clear(); }
+    },
+  };
+  win.window = win;
+  const ctx = { ...win, window: win, document };
+  vm.createContext(ctx);
+  vm.runInContext(layoutPhaseSrc, ctx);
+  vm.runInContext(railSrc, ctx);
+  const flush = () => { const list = [...frames.values()]; frames.clear(); list.forEach(fn => fn()); };
+  flush();
+  assert.ok(observed.has(panel), 'panel observed initially');
+  assert.equal(typeof ctx.window.wbRail.prune, 'function', 'wbRail.prune exposed');
+
+  // Steady-state scroll frame (panelDirty === false, probing.size === 0) performs zero host.contains prune sweeps.
+  containsCalls = 0;
+  host.scrollTop = 120;
+  scrollListeners.forEach(fn => fn());
+  flush();
+  assert.equal(containsCalls, 0, 'steady-state scroll frame runs zero host.contains prune sweeps');
+
+  // Collapse detaches panel; calling wbRail.prune() immediately unobserves it.
+  panel.isConnected = false;
+  livePanels = [head];
+  ctx.window.wbRail.prune();
+  assert.equal(observed.has(panel), false, 'wbRail.prune removes detached panel');
   assert.ok(unobserved.includes(panel));
 });

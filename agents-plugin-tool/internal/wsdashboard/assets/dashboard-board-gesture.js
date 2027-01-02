@@ -471,11 +471,12 @@ function pickHeld(at, includeTop) {
 }
 // Its shift since the last frame: its card's model move plus its own move inside the card.
 function measureHeld() {
-  var found = boardReadingResolve(held, col), index = keyIndex(found ? keyOf(found.card) : held.key);
+  var pr = typeof boardReadingProbe === "function" ? boardReadingProbe() : null;
+  var found = boardReadingResolve(held, col, pr), index = keyIndex(found ? keyOf(found.card) : held.key);
   if (index < 0) return null;
   var cardTop = found ? vpTop(found.card) : 0;
   var shift = found ? vpTop(found.node) - cardTop - found.entry.rel +
-    boardReadingClamp(held, found) : 0;
+    boardReadingClamp(held, found, pr) : 0;
   var parents = found && !found.fallback ? held.chain.slice(1).map(e => {
     var top = e.card ? cardTop : e.node && found.card.contains(e.node) && (!e.node.getClientRects || e.node.getClientRects().length > 0) ? vpTop(e.node) : null;
     return isNum(top) ? { entry: e, rel: e.card ? 0 : top - cardTop } : null;

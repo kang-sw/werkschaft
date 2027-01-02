@@ -190,27 +190,32 @@
           }) || 0;
           if (prevOverflow.length) stubQueuePost(st, prevOverflow, prevImm);
         }
-        var update = BoardScroll.beginUpdate("stub-flush");
         var hydrated = [], immSet = new Set();
-        try {
-          // A cancellation midway leaves the loops, not the function: the
-          // check after the commit still settles the promise.
-          while (!st.post.length && st.queue.length && stubAttemptAlive(st, gen, attempt) && ((count === 0 && postProcessed === 0) || stubNow() < budgetEnd)) {
-            var t = stubDequeue(st.queue.shift()), r = stubFill(t, board);
-            if (r) {
-              filled++; count++;
-              if (r !== true && st.mount.indexOf(r) < 0) st.mount.push(r);
+        if (!st.post.length && (st.queue.length || st.mount.length || stubTailDue(st) || pending)) {
+          var update = BoardScroll.beginUpdate("stub-flush");
+          try {
+            // A cancellation midway leaves the loops, not the function: the
+            // check after the commit still settles the promise.
+            while (!st.post.length && st.queue.length && stubAttemptAlive(st, gen, attempt) && ((count === 0 && postProcessed === 0) || stubNow() < budgetEnd)) {
+              var t = stubDequeue(st.queue.shift()), r = stubFill(t, board);
+              if (r) {
+                filled++; count++;
+                if (r !== true && st.mount.indexOf(r) < 0) st.mount.push(r);
+              }
             }
+            while (!st.post.length && st.mount.length && stubAttemptAlive(st, gen, attempt) && ((count === 0 && postProcessed === 0) || stubNow() < budgetEnd)) {
+              stubHydrateMount(st, st.mount.shift(), hydrated, immSet);
+              count++;
+            }
+            if (!st.post.length && stubAttemptAlive(st, gen, attempt) && !st.queue.length && !st.mount.length) stubSettleTail(st, gen, start, count + postProcessed);
+          } finally {
+            if (pending) BoardScroll.commitUpdate(pending);
+            BoardScroll.commitUpdate(update);
+            stubEnd(tok, { count: count, remaining: st.queue.length + st.mount.length + st.post.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
           }
-          while (!st.post.length && st.mount.length && stubAttemptAlive(st, gen, attempt) && ((count === 0 && postProcessed === 0) || stubNow() < budgetEnd)) {
-            stubHydrateMount(st, st.mount.shift(), hydrated, immSet);
-            count++;
-          }
-          if (!st.post.length && stubAttemptAlive(st, gen, attempt) && !st.queue.length && !st.mount.length) stubSettleTail(st, gen, start, count + postProcessed);
-        } finally {
-          if (pending) BoardScroll.commitUpdate(pending);
-          BoardScroll.commitUpdate(update);
-          stubEnd(tok, { count: count, remaining: st.queue.length + st.mount.length + st.post.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
+        } else {
+          if (pending && window.BoardScroll) BoardScroll.commitUpdate(pending);
+          stubEnd(tok, { count: postProcessed, remaining: st.queue.length + st.mount.length + st.post.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
         }
         if (!stubAttemptAlive(st, gen, attempt)) { handOff(); done(0); return; }
         if (hydrated.length && typeof virtualHydratePost === "function") {

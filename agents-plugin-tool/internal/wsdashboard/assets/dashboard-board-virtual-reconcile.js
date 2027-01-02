@@ -288,7 +288,7 @@
   function* virtualAdmitExcluded() {
     if (!boardLedger || !anchorCache) return;
     var pending = typeof stubState !== "undefined" && stubState, mounts = pending && new Set(pending.mount);
-    var batch = { sweep: false };
+    var batch = { sweep: false }, collapsed = false;
     for (var n of anchorCache.excluded) {
       yield;
       if (n.isConnected === false || virtualPostPending.has(n) || !virtualExcluded(n)) continue;
@@ -299,12 +299,13 @@
       // publication. Only collapse a new, unprotected section on admission.
       if ((!st || st.ref.deref() !== n) && !d.collapsed && !virtualLanding(d.key) && !virtualHasAskItem(n) &&
           !(pending && (pending.want.has(k) || mounts.has(n))) &&
-          virtualCollapse(n, d, { cold: true, excluded: batch })) continue;
+          virtualCollapse(n, d, { cold: true, excluded: batch, batch: true })) { collapsed = true; continue; }
       virtualSyncLeases(n, d);
     }
     // Cancel detached hosts' pending rolling reads together. Otherwise
     // each disconnected read independently schedules a document sweep.
     if (batch.sweep && window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
+    if (collapsed && window.wbRail && typeof window.wbRail.prune === "function") window.wbRail.prune();
   }
   function virtualPrune(pKeys) { return virtualDrainSteps(virtualPruneSteps(pKeys)); }
   function* virtualPruneSteps(pKeys) {
@@ -340,7 +341,7 @@
   }
   function virtualBatchCollapse(nodes, cold) { return virtualDrainSteps(virtualBatchCollapseSteps(nodes, cold)); }
   function* virtualBatchCollapseSteps(nodes, cold) {
-    var plan = [], i, chg = false;
+    var plan = [], i, chg = false, collapsed = false;
     for (i = 0; i < nodes.length; i++) {
       yield;
       var n = nodes[i];
@@ -368,9 +369,10 @@
       var p = plan[i];
       if (p.n.isConnected === false) continue;
       if (p.hyd) { if (virtualHydrate(p.n, { immediate: false, fromReconcile: true })) chg = true; }
-      else if (virtualCollapse(p.n, p.d, { snapshot: p.snap })) chg = true;
+      else if (virtualCollapse(p.n, p.d, { snapshot: p.snap, batch: true })) chg = collapsed = true;
       else if (boardLedger) virtualDescribeNode(p.n);
     }
+    if (collapsed && window.wbRail && typeof window.wbRail.prune === "function") window.wbRail.prune();
     return chg;
   }
   function virtualReconcileNear(n, cur, delta) {

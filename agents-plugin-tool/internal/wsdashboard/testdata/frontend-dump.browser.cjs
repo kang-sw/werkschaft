@@ -114,14 +114,14 @@ function validate(files, label) {
     for (const e of ring.entries) {
       assert.deepEqual(Object.keys(e).sort(), ['durationMs', 'initiatorType', 'path', 'status', 't', 'transferSize'], label + ': ' + rlabel + ' resourceRing entry schema');
       assert.ok(typeof e.path === 'string' && !/[?#]/.test(e.path) && !/[0-9a-fA-F]{32,}/.test(e.path), label + ': ' + rlabel + ' resourceRing normalized privacy-safe path: ' + e.path);
-      assert.ok(!/\/s\/livesession\//.test(e.path), label + ': ' + rlabel + ' resourceRing redacts session reply id: ' + e.path);
+      assert.ok(!/\/s\/livesession(?:\/|$)/.test(e.path), label + ': ' + rlabel + ' resourceRing redacts session reply id: ' + e.path);
     }
   }
   assert.ok(perf.frames[0].data.resourceRing.entries.some((e) => e.path.includes('e2e-missing-asset') && (e.status === 404 || e.status === 0)), label + ': frame0 resourceRing captured failed asset');
   const srvLat = perf.shell.serverLatency;
   assert.ok(srvLat && typeof srvLat === 'object', label + ': shell serverLatency present');
   assert.notEqual(srvLat.status, 'not_fetched', label + ': shell serverLatency was fetched');
-  assert.ok(['ok', 'unsupported', 'forbidden', 'timeout', 'error'].includes(srvLat.status), label + ': shell serverLatency valid status: ' + srvLat.status);
+  assert.equal(srvLat.status, 'ok', label + ': shell serverLatency status ok: ' + srvLat.status);
   assert.ok(Array.isArray(srvLat.entries), label + ': shell serverLatency entries array');
   if (perf.shell.jank && typeof perf.shell.jank === 'object') {
     assert.deepEqual(perf.shell.jank.serverLatency, srvLat, label + ': jank.serverLatency matches shell.serverLatency');

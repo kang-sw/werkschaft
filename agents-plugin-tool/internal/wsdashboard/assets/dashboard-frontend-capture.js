@@ -39,7 +39,7 @@
     var h = p.indexOf("#");
     if (h >= 0) p = p.slice(0, h);
     if (p.charAt(0) !== "/") p = "/" + p;
-    p = p.replace(/\/s\/[^/]+\//g, "/s/{session}/").replace(/[0-9a-fA-F]{32,}/g, "[hex]");
+    p = p.replace(/\/s\/[^/]+(?=\/|$)/g, "/s/{session}").replace(/[0-9a-fA-F]{32,}/g, "[hex]");
     return p.length > RES_PATH_MAX ? p.slice(0, RES_PATH_MAX) : p;
   }
   function recordResource(e) {
@@ -47,7 +47,8 @@
     var path = normalizeResPath(e.name);
     var hasStatus = typeof e.responseStatus === "number" && isFinite(e.responseStatus);
     var status = hasStatus ? Math.max(0, Math.floor(e.responseStatus)) : 0;
-    var aborted = e.responseStatus === 0;
+    var omittedScheme = path === "data:{omitted}" || path === "blob:{omitted}";
+    var aborted = !omittedScheme && e.responseStatus === 0 && !(e.transferSize > 0 || e.decodedBodySize > 0 || e.encodedBodySize > 0);
     var dur = typeof e.duration === "number" && isFinite(e.duration) && e.duration >= 0 ? Math.round(e.duration * 10) / 10 : 0;
     if (!RES_PATH_RE.test(path) && status < 400 && !aborted && dur < RES_SLOW_MS) return;
     var origin = 0;

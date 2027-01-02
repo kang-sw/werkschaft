@@ -43,9 +43,9 @@ func TestBoardTopicsPreCanceledReturns503AndDoesNotPoison(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	req := httptest.NewRequest(http.MethodGet, "/s/livesession/board/topics?name=main", nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/s/boardsession/board/topics?name=A", nil).WithContext(ctx)
 	w := httptest.NewRecorder()
-	f.d.handleBoardTopics(w, req, "livesession")
+	f.d.handleBoardTopics(w, req, "boardsession")
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("pre-canceled status = %d, want %d (body=%q)", w.Code, http.StatusServiceUnavailable, w.Body.String())
 	}
@@ -56,15 +56,15 @@ func TestBoardTopicsPreCanceledReturns503AndDoesNotPoison(t *testing.T) {
 func TestBoardTopicsCanceledDuringCacheWaitReturns503AndDoesNotPoison(t *testing.T) {
 	f, _, _, _, _ := boardTopicsDemandFixture(t)
 	boardTopicsDemandSet(f, "wait-topic")
-	probeReq := httptest.NewRequest(http.MethodGet, "/s/livesession/board/topics?name=main", nil)
+	probeReq := httptest.NewRequest(http.MethodGet, "/s/boardsession/board/topics?name=A", nil)
 	lang, _ := requestLang(probeReq)
 	theme := requestTheme(probeReq)
-	src := f.d.sessionPageSourceWith("livesession", lang, theme, false, nil)
+	src := f.d.sessionPageSourceWith("boardsession", lang, theme, false, nil)
 	src.onDemand = true
 	page := f.d.cache.acquire(src.key, nil)
 	pr, _ := f.d.cache.get(page, src, false)
 	f.d.cache.release(src.key, page)
-	status, etag := boardTopicsETag(pr, []string{"main"})
+	status, etag := boardTopicsETag(pr, []string{"A"})
 	if status != http.StatusOK || etag == "" {
 		t.Fatalf("etag lookup = (%d, %q)", status, etag)
 	}
@@ -93,10 +93,10 @@ func TestBoardTopicsCanceledDuringCacheWaitReturns503AndDoesNotPoison(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	entered, done := make(chan struct{}), make(chan struct{})
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/s/livesession/board/topics?name=main", nil).WithContext(boardTopicsWaitContext{Context: ctx, entered: entered})
+	req := httptest.NewRequest(http.MethodGet, "/s/boardsession/board/topics?name=A", nil).WithContext(boardTopicsWaitContext{Context: ctx, entered: entered})
 	go func() {
 		defer close(done)
-		f.d.handleBoardTopics(w, req, "livesession")
+		f.d.handleBoardTopics(w, req, "boardsession")
 	}()
 	wstestutil.WaitSignal(t, "board topics cache waiter entered", entered)
 	cancel()

@@ -1879,6 +1879,33 @@ test('STUB_SLICE_MS pacing defers virtualHydratePost overflow to next rAF slice'
   assert.equal(r2, 1, 'wbRail.refresh runs once overflow drains');
 });
 
+test('stubFlushAsync skips BoardScroll.beginUpdate("stub-flush") when st.post overflows budget', async () => {
+  const w = world(many(4), 2, { raf: true, ledger: true });
+  const c = w.ctx, spans = recordStubSpans(w), begins = [], commits = [];
+  c.BoardScroll = {
+    beginUpdate(reason) { begins.push(reason); return { reason }; },
+    commitUpdate(token) { commits.push(token && token.reason); },
+  };
+  const st = c.stubSession();
+  st.post.push(w.nodes[2], w.nodes[3]);
+  st.postImm.add(w.nodes[2]);
+  c.virtualHydratePost = (list, opts) => {
+    w.clock.t += 10;
+    if (opts && Array.isArray(opts.overflow) && list.length > 1) opts.overflow.push(list[1]);
+    return 1;
+  };
+  const flushPromise = c.stubFlushAsync({ cancelled: false });
+  assert.equal(begins.length, 0, 'beginUpdate("stub-flush") skipped while st.post overflows');
+  assert.equal(st.post.length, 1, 'remaining post item stays queued');
+  const firstSpan = spans.find(s => s.op === 'boardStubFlush');
+  assert.ok(firstSpan && firstSpan.count === 1, 'span reports postProcessed count');
+  assert.equal(firstSpan.remaining, 1, 'remaining post item counted in span');
+  await flush();
+  await flushPromise;
+  assert.equal(st.post.length, 0, 'continuation drains remaining st.post item');
+  assert.ok(begins.includes('stub-flush'), 'tail/commit runs beginUpdate once st.post drains');
+});
+
 test('stubMiss ring is bounded CAP=64 privacy-safe and emits at most one summary console.warn', async () => {
   // Reading availability before session start must never initialize stubState.
   const idleW = world(names, 10);

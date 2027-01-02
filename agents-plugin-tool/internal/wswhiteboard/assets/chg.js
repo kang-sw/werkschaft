@@ -151,7 +151,16 @@ function wbWatchChanges(body) {
           if (!plan) return;
           window.wsWritePhase(function () {
             if (body.isConnected === false) return;
-            if (plan.needsLayer) { wbChangeBars(body); return; }
+            if (plan.needsLayer) {
+              var layer = wbChangeLayer(body);
+              if (!layer && body.parentNode) {
+                layer = document.createElement("div");
+                layer.className = "wb-chg-layer";
+                body.parentNode.insertBefore(layer, body.nextSibling);
+              }
+              if (layer) scheduleBars();
+              return;
+            }
             wbChangeApply(body, plan);
           }, job);
         }, job);
