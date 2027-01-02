@@ -359,7 +359,7 @@
       b.setAttribute("data-pos", String(p));
       b.removeAttribute("data-sys");
       if (isPage) b.setAttribute("data-page-id", k); else b.removeAttribute("data-page-id");
-      if (k === "main") { b.removeAttribute("data-count"); b.textContent = "⌂"; label = wsT("tab.board"); }
+      if (k === "main") { b.removeAttribute("data-count"); b.textContent = "⌂"; label = wsT("js.tab.board"); }
       else if (k === G.PLUS) { b.removeAttribute("data-count"); label = wsT("js.pins.drop"); }
       else {
         pageCapsule(b, refs);

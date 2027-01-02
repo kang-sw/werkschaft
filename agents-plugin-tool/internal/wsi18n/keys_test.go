@@ -40,6 +40,13 @@ var (
 	remoteNavLabel  = regexp.MustCompile(`\bnav\(\s*("(?:[^"\\]|\\.)*")`)
 	remoteEnglish   = regexp.MustCompile(`(?s)\bconst\s+english\s*:\s*Record<string,\s*string>\s*=\s*\{(.*?)\};`)
 	remoteTextKey   = regexp.MustCompile(`("(?:[^"\\]|\\.)*")\s*:`)
+	// dynamicJSKey flags runtime-concatenated or template-interpolated js.*
+	// keys that bypass the static jsKey sweep.
+	dynamicJSKey = regexp.MustCompile(`(?:"(js\.[^"\n]*)"\s*(?:\+|\.\s*concat\s*\()|'(js\.[^'\n]*)'\s*(?:\+|\.\s*concat\s*\()|` + "`" + `(js\.[^` + "`" + `\n]*)` + "`" + `\s*(?:\+|\.\s*concat\s*\()|` + "`" + `(js\.[^` + "`" + `]*\$\{))`)
+	// wsTLiteralCall matches wsT / wsTn calls (bare or receiver-qualified such
+	// as window.wsT or host.wsTn) whose entire first argument is a static
+	// string or non-interpolated template literal.
+	wsTLiteralCall = regexp.MustCompile(`\b(wsTn?)\s*\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|` + "`" + `([^` + "`" + `$]*)` + "`" + `)\s*[,)]`)
 )
 
 func remoteUITextKeys(name, source string) ([]string, error) {
@@ -644,4 +651,324 @@ func TestHeldSystemOriginLocaleParity(t *testing.T) {
 			t.Errorf("%s origin.system = %q", lang, value)
 		}
 	}
+}
+
+type dynamicKeyAllowEntry struct {
+	path      string
+	signature string
+	reason    string
+	expected  []string
+}
+
+func dynamicClientKeyAllowlist(t *testing.T) []dynamicKeyAllowEntry {
+	t.Helper()
+	roles, err := wsrsrc.TierRoles(os.DirFS("../../../agents-plugin-wsflow/rsrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roleKeys := make([]string, 0, len(roles))
+	for _, role := range roles {
+		roleKeys = append(roleKeys, "js.tiers.playbook."+role.Role+".description")
+	}
+
+	modeSpecs := wsflowmode.List()
+	modeKeys := make([]string, 0, len(modeSpecs))
+	for _, spec := range modeSpecs {
+		derived := "js.workflow.mode." + string(spec.ID) + ".title"
+		if spec.TitleKey != derived {
+			t.Fatalf("workflow mode %q TitleKey = %q, want %q", spec.ID, spec.TitleKey, derived)
+		}
+		modeKeys = append(modeKeys, spec.TitleKey)
+	}
+
+	return []dynamicKeyAllowEntry{
+		{
+			path:      "../wsdashboard/assets/dashboard-settings-tiers-graph.js",
+			signature: `"js.tiers.playbook." + node.name + ".description"`,
+			reason:    "server-registry-driven: wsrsrc.TierRoles",
+			expected:  roleKeys,
+		},
+		{
+			path:      "../../frontend/src/workflow-mode-banner.ts",
+			signature: `"js.workflow.mode." + mode + ".title"`,
+			reason:    "server-registry-driven: wsflowmode.List()",
+			expected:  modeKeys,
+		},
+	}
+}
+
+func collectClientScriptSources(t *testing.T, roots []string) map[string]string {
+	t.Helper()
+	sources := make(map[string]string)
+	for _, root := range roots {
+		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			name := info.Name()
+			if info.IsDir() {
+				if name == "generated" || name == "testdata" || name == "node_modules" || name == ".git" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			ext := filepath.Ext(name)
+			if ext != ".js" && ext != ".ts" {
+				return nil
+			}
+			if strings.HasSuffix(name, ".test.js") || strings.HasSuffix(name, ".test.ts") ||
+				strings.HasSuffix(name, ".test.cjs") || strings.HasSuffix(name, ".browser.cjs") {
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			sources[filepath.ToSlash(path)] = string(raw)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return sources
+}
+
+func lineSpanAt(src string, start, end int) (int, string) {
+	lineNo := strings.Count(src[:start], "\n") + 1
+	lineStart := strings.LastIndexByte(src[:start], '\n') + 1
+	lineEnd := strings.IndexByte(src[end:], '\n')
+	if lineEnd < 0 {
+		lineEnd = len(src)
+	} else {
+		lineEnd += end
+	}
+	return lineNo, src[lineStart:lineEnd]
+}
+
+func checkClientScriptSources(sources map[string]string, clientTable map[string]string, allow []dynamicKeyAllowEntry) []string {
+	var violations []string
+	seenAllow := make(map[string]bool, len(allow))
+	for i, entry := range allow {
+		if strings.TrimSpace(entry.path) == "" || strings.TrimSpace(entry.signature) == "" || strings.TrimSpace(entry.reason) == "" {
+			violations = append(violations, fmt.Sprintf("allowlist[%d]: path, signature, and reason must be non-empty", i))
+			continue
+		}
+		dupKey := entry.path + "\x00" + entry.signature
+		if seenAllow[dupKey] {
+			violations = append(violations, fmt.Sprintf("duplicate dynamic i18n allowlist entry: %s (%s)", entry.path, entry.signature))
+		}
+		seenAllow[dupKey] = true
+		if len(entry.expected) == 0 {
+			violations = append(violations, fmt.Sprintf("allowlist entry %s (%s): expected key list must be non-empty", entry.path, entry.signature))
+		}
+		for _, k := range entry.expected {
+			if !isClientKey(k) {
+				violations = append(violations, fmt.Sprintf("allowlist entry %s (%s): expected key %q is not shipped by isClientKey", entry.path, entry.signature, k))
+			} else if strings.TrimSpace(clientTable[k]) == "" {
+				violations = append(violations, fmt.Sprintf("allowlist entry %s (%s): expected key %q missing from ClientTable(Default)", entry.path, entry.signature, k))
+			}
+		}
+	}
+
+	paths := make([]string, 0, len(sources))
+	for p := range sources {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	matched := make([]int, len(allow))
+	for _, relPath := range paths {
+		src := sources[relPath]
+		for _, loc := range dynamicJSKey.FindAllStringIndex(src, -1) {
+			lineNo, span := lineSpanAt(src, loc[0], loc[1])
+			allowed := false
+			for i, entry := range allow {
+				if entry.path == relPath && strings.Contains(span, entry.signature) {
+					matched[i]++
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				violations = append(violations, fmt.Sprintf("%s:%d: unallowlisted dynamic client i18n key construction: %s", relPath, lineNo, strings.TrimSpace(span)))
+			}
+		}
+		for _, m := range wsTLiteralCall.FindAllStringSubmatchIndex(src, -1) {
+			fnName := src[m[2]:m[3]]
+			var key string
+			for _, g := range []int{2, 3, 4} {
+				if m[2*g] >= 0 {
+					key = src[m[2*g]:m[2*g+1]]
+					break
+				}
+			}
+			lineNo := strings.Count(src[:m[0]], "\n") + 1
+			if !isClientKey(key) {
+				violations = append(violations, fmt.Sprintf("%s:%d: %s(%q) is not shipped by isClientKey", relPath, lineNo, fnName, key))
+				continue
+			}
+			if fnName == "wsTn" {
+				if strings.TrimSpace(clientTable[key+".one"]) == "" || strings.TrimSpace(clientTable[key+".other"]) == "" {
+					violations = append(violations, fmt.Sprintf("%s:%d: %s(%q) missing .one/.other in ClientTable(Default)", relPath, lineNo, fnName, key))
+				}
+				continue
+			}
+			if strings.TrimSpace(clientTable[key]) == "" {
+				violations = append(violations, fmt.Sprintf("%s:%d: %s(%q) missing from ClientTable(Default)", relPath, lineNo, fnName, key))
+			}
+		}
+	}
+
+	for i, entry := range allow {
+		if matched[i] == 0 {
+			violations = append(violations, fmt.Sprintf("stale dynamic i18n allowlist entry: %s (%s) matched 0 sites", entry.path, entry.signature))
+		}
+	}
+	sort.Strings(violations)
+	return violations
+}
+
+// Guard 4: reject unallowlisted dynamic js.* key construction and any literal
+// wsT/wsTn call whose key is not shipped by isClientKey or is absent from
+// ClientTable(Default), while continuing to allow static-literal ternaries,
+// const-map lookups, and thin t(key) wrappers scanned by jsKey.
+func TestClientScriptKeyGuard(t *testing.T) {
+	sources := collectClientScriptSources(t, sourceRoots)
+	if len(sources) < 50 {
+		t.Fatalf("client script scan found only %d files: sourceRoots may be stale", len(sources))
+	}
+	allow := dynamicClientKeyAllowlist(t)
+	if violations := checkClientScriptSources(sources, ClientTable(Default), allow); len(violations) > 0 {
+		t.Fatalf("client script i18n key guard violations:\n%s", strings.Join(violations, "\n"))
+	}
+}
+
+func TestClientScriptKeyGuardSynthetic(t *testing.T) {
+	table := map[string]string{
+		"js.a":                    "Alpha",
+		"js.b":                    "Beta",
+		"js.count.one":            "{0} item",
+		"js.count.other":          "{0} items",
+		"js.half.one":             "{0} half",
+		"js.role.alpha.desc":      "Alpha role",
+		"wb.csr.conflict_settled": "Settled",
+	}
+
+	t.Run("rejects dynamic double-quote, single-quote, concat, and template-literal js keys", func(t *testing.T) {
+		sources := map[string]string{
+			"a.js": `
+const x = wsT("js.foo." + name);
+const y = wsT('js.bar.' + name);
+const z = wsT(` + "`js.baz.${name}`" + `);
+const w = wsT("js.qux.".concat(name));
+`,
+		}
+		got := checkClientScriptSources(sources, table, nil)
+		if len(got) != 4 {
+			t.Fatalf("got %d violations %q, want 4", len(got), got)
+		}
+		for _, want := range []string{`"js.foo." + name`, `'js.bar.' + name`, "`js.baz.${name}`", `"js.qux.".concat(name)`} {
+			found := false
+			for _, v := range got {
+				if strings.Contains(v, want) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("violations %q missing %q", got, want)
+			}
+		}
+	})
+
+	t.Run("fails closed on stale or drifted allowlist entries and missing expected keys", func(t *testing.T) {
+		allow := []dynamicKeyAllowEntry{
+			{
+				path:      "gone.js",
+				signature: `"js.role." + r + ".desc"`,
+				reason:    "registry-driven",
+				expected:  []string{"js.role.alpha.desc"},
+			},
+			{
+				path:      "present.js",
+				signature: `"js.role." + r + ".desc"`,
+				reason:    "registry-driven",
+				expected:  []string{"js.role.missing.desc"},
+			},
+		}
+		sources := map[string]string{
+			"present.js": `const k = "js.role." + r + ".desc"; wsT(k);`,
+		}
+		got := checkClientScriptSources(sources, table, allow)
+		if len(got) != 2 {
+			t.Fatalf("got %d violations %q, want 2 (stale entry + missing expected key)", len(got), got)
+		}
+		joined := strings.Join(got, "\n")
+		if !strings.Contains(joined, "stale dynamic i18n allowlist entry: gone.js") {
+			t.Errorf("missing stale allowlist violation: %s", joined)
+		}
+		if !strings.Contains(joined, `expected key "js.role.missing.desc" missing from ClientTable(Default)`) {
+			t.Errorf("missing expected-key violation: %s", joined)
+		}
+	})
+
+	t.Run("rejects non-isClientKey literals and missing wsT/wsTn client keys", func(t *testing.T) {
+		sources := map[string]string{
+			"bad.ts": `
+const a = wsT("non.client.key");
+const b = window.wsT('another.non.client');
+const c = wsT(` + "`static.non.client`" + `);
+const d = wsT("js.does.not.exist");
+const e = wsTn("js.missing.plural", n);
+const f = host.wsTn("js.half", n);
+`,
+		}
+		got := checkClientScriptSources(sources, table, nil)
+		if len(got) != 6 {
+			t.Fatalf("got %d violations %q, want 6", len(got), got)
+		}
+		joined := strings.Join(got, "\n")
+		for _, want := range []string{
+			`wsT("non.client.key") is not shipped by isClientKey`,
+			`wsT("another.non.client") is not shipped by isClientKey`,
+			`wsT("static.non.client") is not shipped by isClientKey`,
+			`wsT("js.does.not.exist") missing from ClientTable(Default)`,
+			`wsTn("js.missing.plural") missing .one/.other in ClientTable(Default)`,
+			`wsTn("js.half") missing .one/.other in ClientTable(Default)`,
+		} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("missing violation %q in:\n%s", want, joined)
+			}
+		}
+	})
+
+	t.Run("allows static ternaries, const maps, thin wrappers, valid client keys, and allowlisted dynamic sites", func(t *testing.T) {
+		allow := []dynamicKeyAllowEntry{
+			{
+				path:      "ok.ts",
+				signature: `"js.role." + role + ".desc"`,
+				reason:    "registry-driven",
+				expected:  []string{"js.role.alpha.desc"},
+			},
+		}
+		sources := map[string]string{
+			"ok.ts": `
+const MAP = { a: "js.a", b: "js.b" };
+function t(key: string) { return window.wsT(key); }
+const s1 = wsT(ok ? "js.a" : "js.b");
+const s2 = wsT(MAP[kind]);
+const s3 = t("js.a");
+const s4 = wsT("js.a");
+const s5 = window.wsT("wb.csr.conflict_settled");
+const s6 = wsTn("js.count", n);
+const s7 = wsT("js.role." + role + ".desc");
+const prefix = "js.remote.text.";
+const check = val.startsWith('js.extchat.');
+`,
+		}
+		if got := checkClientScriptSources(sources, table, allow); len(got) != 0 {
+			t.Fatalf("unexpected violations on valid code:\n%s", strings.Join(got, "\n"))
+		}
+	})
 }

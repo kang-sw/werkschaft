@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "ReviewRules-Vorschau",
   "js.settings.review_rules.preview_empty": "(keine aktiven review.rules.*-Slots; alle Slots ausgeblendet)",
   "js.settings.review_rules.reset_help": "Den Wert dieser Ebene entfernen, um den Fallback anzuzeigen. Standard-Slots kehren zu ihrem Standardtext zurück.",
-  "js.settings.review_rules.title": "Review-Routing-Regeln"
+  "js.settings.review_rules.title": "Review-Routing-Regeln",
+  "js.tab.board": "Board",
+  "js.wb.closed.showmore": "weitere geschlossene Themen anzeigen ({0})",
+  "js.imgtag.title": "angehängtes Bild #{0}",
+  "js.wb.stream.older": "Ältere laden"
 }

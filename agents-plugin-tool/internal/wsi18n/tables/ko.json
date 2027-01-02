@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "ReviewRules 미리보기",
   "js.settings.review_rules.preview_empty": "(활성 review.rules.* 슬롯 없음; 모든 슬롯이 숨겨짐)",
   "js.settings.review_rules.reset_help": "이 계층의 값을 제거해 하위 값을 드러냅니다. 기본 슬롯은 기본 텍스트로 돌아갑니다.",
-  "js.settings.review_rules.title": "리뷰 라우팅 규칙"
+  "js.settings.review_rules.title": "리뷰 라우팅 규칙",
+  "js.tab.board": "보드",
+  "js.wb.closed.showmore": "닫힌 주제 더 보기 ({0})",
+  "js.imgtag.title": "첨부 이미지 #{0}",
+  "js.wb.stream.older": "이전 더 보기"
 }

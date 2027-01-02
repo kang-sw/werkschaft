@@ -240,7 +240,7 @@
         convoManualLoad = doc.createElement("button");
         convoManualLoad.type = "button";
         convoManualLoad.className = "rp";
-        convoManualLoad.textContent = wsT("wb.stream.older");
+        convoManualLoad.textContent = wsT("js.wb.stream.older");
         convoManualLoad.addEventListener("click", function () {
           var opts = { force: true, skipNearTop: true };
           if (typeof convoManualLoad.wsCursor === "string") opts.residencyCursor = convoManualLoad.wsCursor;

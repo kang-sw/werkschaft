@@ -137,7 +137,7 @@ const CLIENT_MIGRATION_KEYS: Readonly<Record<string, string>> = {
 
 // clientMigrationKey maps a server status key to the page script's wsT table.
 export function clientMigrationKey(key: string): string {
-  return CLIENT_MIGRATION_KEYS[key] ?? (key.startsWith("rail.mig.") ? "js." + key : key);
+  return Object.prototype.hasOwnProperty.call(CLIENT_MIGRATION_KEYS, key) ? CLIENT_MIGRATION_KEYS[key]! : key;
 }
 
 export function isTerminalMigrationStatus(status: string): boolean {

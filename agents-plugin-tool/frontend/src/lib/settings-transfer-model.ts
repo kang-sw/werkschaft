@@ -39,12 +39,24 @@ export function selectable(row: TransferRow): boolean {
   return row.applicable && ["stored", "changed", "unchanged"].includes(row.status);
 }
 
-const diagnosticCodes = new Set([
-  "stored", "changed", "unchanged", "excluded", "unknown_key", "unsafe_value",
-  "invalid_value", "companion_unavailable", "global_only", "project_bundle", "bare_stripped", "missing_provider",
-]);
+const DIAGNOSTIC_KEYS: Readonly<Record<string, string>> = {
+  stored: "js.settings.transfer.stored",
+  changed: "js.settings.transfer.changed",
+  unchanged: "js.settings.transfer.unchanged",
+  excluded: "js.settings.transfer.excluded",
+  unknown_key: "js.settings.transfer.unknown_key",
+  unsafe_value: "js.settings.transfer.unsafe_value",
+  invalid_value: "js.settings.transfer.invalid_value",
+  companion_unavailable: "js.settings.transfer.companion_unavailable",
+  global_only: "js.settings.transfer.global_only",
+  project_bundle: "js.settings.transfer.project_bundle",
+  bare_stripped: "js.settings.transfer.bare_stripped",
+  missing_provider: "js.settings.transfer.missing_provider",
+};
 export function diagnosticKey(code: string): string {
-  return "js.settings.transfer." + (diagnosticCodes.has(code) ? code : "skipped");
+  return Object.prototype.hasOwnProperty.call(DIAGNOSTIC_KEYS, code)
+    ? DIAGNOSTIC_KEYS[code]!
+    : "js.settings.transfer.skipped";
 }
 
 export function checkboxState(rows: readonly TransferRow[], selected: ReadonlySet<string>) {

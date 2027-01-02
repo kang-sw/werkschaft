@@ -203,7 +203,7 @@ iframe.doc-frame { width: 100%; border: 0; display: block; height: 0; }
 <script>
 window.wsT = function (k) {
   const map = {
-    'tab.board': 'Board',
+    'js.tab.board': 'Board',
     'js.board.toolbar.label': 'Board actions',
     'js.board.toolbar.overview': 'Overview',
     'js.board.toolbar.overview.title': 'Overview (Ctrl+Q)',

@@ -110,7 +110,7 @@ section.topic > .tbody { padding: 6px 14px 10px; }
 <script>
 window.wsT = function (k) {
   const map = {
-    'tab.board': 'Board',
+    'js.tab.board': 'Board',
     'js.board.toolbar.label': 'Board actions',
     'js.board.toolbar.overview': 'Overview',
     'js.board.toolbar.overview.title': 'Overview',

@@ -155,8 +155,16 @@
   // The daemon's error codes the settings page has a message for; any other
   // code (a stale revision names itself in the daemon's message) reads as a
   // plain config error.
-  const KNOWN = { config_error: 1, forbidden: 1, invalid_context: 1, invalid_request: 1, scope_unsupported: 1, target_not_found: 1, upgrade_required: 1 };
-  const codeKey = (code) => "js.settings.error." + (KNOWN[code] ? code : "config_error");
+  const ERROR_KEYS = {
+    config_error: "js.settings.error.config_error",
+    forbidden: "js.settings.error.forbidden",
+    invalid_context: "js.settings.error.invalid_context",
+    invalid_request: "js.settings.error.invalid_request",
+    scope_unsupported: "js.settings.error.scope_unsupported",
+    target_not_found: "js.settings.error.target_not_found",
+    upgrade_required: "js.settings.error.upgrade_required"
+  };
+  const codeKey = (code) => Object.prototype.hasOwnProperty.call(ERROR_KEYS, code) ? ERROR_KEYS[code] : "js.settings.error.config_error";
   const failText = (result) => result.error || tr(codeKey(result.code));
 
   function wfUI() { return window.WsWorkflowModeUI || null; }

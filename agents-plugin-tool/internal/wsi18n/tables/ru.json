@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "Предпросмотр ReviewRules",
   "js.settings.review_rules.preview_empty": "(нет активных слотов review.rules.*; все слоты скрыты)",
   "js.settings.review_rules.reset_help": "Удалите значение этого уровня, чтобы показать резервное значение. Встроенные слоты вернутся к тексту по умолчанию.",
-  "js.settings.review_rules.title": "Правила маршрутизации ревью"
+  "js.settings.review_rules.title": "Правила маршрутизации ревью",
+  "js.tab.board": "Доска",
+  "js.wb.closed.showmore": "показать ещё закрытые темы ({0})",
+  "js.imgtag.title": "прикреплённое изображение #{0}",
+  "js.wb.stream.older": "Загрузить ранее"
 }
