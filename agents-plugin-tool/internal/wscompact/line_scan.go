@@ -18,10 +18,11 @@ type lineScan struct {
 	anchored *regexp.Regexp
 }
 
-// newLineScan compiles flags + `\A` + body; body must not start with ^ and
-// its match's first line must contain needle.
-func newLineScan(flags, body, needle string) lineScan {
-	return lineScan{needle: needle, anchored: regexp.MustCompile(flags + `\A(?:` + body + `)`)}
+// newLineScan returns a lineScan using an anchored pattern compiled at package
+// init as flags + `\A(?:` + body + `)`; body must not start with ^ and its
+// match's first line must contain needle.
+func newLineScan(anchored *regexp.Regexp, needle string) lineScan {
+	return lineScan{needle: needle, anchored: anchored}
 }
 
 func (l lineScan) findAll(s string) [][]int {

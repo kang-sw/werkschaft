@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/regexcache"
 )
 
 // queryKindDef is the umbrella query kind over every stored definition kind.
@@ -224,7 +226,7 @@ func compileQuery(q Query) (*queryPlan, error) {
 	if q.CaseInsensitive {
 		expr = "(?i)" + expr
 	}
-	re, err := regexp.Compile(expr)
+	re, err := regexcache.Compile(expr)
 	if err != nil {
 		return nil, fmt.Errorf("wscodeindex: pattern: %w", err)
 	}

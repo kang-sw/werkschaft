@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -239,7 +240,7 @@ func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 	if a.insensitive {
 		expr = "(?i)" + expr
 	}
-	if _, err := regexp.Compile(expr); err != nil {
+	if _, err := regexcache.Compile(expr); err != nil {
 		return a, fmt.Errorf("bad pattern: %w", err)
 	}
 	return a, nil
