@@ -402,23 +402,27 @@
     if (!col || !board || typeof col.getBoundingClientRect !== "function") return;
     var main = col.closest && col.closest(".dgrid.board") ? (doc.scrollingElement || doc.documentElement) : col;
     if (!main) return;
-    var measured = false;
+    var measured = false, found = null;
     function measure() {
       measured = true;
       var b = boardReadingBand(main);
       if (!b || b.bot <= b.top || b.right <= b.left) return;
-      var vis = new Set();
+      found = [];
       for (var i = 0; i < list.length; i++) {
         var nd = list[i];
         if (!nd || near.has(nd) || virtualExcluded(nd) || (nd.hasAttribute && (nd.hasAttribute("data-wb-offwindow") || nd.hasAttribute("data-wb-virtual"))) || typeof nd.getBoundingClientRect !== "function") continue;
         var r = nd.getBoundingClientRect();
-        if (r && r.height > 0 && r.bottom > b.top && r.top < b.bot) { near.add(nd); vis.add(nd); }
+        if (r && r.height > 0 && r.bottom > b.top && r.top < b.bot) found.push(nd);
       }
-      virtualNonFreeVisible = vis;
     }
     if (scheduler && typeof scheduler.phase === "function" && !scheduler.phase() && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
       boardFlushCapture(wsReadPhase(measure), function () { return measured; });
     } else measure();
+    if (found) {
+      var vis = new Set();
+      for (var j = 0; j < found.length; j++) { near.add(found[j]); vis.add(found[j]); }
+      virtualNonFreeVisible = vis;
+    }
   }
   // Stub settlement resumes a full pass only while its frame budget and
   // generation hold; ordinary callers retain their synchronous path.
