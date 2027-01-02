@@ -677,19 +677,6 @@
     "270102-epic-generic-review-routing-and-static-guards": {
       "registered_at": "2027-01-01T23:58:18Z"
     },
-    "270102-feat-devenv-review-rules-dogfood-and-static-guards": {
-      "registered_at": "2027-01-02T02:25:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-02T07:44:29Z",
-        "impl": {
-          "branch": "impl/develop/upper-reach-polio"
-        }
-      }
-    },
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
       "registered_at": "2027-01-01T23:58:23Z"
     },
