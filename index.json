@@ -729,19 +729,6 @@
     "270102-feat-devenv-review-rules-dogfood-and-static-guards": {
       "registered_at": "2027-01-02T02:25:07Z"
     },
-    "270102-feat-review-router-small-and-layered-review-rules": {
-      "registered_at": "2027-01-02T02:25:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-02T05:01:36Z",
-        "impl": {
-          "branch": "impl/develop/chant-lake-raven"
-        }
-      }
-    },
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
       "registered_at": "2027-01-01T23:58:23Z"
     },
@@ -755,19 +742,6 @@
         "touched_at": "2027-01-02T04:58:01Z",
         "impl": {
           "branch": "impl/develop/thee-pull-sandy"
-        }
-      }
-    },
-    "270102-feat-wb-panel-update-semantic-preview-and-overflow-fade": {
-      "registered_at": "2027-01-02T01:24:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-02T04:58:10Z",
-        "impl": {
-          "branch": "impl/develop/exes-hanky-bulk"
         }
       }
     },
