@@ -9,6 +9,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // recordSpawned records key's daemon runner conversation in s's in-memory
@@ -79,7 +80,7 @@ func newHostedKeyFixture(t *testing.T) *hostedKeyFixture {
 	setupWorkflowManualNoteEnv(t)
 	t.Setenv(envHostedSession, "")
 	t.Setenv(envHostedSessionKey, "")
-	f := &hostedKeyFixture{root: t.TempDir(), records: newTestRecordReader()}
+	f := &hostedKeyFixture{root: wstestutil.CanonicalTempDir(t), records: newTestRecordReader()}
 	initGit(t, f.root)
 	var err error
 	if f.hosted, err = NewAgentKeyStore().MintLead(f.root); err != nil {

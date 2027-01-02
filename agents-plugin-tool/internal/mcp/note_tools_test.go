@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // setupNoteTestEnv isolates WS_CACHE_HOME/WS_CONFIG_HOME per test so note
@@ -42,13 +43,13 @@ func mintRootKey(t *testing.T, s *Server, id int) (root, key string) {
 // already differ at the ProjectKey level) would mask that exact bug.
 func twoWorktreesOfOneRepo(t *testing.T) (mainRoot, linkedRoot string) {
 	t.Helper()
-	mainRoot = t.TempDir()
+	mainRoot = wstestutil.CanonicalTempDir(t)
 	initGit(t, mainRoot)
 	mustWrite(t, mainRoot, "README.md", "# test\n")
 	runGit(t, mainRoot, "add", "README.md")
 	runGit(t, mainRoot, "commit", "-m", "init")
 
-	linkedRoot = filepath.Join(t.TempDir(), "linked")
+	linkedRoot = filepath.Join(wstestutil.CanonicalTempDir(t), "linked")
 	runGit(t, mainRoot, "worktree", "add", "-b", "note-isolation-linked", linkedRoot)
 	return mainRoot, linkedRoot
 }
