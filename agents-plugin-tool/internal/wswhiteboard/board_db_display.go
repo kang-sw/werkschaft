@@ -394,6 +394,7 @@ func (b *BoardDB) ensureFullLocked() error {
 		}
 	}
 	b.state.Topics = topics
+	b.panelOwners = nil
 	b.full = true
 	b.stateEventsCache = nil
 	b.noticePlans = nil
