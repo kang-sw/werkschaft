@@ -683,7 +683,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T04:56:32Z"
+        "touched_at": "2027-01-02T04:58:01Z",
+        "impl": {
+          "branch": "impl/develop/thee-pull-sandy"
+        }
       }
     },
     "270102-feat-wb-panel-update-semantic-preview-and-overflow-fade": {
