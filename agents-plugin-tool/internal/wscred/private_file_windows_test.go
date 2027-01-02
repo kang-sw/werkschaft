@@ -151,6 +151,24 @@ func TestRestrictPrivateFileAppliesOwnerOnlyDACL(t *testing.T) {
 	assertOwnerOnlyProtectedDACL(t, path, 0)
 }
 
+func TestRestrictAgySlotTokenAppliesOwnerOnlyDACL(t *testing.T) {
+	home := t.TempDir()
+	if err := RestrictAgySlotToken(home); err != nil {
+		t.Fatalf("missing token directory must not error (ERROR_PATH_NOT_FOUND): %v", err)
+	}
+	if err := os.MkdirAll(AgyCLIDir(home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestrictAgySlotToken(home); err != nil {
+		t.Fatalf("missing token file must not error (ERROR_FILE_NOT_FOUND): %v", err)
+	}
+	writeAgyToken(t, home, `{"token":"synthetic"}`)
+	if err := RestrictAgySlotToken(home); err != nil {
+		t.Fatalf("RestrictAgySlotToken: %v", err)
+	}
+	assertOwnerOnlyProtectedDACL(t, filepath.Join(AgyCLIDir(home), "antigravity-oauth-token"), 0)
+}
+
 func TestRestrictPrivateDirAppliesInheritableOwnerOnlyDACL(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private-dir")
 	if err := os.Mkdir(dir, 0o700); err != nil {
