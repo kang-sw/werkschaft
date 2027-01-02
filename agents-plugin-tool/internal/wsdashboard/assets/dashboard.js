@@ -478,10 +478,10 @@
     q("details, div.entry-panel[data-key]", el).forEach(restoreOpenOne);
   }
   q('details[data-conv-turn="1"]').forEach(syncTurnAria);
-  // forgetOpen drops what the user chose for the keyed details inside el,
-  // so the next restoreOpen leaves the server's markup as it arrived.
+  // forgetOpen drops what the user chose for non-panel keyed details inside el,
+  // preserving explicitly session-opened entry panels on topic close.
   function forgetOpen(el) {
-    q("details[data-key], div.entry-panel[data-key]", el).forEach(function (d) { delete openState[openKey(d)]; });
+    q("details[data-key]", el).forEach(function (d) { delete openState[openKey(d)]; });
   }
 
   // --- scroll offsets -------------------------------------------------------

@@ -280,7 +280,9 @@
     // its queued release. A later hydrate must not reopen its saved folds.
     if (delayed && node.hasAttribute("data-wb-virtual")) {
       var rec = virtualStore.get(key) || virtualEvictedMeta.get(key);
-      (rec?.openDetails || rec?.disclosureState || []).forEach(function (d) { if (d.key) d.open = false; });
+      (rec?.openDetails || rec?.disclosureState || []).forEach(function (d) {
+        if (d.key && !(typeof virtualIsSessionOpenedPanel === "function" && virtualIsSessionOpenedPanel(d))) d.open = false;
+      });
     }
     // The morph can replace the panel in a retained section, then restore
     // its pre-swap history. Apply the fold to the final mounted disclosures.
@@ -292,7 +294,10 @@
       if (!section || topicKey(section) !== key) section = view.visible.get(key) || boardJsonSection(key);
       if (!section) return;
       if (!saved) {
-        q("details[data-key], div.entry-panel[data-key]", section).forEach(function (d) { setFoldOpen(d, false); });
+        q("details[data-key], div.entry-panel[data-key]", section).forEach(function (d) {
+          if (d.classList && d.classList.contains("entry-panel") && typeof virtualIsSessionOpenedPanel === "function" && virtualIsSessionOpenedPanel(d)) return;
+          setFoldOpen(d, false);
+        });
         return;
       }
       section.setAttribute("data-wb-delay-fold", "");

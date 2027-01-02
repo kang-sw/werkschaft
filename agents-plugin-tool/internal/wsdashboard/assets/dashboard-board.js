@@ -144,8 +144,15 @@
           var taken = typeof virtualTakeCollapsed === "function" ? virtualTakeCollapsed(k) : null;
           if (!taken && typeof virtualDropCollapsed === "function") virtualDropCollapsed(k);
           if (taken) {
-            if (newlyClosed) {
-              taken.openDetails = null;
+            if (newlyClosed && !view?.folds.has(k)) {
+              var keptOpen = Array.isArray(taken.openDetails) ? taken.openDetails.filter(function (x) {
+                if (!x || !x.open) return false;
+                if (typeof virtualIsSessionOpenedPanel === "function") return virtualIsSessionOpenedPanel(x);
+                var isRecPanel = !!(x.panel || (x.key && x.key.indexOf("entry:") === 0) || /^p[1-9][0-9]*$/.test(x.id || ""));
+                var rk = /^p[1-9][0-9]*$/.test(x.id || "") ? "panel:" + x.id : (x.key || "");
+                return !!(isRecPanel && rk && typeof openState === "object" && openState && openState["k:" + rk] === true);
+              }) : [];
+              taken.openDetails = keptOpen.length ? keptOpen : null;
               if (taken.stashed) forgetOpen(taken.stashed);
               if (taken.children) taken.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
             }

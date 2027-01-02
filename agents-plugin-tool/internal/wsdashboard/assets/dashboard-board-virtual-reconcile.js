@@ -387,6 +387,39 @@
     }
     if (load && typeof boardStubFlow === "function") boardStubFlow();
   }
+  var virtualNonFreeVisible = null;
+  function virtualMergeNonFreeVisible(list, near, o) {
+    if (!near) return;
+    if (o && o.visibleSet) { o.visibleSet.forEach(function (nd) { near.add(nd); }); return; }
+    if (BoardViewport.free() || doc.hidden || typeof boardReadingBand !== "function") return;
+    var scheduler = typeof window !== "undefined" && window.wsLayoutScheduler;
+    if (scheduler && typeof scheduler.phase === "function" && scheduler.phase() === "write") {
+      if (virtualNonFreeVisible) virtualNonFreeVisible.forEach(function (nd) { near.add(nd); });
+      return;
+    }
+    var col = typeof $ === "function" ? $("bcol") : null;
+    var board = typeof region === "function" ? region("board") : null;
+    if (!col || !board || typeof col.getBoundingClientRect !== "function") return;
+    var main = col.closest && col.closest(".dgrid.board") ? (doc.scrollingElement || doc.documentElement) : col;
+    if (!main) return;
+    var measured = false;
+    function measure() {
+      measured = true;
+      var b = boardReadingBand(main);
+      if (!b || b.bot <= b.top || b.right <= b.left) return;
+      var vis = new Set();
+      for (var i = 0; i < list.length; i++) {
+        var nd = list[i];
+        if (!nd || near.has(nd) || virtualExcluded(nd) || (nd.hasAttribute && (nd.hasAttribute("data-wb-offwindow") || nd.hasAttribute("data-wb-virtual"))) || typeof nd.getBoundingClientRect !== "function") continue;
+        var r = nd.getBoundingClientRect();
+        if (r && r.height > 0 && r.bottom > b.top && r.top < b.bot) { near.add(nd); vis.add(nd); }
+      }
+      virtualNonFreeVisible = vis;
+    }
+    if (scheduler && typeof scheduler.phase === "function" && !scheduler.phase() && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
+      boardFlushCapture(wsReadPhase(measure), function () { return measured; });
+    } else measure();
+  }
   // Stub settlement resumes a full pass only while its frame budget and
   // generation hold; ordinary callers retain their synchronous path.
   function* virtualFullReconcileSteps(o) {
@@ -408,11 +441,14 @@
       yield* virtualPruneSteps();
       return chg;
     }
-    var near = o.nearSet || (BoardViewport.free() ? BoardViewport.mountedSet() : null);
+    var near = o.nearSet ? new Set(o.nearSet) : (BoardViewport.free() ? BoardViewport.mountedSet() : null);
     if (!near) {
       near = new Set();
       for (var nd of list) { yield; if (virtualIsNearNode(nd)) near.add(nd); }
+    } else if (o.visibleSet && BoardViewport.free() && !o.nearSet) {
+      near = new Set(near);
     }
+    virtualMergeNonFreeVisible(list, near, o);
     virtualStats.fullReconciles++; virtualExemptSet = new Set(); virtualExemptDirty = new Set();
     var off = [];
     for (var nd of list) {
@@ -452,8 +488,10 @@
       }
       return chg;
     }
-    var near = (o && o.nearSet) || (BoardViewport.free() ? BoardViewport.mountedSet() : null);
+    var near = o && o.nearSet ? new Set(o.nearSet) : (BoardViewport.free() ? BoardViewport.mountedSet() : null);
     if (!near) { near = new Set(); for (var ni = 0; ni < list.length; ni++) if (virtualIsNearNode(list[ni])) near.add(list[ni]); }
+    else if (o && o.visibleSet && BoardViewport.free() && !o.nearSet) { near = new Set(near); }
+    virtualMergeNonFreeVisible(list, near, o);
     var leaving = o && o.leaving, cold = !!(o && o.cold);
     if (leaving) {
       virtualStats.deltaReconciles++;
@@ -487,6 +525,7 @@
     return chg;
   }
   function virtualReset() {
+    virtualNonFreeVisible = null;
     anchorCache = null; anchorUserScroll = 0;
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
     virtualTargets = new Map();

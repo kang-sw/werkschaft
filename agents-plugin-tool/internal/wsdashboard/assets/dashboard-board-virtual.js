@@ -186,26 +186,69 @@
     if (d.isTopic) virtualSyncLeases(n, d);
     return d;
   }
+  function virtualIsSessionOpenedPanel(d) {
+    if (!d) return false;
+    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+    if (d.nodeType === 1 || typeof d.getAttribute === "function") {
+      if (!(d.classList && d.classList.contains("entry-panel"))) return false;
+      if (disc && typeof disc.keyOf === "function" && typeof disc.get === "function") {
+        var dk = disc.keyOf(d);
+        if (dk && disc.get(dk) === true) return true;
+      }
+      if (typeof openKey === "function" && typeof openState === "object" && openState) {
+        var ok = openKey(d);
+        if (ok && openState[ok] === true) return true;
+      }
+      return false;
+    }
+    var isRecPanel = !!(d.panel || (d.key && d.key.indexOf("entry:") === 0) || /^p[1-9][0-9]*$/.test(d.id || ""));
+    if (!isRecPanel) return false;
+    var rk = /^p[1-9][0-9]*$/.test(d.id || "") ? "panel:" + d.id : (d.key || "");
+    if (!rk) return false;
+    if (typeof openState === "object" && openState && openState["k:" + rk] === true) return true;
+    if (disc && typeof disc.get === "function") {
+      var scope = "";
+      if (typeof doc !== "undefined" && doc && doc.documentElement && typeof doc.documentElement.getAttribute === "function") {
+        scope = doc.documentElement.getAttribute("data-rid") || doc.documentElement.getAttribute("data-wb-reply") || "";
+      }
+      if (!scope && typeof rid === "string") scope = rid;
+      if (scope ? disc.get(scope + "/" + rk) === true : disc.get(rk) === true) return true;
+    }
+    return false;
+  }
   function virtualCaptureOpen(s) {
     if (!s || !s.querySelectorAll) return [];
     // A panel is a div.entry-panel; the board's disclosure helper reads it.
     var h = s.querySelector(":scope > .tophead"), out = [], ls = s.querySelectorAll("details, div.entry-panel[data-key]");
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i];
-      if (!h || !h.contains(d)) out.push({ key: d.getAttribute("data-key") || "", id: d.id || "", idx: out.length, open: d.tagName === "DETAILS" ? !!d.open : wbPanelApi().isOpen(d) });
+      if (!h || !h.contains(d)) out.push({ key: d.getAttribute("data-key") || "", id: d.id || "", idx: out.length, open: d.tagName === "DETAILS" ? !!d.open : wbPanelApi().isOpen(d), panel: !!(d.classList && d.classList.contains("entry-panel")) });
     }
     return out;
   }
   function virtualRestoreOpen(s, saved, o) {
     if (!s || !saved || !saved.length || !s.querySelectorAll) return;
     var st = !!(o && o.stashed), h = s.querySelector(":scope > .tophead"), byK = Object.create(null), byI = Object.create(null), byX = Object.create(null);
-    saved.forEach(function (x) { if (x.key) byK[x.key] = x.open; else if (x.id) byI[x.id] = x.open; else byX[x.idx] = x.open; });
+    saved.forEach(function (x) { if (x.key) byK[x.key] = x.open; if (x.id) byI[x.id] = x.open; if (!x.key && !x.id) byX[x.idx] = x.open; });
+    var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
     var ls = s.querySelectorAll("details, div.entry-panel[data-key]"), bi = 0;
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i]; if (h && h.contains(d)) continue;
-      if (st && d.classList && (d.classList.contains("entry-panel") || d.classList.contains("system-run"))) { bi++; continue; }
       var k = d.getAttribute("data-key") || "", id = d.id || "", v = null;
-      if (k && k in byK) v = !!byK[k]; else if (id && id in byI) v = !!byI[id]; else if (!st && !k && !id && bi in byX) v = !!byX[bi];
+      var sv = k && k in byK ? !!byK[k] : id && id in byI ? !!byI[id] : !st && !k && !id && bi in byX ? !!byX[bi] : null;
+      var dk = disc && typeof disc.keyOf === "function" && typeof disc.get === "function" ? disc.keyOf(d) : null;
+      var dv = dk ? disc.get(dk) : undefined;
+      if (d.classList && d.classList.contains("entry-panel")) {
+        var ok = typeof openKey === "function" ? openKey(d) : null;
+        var hasOpen = !!(ok && typeof openState === "object" && openState && Object.prototype.hasOwnProperty.call(openState, ok));
+        var shut = typeof isPanel === "function" && isPanel(d) && typeof shutHas === "function" && typeof shutId === "function" && shutHas(shutId(d));
+        if (hasOpen) v = !!openState[ok];
+        else if (shut) v = false;
+        else if (typeof dv === "boolean") v = dv;
+        else v = sv;
+      } else {
+        v = typeof dv === "boolean" ? dv : sv;
+      }
       if (v !== null) { if (d.tagName === "DETAILS") d.open = v; else wbPanelApi().setOpen(d, v); }
       bi++;
     }
@@ -472,7 +515,8 @@
         if (rec.stashed) forgetOpen(rec.stashed);
         if (rec.children) rec.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
       }
-      rec.openDetails = null;
+      var kept = Array.isArray(rec.openDetails) ? rec.openDetails.filter(function (x) { return x && x.open && virtualIsSessionOpenedPanel(x); }) : [];
+      rec.openDetails = kept.length ? kept : null;
     }
     var oldH = live.querySelector && live.querySelector(":scope > .tophead"), ans = oldH && typeof readAnswers === "function" ? readAnswers(oldH) : null;
     virtualSyncAttrs(live, inc);
