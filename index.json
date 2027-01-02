@@ -677,7 +677,14 @@
       "registered_at": "2027-01-01T23:58:23Z"
     },
     "270102-feat-wb-event-fold-coalescing-and-single-inline-summary": {
-      "registered_at": "2027-01-02T01:43:24Z"
+      "registered_at": "2027-01-02T01:43:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T04:56:32Z"
+      }
     },
     "270102-feat-wb-panel-update-semantic-preview-and-overflow-fade": {
       "registered_at": "2027-01-02T01:24:35Z"
