@@ -6,6 +6,8 @@ import type { DocumentMutationHub, DocumentMutationSubscription } from "./docume
 import type { LayoutJob, LayoutPhase, LayoutScheduler, LayoutTicket } from "./layout-scheduler.ts";
 
 class FakeEl {
+  nodeType = 1;
+  id = "";
   classes: Set<string>;
   parentNode: FakeEl | null = null;
   children: FakeEl[] = [];
@@ -15,13 +17,16 @@ class FakeEl {
   private _clientHeight: number;
   scrollReads = 0;
   clientReads = 0;
+  queryCalls = 0;
+  matchesCalls = 0;
   attrWrites: Array<{ op: "set" | "remove"; name: string; value?: string; phase: LayoutPhase }> = [];
   getPhase: () => LayoutPhase = () => "";
 
-  constructor(classes: string[], scrollHeight = 80, clientHeight = 80) {
+  constructor(classes: string[], scrollHeight = 80, clientHeight = 80, id = "") {
     this.classes = new Set(classes);
     this._scrollHeight = scrollHeight;
     this._clientHeight = clientHeight;
+    this.id = id;
   }
   get scrollHeight(): number {
     this.scrollReads++;
@@ -35,7 +40,16 @@ class FakeEl {
     this._scrollHeight = scrollHeight;
     this._clientHeight = clientHeight;
   }
+  contains(other: unknown): boolean {
+    let cur = other as FakeEl | null;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
   matches(sel: string): boolean {
+    this.matchesCalls++;
     return sel === ".wbupdate-panel-body" && this.classes.has("wbupdate-panel-body");
   }
   closest(sel: string): FakeEl | null {
@@ -62,6 +76,7 @@ class FakeEl {
     for (const c of this.children) c.setConnected(connected);
   }
   querySelectorAll(sel: string): FakeEl[] {
+    this.queryCalls++;
     if (sel !== ".wbupdate-panel-body") throw new Error("unexpected selector " + sel);
     const out: FakeEl[] = [];
     const walk = (node: FakeEl): void => {
@@ -142,9 +157,21 @@ class FakeScheduler implements LayoutScheduler {
   }
 }
 
-function createHarness(hidden = false) {
+function createHarness(hidden = false, opts?: { withEntries?: boolean; withConvo?: boolean }) {
+  const withEntries = opts?.withEntries ?? true;
+  const withConvo = opts?.withConvo ?? true;
   const scheduler = new FakeScheduler();
-  const root = new FakeEl(["root"]);
+  const bodyRoot = new FakeEl(["body-root"]);
+  const convo = withConvo ? new FakeEl(["convo"], 0, 0, "convo") : null;
+  const root = new FakeEl(["r-entries"], 0, 0, "r-entries");
+  const convlive = new FakeEl(["r-convlive"], 0, 0, "r-convlive");
+  const board = new FakeEl(["r-board"], 0, 0, "r-board");
+  if (convo) {
+    if (withEntries) convo.append(root);
+    convo.append(convlive);
+    bodyRoot.append(convo);
+  }
+  bodyRoot.append(board);
   const docListeners = new Map<string, Set<() => void>>();
   const winListeners = new Map<string, Set<() => void>>();
 
@@ -161,6 +188,7 @@ function createHarness(hidden = false) {
   };
 
   let hubSub: DocumentMutationSubscription<Node, MutationRecord> | null = null;
+  let subscribeCalls = 0;
   let unsubscribed = false;
   const hub: DocumentMutationHub = {
     version: 1,
@@ -168,6 +196,7 @@ function createHarness(hidden = false) {
       return hubSub ? 1 : 0;
     },
     subscribe(sub) {
+      subscribeCalls++;
       hubSub = sub as unknown as DocumentMutationSubscription<Node, MutationRecord>;
       return () => {
         unsubscribed = true;
@@ -178,10 +207,12 @@ function createHarness(hidden = false) {
 
   const observed = new Set<Element>();
   const unobserved: Element[] = [];
+  let roCreated = 0;
   let disconnected = false;
   let roCallback: ((entries: readonly ResizeObserverEntryLike[]) => void) | null = null;
   class FakeRO implements ResizeObserverLike {
     constructor(cb: (entries: readonly ResizeObserverEntryLike[]) => void) {
+      roCreated++;
       roCallback = cb;
     }
     observe(target: Element): void {
@@ -205,12 +236,19 @@ function createHarness(hidden = false) {
 
   const doc = {
     defaultView: win,
-    body: root,
-    documentElement: root,
+    body: bodyRoot,
+    documentElement: bodyRoot,
     get hidden() {
       return isHidden;
     },
-    querySelectorAll: (sel: string) => root.querySelectorAll(sel),
+    getElementById: (id: string) => {
+      if (id === "r-entries") return withEntries && withConvo ? root : null;
+      if (id === "convo") return convo;
+      if (id === "r-convlive") return withConvo ? convlive : null;
+      if (id === "r-board") return board;
+      return null;
+    },
+    querySelectorAll: (sel: string) => bodyRoot.querySelectorAll(sel),
     addEventListener: (ev: string, fn: () => void) => add(docListeners, ev, fn),
     removeEventListener: (ev: string, fn: () => void) => remove(docListeners, ev, fn),
   } as unknown as Document;
@@ -221,13 +259,17 @@ function createHarness(hidden = false) {
     return el;
   };
   const emitMutation = (record: Partial<MutationRecord>): void => {
-    hubSub?.callback([{
+    if (!hubSub) return;
+    const rec = {
       type: "childList",
       target: root as unknown as Node,
       addedNodes: [] as unknown as NodeList,
       removedNodes: [] as unknown as NodeList,
       ...record,
-    } as MutationRecord]);
+    } as MutationRecord;
+    const subRoot = hubSub.root as unknown as FakeEl;
+    if (subRoot.contains && !subRoot.contains(rec.target)) return;
+    hubSub.callback([rec]);
   };
   const emitResize = (targets: FakeEl[]): void => {
     roCallback?.(targets.map(target => ({ target: target as unknown as Element })));
@@ -239,15 +281,29 @@ function createHarness(hidden = false) {
   const emitPagehide = (): void => {
     for (const fn of winListeners.get("pagehide") ?? []) fn();
   };
-  const start = () => mount(doc, { window: win, scheduler, mutationHub: hub, ResizeObserver: FakeRO });
+  const start = (mountRoot?: Element | null) =>
+    mount(doc, {
+      window: win,
+      scheduler,
+      mutationHub: hub,
+      ResizeObserver: FakeRO,
+      ...(mountRoot !== undefined ? { root: mountRoot } : {}),
+    });
 
   return {
     scheduler,
+    bodyRoot,
+    convo,
     root,
+    convlive,
+    board,
     doc,
     win,
     observed,
     unobserved,
+    get hubSub() { return hubSub; },
+    get subscribeCalls() { return subscribeCalls; },
+    get roCreated() { return roCreated; },
     get disconnected() { return disconnected; },
     get unsubscribed() { return unsubscribed; },
     makeBody,
@@ -442,4 +498,121 @@ test("pagehide triggers full teardown", () => {
   assert.equal(h.disconnected, true);
   assert.equal(h.unsubscribed, true);
   assert.equal(h.scheduler.cancelledOwners.includes(OWNER), true);
+});
+
+test("document without #r-entries or #convo returns no-op handle with zero subscriptions or observers", () => {
+  const h = createHarness(false, { withEntries: false, withConvo: false });
+  const destroy = h.start();
+  assert.equal(h.subscribeCalls, 0, "no hub subscription without conversation container");
+  assert.equal(h.roCreated, 0, "no ResizeObserver without conversation container");
+  assert.equal(h.scheduler.reads.length, 0);
+  destroy();
+});
+
+test("subscribes to #r-entries and ignores mutations on #r-board and #r-convlive", (t) => {
+  const h = createHarness();
+  const destroy = h.start();
+  t.after(destroy);
+  h.scheduler.flushAll();
+
+  assert.equal(h.hubSub?.root, h.root as unknown as Node, "must subscribe to #r-entries, not body or #convo");
+
+  h.root.queryCalls = 0;
+  h.bodyRoot.queryCalls = 0;
+  h.convlive.queryCalls = 0;
+  h.board.queryCalls = 0;
+
+  const boardBody = h.makeBody(150, 80);
+  h.board.append(boardBody);
+  h.emitMutation({ target: h.board as unknown as Node, addedNodes: [boardBody] as unknown as NodeList });
+
+  const liveBody = h.makeBody(150, 80);
+  h.convlive.append(liveBody);
+  h.emitMutation({ target: h.convlive as unknown as Node, addedNodes: [liveBody] as unknown as NodeList });
+
+  assert.equal(h.root.queryCalls, 0);
+  assert.equal(h.bodyRoot.queryCalls, 0);
+  assert.equal(h.convlive.queryCalls, 0);
+  assert.equal(h.board.queryCalls, 0);
+  assert.equal(h.scheduler.reads.length, 0);
+  assert.equal(boardBody.scrollReads, 0);
+  assert.equal(liveBody.scrollReads, 0);
+  assert.equal(h.observed.has(boardBody as unknown as Element), false);
+  assert.equal(h.observed.has(liveBody as unknown as Element), false);
+});
+
+test("falls back to #convo when #r-entries is absent", (t) => {
+  const h = createHarness(false, { withEntries: false, withConvo: true });
+  const destroy = h.start();
+  t.after(destroy);
+  assert.equal(h.hubSub?.root, h.convo as unknown as Node);
+});
+
+test("hidden-document mutations do zero scans/reads and reconcile added/removed cards on visible", (t) => {
+  const h = createHarness(false);
+  const removedBody = h.makeBody(120, 81);
+  h.root.append(removedBody);
+
+  const destroy = h.start();
+  t.after(destroy);
+  h.scheduler.flushAll();
+  assert.equal(removedBody.getAttribute(OVERFLOW_ATTR), "1");
+  assert.equal(h.observed.has(removedBody as unknown as Element), true);
+
+  // Hide document, remove old card, add new overflowing card, emit mutations.
+  h.setHidden(true);
+  h.root.queryCalls = 0;
+  h.bodyRoot.queryCalls = 0;
+  removedBody.matchesCalls = 0;
+  removedBody.scrollReads = 0;
+  removedBody.clientReads = 0;
+
+  h.root.detach(removedBody);
+  const addedWrap = new FakeEl(["wbupdate-panel-wrap"]);
+  const addedBody = h.makeBody(140, 81);
+  addedWrap.append(addedBody);
+  h.root.append(addedWrap);
+
+  h.emitMutation({ removedNodes: [removedBody] as unknown as NodeList });
+  h.emitMutation({ addedNodes: [addedWrap] as unknown as NodeList });
+
+  assert.equal(h.root.queryCalls, 0, "zero querySelectorAll while hidden");
+  assert.equal(h.bodyRoot.queryCalls, 0, "zero document querySelectorAll while hidden");
+  assert.equal(removedBody.matchesCalls, 0, "zero matches calls while hidden");
+  assert.equal(addedWrap.queryCalls, 0, "zero subtree scans while hidden");
+  assert.equal(addedBody.scrollReads, 0, "zero scrollHeight reads while hidden");
+  assert.equal(addedBody.clientReads, 0, "zero clientHeight reads while hidden");
+  assert.equal(h.scheduler.reads.length, 0, "zero scheduled reads while hidden");
+
+  // Returning to visible reconciles removed & added cards and schedules one readPhase.
+  h.setHidden(false);
+  assert.equal(h.observed.has(removedBody as unknown as Element), false);
+  assert.equal(h.unobserved.includes(removedBody as unknown as Element), true);
+  assert.equal(h.observed.has(addedBody as unknown as Element), true);
+  assert.equal(h.scheduler.reads.length, 1);
+
+  h.scheduler.flushAll();
+  assert.equal(addedBody.getAttribute(OVERFLOW_ATTR), "1");
+});
+
+test("non-element added and removed nodes are skipped without scanning", (t) => {
+  const h = createHarness();
+  const destroy = h.start();
+  t.after(destroy);
+  h.scheduler.flushAll();
+
+  let called = 0;
+  const makeNonElement = (nodeType: number): Node => ({
+    nodeType,
+    matches: () => { called++; return false; },
+    querySelectorAll: () => { called++; return []; },
+  }) as unknown as Node;
+
+  h.emitMutation({
+    addedNodes: [makeNonElement(3), makeNonElement(8)] as unknown as NodeList,
+    removedNodes: [makeNonElement(3), makeNonElement(8)] as unknown as NodeList,
+  });
+
+  assert.equal(called, 0, "non-element nodes must never invoke matches or querySelectorAll");
+  assert.equal(h.scheduler.reads.length, 0);
 });

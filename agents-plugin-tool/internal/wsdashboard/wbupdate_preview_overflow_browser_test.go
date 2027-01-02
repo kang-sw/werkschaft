@@ -5,6 +5,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -229,9 +230,9 @@ A-->B</v:mermaid>
 	if u, err := url.Parse(f.base); err != nil || u.Port() == "29417" {
 		t.Fatal("fixture must use an ephemeral port, never 29417")
 	}
-	waitFor(t, "overflow session indexed", func() bool {
+	wstestutil.Wait(t, "overflow session indexed", func() (bool, string) {
 		_, ok := f.d.Index().Session("overflowsession")
-		return ok
+		return ok, "session not indexed yet"
 	})
 
 	var mu sync.Mutex
@@ -306,22 +307,7 @@ A-->B</v:mermaid>
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("preflight status = %d", resp.StatusCode)
 	}
-	bodyBytes, err := os.ReadFile(func() string {
-		p := filepath.Join(t.TempDir(), "preflight.html")
-		buf := new(strings.Builder)
-		tmp := make([]byte, 4096)
-		for {
-			n, rerr := resp.Body.Read(tmp)
-			if n > 0 {
-				buf.Write(tmp[:n])
-			}
-			if rerr != nil {
-				break
-			}
-		}
-		_ = os.WriteFile(p, []byte(buf.String()), 0o600)
-		return p
-	}())
+	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -281,6 +281,36 @@ func TestWrefHoverModuleDevRoot(t *testing.T) {
 	}
 }
 
+func TestWbUpdateOverflowModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "export function mount() {}"
+	if err := writeLiveAsset(t, filepath.Join(gen, wbupdateOverflowModule), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, wbupdateOverflowModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
+	}
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
+	name, got, err := wbupdateOverflowAssetFor(wsdevassets.Current())
+	if err != nil || !regexp.MustCompile(`^wbupdate-preview-overflow-[0-9a-f]{24}\.mjs$`).MatchString(name) || string(got) != body {
+		t.Fatalf("wbupdateOverflowAssetFor = (%q, %q, %v)", name, got, err)
+	}
+}
+
 func TestRemoteChatAssetRoute(t *testing.T) {
 	wsdevassets.Revert()
 	name, data := remoteChatAsset()

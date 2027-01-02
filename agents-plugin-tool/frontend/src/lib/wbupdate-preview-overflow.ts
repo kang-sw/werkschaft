@@ -37,27 +37,33 @@ export interface MountOptions {
   readonly scheduler?: LayoutScheduler | null;
   readonly mutationHub?: DocumentMutationHub | null;
   readonly ResizeObserver?: ResizeObserverCtor | null;
+  readonly root?: Element | null;
 }
+
+const ELEMENT_NODE = 1;
 
 /** True when rendered content exceeds the clamped height beyond subpixel rounding. */
 export function isOverflowing(scrollHeight: number, clientHeight: number): boolean {
   return scrollHeight > clientHeight + OVERFLOW_TOLERANCE_PX;
 }
 
+function isElementNode(node: Node | null | undefined): node is HTMLElement {
+  return Boolean(node && node.nodeType === ELEMENT_NODE);
+}
+
 function isPreviewBody(node: Node): node is HTMLElement {
-  const el = node as Partial<HTMLElement>;
-  return typeof el.matches === "function" && el.matches(BODY_SELECTOR);
+  if (!isElementNode(node)) return false;
+  return typeof node.matches === "function" && node.matches(BODY_SELECTOR);
 }
 
 function collectPreviewBodies(node: Node | null | undefined): HTMLElement[] {
-  if (!node) return [];
+  if (!isElementNode(node)) return [];
   const out: HTMLElement[] = [];
-  if (isPreviewBody(node)) out.push(node);
-  const query = (node as Partial<ParentNode>).querySelectorAll;
-  if (typeof query === "function") {
-    const found = query.call(node, BODY_SELECTOR);
+  if (typeof node.matches === "function" && node.matches(BODY_SELECTOR)) out.push(node);
+  if (typeof node.querySelectorAll === "function") {
+    const found = node.querySelectorAll<HTMLElement>(BODY_SELECTOR);
     for (let i = 0; i < found.length; i++) {
-      const el = found[i] as HTMLElement | undefined;
+      const el = found[i];
       if (el) out.push(el);
     }
   }
@@ -66,11 +72,17 @@ function collectPreviewBodies(node: Node | null | undefined): HTMLElement[] {
 
 function closestPreviewBody(node: Node | null | undefined): HTMLElement | null {
   if (!node) return null;
-  const el = (node as Partial<HTMLElement>).closest
-    ? (node as HTMLElement)
+  const el = isElementNode(node)
+    ? node
     : ((node as { parentElement?: HTMLElement | null }).parentElement ?? null);
   if (!el || typeof el.closest !== "function") return null;
   return el.closest<HTMLElement>(BODY_SELECTOR);
+}
+
+function resolveRoot(doc: Document, override: Element | null | undefined): Element | null {
+  if (override !== undefined) return override;
+  if (typeof doc.getElementById !== "function") return null;
+  return doc.getElementById("r-entries") ?? doc.getElementById("convo") ?? null;
 }
 
 function resolveResizeObserverCtor(
@@ -93,6 +105,11 @@ export function mount(doc: Document, opts?: MountOptions): () => void {
   const existing = mounted.get(doc);
   if (existing) return existing;
 
+  // Scope observation strictly to the conversation entries container (#r-entries,
+  // falling back to #convo) so worktree/non-conversation pages pay zero cost.
+  const root = resolveRoot(doc, opts?.root);
+  if (!root) return () => {};
+
   const win = opts?.window !== undefined
     ? opts.window
     : (doc.defaultView ?? (typeof window !== "undefined" ? window : null));
@@ -112,6 +129,7 @@ export function mount(doc: Document, opts?: MountOptions): () => void {
   let destroyed = false;
   let measureQueued = false;
   let writeQueued = false;
+  let needsRescan = false;
 
   const unobserveBody = (el: HTMLElement): void => {
     if (observed.delete(el)) ro?.unobserve(el);
@@ -194,13 +212,34 @@ export function mount(doc: Document, opts?: MountOptions): () => void {
       })
     : null;
 
-  const root = doc.body ?? doc.documentElement;
-  const unsubscribe = hub && root
+  const reconcile = (): void => {
+    const present = new Set<HTMLElement>();
+    if (isPreviewBody(root)) present.add(root);
+    if (typeof root.querySelectorAll === "function") {
+      const found = root.querySelectorAll<HTMLElement>(BODY_SELECTOR);
+      for (let i = 0; i < found.length; i++) {
+        const el = found[i];
+        if (el) present.add(el);
+      }
+    }
+    for (const el of Array.from(observed)) {
+      if (!el.isConnected || !present.has(el)) unobserveBody(el);
+    }
+    for (const el of present) {
+      observeBody(el);
+    }
+  };
+
+  const unsubscribe = hub
     ? hub.subscribe<Node, MutationRecord>({
         root,
         options: { childList: true, subtree: true },
         callback(records) {
           if (destroyed) return;
+          if (doc.hidden) {
+            needsRescan = true;
+            return;
+          }
           for (let i = 0; i < records.length; i++) {
             const record = records[i];
             if (!record || record.type !== "childList") continue;
@@ -208,7 +247,7 @@ export function mount(doc: Document, opts?: MountOptions): () => void {
             if (removed) {
               for (let j = 0; j < removed.length; j++) {
                 const node = removed[j];
-                if (!node) continue;
+                if (!isElementNode(node)) continue;
                 for (const el of collectPreviewBodies(node)) {
                   if (!el.isConnected) unobserveBody(el);
                 }
@@ -218,7 +257,7 @@ export function mount(doc: Document, opts?: MountOptions): () => void {
             if (added) {
               for (let j = 0; j < added.length; j++) {
                 const node = added[j];
-                if (!node) continue;
+                if (!isElementNode(node)) continue;
                 for (const el of collectPreviewBodies(node)) {
                   observeBody(el);
                 }
@@ -234,6 +273,10 @@ export function mount(doc: Document, opts?: MountOptions): () => void {
 
   const onVisibilityChange = (): void => {
     if (destroyed || doc.hidden) return;
+    if (needsRescan) {
+      needsRescan = false;
+      reconcile();
+    }
     scheduleWrite();
     scheduleMeasure();
   };
@@ -251,22 +294,21 @@ export function mount(doc: Document, opts?: MountOptions): () => void {
     pendingWrites.clear();
     measureQueued = false;
     writeQueued = false;
+    needsRescan = false;
     mounted.delete(doc);
   };
 
   doc.addEventListener?.("visibilitychange", onVisibilityChange);
   win?.addEventListener?.("pagehide", destroy);
 
-  // Initial boot scan: register all existing preview bodies and schedule one
-  // coalesced readPhase measurement.
-  if (typeof doc.querySelectorAll === "function") {
-    const initial = doc.querySelectorAll<HTMLElement>(BODY_SELECTOR);
-    for (let i = 0; i < initial.length; i++) {
-      const el = initial[i];
-      if (el) observeBody(el);
-    }
+  // Initial boot scan: register all existing preview bodies inside the scoped
+  // root and schedule one coalesced readPhase measurement.
+  if (doc.hidden) {
+    needsRescan = true;
+  } else {
+    reconcile();
+    scheduleMeasure();
   }
-  scheduleMeasure();
 
   mounted.set(doc, destroy);
   return destroy;
