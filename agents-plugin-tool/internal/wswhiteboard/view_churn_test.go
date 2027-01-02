@@ -509,9 +509,10 @@ func TestViewChurnStreamCacheWarmHitIsolationAndInvalidation(t *testing.T) {
 	}
 }
 
-// (6860) admission budgets: an oversized stream is never retained, a full
-// base or a closed location set admits nothing (stream included), and a
-// harvest across generations carries the master pointer unchanged while
+// (6860), (11087) admission budgets: an oversized stream is never retained,
+// a full base evicts its oldest entry to admit a new stream under the
+// combined cap, a closed location set admits nothing (stream included), and
+// a harvest across generations carries the master pointer unchanged while
 // dropping revision-moved entries. Shown topics are admitted; deferred
 // closed topics are not.
 func TestViewChurnStreamCacheBudgetsAndHarvest(t *testing.T) {
@@ -549,7 +550,8 @@ func TestViewChurnStreamCacheBudgetsAndHarvest(t *testing.T) {
 		t.Fatalf("warm lookup = %v, want the admitted master", got)
 	}
 
-	// A base already at the entry cap admits nothing, stream included.
+	// A base already at the entry cap evicts its oldest entry under the
+	// combined cap to admit the new stream entry without mutating base.
 	base := newTimelineCacheSet()
 	for i := 0; i < maxCachedTimelineEntries; i++ {
 		base.add(timelineTopicLocKey{topic: fmt.Sprintf("base%03d", i), loc: time.UTC},
@@ -559,8 +561,14 @@ func TestViewChurnStreamCacheBudgetsAndHarvest(t *testing.T) {
 	full.setTimelineBase(base)
 	full.storeWarmedTimeline(time.UTC, []timelineAdmission{{topic: "late", view: mkEntry(100, cs)}})
 	all := timelineCacheResidency(full)
-	if len(all) != maxCachedTimelineEntries || all[timelineTopicLocKey{topic: "late", loc: time.UTC}] != nil {
-		t.Fatalf("full base admitted a late stream entry, residency %d", len(all))
+	if len(all) != maxCachedTimelineEntries {
+		t.Fatalf("full base residency = %d, want %d", len(all), maxCachedTimelineEntries)
+	}
+	if all[timelineTopicLocKey{topic: "base000", loc: time.UTC}] != nil {
+		t.Fatal("oldest base entry base000 was not evicted when admitting late stream entry")
+	}
+	if got := full.lookupStreamCached(full.loadWarmSnapshot(), "late", time.UTC, topicRevision{1, 1}, false); got != cs {
+		t.Fatalf("full base late stream lookup = %v, want admitted master", got)
 	}
 
 	// Four locations are the closed limit: a fifth location admits nothing.
@@ -568,7 +576,8 @@ func TestViewChurnStreamCacheBudgetsAndHarvest(t *testing.T) {
 	for i := 0; i < maxCachedTimelineLocs-1; i++ {
 		locs = append(locs, time.FixedZone(fmt.Sprintf("loc%d", i), i*3600))
 	}
-	limited := &BoardDisplayProjection{warm: &timelineWarmCache{}, timelineLocs: locs}
+	limited := &BoardDisplayProjection{warm: &timelineWarmCache{}}
+	limited.setTimelineBase(nil, locs...)
 	limited.storeWarmedTimeline(time.FixedZone("fifth", 5*3600), []timelineAdmission{{topic: "t", view: mkEntry(100, cs)}})
 	if snap := limited.loadWarmSnapshot(); snap != nil && len(snap.entries) > 0 {
 		t.Fatalf("fifth location admitted %d entries", len(snap.entries))

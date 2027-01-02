@@ -904,7 +904,7 @@ func TestDashboardBoardMemoTracksDevAssetGenerations(t *testing.T) {
 
 // TestDashboardBoardMemoFullReplacesItsOwnKey: at boardMemoMax entries, a
 // re-render of a key the memo holds replaces that entry and keeps the
-// others; only a new key starts the memo over.
+// others; a new key past the bound evicts the least recently used entry.
 func TestDashboardBoardMemoFullReplacesItsOwnKey(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
@@ -916,9 +916,16 @@ func TestDashboardBoardMemoFullReplacesItsOwnKey(t *testing.T) {
 		defer src.boards.mu.Unlock()
 		return len(src.boards.entries)
 	}
+	var enKey string
 	src.boards.mu.Lock()
+	for k := range src.boards.entries {
+		enKey = k
+	}
+	staleKeys := make([]string, 0, boardMemoMax-len(src.boards.entries))
 	for i := len(src.boards.entries); i < boardMemoMax; i++ {
-		src.boards.entries[fmt.Sprintf("other-%d\x00en", i)] = boardMemoEntry{}
+		k := fmt.Sprintf("other-%d\x00en", i)
+		src.boards.entries[k] = boardMemoEntry{}
+		staleKeys = append(staleKeys, k)
 	}
 	src.boards.mu.Unlock()
 
@@ -934,8 +941,33 @@ func TestDashboardBoardMemoFullReplacesItsOwnKey(t *testing.T) {
 	if _, ok, err := src.ReadPageLang(reg, "ko"); !ok || err != nil {
 		t.Fatal("ReadPageLang failed")
 	}
-	if got := entries(); got != 1 {
-		t.Fatalf("a new key past the bound left %d entries, want 1", got)
+	if got := entries(); got != boardMemoMax {
+		t.Fatalf("a new key past the bound left %d entries, want %d", got, boardMemoMax)
+	}
+	src.boards.mu.Lock()
+	_, enHeld := src.boards.entries[enKey]
+	koHeld := false
+	for k := range src.boards.entries {
+		if strings.HasPrefix(k, reg.ReplyID+"\x00ko/") {
+			koHeld = true
+			break
+		}
+	}
+	evicted := 0
+	for _, k := range staleKeys {
+		if _, ok := src.boards.entries[k]; !ok {
+			evicted++
+		}
+	}
+	src.boards.mu.Unlock()
+	if !enHeld {
+		t.Fatal("recently refreshed en key was evicted")
+	}
+	if !koHeld {
+		t.Fatal("newly inserted ko key was not cached")
+	}
+	if evicted != 1 {
+		t.Fatalf("evicted %d stale other-* entries, want 1", evicted)
 	}
 }
 

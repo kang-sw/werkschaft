@@ -31,6 +31,12 @@ type ViewInput struct {
 	Closed *ClosedWindow
 	// LazyHistory is copied to the View.
 	LazyHistory bool
+	// SkipDeferredContent, when true alongside LazyHistory or Closed != nil,
+	// omits stream and timeline computation for topics outside the shown
+	// window (DeferredTopics) while preserving deferred panelOnPage IDs and
+	// all topic metadata. Callers that inspect DeferredTopics content
+	// directly (e.g. RenderTopicFragments, VisitLinkTargets) leave this false.
+	SkipDeferredContent bool
 	// Location is the time zone of UpdatedClock; nil is the local zone.
 	Location *time.Location
 	// Held lists item IDs currently held on the daemon board DB.
@@ -194,13 +200,52 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 		block.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
 		block.LatestMessageEntry = f.Stream.LatestMessageEntry
 		block.counts = &streamCounts{f.Stream.Total, f.Stream.Lines, f.Stream.PanelVersions}
+	}
+	shown, capped := orderTopics(order, global, facts)
+	order = append(slices.Clone(shown), capped...)
+	from, n := 0, ClosedCap
+	if in.Closed != nil {
+		shown = nil
+		from, n = max(in.Closed.From, 0), max(in.Closed.N, 0)
+	}
+	from = min(from, len(capped))
+	end := min(from+n, len(capped))
+	shown = append(shown, capped[from:end]...)
+	view.ClosedNext, view.ClosedMore = end, len(capped)-end
+	var deferred []string
+	if in.Closed == nil {
+		deferred = capped[end:]
+	}
+	skipDeferred := in.SkipDeferredContent && (in.LazyHistory || in.Closed != nil)
+	var shownSet map[string]bool
+	if skipDeferred {
+		shownSet = make(map[string]bool, len(shown))
+		for _, name := range shown {
+			shownSet[name] = true
+		}
+	}
+	for _, doc := range state.Topics {
+		block := blocks[doc.Name]
+		f := facts[doc.Name]
+		if skipDeferred && !shownSet[doc.Name] {
+			if len(f.Stream.Panels) > 0 {
+				block.deferredPanelIDs = make([]string, 0, len(f.Stream.Panels))
+				for pid := range f.Stream.Panels {
+					block.deferredPanelIDs = append(block.deferredPanelIDs, pid)
+				}
+			}
+			continue
+		}
 		block.PanelRecaps, block.Stream, block.Older = streamViewFactsCached(tlCache, doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
 	}
 	// Legacy item-only topics have no TopicDoc/event ledger. They still get
 	// the same history component, with explicitly unknown event times.
 	for name, items := range historyItems {
+		if skipDeferred && !shownSet[name] {
+			continue
+		}
 		block := blocks[name]
-		if block.Stream.Count == 0 {
+		if block.counts == nil && block.Stream.Count == 0 {
 			block.PanelRecaps, block.Stream, block.Older = streamView(TopicDoc{Name: name}, block.Closed, in.Location, items)
 		}
 	}
@@ -225,7 +270,7 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 		if t.StreamTotal() > 0 {
 			return false
 		}
-		return !t.waiting() && len(t.Expanded) == 0 && !t.ChecksShown() && !t.DocOpen() && !t.RecapOpen() && (t.Closed || len(t.PanelRecaps) == 0)
+		return !t.waiting() && len(t.Expanded) == 0 && !t.ChecksShown() && !t.DocOpen() && !t.RecapOpen() && (t.Closed || (len(t.PanelRecaps) == 0 && len(t.deferredPanelIDs) == 0))
 	}
 	for _, name := range order {
 		block := blocks[name]
@@ -239,23 +284,8 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 			view.Answerable = true
 		}
 	}
-	shown, capped := orderTopics(order, global, facts)
-	order = append(slices.Clone(shown), capped...)
-	from, n := 0, ClosedCap
-	if in.Closed != nil {
-		shown = nil
-		from, n = max(in.Closed.From, 0), max(in.Closed.N, 0)
-	}
-	from = min(from, len(capped))
-	end := min(from+n, len(capped))
-	shown = append(shown, capped[from:end]...)
-	view.ClosedNext, view.ClosedMore = end, len(capped)-end
 	// Nothing above reads Timeline or Asks, so only returned topics compute
 	// them, and only the shown window is admitted to the timeline cache.
-	var deferred []string
-	if in.Closed == nil {
-		deferred = capped[end:]
-	}
 	buildTimelines(blocks, shown, deferred, state.Items, inputs, in, heldSet, facts, tlCache)
 	waiting := state.waitingTopicsFrom(in.Tickets, topicStates, declarations)
 	loaded := map[string]bool{}
@@ -313,12 +343,15 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 		if in.Closed == nil && tlCache.warm != nil {
 			tlCache.warm.rendered.Store(true)
 		}
-		locs := tlCache.timelineLocs
+		var locs []*time.Location
+		var activeEntries, activeBytes int
 		if warm != nil {
 			locs = warm.locs
+			activeEntries = warm.usage.activeEntries()
+			activeBytes = warm.usage.activeBytes()
 		}
 		if slices.Contains(locs, loc) || len(locs) < maxCachedTimelineLocs {
-			tracker = newTimelineAdmissionTracker(tlCache.timelineUsage, loc)
+			tracker = newTimelineAdmissionTracker(loc, activeEntries, activeBytes)
 		}
 	}
 	for _, name := range shown {
@@ -338,8 +371,8 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 				if tracker == nil {
 					continue
 				}
-				// Estimates first: entries that cannot fit the immutable
-				// base alone skip every clone.
+				// Estimates first: entries that cannot fit the hard budget
+				// skip every clone.
 				tlEst := estimateTimelineBytes(parts, asks)
 				closedIdle := block.Closed && !block.waiting()
 				if !tracker.fits(tlEst, closedIdle) {
@@ -356,8 +389,8 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 					estBytes:   tlEst,
 					closedIdle: closedIdle,
 				}
-				// Retain the stream master only when timeline+stream fits
-				// the base; storeWarmedTimeline re-bounds against warm.
+				// Retain the stream master when timeline+stream fits the
+				// byte budget; storeWarmedTimeline bounds the combined cache.
 				if retainStream {
 					if cs := newCachedStreamView(block.PanelRecaps, block.Stream, block.Older, block.Closed, streamEst); cs != nil {
 						v.stream = cs
@@ -371,11 +404,14 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 		}
 		block.Timeline, block.Asks = timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
 	}
-	// Deferred topics still render under LazyHistory (tail hydration and link
-	// targets read their TopicHTML), so they are computed but never admitted.
-	for _, name := range deferred {
-		block := blocks[name]
-		block.Timeline, block.Asks = timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
+	skipDeferred := in.SkipDeferredContent && (in.LazyHistory || in.Closed != nil)
+	if !skipDeferred {
+		// Deferred topics still render under LazyHistory (tail hydration and link
+		// targets read their TopicHTML), so they are computed but never admitted.
+		for _, name := range deferred {
+			block := blocks[name]
+			block.Timeline, block.Asks = timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
+		}
 	}
 	if tracker != nil {
 		if missed := tracker.survivors(); len(missed) > 0 {

@@ -221,7 +221,7 @@ func (p *pageData) renderPanel(e EntryView) template.HTML {
 		return p.convertWith(p.panelMarkdown(), e.Text, "entry/"+e.ID, nil)
 	}
 	oldSrc := []byte(e.Diff.old)
-	oldUnits := bodyUnits(p.panelMarkdown().Parser().Parse(text.NewReader(oldSrc)), oldSrc)
+	oldUnits := bodyUnits(sharedBlockParser(p.noInlineTags, blockMarkdownOpts{rawHTML: true, panel: true, noIndentedCode: true}).Parse(text.NewReader(oldSrc)), oldSrc)
 	data := panelDiffData{Prior: e.Prior, Current: e.VersionRef()}
 	out := p.convertWith(p.panelMarkdown(), e.Text, "entry/"+e.ID, func(doc ast.Node, src []byte) {
 		units := bodyUnits(doc, src)

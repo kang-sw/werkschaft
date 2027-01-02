@@ -738,9 +738,10 @@ type Daemon struct {
 	// cache holds the renders open streams share (stream_cache.go);
 	// refreshInterval is the streams' refresh tick, keepAlive their idle
 	// frame's period.
-	cache           *pageCache
-	refreshInterval time.Duration
-	keepAlive       time.Duration
+	cache             *pageCache
+	boardJSONPayloads boardJSONPayloadCache
+	refreshInterval   time.Duration
+	keepAlive         time.Duration
 	// foreign is the refresh stamps' shared look at inputs no wake reports
 	// (foreign_schedule.go).
 	foreign *foreignSchedule

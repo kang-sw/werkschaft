@@ -40,8 +40,34 @@ func parseAgentEvent(e Entry) (AgentEvent, bool) {
 }
 
 func orderedAgentEntries(doc TopicDoc) []Entry {
-	entries := slices.Clone(doc.Entries)
-	slices.SortStableFunc(entries, func(a, b Entry) int { return folderNumber(a.ID, "e") - folderNumber(b.ID, "e") })
+	count := 0
+	sorted := true
+	prevSeq := 0
+	for i := range doc.Entries {
+		e := &doc.Entries[i]
+		if e.Kind != EntrySystem || (len(e.AgentEvent) == 0 && len(e.TopicRelation) == 0) {
+			continue
+		}
+		seq := folderNumber(e.ID, "e")
+		if count > 0 && seq < prevSeq {
+			sorted = false
+		}
+		prevSeq = seq
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	entries := make([]Entry, 0, count)
+	for i := range doc.Entries {
+		e := &doc.Entries[i]
+		if e.Kind == EntrySystem && (len(e.AgentEvent) > 0 || len(e.TopicRelation) > 0) {
+			entries = append(entries, *e)
+		}
+	}
+	if !sorted {
+		slices.SortStableFunc(entries, func(a, b Entry) int { return folderNumber(a.ID, "e") - folderNumber(b.ID, "e") })
+	}
 	return entries
 }
 

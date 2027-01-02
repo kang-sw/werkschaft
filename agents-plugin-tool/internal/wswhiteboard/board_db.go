@@ -98,6 +98,11 @@ type BoardDB struct {
 	nextTopic          int
 	topicDirs          map[string]string
 	topicDirsRev       uint64
+	// panelOwners caches committed panelID -> topicKey across writes so
+	// boardRowsDelta enforces cross-topic panel uniqueness incrementally
+	// without O(N) full-board rescans. Built lazily on first commit after
+	// full load and reset whenever b.state is replaced wholesale.
+	panelOwners        map[string]string
 	agentIndex         *agentRelationIndex
 	agentIndexRevision int
 	holds              map[int]boardItemHold
@@ -508,6 +513,7 @@ func CreateBoardDBFromBatch(dir string, initial *State, out *Outcome, opts Board
 			return err
 		}
 		b.state, b.generation, b.nextTopic, b.topicDirs = initial, 1, rows.NextTopic, rows.Dirs
+		b.panelOwners = nil
 		b.topicDirsRev++
 		b.full = true
 		publishSnoozes()

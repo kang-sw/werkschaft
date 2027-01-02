@@ -196,6 +196,10 @@ type TopicView struct {
 	Stream      EntryPage
 	Older       []EntryPage
 	PanelRecaps []EntryView
+	// deferredPanelIDs carries deferred-topic panel IDs from f.Stream.Panels
+	// when ViewInput.SkipDeferredContent skips streamViewFacts, keeping
+	// pageDataBase's panelOnPage set identical for board_node_keys hashing.
+	deferredPanelIDs []string
 	// Timeline carries live anchors and inert gaps over the complete stream.
 	Timeline []timelinePart
 	// Asks are the open asks in creation order, stacked at the

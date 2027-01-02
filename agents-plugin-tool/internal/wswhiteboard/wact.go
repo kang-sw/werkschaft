@@ -386,6 +386,13 @@ func (r ActionText) restoreHTMLWith(fragment string, init *inlineRestoreContext,
 	if len(r.acts) == 0 {
 		return fragment
 	}
+	if (init == nil || init.blocked == 0) && canFastRestoreHTML(fragment, r.prefix) {
+		return r.replaceMarkers(fragment, func(ref ActionToken) string { return render(ref, false) })
+	}
+	return r.restoreHTMLTokenizer(fragment, init, render)
+}
+
+func (r ActionText) restoreHTMLTokenizer(fragment string, init *inlineRestoreContext, render func(ActionToken, bool) string) string {
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
 	var context inlineRestoreContext

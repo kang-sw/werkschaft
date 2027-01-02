@@ -394,6 +394,7 @@ func (b *BoardDB) ensureFullLocked() error {
 		}
 	}
 	b.state.Topics = topics
+	b.panelOwners = nil
 	b.full = true
 	b.stateEventsCache = nil
 	b.noticePlans = nil
@@ -1128,9 +1129,8 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)
-	p.setTimelineBase(nextTimelineCache)
-	p.timelineLocs = nextTimelineLocs
 	p.warm = &timelineWarmCache{}
+	p.setTimelineBase(nextTimelineCache, nextTimelineLocs...)
 	p.onTimelineCompute = func() { b.timelineViewComputes.Add(1) }
 
 	b.displayProjection = p
