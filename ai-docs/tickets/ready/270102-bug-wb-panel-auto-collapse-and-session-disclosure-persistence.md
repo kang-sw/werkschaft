@@ -177,6 +177,24 @@ Eliminate every client-side path that collapses a currently visible or reader-op
     2. `virtualRestoreOpen` under `{ stashed: true }` restores `.entry-panel` and `.system-run` according to precedence;
     3. `newlyClosed` (`dashboard-board.js:147-151` `taken`, `virtualStashUpdate`, and `boardOrderClose`/`boardOrderFinish`) keeps viewport-visible (`view?.folds`) and explicitly session-opened `.entry-panel[data-open]` expanded while still folding offscreen default panels and non-explicit `<details class="tdoc|sx">`.
 
+### Result (8aea92e2e9) - 2027-01-02
+
+- **Landed commits (`859e29484f..8aea92e2e9`):**
+  - `a229f41816`: Phase 1 spine — added `"data-open"` to `CLIENT_STATE_ATTRS`, `keepHistoricalOpen`/`onHistoricalOpen` callbacks on `PatchTopicOptions` and `BoardJsonOptions`, and `window.wbHistory.loadEntry` wrapper in `stream-panels.js` (leaving `stream-range-read.js` at 44,220 B untouched).
+  - `6812d7a459`: Updated `transferPanel` in `frontend/src/board-json/patch-morph.ts`, split `patch.test.ts:1539-1565` (keeping `:1521-1537` intact), added `morphAttributes3Way` `data-open` and `.doc-frame` `data-lazy` tests, and rebuilt generated bundle.
+  - `7115fc5dbf` & `577f32a7fe`: Wired pre-write `wsReadPhase` `WeakSet` viewport capture in `dashboard-board-json-apply.js` and `keepHistoricalOpen`/`onHistoricalOpen` in `dashboard-board-json.js` (failing closed on viewport intersection outside `boardJsonPrepare` while honoring explicit opens), plus `board-panel-keep-open.test.cjs`.
+  - `435d67cbb9` & `8e1e8051d0`: Added `rollingRead` viewport-visible open `.entry-panel[data-open]` eviction guard in `stream.js`, non-free `wsReadPhase` visibility snapshot in `dashboard-board-virtual-reconcile.js`, precedence-aware `virtualRestoreOpen` in `dashboard-board-virtual.js`, and viewport/session-aware `newlyClosed` guards across `dashboard.js` (`forgetOpen` scoped strictly to `details[data-key]` per `(11070)=a`), `dashboard-board.js`, `dashboard-board-virtual.js`, and `dashboard-board-staging-keep.js`, plus `board-panel-virtual-close-guard.test.cjs`.
+  - `4ecf8501f9`: Updated `history_range_click.test.cjs` palette protection cleanup fixture to mark the topic `data-wb-offwindow="parked"` before post-settlement eviction (matching `stream_residency_test.go:89`).
+  - `8aea92e2e9`: Resolved all Phase 1 lite review findings (3 Important, 4 Minor): merged `boardPresentation()` + `boardJsonCaptureVisiblePanels()` into one `wsReadPhase` flush, bounded non-free visibility scan outward from `anchorCurrent()` with pre-write capture in `stubSettle` and non-flush reuse on `resumable`/`write`, prevented stale unattributed `false` from collapsing server-open panels or overwriting `.system-run` folds under `stashed: true`, and deferred degraded `boardJsonHydrate` fallback off the patch loop.
+- **Verification:**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass.
+  - `npm run --prefix agents-plugin-tool/frontend verify`: pass (341/341 Node tests, TS typecheck, Vitest, build check, `TestFrontendSourceContract`, `TestJSTestwaitRatchet`).
+  - `go test ./internal/frontendcontract ./internal/wstestutil`: pass.
+  - `go test ./internal/wswhiteboard -run '^(TestPanelIdentityFoldAndUnreadBadgeUnderNode|TestDefaultOpenEveryLatestPanel|TestDefaultOpenRangeRowsAgree|TestStream|TestRolling|TestHistory|TestPanel|TestForm)'`: pass (`TestHistoryResidencyRollingUnderNode` 14/14, `TestPanelIdentityFoldAndUnreadBadgeUnderNode`, `TestDefaultOpen*`).
+  - `go test -tags browser ./internal/wsdashboard -run '^(TestBoardClosingTopicFolds|TestPanelShutPersistence|TestBoardTopicsClient...|...)'`: pass (16/16 isolated `dashboardFuncs` / panel / close harnesses).
+  - Post-review-fix re-verification: 135/135 targeted Node contract tests + `TestFrontendSourceContract` + `TestJSTestwaitRatchet`: pass.
+- **Review & Escalation:** Lite review (`code-review-lite` + `code-review-performance:medium`) over `859e29484f..8e1e8051d0`; both reviewers emitted high-risk escalation signals (will be relayed verbatim in terminal report along with Phase 2 review).
+
 ### Phase 2: Tab-Scoped Session Disclosure Persistence (`ws.wb.disclosure.v1`), Session-Switch & Range-Replay Restoration, and End-to-End Regression Verification
 
 Build on Phase 1's `keepHistoricalOpen`/`onHistoricalOpen` seam, pre-write viewport capture, and non-collapse guards to persist reader disclosure overrides across `swapSession`, virtual eviction/rehydration, range-fetch replays, and same-tab reloads.
