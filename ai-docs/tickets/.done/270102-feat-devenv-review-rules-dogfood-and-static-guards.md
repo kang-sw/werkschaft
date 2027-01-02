@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: d4cf947029b86001
 sage-review-completeness-reviewed: d4cf947029b86001
 promoted: 2027-01-02
+completed: 2027-01-02
 ---
 
 # `devenv` Repo-Layer `review.rules.*` Dogfood Override and 7 High-ROI Static Guards
