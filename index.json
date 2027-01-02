@@ -704,7 +704,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T07:32:32Z"
+        "touched_at": "2027-01-02T07:34:23Z",
+        "impl": {
+          "branch": "impl/develop/gone-wife-ducky"
+        }
       }
     },
     "270102-bug-wb-topic-load-stub-recovery-layout-and-dump-observability": {
