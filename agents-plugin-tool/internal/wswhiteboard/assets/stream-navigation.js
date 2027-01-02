@@ -393,26 +393,25 @@
   function restoreDisclosures(h, saved) {
     var folds = new Map(saved.folds || []);
     var changed = restoreSystems(h, folds);
+    var disc = window.wbHistory && window.wbHistory.disclosure;
     h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
+      if (d.classList.contains('entry-panel') && panelState && panelState.restore(d) && panelState.hasRecord(d)) return;
+      var dk = disc ? disc.keyOf(d) : null;
+      var dv = dk ? disc.get(dk) : undefined;
+      if (typeof dv === 'boolean') {
+        if (dv && d.matches('.system-run') && isStub(d) && !rangeFlights.has(d)) {
+          var size = d.children.length;
+          var restored = restoreFold(d);
+          if (d.children.length !== size) changed = true;
+          if (!restored) expandFold(d);
+        }
+        if (isPanelOpen(d) !== dv) setPanelOpen(d, dv);
+        return;
+      }
       if (d.matches('.system-run')) return;
       var key = d.getAttribute('data-key');
       if (folds.has(key) && isPanelOpen(d) !== folds.get(key)) setPanelOpen(d, folds.get(key));
     });
-    var disc = window.wbHistory && window.wbHistory.disclosure;
-    if (disc) h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
-      var dk = disc.keyOf(d);
-      var dv = dk ? disc.get(dk) : undefined;
-      if (typeof dv !== 'boolean') return;
-      if (dv && d.matches('.system-run') && isStub(d) && !rangeFlights.has(d)) {
-        var size = d.children.length;
-        var restored = restoreFold(d);
-        if (d.children.length !== size) changed = true;
-        if (!restored) expandFold(d);
-      }
-      if (isPanelOpen(d) !== dv) setPanelOpen(d, dv);
-    });
-    // Latest pN identity wins over obsolete latest-version entry keys.
-    if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
     return changed;
   }
   function restore(root, snapshot) {

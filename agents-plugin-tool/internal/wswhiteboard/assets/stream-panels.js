@@ -250,7 +250,7 @@
   // session switches, virtual eviction, range replays, and same-tab reloads.
   function disclosureKit(win) {
     var doc = win.document || document, html = doc.documentElement;
-    var KEY = 'ws.wb.disclosure.v1', CAP = 500, map = new Map(), storage = null, lastErr = null;
+    var KEY = 'ws.wb.disclosure.v1', CAP = 500, map = new Map(), storage = null, lastErr = null, tailKey = null;
     function currentScope() {
       return (html && html.getAttribute && (html.getAttribute('data-rid') || html.getAttribute('data-wb-reply'))) || '';
     }
@@ -265,9 +265,14 @@
               if (Array.isArray(pair) && typeof pair[0] === 'string' && pair[0] && typeof pair[1] === 'boolean') {
                 map.delete(pair[0]);
                 map.set(pair[0], pair[1]);
+                tailKey = pair[0];
               }
             });
-            while (map.size > CAP) map.delete(map.keys().next().value);
+            while (map.size > CAP) {
+              var oldest = map.keys().next().value;
+              map.delete(oldest);
+              if (oldest === tailKey) tailKey = null;
+            }
           }
         }
       } catch (err) { lastErr = err || true; }
@@ -310,23 +315,46 @@
     }
     function set(key, open) {
       if (typeof key !== 'string' || !key) return false;
+      var val = !!open;
+      if (!lastErr && key === tailKey && map.get(key) === val) return true;
       map.delete(key);
-      map.set(key, !!open);
-      while (map.size > CAP) map.delete(map.keys().next().value);
+      map.set(key, val);
+      tailKey = key;
+      while (map.size > CAP) {
+        var oldest = map.keys().next().value;
+        map.delete(oldest);
+        if (oldest === tailKey) tailKey = null;
+      }
       persist();
       return true;
     }
     function del(key) {
       if (typeof key !== 'string' || !map.delete(key)) return false;
+      if (key === tailKey) tailKey = null;
       persist();
       return true;
+    }
+    function deleteMany(keys) {
+      if (!Array.isArray(keys) || !keys.length) return false;
+      var changed = false;
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (typeof k === 'string' && map.delete(k)) {
+          if (k === tailKey) tailKey = null;
+          changed = true;
+        }
+      }
+      if (changed) persist();
+      return changed;
     }
     function forgetOne(d) {
       if (!d || d.tagName !== 'DETAILS') return false;
       if (d.classList && d.classList.contains('entry-panel')) return false;
       if (!d.hasAttribute || !d.hasAttribute('data-key')) return false;
       var k = keyOf(d);
-      return !!(k && map.delete(k));
+      if (!k || !map.delete(k)) return false;
+      if (k === tailKey) tailKey = null;
+      return true;
     }
     function forget(el) {
       if (!el) return false;
@@ -375,6 +403,7 @@
       set: set,
       has: has,
       delete: del,
+      deleteMany: deleteMany,
       forget: forget,
       restore: restore,
       keyOf: keyOf

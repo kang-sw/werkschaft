@@ -468,30 +468,50 @@
   }
   function virtualForgetClosedMeta(rec) {
     if (!rec) return;
-    if (typeof forgetOpen === "function") {
-      if (rec.stashed) forgetOpen(rec.stashed);
-      if (rec.children) rec.children.forEach(function (c) { if (c && c.nodeType === 1) forgetOpen(c); });
-    }
     var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
     var scope = "";
-    if (disc && typeof disc.delete === "function") {
+    if (disc && (typeof disc.deleteMany === "function" || typeof disc.delete === "function")) {
       if (typeof doc !== "undefined" && doc && doc.documentElement && typeof doc.documentElement.getAttribute === "function") {
         scope = doc.documentElement.getAttribute("data-rid") || doc.documentElement.getAttribute("data-wb-reply") || "";
       }
       if (!scope && typeof rid === "string") scope = rid;
     }
+    var discKeys = [], seenKeys = Object.create(null);
+    function collectKey(rawKey) {
+      if (!rawKey) return;
+      if (typeof openState === "object" && openState) delete openState["k:" + rawKey];
+      var full = scope ? scope + "/" + rawKey : rawKey;
+      if (!seenKeys[full]) { seenKeys[full] = true; discKeys.push(full); }
+    }
+    function collectFromNode(root) {
+      if (!root || root.nodeType !== 1) return;
+      if (root.tagName === "DETAILS" && root.hasAttribute && root.hasAttribute("data-key") && !(root.classList && root.classList.contains("entry-panel"))) {
+        collectKey(root.getAttribute("data-key"));
+      }
+      if (typeof q === "function") {
+        q("details[data-key]", root).forEach(function (d) {
+          if (d && d.tagName === "DETAILS" && !(d.classList && d.classList.contains("entry-panel"))) {
+            collectKey(d.getAttribute("data-key"));
+          }
+        });
+      }
+    }
+    if (rec.stashed) collectFromNode(rec.stashed);
+    if (rec.children) rec.children.forEach(collectFromNode);
     function dropNonPanel(list) {
       if (!Array.isArray(list)) return;
       list.forEach(function (x) {
         if (!x || !x.key) return;
         var isRecPanel = typeof x.panel === "boolean" ? x.panel : !!((x.key.indexOf("entry:") === 0) || /^p[1-9][0-9]*$/.test(x.id || ""));
-        if (isRecPanel) return;
-        if (typeof openState === "object" && openState) delete openState["k:" + x.key];
-        if (disc && typeof disc.delete === "function") disc.delete(scope ? scope + "/" + x.key : x.key);
+        if (!isRecPanel) collectKey(x.key);
       });
     }
     dropNonPanel(rec.openDetails);
     dropNonPanel(rec.disclosureState);
+    if (discKeys.length && disc) {
+      if (typeof disc.deleteMany === "function") disc.deleteMany(discKeys);
+      else if (typeof disc.delete === "function") discKeys.forEach(function (k) { disc.delete(k); });
+    }
   }
   // The JSON patcher has proved every non-header branch unchanged. Preserve
   // serialized history (including expanded ranges) and the live placeholder.
