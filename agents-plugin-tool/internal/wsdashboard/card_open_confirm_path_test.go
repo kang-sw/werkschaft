@@ -117,7 +117,7 @@ func TestCardOpenConfirmOutsideTargetStrictValidation(t *testing.T) {
 				path string
 				kind CardOpenKind
 				want error
-			}{"..subcon.txt", CardOpenPreview, errCardPathDenied},
+			}{`..\sub\con.txt`, CardOpenPreview, errCardPathDenied},
 			struct {
 				path string
 				kind CardOpenKind
@@ -133,11 +133,14 @@ func TestCardOpenConfirmOutsideTargetStrictValidation(t *testing.T) {
 }
 
 func TestCardOpenConfirmOutsideTargetRelativeParent(t *testing.T) {
+	clearCredentialEnv(t)
 	parent := wstestutil.CanonicalTempDir(t)
 	root := filepath.Join(parent, "project")
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
 	sibling := filepath.Join(parent, "sibling.txt")
 	writeFile(t, sibling, "sibling")
 
@@ -148,6 +151,12 @@ func TestCardOpenConfirmOutsideTargetRelativeParent(t *testing.T) {
 	got, err = cardOpenOutsideTarget(root, CardOpenPreview, "../sibling.txt")
 	if err != nil || got != sibling {
 		t.Fatalf("preview ../sibling.txt = %q %v, want %q nil", got, err, sibling)
+	}
+	if runtime.GOOS == "windows" {
+		got, err = cardOpenOutsideTarget(root, CardOpenPreview, `..\sibling.txt`)
+		if err != nil || got != sibling {
+			t.Fatalf("preview ..\\sibling.txt = %q %v, want %q nil", got, err, sibling)
+		}
 	}
 }
 
