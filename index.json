@@ -682,6 +682,9 @@
     "270102-feat-wb-panel-update-semantic-preview-and-overflow-fade": {
       "registered_at": "2027-01-02T01:24:35Z"
     },
+    "270102-refactor-wslive-ring-and-wsagent-spawn-event-alloc-diet": {
+      "registered_at": "2027-01-02T04:51:35Z"
+    },
     "270102-refactor-wswhiteboard-projection-cache-and-delta-alloc-diet": {
       "registered_at": "2027-01-02T04:51:30Z"
     }
