@@ -84,6 +84,24 @@ func TestFSReadGitLinkedWorktree(t *testing.T) {
 	}
 }
 
+// Git hides .git files on Windows. Opening an existing hidden file with
+// O_CREATE (as WriteFile does) is denied there; truncate without recreating it.
+func rewriteExistingFile(t *testing.T, path, content string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(content)
+	closeErr := f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+}
+
 func TestFSReadGitRelativeLinkedWorktree(t *testing.T) {
 	isolateFSProviderEnv(t)
 	root, _, admin := fsReadGitFixture(t)
@@ -96,7 +114,7 @@ func TestFSReadGitRelativeLinkedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustWrite(t, root, ".git", "gitdir: "+filepath.ToSlash(pointer)+"\n")
+	rewriteExistingFile(t, gitPath, "gitdir: "+filepath.ToSlash(pointer)+"\n")
 	mustWrite(t, admin, "gitdir", filepath.ToSlash(back)+"\n")
 	for _, mode := range []string{"warn", "enforce"} {
 		t.Run(mode, func(t *testing.T) {
@@ -252,18 +270,48 @@ func TestFSReadGitRawWalkSpelling(t *testing.T) {
 	mustWrite(t, root, "actual/visible.txt", "needle\n")
 	mustWrite(t, root, "actual/ignored.txt", "needle\n")
 	mustWrite(t, root, "actual/.gitignore", "ignored.txt\n")
-	mustWrite(t, root, ".gitignore", "actual/ancestor-ignored.txt\n")
+	mustWrite(t, root, ".gitignore", "actual/ancestor-ignored.txt\nroot-ignored.txt\n")
 	mustWrite(t, root, "actual/ancestor-ignored.txt", "needle\n")
+	mustWrite(t, root, "root-ignored.txt", "needle\n")
 	mustWrite(t, root, "wrong.txt", "needle\n")
 	if err := os.Symlink(filepath.Join(root, "actual", "child"), filepath.Join(root, "link")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
 	target := root + string(filepath.Separator) + filepath.FromSlash("link/..")
+	openedInfo, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actualInfo, err := os.Stat(filepath.Join(root, "actual"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p, d := fsReadUnitProtection("enforce", root, target, "link/..")
 	out, err := fsGlob(fsLimits{}, p.guard, target, "*.txt", true, 0, 200, false)
-	if err != nil || !strings.Contains(out, "visible.txt") || strings.Contains(out, "wrong.txt") ||
-		strings.Contains(out, "ignored.txt") || strings.Contains(out, "ancestor-ignored.txt") || d.active {
-		t.Fatalf("raw glob: %q, %v, diagnostics=%s", out, err, d.text(fsResultBudget))
+	if os.SameFile(openedInfo, actualInfo) {
+		if err != nil || !strings.Contains(out, "visible.txt") || strings.Contains(out, "wrong.txt") ||
+			strings.Contains(out, "ignored.txt") || strings.Contains(out, "ancestor-ignored.txt") ||
+			strings.Contains(out, "root-ignored.txt") || d.active {
+			t.Fatalf("raw glob: %q, %v, diagnostics=%s", out, err, d.text(fsResultBudget))
+		}
+	} else if os.SameFile(openedInfo, rootInfo) {
+		if err != nil || !strings.Contains(out, "wrong.txt") || strings.Contains(out, "root-ignored.txt") ||
+			strings.Contains(out, "visible.txt") || d.active {
+			t.Fatalf("raw glob (root): %q, %v, diagnostics=%s", out, err, d.text(fsResultBudget))
+		}
+		p, d = fsReadUnitProtection("enforce", root, target, "link/..")
+		out, err = fsGlob(fsLimits{}, p.guard, target, "**/*.txt", true, 0, 200, false)
+		if err != nil || !strings.Contains(out, "wrong.txt") || !strings.Contains(out, "visible.txt") ||
+			strings.Contains(out, "ignored.txt") || strings.Contains(out, "ancestor-ignored.txt") ||
+			strings.Contains(out, "root-ignored.txt") || d.active {
+			t.Fatalf("raw glob recursive (root): %q, %v, diagnostics=%s", out, err, d.text(fsResultBudget))
+		}
+	} else {
+		t.Fatalf("unexpected target directory identity for %q", target)
 	}
 	p, d = fsReadUnitProtection("enforce", root, target, "link/..")
 	var paths []string
