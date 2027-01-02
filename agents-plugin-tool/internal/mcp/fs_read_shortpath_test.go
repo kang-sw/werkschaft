@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -677,4 +679,354 @@ func TestFSReadShortPathVerifiedDirDeniesEntryZeroProbes(t *testing.T) {
 	if len(p.verifiedDirs) > fsVerifiedDirCap {
 		t.Fatalf("len(verifiedDirs) = %d, exceeds cap %d", len(p.verifiedDirs), fsVerifiedDirCap)
 	}
+}
+
+func TestFSReadShortWorktreesParent(t *testing.T) {
+	const (
+		shortCommon    = `C:\Users\RUNNER~1\main\.git`
+		longCommon     = `C:\Users\runneradmin\main\.git`
+		shortAncParent = `C:\Users\RUNNER~1\main\.git\WORKTR~1`
+		longAncParent  = `C:\Users\runneradmin\main\.git\WORKTR~1`
+		wantShortAnc   = `C:\Users\RUNNER~1\main\.git\worktrees`
+		wantLongAnc    = `C:\Users\runneradmin\main\.git\worktrees`
+		otherLong      = `C:\Users\runneradmin\main\.git\worktrees_other`
+		shortOther     = `C:\Users\runneradmin\main\.git\WORKTR~2`
+	)
+	worktreesID := fsShortPathIdentity{stored: wantLongAnc, volume: 0x33, high: 1, low: 10, isDir: true}
+	otherID := fsShortPathIdentity{stored: otherLong, volume: 0x33, high: 1, low: 20, isDir: true}
+
+	t.Run("short ancestors and short parent match", func(t *testing.T) {
+		probes := 0
+		probe := func(path string) fsShortPathIdentity {
+			probes++
+			if !strings.EqualFold(path, shortAncParent) && !strings.EqualFold(path, wantShortAnc) {
+				t.Fatalf("unexpected probe path: %q", path)
+			}
+			return worktreesID
+		}
+		if !fsReadShortWorktreesParent(shortAncParent, shortCommon, probe) || probes != 2 {
+			t.Fatalf("want true with 2 probes, got probes=%d", probes)
+		}
+	})
+
+	t.Run("long ancestors and parent-only short match", func(t *testing.T) {
+		probes := 0
+		probe := func(path string) fsShortPathIdentity {
+			probes++
+			if !strings.EqualFold(path, longAncParent) && !strings.EqualFold(path, wantLongAnc) {
+				t.Fatalf("unexpected probe path: %q", path)
+			}
+			return worktreesID
+		}
+		if !fsReadShortWorktreesParent(longAncParent, longCommon, probe) || probes != 2 {
+			t.Fatalf("want true with 2 probes, got probes=%d", probes)
+		}
+	})
+
+	t.Run("extended local drive prefix matches", func(t *testing.T) {
+		probes := 0
+		probe := func(path string) fsShortPathIdentity {
+			probes++
+			if !strings.EqualFold(path, shortAncParent) && !strings.EqualFold(path, wantShortAnc) {
+				t.Fatalf("unexpected extended probe path: %q", path)
+			}
+			return worktreesID
+		}
+		if !fsReadShortWorktreesParent(`\\?\`+shortAncParent, `\\?\`+shortCommon, probe) || probes != 2 {
+			t.Fatalf("extended match failed: probes=%d", probes)
+		}
+	})
+
+	t.Run("aliased non-worktrees siblings fail closed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			parent string
+			probe  func(string) fsShortPathIdentity
+		}{
+			{
+				name:   "WORKTR~2 resolves to worktrees_other",
+				parent: shortOther,
+				probe: func(path string) fsShortPathIdentity {
+					if strings.EqualFold(path, shortOther) {
+						return otherID
+					}
+					return worktreesID
+				},
+			},
+			{
+				name:   "WORKTR~1 resolves to worktrees_other",
+				parent: longAncParent,
+				probe: func(path string) fsShortPathIdentity {
+					if strings.EqualFold(path, longAncParent) {
+						return otherID
+					}
+					return worktreesID
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if fsReadShortWorktreesParent(tc.parent, longCommon, tc.probe) {
+					t.Fatalf("%s unexpectedly matched worktrees", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("zero-probe rejections", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			parent string
+			common string
+		}{
+			{"non-short other", `C:\Users\runneradmin\main\.git\other`, longCommon},
+			{"uppercase WORKTREES", `C:\Users\runneradmin\main\.git\WORKTREES`, longCommon},
+			{"worktrees_other literal", otherLong, longCommon},
+			{"literal worktrees", wantLongAnc, longCommon},
+			{"unix path", `/tmp/main/.git/WORKTR~1`, `/tmp/main/.git`},
+			{"mismatched common ancestor", longAncParent, `C:\Users\runneradmin\other\.git`},
+			{"mismatched drive", longAncParent, `D:\Users\runneradmin\main\.git`},
+			{"mismatched depth", longAncParent, `C:\Users\runneradmin\main`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				probes := 0
+				probe := func(path string) fsShortPathIdentity {
+					probes++
+					t.Fatalf("unexpected probe(%q) for %s", path, tc.name)
+					return fsShortPathIdentity{}
+				}
+				if fsReadShortWorktreesParent(tc.parent, tc.common, probe) || probes != 0 {
+					t.Fatalf("%s returned true or probed (%d)", tc.name, probes)
+				}
+			})
+		}
+		if fsReadShortWorktreesParent(longAncParent, longCommon, nil) {
+			t.Fatal("nil probe unexpectedly returned true")
+		}
+	})
+
+	t.Run("probe identity failures fail closed", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			parentID fsShortPathIdentity
+			wantID   fsShortPathIdentity
+		}{
+			{"empty parent identity", fsShortPathIdentity{}, worktreesID},
+			{"empty want identity", worktreesID, fsShortPathIdentity{}},
+			{"non-directory parent", fsShortPathIdentity{stored: wantLongAnc, volume: 0x33, high: 1, low: 10, isDir: false}, worktreesID},
+			{"non-directory want", worktreesID, fsShortPathIdentity{stored: wantLongAnc, volume: 0x33, high: 1, low: 10, isDir: false}},
+			{"mismatched volume", worktreesID, fsShortPathIdentity{stored: wantLongAnc, volume: 0x99, high: 1, low: 10, isDir: true}},
+			{"mismatched file index", worktreesID, fsShortPathIdentity{stored: wantLongAnc, volume: 0x33, high: 1, low: 11, isDir: true}},
+			{"inconsistent stored path", fsShortPathIdentity{stored: otherLong, volume: 0x33, high: 1, low: 10, isDir: true}, fsShortPathIdentity{stored: otherLong, volume: 0x33, high: 1, low: 10, isDir: true}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				probe := func(path string) fsShortPathIdentity {
+					if strings.EqualFold(path, longAncParent) {
+						return tc.parentID
+					}
+					return tc.wantID
+				}
+				if fsReadShortWorktreesParent(longAncParent, longCommon, probe) {
+					t.Fatalf("%s unexpectedly returned true", tc.name)
+				}
+			})
+		}
+	})
+}
+
+func TestFSReadLinkedIgnoreShortWorktreesParent(t *testing.T) {
+	isolateFSProviderEnv(t)
+	base := wstestutil.CanonicalTempDir(t)
+	common := filepath.Join(base, "main", ".git")
+	linked := filepath.Join(base, "linked")
+	linkedGit := filepath.Join(linked, ".git")
+	adminShort := filepath.Join(common, "WORKTR~1", "wt")
+	adminOtherShort := filepath.Join(common, "WORKTR~2", "wt")
+	adminNonShort := filepath.Join(common, "other", "wt")
+
+	for _, dir := range []string{
+		filepath.Join(common, "info"),
+		adminShort,
+		adminOtherShort,
+		adminNonShort,
+		linked,
+	} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(t, common, "info/exclude", "excluded.txt\n")
+	mustWrite(t, linked, "excluded.txt", "secret\n")
+	mustWrite(t, linked, "visible.txt", "ok\n")
+	for _, adm := range []string{adminShort, adminOtherShort, adminNonShort} {
+		mustWrite(t, adm, "gitdir", filepath.ToSlash(linkedGit)+"\n")
+		mustWrite(t, adm, "commondir", "../..\n")
+	}
+	mustWrite(t, linked, ".git", "gitdir: "+filepath.ToSlash(adminShort)+"\n")
+
+	mapToWin := func(p string) string {
+		if runtime.GOOS == "windows" {
+			return p
+		}
+		rel, err := filepath.Rel(base, p)
+		if err != nil {
+			t.Fatalf("filepath.Rel(%q, %q): %v", base, p, err)
+		}
+		return `C:\fixture\` + strings.ReplaceAll(filepath.ToSlash(rel), "/", `\`)
+	}
+	winWorktrees := mapToWin(filepath.Join(common, "worktrees"))
+	winOther := mapToWin(filepath.Join(common, "worktrees_other"))
+	winShortParent := mapToWin(filepath.Join(common, "WORKTR~1"))
+	winOtherShortParent := mapToWin(filepath.Join(common, "WORKTR~2"))
+
+	makeProbe := func(probes *int) func(string) fsShortPathIdentity {
+		return func(path string) fsShortPathIdentity {
+			*probes++
+			switch {
+			case strings.EqualFold(path, winShortParent), strings.EqualFold(path, winWorktrees):
+				return fsShortPathIdentity{stored: winWorktrees, volume: 0x42, high: 1, low: 100, isDir: true}
+			case strings.EqualFold(path, winOtherShortParent), strings.EqualFold(path, winOther):
+				return fsShortPathIdentity{stored: winOther, volume: 0x42, high: 1, low: 200, isDir: true}
+			default:
+				return fsShortPathIdentity{}
+			}
+		}
+	}
+	makeSameParent := func(calls *int) func(string, string, func(string) fsShortPathIdentity) bool {
+		return func(parent, commonDir string, probe func(string) fsShortPathIdentity) bool {
+			*calls++
+			return fsReadShortWorktreesParent(mapToWin(parent), mapToWin(commonDir), probe)
+		}
+	}
+	newOpts := func(mode string, probe func(string) fsShortPathIdentity) (*fsWalkOptions, *fsReadDiagnostics) {
+		p, d := fsReadUnitProtection(mode, linked, linked, ".")
+		p.guard.reach.shortProbe = probe
+		return &fsWalkOptions{protection: p, ignoreCache: newFSIgnoreCache(8, 1<<20)}, d
+	}
+
+	if runtime.GOOS != "windows" {
+		t.Run("non-windows production linkedIgnore fails closed", func(t *testing.T) {
+			o, d := newOpts("enforce", nil)
+			if rules := o.linkedIgnore(linked, linkedGit, adminShort, linked); rules != nil || d.active {
+				t.Fatalf("nil shortProbe: rules=%+v active=%v, want nil and false", rules, d.active)
+			}
+			probes := 0
+			oWithProbe, d2 := newOpts("enforce", makeProbe(&probes))
+			if rules := oWithProbe.linkedIgnore(linked, linkedGit, adminShort, linked); rules != nil || probes != 0 || d2.active {
+				t.Fatalf("unix path with probe: rules=%+v probes=%d active=%v, want nil, 0, false", rules, probes, d2.active)
+			}
+		})
+	}
+
+	t.Run("aliased WORKTR~1 resolves info/exclude", func(t *testing.T) {
+		for _, mode := range []string{"warn", "enforce"} {
+			t.Run(mode, func(t *testing.T) {
+				probes, calls := 0, 0
+				o, d := newOpts(mode, makeProbe(&probes))
+				rules := o.linkedIgnoreWith(linked, linkedGit, adminShort, linked, makeSameParent(&calls))
+				if calls != 1 || probes != 2 || d.active {
+					t.Fatalf("calls=%d probes=%d active=%v; want 1, 2, false", calls, probes, d.active)
+				}
+				if !fsIgnored(rules, filepath.Join(linked, "excluded.txt"), false) {
+					t.Fatalf("excluded.txt was not ignored; rules=%+v", rules)
+				}
+				if fsIgnored(rules, filepath.Join(linked, "visible.txt"), false) {
+					t.Fatalf("visible.txt was unexpectedly ignored; rules=%+v", rules)
+				}
+			})
+		}
+	})
+
+	t.Run("aliased non-worktrees sibling fails closed", func(t *testing.T) {
+		probes, calls := 0, 0
+		o, d := newOpts("enforce", makeProbe(&probes))
+		rules := o.linkedIgnoreWith(linked, linkedGit, adminOtherShort, linked, makeSameParent(&calls))
+		if rules != nil || calls != 1 || d.active {
+			t.Fatalf("rules=%+v calls=%d active=%v; want nil, 1, false", rules, calls, d.active)
+		}
+	})
+
+	t.Run("non-short mismatched parent fails closed with zero probes", func(t *testing.T) {
+		probes, calls := 0, 0
+		o, d := newOpts("enforce", makeProbe(&probes))
+		rules := o.linkedIgnoreWith(linked, linkedGit, adminNonShort, linked, makeSameParent(&calls))
+		if rules != nil || calls != 0 || probes != 0 || d.active {
+			t.Fatalf("rules=%+v calls=%d probes=%d active=%v; want nil, 0, 0, false", rules, calls, probes, d.active)
+		}
+	})
+
+	t.Run("trailing dotdot fails closed with zero calls", func(t *testing.T) {
+		probes, calls := 0, 0
+		o, d := newOpts("enforce", makeProbe(&probes))
+		rawAdmin := filepath.Join(common, "WORKTR~1") + string(filepath.Separator) + ".."
+		rules := o.linkedIgnoreWith(linked, linkedGit, rawAdmin, linked, makeSameParent(&calls))
+		if rules != nil || calls != 0 || probes != 0 || d.active {
+			t.Fatalf("rules=%+v calls=%d probes=%d active=%v; want nil, 0, 0, false", rules, calls, probes, d.active)
+		}
+	})
+
+	t.Run("raw admin symlink rejections fail closed before probe", func(t *testing.T) {
+		realAdmin := filepath.Join(base, "real-admin")
+		if err := os.MkdirAll(realAdmin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, realAdmin, "gitdir", filepath.ToSlash(linkedGit)+"\n")
+		mustWrite(t, realAdmin, "commondir", "../..\n")
+
+		adminLink := filepath.Join(common, "WORKTR~1", "wt-link")
+		if err := os.Symlink(realAdmin, adminLink); err != nil {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+		t.Run("symlinked admin dir", func(t *testing.T) {
+			probes, calls := 0, 0
+			o, d := newOpts("enforce", makeProbe(&probes))
+			rules := o.linkedIgnoreWith(linked, linkedGit, adminLink, linked, makeSameParent(&calls))
+			if rules != nil || calls != 0 || probes != 0 || d.active {
+				t.Fatalf("rules=%+v calls=%d probes=%d active=%v; want nil, 0, 0, false", rules, calls, probes, d.active)
+			}
+		})
+
+		symCommon := filepath.Join(base, "sym-main", ".git")
+		if err := os.MkdirAll(filepath.Join(symCommon, "info"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, symCommon, "info/exclude", "excluded.txt\n")
+		realParent := filepath.Join(base, "real-parent")
+		if err := os.MkdirAll(filepath.Join(realParent, "wt"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, filepath.Join(realParent, "wt"), "gitdir", filepath.ToSlash(linkedGit)+"\n")
+		mustWrite(t, filepath.Join(realParent, "wt"), "commondir", "../..\n")
+		parentLink := filepath.Join(symCommon, "WORKTR~1")
+		if err := os.Symlink(realParent, parentLink); err != nil {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+		t.Run("symlinked WORKTR~1 parent", func(t *testing.T) {
+			probes, calls := 0, 0
+			o, d := newOpts("enforce", makeProbe(&probes))
+			rules := o.linkedIgnoreWith(linked, linkedGit, filepath.Join(parentLink, "wt"), linked, makeSameParent(&calls))
+			if rules != nil || calls != 0 || probes != 0 || d.active {
+				t.Fatalf("rules=%+v calls=%d probes=%d active=%v; want nil, 0, 0, false", rules, calls, probes, d.active)
+			}
+		})
+
+		target := filepath.Join(base, "target")
+		if err := os.MkdirAll(target, 0700); err != nil {
+			t.Fatal(err)
+		}
+		junc := filepath.Join(base, "junc")
+		if err := os.Symlink(target, junc); err != nil {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+		t.Run("symlink before dotdot in raw admin", func(t *testing.T) {
+			probes, calls := 0, 0
+			o, d := newOpts("enforce", makeProbe(&probes))
+			rawAdmin := junc + string(filepath.Separator) + ".." + string(filepath.Separator) + filepath.Join("main", ".git", "WORKTR~1", "wt")
+			rules := o.linkedIgnoreWith(linked, linkedGit, rawAdmin, linked, makeSameParent(&calls))
+			if rules != nil || calls != 0 || probes != 0 || d.active {
+				t.Fatalf("rules=%+v calls=%d probes=%d active=%v; want nil, 0, 0, false", rules, calls, probes, d.active)
+			}
+		})
+	})
 }
