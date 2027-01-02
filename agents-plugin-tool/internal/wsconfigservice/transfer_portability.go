@@ -165,6 +165,11 @@ func TransferClassification(key string) (category, disposition string) {
 		return "adapters", "skip"
 	case wsconfig.HarnessInstructionsPrefix + "*", "preference.*", "prompt.*":
 		return "prompts", "portable"
+	case wsconfig.ReviewRulePrefix + "*":
+		return "workflow", "portable"
+	}
+	if wsconfig.ValidReviewRuleKey(key) {
+		return "workflow", "portable"
 	}
 	if wsconfig.ValidPreferenceKey(key) || strings.HasPrefix(key, "prompt.") && transferToken(key) && len(key) > len("prompt.") {
 		return "prompts", "portable"

@@ -36,6 +36,7 @@ const shell = context.window.WsShell;
 const preferenceWindow = {};
 vm.runInNewContext(read("dashboard-settings-preferences.js"), {window: preferenceWindow});
 const preferences = preferenceWindow.WsSettingsPreferences;
+const reviewRules = preferenceWindow.WsSettingsReviewRules;
 
 test("persona.md byte meter counts UTF-8 bytes with and without TextEncoder", () => {
   const samples = ["", "abc", "é", "가", "😀", "가나다😀ab", "a\u{1F468}‍\u{1F469}"];
@@ -136,6 +137,127 @@ test("moving the legacy preference copies its value before resetting its bucket"
   const inherited = preferences.slotModel([common], {scope: "repo"}, [], () => null);
   assert.equal(inherited.rows[0].current.scope, "global");
   assert.equal(inherited.move, undefined);
+});
+
+test("review rules editor keeps preferences API intact and handles 5 built-in slots, custom slots, Hide tombstones, Reset/Restore, and preview", () => {
+  assert.deepEqual(Object.keys(preferences).sort(),
+    ["legacyKey", "migrationOperations", "nameError", "render", "replaces", "slotModel", "slotOperation"]);
+  assert.deepEqual(Object.keys(reviewRules).sort(),
+    ["nameError", "prefix", "render", "replaces", "slotModel", "slotOperation"]);
+  assert.equal(reviewRules.prefix, "review.rules.");
+  assert.equal(reviewRules.replaces("review.rules.default_posture"), true);
+  assert.equal(reviewRules.replaces("preference.default"), false);
+  assert.equal(reviewRules.replaces("prompt.UserPreferenceSection"), false);
+
+  const builtins = [
+    ["sweep", "sweep rule"],
+    ["sage", "sage rule"],
+    ["lenses", "lenses rule"],
+    ["high_risk", "high risk rule"],
+    ["default_posture", "default posture rule"],
+  ];
+  const entries = builtins.map(([name, seed]) => ({
+    key: "review.rules." + name,
+    selectors: {},
+    default: seed,
+    seed,
+    layers: [{scope: "builtin", present: true, value: seed}]
+  }));
+  const initial = reviewRules.slotModel(entries, {scope: "project"}, [], () => null);
+  assert.deepEqual(Array.from(initial.rows, row => row.key.slice("review.rules.".length)),
+    ["default_posture", "high_risk", "lenses", "sage", "sweep"]);
+  assert.equal(initial.move, undefined);
+  for (const row of initial.rows) {
+    assert.equal(row.winner.scope, "builtin");
+    assert.equal(row.current.value, row.entry.seed);
+  }
+  assert.equal(reviewRules.nameError("default_posture", initial.keys), "name_duplicate");
+  assert.equal(reviewRules.nameError("custom-rule_1", initial.keys), "");
+  assert.equal(reviewRules.nameError("Bad", initial.keys), "name_invalid");
+
+  // Hide tombstone masks built-in default; Reset/Restore reveals it again.
+  const hideKey = "review.rules.high_risk";
+  const hideOp = reviewRules.slotOperation(hideKey, "hide");
+  assert.deepEqual(JSON.parse(JSON.stringify(hideOp)), {key: hideKey, selectors: {}, action: "set", value: ""});
+  const withHidden = entries.map(entry => entry.key === hideKey
+    ? {...entry, layers: [...entry.layers, {scope: "project", present: true, value: "", selected: ""}]}
+    : entry);
+  const hiddenModel = reviewRules.slotModel(withHidden, {scope: "project"}, [], () => null);
+  assert.equal(hiddenModel.rows.at(-1).key, hideKey);
+  assert.equal(hiddenModel.rows.at(-1).winner.value, "");
+  assert.equal(hiddenModel.rows.at(-1).masked, "high risk rule");
+  assert.equal(hiddenModel.rows.at(-1).resetTo.scope, "builtin");
+  const resetOp = reviewRules.slotOperation(hideKey, "restore");
+  const restoredModel = reviewRules.slotModel(withHidden, {scope: "project"}, [resetOp], e => e.key === hideKey ? resetOp : null);
+  const restoredRow = restoredModel.rows.find(row => row.key === hideKey);
+  assert.equal(restoredRow.winner.scope, "builtin");
+  assert.equal(restoredRow.winner.value, "high risk rule");
+
+  // Render preview lines and empty-fallback hint when every slot is hidden.
+  const {doc, win, FakeEvent} = createFakeDOM();
+  win.wsT = (key, ...args) => {
+    const table = readLocale("en");
+    let out = Object.prototype.hasOwnProperty.call(table, key) ? table[key] : key;
+    args.forEach((arg, idx) => { out = out.replaceAll(`{${idx}}`, String(arg)); });
+    return out;
+  };
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const el = origCreate(tag);
+    el.replaceWith = next => {
+      const p = el.parentNode;
+      if (!p) return;
+      p.insertBefore(next, el);
+      el.remove();
+    };
+    Object.defineProperty(el, "firstElementChild", {
+      get() { return el.children.find(c => c.tagName) || null; }
+    });
+    Object.defineProperty(el, "nextElementSibling", {
+      get() {
+        const p = el.parentNode;
+        if (!p) return null;
+        const elems = p.children.filter(c => c.tagName);
+        const i = elems.indexOf(el);
+        return i >= 0 ? elems[i + 1] || null : null;
+      }
+    });
+    return el;
+  };
+  const renderCtx = {window: win, document: doc, Event: FakeEvent};
+  vm.runInNewContext(read("dashboard-settings-preferences.js"), renderCtx);
+  const rr = win.WsSettingsReviewRules;
+  const renderCard = rows => rr.render({
+    selection: {scope: "project"},
+    entries: () => rows,
+    matches: () => true,
+    unfiltered: true,
+    targetFor: name => ({scope: name, target: "p1", context: {}}),
+    scopeName: name => name,
+    scopeHref: () => "",
+    navigate: () => {},
+    submit: async () => {},
+    pending: () => null,
+    drafts: () => [],
+    discard: () => {},
+    statusText: code => code
+  });
+  const activeView = renderCard(entries);
+  assert.equal(activeView.card.dataset.configKey, "review.rules.*");
+  assert.equal(activeView.card.querySelector(".preferences-legacy"), null);
+  assert.equal(activeView.card.querySelector(".preferences-preview-heading").textContent, "{{.ReviewRules}}");
+  const previewParagraphs = activeView.card.querySelectorAll(".preferences-paragraph p");
+  assert.equal(previewParagraphs[0].textContent, "- default_posture [scope:builtin]: default posture rule");
+  assert.equal(activeView.card.querySelector(".preferences-preview-body .hint").hidden, true);
+
+  const allHidden = entries.map(entry => ({
+    ...entry,
+    layers: [...entry.layers, {scope: "project", present: true, value: "", selected: ""}]
+  }));
+  const emptyView = renderCard(allHidden);
+  assert.equal(emptyView.card.querySelector(".preferences-preview-body .hint").hidden, false);
+  assert.equal(emptyView.card.querySelector(".preferences-preview-body .hint").textContent,
+    readLocale("en")["js.settings.review_rules.preview_empty"]);
 });
 
 test("companion director labels use key-specific translations and retain translated off", () => {

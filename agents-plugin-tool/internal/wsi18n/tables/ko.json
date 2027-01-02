@@ -5167,7 +5167,7 @@
   "js.settings.key.review_phase.label": "단계별 코드 리뷰",
   "js.settings.key.sage_review.description": "티켓 ready/ 승격 시 완결성 리뷰 게이트 정책: off 건너뜀 · ask 권장 · auto 필수.",
   "js.settings.key.sage_review.label": "완결성 리뷰 (ready/ 승격)",
-  "js.settings.key.sage_review_design.description": "티켓 ready/ 승격 시 설계 리뷰어 통과 요구 여부. 기본값은 off(옵트인)입니다.",
+  "js.settings.key.sage_review_design.description": "티켓 ready/ 승격 시 설계 리뷰어 통과 요구 여부. 기본값은 auto이며 off는 명시적 비활성화입니다.",
   "js.settings.key.sage_review_design.label": "설계 리뷰 (ready/ 승격)",
   "js.settings.key.ticket_review_auto_ack.description": "티켓 정착 중 리뷰어나 팩트 수집기가 올린 announced/technical 항목을 리드가 자동 확인할 수 있게 합니다.",
   "js.settings.key.ticket_review_auto_ack.label": "리뷰 지적 자동 확인",
@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "호스트에 CLI를 설치한 뒤 다시 탐색하세요.",
   "js.harness_install.device_code": "인증 페이지에 이 코드를 입력하세요.",
   "js.harness_install.reverify": "로그인 확인",
-  "js.harness_install.reverify_failed": "로그인 상태를 확인하지 못했습니다. 다시 시도하세요."
+  "js.harness_install.reverify_failed": "로그인 상태를 확인하지 못했습니다. 다시 시도하세요.",
+  "js.settings.key.review.rules.*.description": "{{.ReviewRules}}에 주입되는 계층형 리뷰 라우팅 규칙 슬롯(session > project > repo > global > builtin)입니다. 빈 문자열을 저장하면 슬롯을 숨깁니다.",
+  "js.settings.key.review.rules.*.label": "리뷰 라우팅 규칙",
+  "js.settings.review_rules.add": "규칙 슬롯 추가",
+  "js.settings.review_rules.description": "{{.ReviewRules}}에 주입되는 계층형 라우팅 규칙(session > project > repo > global > builtin)입니다.",
+  "js.settings.review_rules.hidden_from_rules": "{0}에서 숨김 · {{.ReviewRules}}에서 제외됨",
+  "js.settings.review_rules.hide_help": "이 계층에 빈 값을 저장해 {{.ReviewRules}}에서 슬롯을 숨깁니다.",
+  "js.settings.review_rules.preview": "ReviewRules 미리보기",
+  "js.settings.review_rules.preview_empty": "(활성 review.rules.* 슬롯 없음; 모든 슬롯이 숨겨짐)",
+  "js.settings.review_rules.reset_help": "이 계층의 값을 제거해 하위 값을 드러냅니다. 기본 슬롯은 기본 텍스트로 돌아갑니다.",
+  "js.settings.review_rules.title": "리뷰 라우팅 규칙"
 }

@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "ホストにCLIをインストールしてから、再検出してください。",
   "js.harness_install.device_code": "認証ページにこのコードを入力してください。",
   "js.harness_install.reverify": "ログイン状態を確認",
-  "js.harness_install.reverify_failed": "ログイン状態を確認できませんでした。もう一度お試しください。"
+  "js.harness_install.reverify_failed": "ログイン状態を確認できませんでした。もう一度お試しください。",
+  "js.settings.key.review.rules.*.description": "{{.ReviewRules}} に注入される階層型レビュールーティング規則スロット(session > project > repo > global > builtin)です。空文字列を保存するとスロットを非表示にします。",
+  "js.settings.key.review.rules.*.label": "レビュールーティング規則",
+  "js.settings.review_rules.add": "規則スロットを追加",
+  "js.settings.review_rules.description": "{{.ReviewRules}} に注入される階層型ルーティング規則(session > project > repo > global > builtin)です。",
+  "js.settings.review_rules.hidden_from_rules": "{0} で非表示 · {{.ReviewRules}} から除外",
+  "js.settings.review_rules.hide_help": "このレイヤーに空の値を書き込むと {{.ReviewRules}} からスロットを非表示にします。",
+  "js.settings.review_rules.preview": "ReviewRules プレビュー",
+  "js.settings.review_rules.preview_empty": "(有効な review.rules.* スロットはありません。すべて非表示です)",
+  "js.settings.review_rules.reset_help": "このレイヤーの値を削除して下位レイヤーの値を表示します。組み込みスロットは既定テキストに戻ります。",
+  "js.settings.review_rules.title": "レビュールーティング規則"
 }

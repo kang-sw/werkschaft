@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "Instale a CLI no computador anfitrião e faça uma nova busca.",
   "js.harness_install.device_code": "Insira este código na página de verificação.",
   "js.harness_install.reverify": "Verificar login",
-  "js.harness_install.reverify_failed": "Não foi possível verificar o login. Tente novamente."
+  "js.harness_install.reverify_failed": "Não foi possível verificar o login. Tente novamente.",
+  "js.settings.key.review.rules.*.description": "Slots em camadas de regras de roteamento de revisão injetados em {{.ReviewRules}} (session > project > repo > global > builtin). Um valor vazio oculta o slot.",
+  "js.settings.key.review.rules.*.label": "Regras de roteamento de revisão",
+  "js.settings.review_rules.add": "Adicionar slot de regra",
+  "js.settings.review_rules.description": "Regras de roteamento em camadas injetadas em {{.ReviewRules}} (session > project > repo > global > builtin).",
+  "js.settings.review_rules.hidden_from_rules": "Oculto em {0} · excluído de {{.ReviewRules}}",
+  "js.settings.review_rules.hide_help": "Grave um valor vazio nesta camada para ocultar o slot de {{.ReviewRules}}.",
+  "js.settings.review_rules.preview": "Prévia de ReviewRules",
+  "js.settings.review_rules.preview_empty": "(nenhum slot review.rules.* ativo; todos os slots ocultos)",
+  "js.settings.review_rules.reset_help": "Remova o valor desta camada para revelar o fallback. Slots integrados retornam ao texto padrão.",
+  "js.settings.review_rules.title": "Regras de roteamento de revisão"
 }

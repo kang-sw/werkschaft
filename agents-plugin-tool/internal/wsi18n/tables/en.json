@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "Install the CLI on the host, then rescan.",
   "js.harness_install.device_code": "Enter this code on the verification page.",
   "js.harness_install.reverify": "Check sign-in",
-  "js.harness_install.reverify_failed": "Couldn’t check sign-in. Try again."
+  "js.harness_install.reverify_failed": "Couldn’t check sign-in. Try again.",
+  "js.settings.key.review.rules.*.description": "Layered review routing rule slots injected into {{.ReviewRules}} (session > project > repo > global > builtin). Set an empty string to hide a slot.",
+  "js.settings.key.review.rules.*.label": "Review routing rules",
+  "js.settings.review_rules.add": "Add rule slot",
+  "js.settings.review_rules.description": "Layered routing rules injected into {{.ReviewRules}} (session > project > repo > global > builtin).",
+  "js.settings.review_rules.hidden_from_rules": "Hidden at {0} · excluded from {{.ReviewRules}}",
+  "js.settings.review_rules.hide_help": "Write an empty value at this layer to hide the slot from {{.ReviewRules}}.",
+  "js.settings.review_rules.preview": "ReviewRules preview",
+  "js.settings.review_rules.preview_empty": "(no active review.rules.* slots; all slots hidden)",
+  "js.settings.review_rules.reset_help": "Remove this layer’s value to reveal the fallback. Built-in slots return to their default text.",
+  "js.settings.review_rules.title": "Review routing rules"
 }

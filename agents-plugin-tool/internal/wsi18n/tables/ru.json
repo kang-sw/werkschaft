@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "Установите CLI на хосте, затем повторите поиск.",
   "js.harness_install.device_code": "Введите этот код на странице подтверждения.",
   "js.harness_install.reverify": "Проверить вход",
-  "js.harness_install.reverify_failed": "Не удалось проверить вход. Повторите попытку."
+  "js.harness_install.reverify_failed": "Не удалось проверить вход. Повторите попытку.",
+  "js.settings.key.review.rules.*.description": "Многоуровневые слоты правил маршрутизации ревью для {{.ReviewRules}} (session > project > repo > global > builtin). Пустое значение скрывает слот.",
+  "js.settings.key.review.rules.*.label": "Правила маршрутизации ревью",
+  "js.settings.review_rules.add": "Добавить слот правила",
+  "js.settings.review_rules.description": "Многоуровневые правила маршрутизации для {{.ReviewRules}} (session > project > repo > global > builtin).",
+  "js.settings.review_rules.hidden_from_rules": "Скрыто на уровне {0} · исключено из {{.ReviewRules}}",
+  "js.settings.review_rules.hide_help": "Запишите пустое значение на этом уровне, чтобы скрыть слот из {{.ReviewRules}}.",
+  "js.settings.review_rules.preview": "Предпросмотр ReviewRules",
+  "js.settings.review_rules.preview_empty": "(нет активных слотов review.rules.*; все слоты скрыты)",
+  "js.settings.review_rules.reset_help": "Удалите значение этого уровня, чтобы показать резервное значение. Встроенные слоты вернутся к тексту по умолчанию.",
+  "js.settings.review_rules.title": "Правила маршрутизации ревью"
 }

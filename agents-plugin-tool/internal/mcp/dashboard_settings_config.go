@@ -40,6 +40,9 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			Compaction: isCompactionKey(entry.Key),
 			Enum:       fieldEnum(entry.ValueFields, "value"),
 			Normalize: func(value string) (string, error) {
+				if entry.Key == wsconfig.PreferencePrefix+"*" || entry.Key == wsconfig.ReviewRulePrefix+"*" {
+					return value, nil
+				}
 				if strings.HasPrefix(entry.Key, "prompt.") {
 					if strings.TrimSpace(value) == "" {
 						return "", fmt.Errorf("config.tune: prompt must be non-empty")
@@ -215,6 +218,8 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 	rules = append(rules, wsconfigservice.Rule{Key: wsconfig.ItemWorktreePool, Type: "string", Default: defaults[wsconfig.ItemWorktreePool], ReadOnly: true})
 	rules = append(rules, wsconfigservice.Rule{Key: wsconfig.HarnessInstructionsPrefix + "*", Type: "object", Structured: true, GlobalOnly: true})
 	add(preferenceKnobEntry("preference.*"))
+	add(reviewRuleKnobEntry(wsconfig.ReviewRulePrefix + "*"))
+	rules[len(rules)-1].BuiltinSlots = builtinReviewRuleDefaults()
 	add(worktreeProfileKnobEntry("*"))
 	add(agentProfileKnobEntry("*"))
 	points, seeds, err := scanOverridePointsAndSeeds(rsrc)

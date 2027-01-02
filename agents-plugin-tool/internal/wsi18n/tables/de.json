@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "Installieren Sie die CLI auf dem Host und suchen Sie anschließend erneut.",
   "js.harness_install.device_code": "Geben Sie diesen Code auf der Bestätigungsseite ein.",
   "js.harness_install.reverify": "Anmeldung prüfen",
-  "js.harness_install.reverify_failed": "Die Anmeldung konnte nicht geprüft werden. Versuchen Sie es erneut."
+  "js.harness_install.reverify_failed": "Die Anmeldung konnte nicht geprüft werden. Versuchen Sie es erneut.",
+  "js.settings.key.review.rules.*.description": "Geschichtete Review-Routing-Regelslots für {{.ReviewRules}} (session > project > repo > global > builtin). Ein leerer Wert blendet einen Slot aus.",
+  "js.settings.key.review.rules.*.label": "Review-Routing-Regeln",
+  "js.settings.review_rules.add": "Regelslot hinzufügen",
+  "js.settings.review_rules.description": "Geschichtete Routing-Regeln für {{.ReviewRules}} (session > project > repo > global > builtin).",
+  "js.settings.review_rules.hidden_from_rules": "In {0} ausgeblendet · aus {{.ReviewRules}} ausgeschlossen",
+  "js.settings.review_rules.hide_help": "Einen leeren Wert auf dieser Ebene speichern, um den Slot in {{.ReviewRules}} auszublenden.",
+  "js.settings.review_rules.preview": "ReviewRules-Vorschau",
+  "js.settings.review_rules.preview_empty": "(keine aktiven review.rules.*-Slots; alle Slots ausgeblendet)",
+  "js.settings.review_rules.reset_help": "Den Wert dieser Ebene entfernen, um den Fallback anzuzeigen. Standard-Slots kehren zu ihrem Standardtext zurück.",
+  "js.settings.review_rules.title": "Review-Routing-Regeln"
 }

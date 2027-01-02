@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "请在主机上安装 CLI，然后重新扫描。",
   "js.harness_install.device_code": "请在验证页面输入此代码。",
   "js.harness_install.reverify": "检查登录状态",
-  "js.harness_install.reverify_failed": "无法检查登录状态。请重试。"
+  "js.harness_install.reverify_failed": "无法检查登录状态。请重试。",
+  "js.settings.key.review.rules.*.description": "注入 {{.ReviewRules}} 的分层评审路由规则槽位（session > project > repo > global > builtin）。写入空字符串可隐藏槽位。",
+  "js.settings.key.review.rules.*.label": "评审路由规则",
+  "js.settings.review_rules.add": "添加规则槽位",
+  "js.settings.review_rules.description": "注入 {{.ReviewRules}} 的分层路由规则（session > project > repo > global > builtin）。",
+  "js.settings.review_rules.hidden_from_rules": "已在 {0} 隐藏 · 不包含在 {{.ReviewRules}} 中",
+  "js.settings.review_rules.hide_help": "在此层写入空值以在 {{.ReviewRules}} 中隐藏该槽位。",
+  "js.settings.review_rules.preview": "ReviewRules 预览",
+  "js.settings.review_rules.preview_empty": "（没有启用的 review.rules.* 槽位；所有槽位已隐藏）",
+  "js.settings.review_rules.reset_help": "移除此层的值以显示回退值。内置槽位将恢复为默认文本。",
+  "js.settings.review_rules.title": "评审路由规则"
 }

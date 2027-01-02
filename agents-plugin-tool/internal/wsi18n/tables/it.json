@@ -9856,5 +9856,15 @@
   "js.harness_install.remote_missing": "Installa la CLI sull’host, poi ripeti la ricerca.",
   "js.harness_install.device_code": "Inserisci questo codice nella pagina di verifica.",
   "js.harness_install.reverify": "Verifica accesso",
-  "js.harness_install.reverify_failed": "Impossibile verificare l’accesso. Riprova."
+  "js.harness_install.reverify_failed": "Impossibile verificare l’accesso. Riprova.",
+  "js.settings.key.review.rules.*.description": "Slot a livelli di regole di instradamento della revisione iniettati in {{.ReviewRules}} (session > project > repo > global > builtin). Un valore vuoto nasconde lo slot.",
+  "js.settings.key.review.rules.*.label": "Regole di instradamento revisione",
+  "js.settings.review_rules.add": "Aggiungi slot regola",
+  "js.settings.review_rules.description": "Regole di instradamento a livelli iniettate in {{.ReviewRules}} (session > project > repo > global > builtin).",
+  "js.settings.review_rules.hidden_from_rules": "Nascosto in {0} · escluso da {{.ReviewRules}}",
+  "js.settings.review_rules.hide_help": "Scrivi un valore vuoto a questo livello per nascondere lo slot da {{.ReviewRules}}.",
+  "js.settings.review_rules.preview": "Anteprima ReviewRules",
+  "js.settings.review_rules.preview_empty": "(nessuno slot review.rules.* attivo; tutti gli slot sono nascosti)",
+  "js.settings.review_rules.reset_help": "Rimuovi il valore di questo livello per mostrare il ripiego. Gli slot integrati tornano al testo predefinito.",
+  "js.settings.review_rules.title": "Regole di instradamento revisione"
 }

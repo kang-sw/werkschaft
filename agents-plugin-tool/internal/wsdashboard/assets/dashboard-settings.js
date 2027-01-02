@@ -97,7 +97,9 @@ var wsSettingsChoiceLabels = {
   var families = catalog.filter(function (spec) { return spec.key.endsWith(".*"); });
   var extension = window.WsSettingsExtension || {};
   var preferences = window.WsSettingsPreferences;
+  var reviewRules = window.WsSettingsReviewRules;
   var preferenceEditor;
+  var reviewRulesEditor;
   var content = view.querySelector("[data-settings-content]");
   var search = view.querySelector("[data-settings-search]");
   var count = view.querySelector("[data-settings-count]");
@@ -129,6 +131,7 @@ var wsSettingsChoiceLabels = {
     get focusedTierProvider() { return focusedTierProvider; }, set focusedTierProvider(value) { focusedTierProvider = value; },
     get compactionRole() { return compactionRole; }, set compactionRole(value) { compactionRole = value; },
     get preferenceEditor() { return preferenceEditor; }, set preferenceEditor(value) { preferenceEditor = value; },
+    get reviewRulesEditor() { return reviewRulesEditor; }, set reviewRulesEditor(value) { reviewRulesEditor = value; },
     get account() { return account; },
     get voice() { return voice; },
     get voicePanel() { return voicePanel; },
@@ -141,7 +144,7 @@ var wsSettingsChoiceLabels = {
   var shared = {
     state, syncShell, view, query, requestedProvider, scopes, adapters, filterLabels, scopeLabels,
     sectionLabels, sectionNotes, compactionThresholdKeys, buckets, warnings, openLayers, catalog,
-    specs, families, extension, preferences, content, search, count, tr, el, button, append, send,
+    specs, families, extension, preferences, reviewRules, content, search, count, tr, el, button, append, send,
     navigate, workspaceName, globalContextWorktree, projectForWorktree, rememberedProject,
     transferProjectInfo, workflowContextInfo, effectiveWorkflowSnapshot, refreshWorkflowModeSnapshot,
     loadProjectWorkflowSnapshot, projectWorkflowRequestUrl,
