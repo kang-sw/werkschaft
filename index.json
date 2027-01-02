@@ -664,6 +664,9 @@
     "270102-bug-ci-wsdashboard-mcp-remote-lock-test-portability": {
       "registered_at": "2027-01-02T06:18:18Z"
     },
+    "270102-bug-v0573-windows-runtime-card-open-prepare-and-8dot3-confinement": {
+      "registered_at": "2027-01-02T06:18:21Z"
+    },
     "270102-bug-wb-panel-auto-collapse-and-session-disclosure-persistence": {
       "registered_at": "2027-01-02T03:07:19Z"
     },
