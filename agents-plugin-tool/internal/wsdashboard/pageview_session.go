@@ -84,6 +84,7 @@ type ConvEntry struct {
 	ResolveReferences func(string) wswhiteboard.ReferenceLookup
 	References        wswhiteboard.ReferenceLookup
 	SystemEntries     SystemEntryResolver
+	PanelPriors       PanelPriorResolver
 	// Key is the ring entry's file name, the element key the page keeps an
 	// expanded mail line open by.
 	Key string

@@ -33,16 +33,19 @@ const (
 )
 
 type previewLabels struct {
-	html, svg, image, diagram, mockup string
+	html, svg, image, diagram, mockup, chart, chartUpdated, diagramUpdated string
 }
 
 func loadPreviewLabels(lang string) previewLabels {
 	return previewLabels{
-		html:    wsi18n.T(lang, "entry.whiteboard.preview.html"),
-		svg:     wsi18n.T(lang, "entry.whiteboard.preview.svg"),
-		image:   wsi18n.T(lang, "entry.whiteboard.preview.image"),
-		diagram: wsi18n.T(lang, "entry.whiteboard.preview.diagram"),
-		mockup:  wsi18n.T(lang, "entry.whiteboard.preview.mockup"),
+		html:           wsi18n.T(lang, "entry.whiteboard.preview.html"),
+		svg:            wsi18n.T(lang, "entry.whiteboard.preview.svg"),
+		image:          wsi18n.T(lang, "entry.whiteboard.preview.image"),
+		diagram:        wsi18n.T(lang, "entry.whiteboard.preview.diagram"),
+		mockup:         wsi18n.T(lang, "entry.whiteboard.preview.mockup"),
+		chart:          wsi18n.T(lang, "entry.whiteboard.preview.chart"),
+		chartUpdated:   wsi18n.T(lang, "entry.whiteboard.preview.chart_updated"),
+		diagramUpdated: wsi18n.T(lang, "entry.whiteboard.preview.diagram_updated"),
 	}
 }
 
@@ -126,11 +129,7 @@ func getPreviewMarkdown() goldmark.Markdown {
 	return previewParser
 }
 
-// whiteboardPanelPreview builds a bounded, sanitized HTML preview of a committed
-// whiteboard panel payload for chat update cards. No heavy or unsafe elements
-// (<img>, <svg>, <canvas>, <script>, <iframe>, <style>, <pre class="mermaid">)
-// are ever emitted.
-func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.ReferenceLookup) template.HTML {
+func normalizePreviewInput(payload string) string {
 	clean := strings.NewReplacer(
 		"\r\n", "\n",
 		"\r", "\n",
@@ -140,7 +139,38 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 		"\uE001", "",
 		"\x00", "",
 	).Replace(payload)
-	clean = trimLeadingBlankLines(clean)
+	return trimLeadingBlankLines(clean)
+}
+
+func isMockupSnapshotPayload(payload string) bool {
+	clean := normalizePreviewInput(payload)
+	if clean == "" {
+		return false
+	}
+	firstLine, _, _ := strings.Cut(clean, "\n")
+	return mockupSnapshotLine.MatchString(strings.TrimSpace(firstLine))
+}
+
+func previewHasVisibleText(fragment string) bool {
+	z := xhtml.NewTokenizer(strings.NewReader(fragment))
+	for {
+		switch z.Next() {
+		case xhtml.ErrorToken:
+			return false
+		case xhtml.TextToken:
+			if strings.TrimSpace(string(z.Text())) != "" {
+				return true
+			}
+		}
+	}
+}
+
+// whiteboardPanelPreview builds a bounded, sanitized HTML preview of a committed
+// whiteboard panel payload for chat update cards. No heavy or unsafe elements
+// (<img>, <svg>, <canvas>, <script>, <iframe>, <style>, <pre class="mermaid">)
+// are ever emitted.
+func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.ReferenceLookup) template.HTML {
+	clean := normalizePreviewInput(payload)
 	if strings.TrimSpace(clean) == "" {
 		return ""
 	}
@@ -182,6 +212,151 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 		rendered = prefixHTML.String() + "\n" + rendered
 	}
 	return refs.HTML(string(sanitizePreviewHTML(string(acts.HTML(rendered)))))
+}
+
+// whiteboardPanelRevisionPreview renders an Option 1 semantic changed-block
+// preview (quiet location kicker + changed content blocks) for a partial panel
+// update, falling back to whiteboardPanelPreview whenever the diff does not
+// qualify or sanitizes to empty text.
+func whiteboardPanelRevisionPreview(effect wswhiteboard.Effect, prior wswhiteboard.PanelPriorRevision, lang string, lookups ...wswhiteboard.ReferenceLookup) template.HTML {
+	if !prior.HasPrior || prior.EntryID == "" || prior.Mockup || isMockupSnapshotPayload(effect.After) {
+		return whiteboardPanelPreview(effect.After, lang, lookups...)
+	}
+	summary, ok := wswhiteboard.SummarizePanelRevision(
+		wswhiteboard.Entry{ID: prior.EntryID, Kind: wswhiteboard.EntryPanel, PanelID: effect.PanelID, Text: prior.Text},
+		wswhiteboard.Entry{ID: effect.EntryID, Kind: wswhiteboard.EntryPanel, PanelID: effect.PanelID, Text: effect.After},
+	)
+	if !ok || summary == nil || len(summary.Blocks) == 0 {
+		return whiteboardPanelPreview(effect.After, lang, lookups...)
+	}
+	labels := loadPreviewLabels(lang)
+	var lookup wswhiteboard.ReferenceLookup
+	if len(lookups) > 0 {
+		lookup = lookups[0]
+	}
+
+	const blockSep = "\n\n" + previewSentinelOpen + "blksep" + previewSentinelClose + "\n\n"
+	var mdInputs []string
+	for _, block := range summary.Blocks {
+		if block.VisualKind == wswhiteboard.PanelRevisionVisualNone {
+			mdInputs = append(mdInputs, normalizePreviewInput(block.Markdown))
+		}
+	}
+	var acts wswhiteboard.ActionText
+	var refs wswhiteboard.ReferenceText
+	var mdParts []string
+	if len(mdInputs) > 0 {
+		joined := strings.Join(mdInputs, blockSep)
+		acts = wswhiteboard.PrepareActionText(joined)
+		refs = wswhiteboard.PrepareReferenceText(acts.Source, lookup)
+		mdParts = strings.Split(refs.Source, blockSep)
+		if len(mdParts) != len(mdInputs) {
+			return whiteboardPanelPreview(effect.After, lang, lookups...)
+		}
+	}
+
+	var combined strings.Builder
+	if summary.Kicker != "" || summary.OtherChanges > 0 {
+		combined.WriteString(`<p class="wbupdate-preview-kicker">`)
+		if summary.Kicker != "" {
+			combined.WriteString(html.EscapeString(summary.Kicker))
+		}
+		if summary.OtherChanges > 0 {
+			if summary.Kicker != "" {
+				combined.WriteString(`<span class="wbupdate-preview-kicker-sep">·</span>`)
+			}
+			combined.WriteString(html.EscapeString(wsi18n.Plural(lang, "entry.whiteboard.preview.other_changes", summary.OtherChanges)))
+		}
+		combined.WriteString("</p>\n")
+	}
+
+	isSingleBullet := func(s string) bool {
+		if strings.Contains(s, "\n") {
+			return false
+		}
+		trimmed := strings.TrimLeft(s, " \t")
+		return strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "+ ")
+	}
+
+	var mdRun []string
+	hasBlock := false
+	flushMD := func() {
+		if len(mdRun) == 0 {
+			return
+		}
+		var chunk strings.Builder
+		for i, part := range mdRun {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if chunk.Len() > 0 {
+				if isSingleBullet(strings.TrimSpace(mdRun[i-1])) && isSingleBullet(part) {
+					chunk.WriteByte('\n')
+				} else {
+					chunk.WriteString("\n\n")
+				}
+			}
+			chunk.WriteString(part)
+		}
+		mdRun = mdRun[:0]
+		if chunk.Len() == 0 {
+			return
+		}
+		sliced := preSlicePanelPayload(replacePreviewViews(chunk.String()), panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
+		prepared := collapseAdjacentSentinels(replacePreviewFragments(sliced, func(fragment string) string {
+			return strings.TrimSpace(refs.RetainMarkers(fragment) + " " + acts.RetainMarkers(fragment))
+		}))
+		var rawBuf bytes.Buffer
+		if err := getPreviewMarkdown().Convert([]byte(prepared), &rawBuf); err != nil {
+			return
+		}
+		if out := substituteSentinels(rawBuf.String(), labels); strings.TrimSpace(out) != "" {
+			combined.WriteString(out)
+			hasBlock = true
+		}
+	}
+
+	mdIdx := 0
+	for _, block := range summary.Blocks {
+		switch block.VisualKind {
+		case wswhiteboard.PanelRevisionVisualChart, wswhiteboard.PanelRevisionVisualMermaid:
+			flushMD()
+			badgeText := labels.chart
+			statusText := labels.chartUpdated
+			if block.VisualKind == wswhiteboard.PanelRevisionVisualMermaid {
+				badgeText = labels.diagram
+				statusText = labels.diagramUpdated
+			}
+			combined.WriteString(`<p><span class="wbupdate-preview-badge">`)
+			combined.WriteString(html.EscapeString(badgeText))
+			combined.WriteString(`</span> <span class="wbupdate-preview-alt">`)
+			if title := strings.TrimSpace(block.VisualTitle); title != "" {
+				combined.WriteString(html.EscapeString(title))
+				combined.WriteString(`</span> — `)
+				combined.WriteString(html.EscapeString(statusText))
+			} else {
+				combined.WriteString(html.EscapeString(statusText))
+				combined.WriteString(`</span>`)
+			}
+			combined.WriteString("</p>\n")
+			hasBlock = true
+		default:
+			mdRun = append(mdRun, mdParts[mdIdx])
+			mdIdx++
+		}
+	}
+	flushMD()
+	if !hasBlock {
+		return whiteboardPanelPreview(effect.After, lang, lookups...)
+	}
+
+	sanitized := sanitizePreviewHTML(string(acts.HTML(combined.String())))
+	out := refs.HTML(string(sanitized))
+	if !previewHasVisibleText(string(out)) {
+		return whiteboardPanelPreview(effect.After, lang, lookups...)
+	}
+	return out
 }
 
 // replacePreviewViews projects only physical-line ws:view blocks, matching the
@@ -1205,10 +1380,16 @@ func keepTaskCheckboxAttrs(n *xhtml.Node) {
 func keepPreviewAttrs(n *xhtml.Node, name string) {
 	var kept []xhtml.Attribute
 	switch name {
+	case "p":
+		for _, a := range n.Attr {
+			if a.Namespace == "" && strings.EqualFold(a.Key, "class") && a.Val == "wbupdate-preview-kicker" {
+				kept = append(kept, xhtml.Attribute{Key: "class", Val: a.Val})
+			}
+		}
 	case "span":
 		for _, a := range n.Attr {
 			if a.Namespace == "" && strings.EqualFold(a.Key, "class") {
-				if a.Val == "wbupdate-preview-badge" || a.Val == "wbupdate-preview-alt" {
+				if a.Val == "wbupdate-preview-badge" || a.Val == "wbupdate-preview-alt" || a.Val == "wbupdate-preview-kicker-sep" {
 					kept = append(kept, xhtml.Attribute{Key: "class", Val: a.Val})
 				}
 			}

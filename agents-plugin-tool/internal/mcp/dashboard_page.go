@@ -99,6 +99,7 @@ func (src *DashboardSessionSource) readPageLangTiming(reg wsdashboard.Registrati
 	page.References = record.boardDisplay.ReferencesFor("")
 	page.ResolveReferences = record.boardDisplay.ReferencesFor
 	page.SystemEntries = wsdashboard.ProjectedSystemEntries(record.boardDisplay)
+	page.PanelPriors = wsdashboard.ProjectedPanelPriors(record.boardDisplay)
 	timing.End("board", started, "")
 	var board boardRender
 	if boardJSON {

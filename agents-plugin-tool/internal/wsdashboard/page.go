@@ -159,6 +159,7 @@ type PageContent struct {
 	ResolveReferences func(string) wswhiteboard.ReferenceLookup `json:"-"`
 	References        wswhiteboard.ReferenceLookup              `json:"-"`
 	SystemEntries     SystemEntryResolver                       `json:"-"`
+	PanelPriors       PanelPriorResolver                        `json:"-"`
 	// Contacts are the session's mail correspondents, newest exchange first.
 	Contacts []Contact
 	// MailBodies maps a mailbox history entry name (a conversation ring mail

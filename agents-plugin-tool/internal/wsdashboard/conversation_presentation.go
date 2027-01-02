@@ -267,7 +267,11 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			case "recap":
 				row.Text = firstEffectLine(effect.After)
 			case "payload":
-				row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang, e.referenceLookup(effect.After))
+				if prior, ok := e.panelPriorFor(effect); ok && prior.HasPrior {
+					row.PreviewHTML = whiteboardPanelRevisionPreview(effect, prior, e.Lang, e.referenceLookup(effect.After))
+				} else {
+					row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang, e.referenceLookup(effect.After))
+				}
 			}
 		case "item":
 			row := effectRow(topic, "item", strconv.Itoa(effect.ID))
