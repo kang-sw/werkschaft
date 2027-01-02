@@ -220,6 +220,13 @@
     refreshEntries: refreshEntries, retryEntries: retryEntries, deferredEntries: deferredEntries,
     restorePanel: function (p) { return !!panelState && panelState.restore(p); },
     panelToggle: function (p) { return !!panelState && panelState.toggle(p); },
+    loadEntry: function (body) {
+      if (!body || !body.matches || !body.matches('.entry-body[data-lazy]')) return false;
+      if (entryLoad(body)) return true;
+      var topic = body.closest && body.closest('section.topic');
+      if (topic) hydrateTopic(topic);
+      return false;
+    },
     watch: kit.watch, unwatch: kit.unwatch, sweep: sweepHistory, seen: kit.seen, keep: kit.keep, pin: kit.pin, pinning: kit.pinning, place: kit.place, keeping: kit.keeping, jump: kit.jump, bands: kit.bands, snapshot: kit.snapshot, rendered: kit.rendered, own: kit.own };
   // Keep the exact local timestamp visible on hover after live updates.
   document.addEventListener('mouseover', function (e) {

@@ -49,6 +49,8 @@ export interface PatchTopicOptions extends ConflictActions {
   readonly wsT: TranslateFn;
   readonly replaceSlot?: ReplaceSlotFn;
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
+  readonly keepHistoricalOpen?: (oldPanel: Element, priorArticle: Element) => boolean;
+  readonly onHistoricalOpen?: (historyPanel: Element, priorArticle: Element) => void;
   readonly isPanelProtected?: IsProtectedFn;
   readonly evictedEntries?: (history: Element) => Iterable<string>;
   readonly forceKeys?: ReadonlySet<string>;
@@ -65,6 +67,7 @@ const SHELL_KINDS: ReadonlySet<NodeKind> = new Set([
 
 export const CLIENT_STATE_ATTRS: ReadonlySet<string> = new Set([
   "open",
+  "data-open",
   "aria-expanded",
   "aria-pressed",
   "hidden",
