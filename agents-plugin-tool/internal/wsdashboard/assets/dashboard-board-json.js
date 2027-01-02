@@ -201,6 +201,9 @@
     var controller = boardJsonModule.createBoardJson({
       isProtected: boardJsonExternalProtection,
       evictedEntries: function (h) { return window.wbHistory.evictedEntries(h); },
+      labelFold: typeof window.wbHistory?.labelFold === "function"
+        ? function (fold, from, to) { window.wbHistory.labelFold(fold, from, to); }
+        : undefined,
       draftOwner: {
         isCurrent: function (card) {
           return controller === boardJsonCtrl && inBoard(card) && (!card.id || doc.getElementById(card.id) === card);

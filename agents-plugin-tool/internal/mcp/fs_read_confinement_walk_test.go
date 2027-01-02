@@ -153,6 +153,9 @@ func TestFSReadConfinementOpenedHandles(t *testing.T) {
 					f.setMode(t, f.key, mode)
 					path := args["path"].(string)
 					calls := 0
+					var skipReason string
+					var hookErr error
+					var movedPath string
 					f.s.fsReadHandlePath = func(file *os.File) (string, bool) {
 						if file.Name() != path {
 							return fsHandlePath(file)
@@ -161,24 +164,43 @@ func TestFSReadConfinementOpenedHandles(t *testing.T) {
 						if scenario == "unavailable" {
 							return "", false
 						}
+						if movedPath != "" {
+							return movedPath, true
+						}
 						if calls == 1 {
 							if _, ok := fsHandlePath(file); !ok {
-								t.Skip("platform does not report opened handle paths")
+								skipReason = "platform does not report opened handle paths"
+								return "", false
 							}
 							// The handle is open after lexical admission. Move its target
 							// outside reach and retain the original spelling as a link.
 							moved := filepath.Join(f.external, "moved")
 							if err := os.Rename(path, moved); err != nil {
 								if runtime.GOOS == "windows" {
-									t.Skipf("open target cannot be moved: %v", err)
+									movedPath = moved
+									return movedPath, true
 								}
-								t.Fatal(err)
+								hookErr = err
+								return fsHandlePath(file)
 							}
-							fsReadConfinementSymlink(t, moved, path)
+							if err := os.Symlink(moved, path); err != nil {
+								if runtime.GOOS == "windows" {
+									skipReason = fmt.Sprintf("symlink privilege unavailable: %v", err)
+									return "", false
+								}
+								hookErr = err
+								return fsHandlePath(file)
+							}
 						}
 						return fsHandlePath(file)
 					}
 					resp := f.call(t, action.tool, args)
+					if skipReason != "" {
+						t.Skip(skipReason)
+					}
+					if hookErr != nil {
+						t.Fatal(hookErr)
+					}
 					if responseIsError(resp) != (mode == "enforce") {
 						t.Fatalf("opened %s: %s", scenario, doResponseText(resp))
 					}
@@ -235,27 +257,50 @@ func TestFSReadConfinementWalkOpenedDirectorySkip(t *testing.T) {
 					// opens it for traversal. Swap only at that latter boundary.
 					moveAt = 2
 				}
+				var skipReason string
+				var hookErr error
+				var movedTarget string
 				f.s.fsReadHandlePath = func(file *os.File) (string, bool) {
 					if file.Name() == child {
 						childOpens++
-					}
-					if file.Name() == child && childOpens == moveAt {
-						if _, ok := fsHandlePath(file); !ok {
-							t.Skip("platform does not report opened handle paths")
+						if movedTarget != "" {
+							return movedTarget, true
 						}
-						target := filepath.Join(f.external, "moved-child")
-						if err := os.Rename(child, target); err != nil {
-							if runtime.GOOS == "windows" {
-								t.Skipf("open directory cannot be moved: %v", err)
+						if childOpens == moveAt {
+							if _, ok := fsHandlePath(file); !ok {
+								skipReason = "platform does not report opened handle paths"
+								return "", false
 							}
-							t.Fatal(err)
+							target := filepath.Join(f.external, "moved-child")
+							if err := os.Rename(child, target); err != nil {
+								if runtime.GOOS == "windows" {
+									movedTarget = target
+									moved = true
+									return movedTarget, true
+								}
+								hookErr = err
+								return fsHandlePath(file)
+							}
+							if err := os.Symlink(target, child); err != nil {
+								if runtime.GOOS == "windows" {
+									skipReason = fmt.Sprintf("symlink privilege unavailable: %v", err)
+									return "", false
+								}
+								hookErr = err
+								return fsHandlePath(file)
+							}
+							moved = true
 						}
-						fsReadConfinementSymlink(t, target, child)
-						moved = true
 					}
 					return fsHandlePath(file)
 				}
 				resp := f.call(t, tool, args)
+				if skipReason != "" {
+					t.Skip(skipReason)
+				}
+				if hookErr != nil {
+					t.Fatal(hookErr)
+				}
 				if !moved || responseIsError(resp) || !strings.Contains(fsReadConfinementPayload(t, resp), "visible.txt") {
 					t.Fatalf("directory swap aborted parent walk: %s", doResponseText(resp))
 				}

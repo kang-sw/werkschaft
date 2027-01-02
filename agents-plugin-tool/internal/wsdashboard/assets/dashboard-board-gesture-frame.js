@@ -151,26 +151,62 @@ function measureFrame() {
     if (hold.parents) for (var p of hold.parents) if (p) { p.entry.offset += lineShift - (p.rel - p.entry.rel); p.entry.rel = p.rel; }
   }
   var correct = early ? () => writeTop(frame.top, frame.behavior, frame.force, frame.why) : null;
-  return { correct, apply, capture, publish };
+  return { correct, apply, capture, publish, settled };
 
   function apply() {
     // 3. APPLY
-    var wasFree = isFree;
+    var wasFree = isFree, prevMountStart = mountStart, prevMountEnd = mountEnd;
+    var deferSettle = settled && wasFree;
     applying = true;
     try {
-      if (reply !== vpReplyEl && vpColRO) {
-        if (vpReplyEl) vpColRO.unobserve(vpReplyEl);
-        vpReplyEl = reply;
-        if (reply) vpColRO.observe(reply);
+      if (deferSettle) {
+        if (nextFree) BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, prevMountStart, prevMountEnd, false, true);
+        else flowPending = true;
+        if (write && !early) writeTop(frame.top, frame.behavior, frame.force, frame.why);
+        else if (!write && cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
+        isFree = nextFree; mountStart = frame.mount.start; mountEnd = frame.mount.end; mounted = frame.mountedSet;
+        visStart = frame.visible.start; visEnd = frame.visible.end; phase = viewH > 0 ? READY : MOUNTING;
+        if (!list.length || viewH <= 0) mode = IDLE; else if (mode === IDLE) mode = READING;
+        var postGen = gen, postReply = reply, postBoard = board, postList = list, postMount = frame.mount;
+        var postLayout = layout, postMounted = frame.mountedSet, postNextFree = nextFree;
+        settlePostJob = wsWritePhase(() => {
+          settlePostJob = null;
+          if (postGen !== gen || isDead(true)) return;
+          applying = true;
+          try {
+            if (typeof vpSyncReplyObserver === "function") vpSyncReplyObserver(postReply);
+            anchorApplySizes(col);
+            if (postNextFree && isFree) {
+              BoardViewportDOM.applyFree(col, postBoard, postList, postMount, m, postLayout, prevMountStart, prevMountEnd, false);
+              vpSyncObserved(postMounted, postGen);
+              flowPending = false;
+            } else if (flowPending && !isFree) {
+              BoardViewportDOM.applyFlow(col, postBoard, postList, postLayout.more);
+              vpSyncObserved(null, postGen);
+              flowPending = false;
+            }
+          } finally {
+            anchorDiscardMutations();
+            applying = false;
+          }
+        }, { owner: frameOwner, key: "settle-post", gen: epoch });
+      } else {
+        if (settlePostJob) { settlePostJob.cancel(); settlePostJob = null; }
+        if (typeof vpSyncReplyObserver === "function") vpSyncReplyObserver(reply);
+        else if (reply !== vpReplyEl && vpColRO) {
+          if (vpReplyEl) vpColRO.unobserve(vpReplyEl);
+          vpReplyEl = reply;
+          if (reply) vpColRO.observe(reply);
+        }
+        anchorApplySizes(col);
+        if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, prevMountStart, prevMountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); flowPending = false; }
+        else if (wasFree || flowPending) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); flowPending = false; }
+        if (write && !early) writeTop(frame.top, frame.behavior, frame.force, frame.why);
+        else if (!write && cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
+        isFree = nextFree; mountStart = frame.mount.start; mountEnd = frame.mount.end; mounted = frame.mountedSet;
+        visStart = frame.visible.start; visEnd = frame.visible.end; phase = viewH > 0 ? READY : MOUNTING;
+        if (!list.length || viewH <= 0) mode = IDLE; else if (mode === IDLE) mode = READING;
       }
-      anchorApplySizes(col);
-      if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, mountStart, mountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); }
-      else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }
-      if (write && !early) writeTop(frame.top, frame.behavior, frame.force, frame.why);
-      else if (!write && cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
-      isFree = nextFree; mountStart = frame.mount.start; mountEnd = frame.mount.end; mounted = frame.mountedSet;
-      visStart = frame.visible.start; visEnd = frame.visible.end; phase = viewH > 0 ? READY : MOUNTING;
-      if (!list.length || viewH <= 0) mode = IDLE; else if (mode === IDLE) mode = READING;
     } finally {
       anchorDiscardMutations(); // our own writes are not board mutations
       applying = false;

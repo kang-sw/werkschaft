@@ -350,7 +350,7 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 			doc.Entries = append(doc.Entries, e.Entry)
 		}
 	}
-	facts.Anchors = liveAnchors(doc, collectStreamFacts(doc), DisplayTail)
+	facts.Anchors = liveAnchors(doc, collectStreamFacts(doc), facts, inputs, byID, DisplayTail)
 	facts.Spans = timelineSpans(all, byID, facts)
 	return timelineViewFacts(t, items, inputs, loc, held, facts)
 }
@@ -624,3 +624,8 @@ func (r timelineData) Event() EntryView {
 	}
 	return r.timelineRow.Page.Runs[0].Entry
 }
+
+// FoldPreview returns the bounded single-line inline summary for non-.entry-text
+// system rows (owner answers and timeline asks) so client rangeLabel matches
+// server Preview() verbatim.
+func (r timelineData) FoldPreview() string { return r.Page.entryFoldPreview(r.Event().Entry) }

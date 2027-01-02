@@ -76,32 +76,18 @@ func timelineShells(entries []Entry) []timelineShell {
 	return out
 }
 
-func retargetTimeline(f timelineFacts, shells []timelineShell, entries []Entry, tail int, stream streamFacts) timelineFacts {
+func retargetTimeline(f timelineFacts, shells []timelineShell, entries []Entry, tail int, stream streamFacts, inputs map[int][]inputHeader, items map[int]Item) timelineFacts {
+	tail = max(1, tail)
 	cutoff := 0
 	if len(entries) >= tail {
 		cutoff = folderNumber(entries[len(entries)-tail].ID, "e")
 	}
-	anchors := map[string]bool{}
-	if stream.LatestMessageEntry != "" {
-		anchors[stream.LatestMessageEntry] = true
-	}
-	if stream.LatestAgent != nil {
-		anchors[stream.LatestAgent.ID] = true
-	}
+	lastID, lastSeq := "", 0
 	if len(shells) > 0 {
 		last := shells[len(shells)-1]
-		anchors[last.ID] = true
-		for _, e := range entries {
-			if !(last.Seq > 0 && e.Seq == last.Seq || e.ID == last.ID) {
-				continue
-			}
-			panel := stream.Panels[e.PanelID]
-			if folderNumber(e.ID, "e") >= cutoff || e.Kind == EntryPanel && panel.Name != "" && panel.Latest.ID == e.ID {
-				anchors[e.ID] = true
-			}
-		}
+		lastID, lastSeq = last.ID, last.Seq
 	}
-	extendPairSelection(anchors, stream)
+	anchors := selectLiveAnchors(entries, lastID, lastSeq, cutoff, stream, f, inputs, items)
 	var spans []timelineSpan
 	appendSpan := func(span timelineSpan) {
 		if span.Count == 0 {

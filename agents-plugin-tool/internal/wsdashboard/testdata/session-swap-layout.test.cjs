@@ -909,3 +909,71 @@ test('pendingRefit replacing a probe never restores a stale earlier active optio
   assert.equal(f.c.doc.activeElement, f.popOptions.implementing);
   assert.deepEqual(f.focusLog, [], 'neither discussing nor waiting may be restored over implementing');
 });
+
+test('restoreSessionBoard batches all reads across records before any writes and placeSessionScroll splits read/write phases', () => {
+  const order = [];
+  const reads = [], writes = [];
+  const makePanel = key => ({
+    key,
+    isConnected: true,
+    getBoundingClientRect() { order.push('read:panel:' + key); return { top: 20, height: 0 }; },
+  });
+  const p1 = makePanel('p1'), p2 = makePanel('p2');
+  const t1 = { key: 't1', panels: [p1], isConnected: true };
+  const t2 = { key: 't2', panels: [p2], isConnected: true };
+  const scroller = {
+    id: 'bcol',
+    wbScrollOwner: true,
+    isConnected: true,
+    clientTop: 2,
+    scrollTop: 50,
+    firstElementChild: { isConnected: true, getBoundingClientRect() { order.push('read:ref'); return { top: 100 }; } },
+    getBoundingClientRect() { order.push('read:scroller'); return { top: 10 }; },
+  };
+  const c = {
+    Number, Array,
+    doc: { scrollingElement: { id: 'doc', isConnected: true } },
+    $: () => scroller,
+    visible: el => { order.push('read:visible:' + el.id); return true; },
+    boardBoxes: () => [{}],
+    q: () => [t1, t2],
+    topicKey: n => n.key,
+    boardLivePanels: n => n.panels,
+    boardPanelKey: p => p.key,
+    wsReadPhase: fn => reads.push(fn),
+    wsWritePhase: fn => writes.push(fn),
+    window: {
+      WsCards: { unfoldTopic() {} },
+      wbHistory: {
+        keeping: () => false,
+        loadTarget(_box, key) { order.push('write:load:' + key); return { key }; },
+        place(n, opts) { order.push('write:place:' + (n.key || 'ref') + ':' + (opts.readingOffset ?? opts.offset)); },
+      },
+    },
+  };
+  vm.createContext(c);
+  vm.runInContext(fn('dashboard-session-view.js', 'placeSessionScroll') + '\n' + fn('dashboard-session-view.js', 'restoreSessionBoard'), c);
+  c.restoreSessionBoard([
+    { scroller: 'bcol', topic: 't1', key: 'p1', offset: 12, top: 0 },
+    { scroller: 'bcol', topic: 't2', key: 'p2', offset: 34, top: 0 },
+  ]);
+  assert.equal(order.length, 0, 'restoreSessionBoard defers reads to wsReadPhase');
+  assert.equal(reads.length, 1);
+  reads.shift()();
+  assert.ok(order.every(x => x.startsWith('read:')), 'all reads run before any write: ' + order.join(','));
+  assert.equal(writes.length, 1);
+  writes.shift()();
+  const lastRead = order.findLastIndex(x => x.startsWith('read:'));
+  const firstWrite = order.findIndex(x => x.startsWith('write:'));
+  assert.ok(firstWrite > lastRead, 'all writes follow all reads: ' + order.join(','));
+  assert.deepEqual(order.slice(firstWrite), ['write:load:p1', 'write:place:p1:12', 'write:load:p2', 'write:place:p2:34']);
+
+  // placeSessionScroll splits read/write phases when el.wbScrollOwner is set.
+  order.length = 0;
+  c.placeSessionScroll(scroller, 20);
+  assert.equal(order.length, 0);
+  reads.shift()();
+  assert.deepEqual(order, ['read:scroller', 'read:ref']);
+  writes.shift()();
+  assert.deepEqual(order, ['read:scroller', 'read:ref', 'write:place:ref:118']);
+});

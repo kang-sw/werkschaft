@@ -148,7 +148,9 @@ func longStubBoard(hidden []int) (State, int) {
 			add(e)
 		}
 	}
-	add(Entry{Kind: EntryAgent, Seq: len(hidden) + 1, Text: "live"})
+	// Carry an owner-input header on the final live entry so the contiguous
+	// foldable tail stops here and keeps the preceding long run separate.
+	add(Entry{Kind: EntryAgent, Seq: len(hidden) + 1, Text: "live", Inputs: json.RawMessage(`[{"inbox_id":"live","excerpt":"live input"}]`)})
 	s.Topics = []TopicDoc{topic, other}
 	return s, folderNumber(topic.Entries[len(topic.Entries)-1].ID, "e")
 }
@@ -493,10 +495,11 @@ func TestTopicRangeStubFixtureCoversEveryBoundary(t *testing.T) {
 	if headers != 4 || dated < 30 || undated != 2 || coalesced != 1 || eventless != 1 || kept != 4 {
 		t.Fatalf("headers=%d dated=%d undated=%d coalesced=%d eventless=%d kept=%d", headers, dated, undated, coalesced, eventless, kept)
 	}
-	// The latest log, the rows after it and the live batch are three runs.
+	// After the second panel version, the contiguous foldable tail (tail logs,
+	// latest log, and trailing system batches) coalesces into one live run.
 	n := len(o.runs)
-	if len(o.runs[n-3].members) != 1 || len(o.runs[n-2].members) != 2 || len(o.runs[n-1].members) != 2 {
-		t.Fatal("live edges do not separate the newest runs")
+	if len(o.runs[n-2].members) != 0 || len(o.runs[n-1].members) != 14 {
+		t.Fatalf("tail runs after panel: prev=%d last=%d", len(o.runs[n-2].members), len(o.runs[n-1].members))
 	}
 }
 

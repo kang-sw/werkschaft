@@ -355,6 +355,7 @@
     }
     s.removeAttribute("data-wb-pending-frame");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
+    if (!(o && o.batch) && window.wbRail && typeof window.wbRail.prune === "function") window.wbRail.prune();
     return true;
   }
   // A dehydrated card keeps its exact measured border-box height (the model's,

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func cardConfirmHardlink(t *testing.T, target, link string) {
@@ -95,15 +97,65 @@ func TestCardOpenConfirmOutsideTargetStrictValidation(t *testing.T) {
 		{filepath.Join(f.away, "secret.txt"), CardOpenKind("web"), errCardOpenKind},
 	}
 	if runtime.GOOS == "windows" {
-		cases = append(cases, struct {
-			path string
-			kind CardOpenKind
-			want error
-		}{filepath.Join(f.away, "CON"), CardOpenPreview, errCardPathDenied})
+		cases = append(cases,
+			struct {
+				path string
+				kind CardOpenKind
+				want error
+			}{filepath.Join(f.away, "CON"), CardOpenPreview, errCardPathDenied},
+			struct {
+				path string
+				kind CardOpenKind
+				want error
+			}{"../CON", CardOpenPreview, errCardPathDenied},
+			struct {
+				path string
+				kind CardOpenKind
+				want error
+			}{"CON/..", CardOpenExplorer, errCardPathDenied},
+			struct {
+				path string
+				kind CardOpenKind
+				want error
+			}{`..\sub\con.txt`, CardOpenPreview, errCardPathDenied},
+			struct {
+				path string
+				kind CardOpenKind
+				want error
+			}{"C:../sibling.txt", CardOpenPreview, errCardPathDenied},
+		)
 	}
 	for _, tc := range cases {
 		if got, err := cardOpenOutsideTarget(f.root, tc.kind, tc.path); !errors.Is(err, tc.want) || got != "" {
 			t.Errorf("target %q = %q %v, want %v", tc.path, got, err, tc.want)
+		}
+	}
+}
+
+func TestCardOpenConfirmOutsideTargetRelativeParent(t *testing.T) {
+	clearCredentialEnv(t)
+	parent := wstestutil.CanonicalTempDir(t)
+	root := filepath.Join(parent, "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	sibling := filepath.Join(parent, "sibling.txt")
+	writeFile(t, sibling, "sibling")
+
+	got, err := cardOpenOutsideTarget(root, CardOpenExplorer, "..")
+	if err != nil || got != parent {
+		t.Fatalf("explorer .. = %q %v, want %q nil", got, err, parent)
+	}
+	got, err = cardOpenOutsideTarget(root, CardOpenPreview, "../sibling.txt")
+	if err != nil || got != sibling {
+		t.Fatalf("preview ../sibling.txt = %q %v, want %q nil", got, err, sibling)
+	}
+	if runtime.GOOS == "windows" {
+		got, err = cardOpenOutsideTarget(root, CardOpenPreview, `..\sibling.txt`)
+		if err != nil || got != sibling {
+			t.Fatalf("preview ..\\sibling.txt = %q %v, want %q nil", got, err, sibling)
 		}
 	}
 }

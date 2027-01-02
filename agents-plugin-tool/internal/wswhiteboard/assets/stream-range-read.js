@@ -5,22 +5,11 @@
      same board/session; image-only changes retry once per page. Automatic
      pages never hydrate a topic.
      Counts remain renderable counts, never the server's raw remaining.
-     Page folds merge only with rows this gap admitted, preserving SSR seams.
+     Adjacent folds merge across gap and SSR seams up to 200 members when the
+     newer row carries no owner-input header.
      Range rows participate in scalar rolling eviction; lazy gaps retain
      cursors rather than payloads to fold those rows back into. */
-  var rangeSequence = 0, rangeBusy = new Set(), rangeFlights = new WeakMap(), rangeRefused = new WeakSet();
-  // Only a fold admitted by this gap can merge across its next page seam.
-  // The per-gap token is a private node expando, not markup: it carries no
-  // DOM reference and does not survive serialization or cloning, so a
-  // restored or cloned fold stays split at the seam.
-  function ownRangeRow(row, gap) {
-    var token = gap._wbRangeToken || (gap._wbRangeToken = ++rangeSequence);
-    row._wbRangeToken = token;
-  }
-  function ownsRangeRow(gap, row) {
-    var token = gap._wbRangeToken;
-    return !!token && !!row && row._wbRangeToken === token;
-  }
+  var rangeBusy = new Set(), rangeFlights = new WeakMap(), rangeRefused = new WeakSet();
   var ranging = new Map(), RANGE_PAGE = 50, RANGE_ASKS = 4;
   // A collapse releases removed children immediately. A swap can instead
   // reach the same teardown via the rolling host sweep.
@@ -734,16 +723,21 @@
       return g;
     });
     if (lastLog) lastLog.preview = fold.getAttribute('data-preview');
+    else if (members.length === 1) members[0].preview = fold.getAttribute('data-preview');
     return members;
   }
   function logPreview(log) {
     if (!log) return '';
     if (log.preview) return log.preview;
-    var text = log.nodes.length && log.nodes[0].querySelector('.entry-text');
-    return text ? rangeText(text) : '';
+    var node = log.nodes.length && log.nodes[0];
+    if (!node) return '';
+    var text = node.querySelector('.entry-text');
+    if (text) return rangeText(text);
+    return node.getAttribute('data-fold-preview') || '';
   }
   function writeStub(fold, members, from, to) {
     var parts = [], current, items = [], logs = members.filter(function (m) { return m.log; });
+    var singleSys = members.length === 1 && !logs.length && /^e[1-9][0-9]*$/.test(members[0].id);
     members.forEach(function (m) {
       if (m.part && current !== m.part) parts.push([m.id, m.id]);
       if (m.part) parts[parts.length - 1][1] = m.id;
@@ -757,21 +751,39 @@
     fold.setAttribute('data-log-count', logs.length);
     fold.setAttribute('data-from', from);
     fold.setAttribute('data-to', to);
-    fold.setAttribute('data-preview', logPreview(logs[logs.length - 1]));
+    fold.setAttribute('data-preview', logs.length ? logPreview(logs[logs.length - 1]) : singleSys ? logPreview(members[0]) : '');
     fold.setAttribute('data-items', items.join(' '));
     fold.setAttribute('data-entries', members.map(function (m) { return m.id; }).join(' '));
     fold.setAttribute('data-routes', members.map(function (m) { return m.route; }).join(' '));
     fold.setAttribute('data-segments', parts.map(function (p) { return p.join(':'); }).join(' '));
   }
+  // Lightweight member descriptor for rangeLabel on eager folds: skips
+  // Date.parse, item-id queries, and route encoding, reading entryTime only
+  // for first and last.
+  function foldLabelMembers(fold) {
+    var groups = entryGroups(rangeEntries(fold));
+    if (!groups.length) return groups;
+    for (var i = 0; i < groups.length; i++) groups[i].log = groups[i].nodes[0].matches('.agent');
+    var first = groups[0], firstTime = entryTime(first.nodes[0]);
+    first.at = firstTime.at; first.stamp = firstTime.stamp; first.clock = firstTime.clock;
+    var tail = groups[groups.length - 1];
+    if (tail !== first && tail.nodes.length === 1) {
+      var lastTime = entryTime(tail.nodes[0]);
+      tail.at = lastTime.at; tail.stamp = lastTime.stamp; tail.clock = lastTime.clock;
+    }
+    return groups;
+  }
   // Rebuild the same count, hover, preview and system toggle as node-fold.
   function rangeLabel(fold, from, to, members) {
     var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); }), T = window.wsT;
     var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to;
-    members = members || foldMembers(fold);
+    members = members || (isStub(fold) ? foldMembers(fold) : foldLabelMembers(fold));
     // The label counts events, as the server does. The range's end and the
     // system toggle read every mounted sibling; an unmounted stub member is
     // its own only sibling.
     var n = members.filter(function (m) { return /^e[1-9][0-9]*$/.test(m.id); }).length;
+    var logs = members.filter(function (m) { return m.log; });
+    var singleSys = fold.matches('.wb-lfold') && members.length === 1 && n === 1 && !logs.length;
     var siblings = members.reduce(function (sum, m) { return sum + (m.nodes.length || 1); }, 0);
     var first = members[0], tail = members[members.length - 1];
     var last = tail && tail.nodes.length > 1 ? entryTime(tail.nodes[tail.nodes.length - 1]) : tail;
@@ -788,15 +800,23 @@
         }
       }
       rangeNode.textContent = range;
-      label.textContent = T ? T('js.wb.fold.count', n, '') : n + ' · ';
+      label.textContent = singleSys ? '' : (T ? T('js.wb.fold.count', n, '') : n + ' · ');
       label.appendChild(rangeNode);
     }
     if (!fold.matches('.wb-lfold')) return;
-    var logs = members.filter(function (m) { return m.log; });
     var pv = head && head.querySelector('.wb-fpv'), tools = Array.from(fold.children).find(function (c) { return c.matches('.wb-ftools'); });
     if (pv) {
-      pv.textContent = logs.length ? logPreview(logs[logs.length - 1]) || '…' : T ? T('js.wb.fold.empty') : '';
-      pv.classList.toggle('wb-fpv-none', !logs.length);
+      if (logs.length) {
+        pv.textContent = logPreview(logs[logs.length - 1]) || '…';
+        pv.classList.toggle('wb-fpv-none', false);
+      } else if (singleSys) {
+        var preview = logPreview(members[0]);
+        pv.textContent = preview || (T ? T('js.wb.fold.empty') : '');
+        pv.classList.toggle('wb-fpv-none', !preview);
+      } else {
+        pv.textContent = T ? T('js.wb.fold.empty') : '';
+        pv.classList.toggle('wb-fpv-none', true);
+      }
     }
     if (!logs.length || logs.length === siblings) { if (tools) tools.remove(); return; }
     if (!tools) {
@@ -813,22 +833,24 @@
     var s = Array.from((copy.textContent || '').replace(/\s+/g, ' ').trim());
     return s.length > 120 ? s.slice(0, 120).join('') + '…' : s.join('');
   }
-  // Merge two adjacent system rows a (older) and b (newer) this gap admitted,
-  // as the server's appendTimelineRow does: b must carry no owner input. The
-  // node already on the page survives (its fold keeps its open state); the
-  // other may be detached. True when merged.
-  function rangeMerge(gap, a, b, keepNewer) {
-    if (!a || !b || !ownsRangeRow(gap, a) || !ownsRangeRow(gap, b)) return false;
+  // Merge two adjacent system rows a (older) and b (newer) across gap or SSR
+  // seams, as the server's appendTimelineRow does: b must carry no owner
+  // input, neither row may be held, and combined members stay <= 200. The
+  // surviving node keeps its fold's open state; the other is detached.
+  function rangeMerge(a, b, keepNewer) {
+    if (!a || !b) return false;
     var fa = rangeSystem(a), fb = rangeSystem(b);
     if (!fa || !fb || b.firstElementChild !== fb) return false;
+    if (a.hasAttribute('data-wb-held') || b.hasAttribute('data-wb-held')) return false;
+    var count = (+a.getAttribute('data-count') || 1) + (+b.getAttribute('data-count') || 1);
+    // Preserve separately expandable rows when a join would exceed one fold's
+    // resident member budget (enforced unconditionally for eager and stub).
+    if (count > 200) return false;
     var stub = isStub(fa) || isStub(fb);
-    // Preserve separately expandable server rows when a join would exceed
-    // one fold's resident member budget. Eager-only seams remain unchanged.
-    if (stub && +a.getAttribute('data-count') + +b.getAttribute('data-count') > 200) return false;
     var members = foldMembers(fa).concat(foldMembers(fb));
+    if (members.length > 200) return false;
     var keep = keepNewer ? b : a, fold = keepNewer ? fb : fa, open = fa.open || fb.open;
     if (fold.matches('.wb-lfold') && (fa.classList.contains('wb-show-sys') || fb.classList.contains('wb-show-sys'))) fold.classList.add('wb-show-sys');
-    var count = (+a.getAttribute('data-count') || 1) + (+b.getAttribute('data-count') || 1);
     var from = a.getAttribute('data-from') || '', to = b.getAttribute('data-to') || '';
     if (stub) cancelFold(keepNewer ? fa : fb);
     var moved = rangeEntries(keepNewer ? fa : fb);

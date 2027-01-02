@@ -419,7 +419,7 @@ func (o *fsWalkOptions) readIgnoreInputProtected(path string, maxBytes int64, pr
 			lookup = reach.handlePath
 		}
 		opened, ok := lookup(f)
-		if !ok || !fsReadSamePath(path, opened) || !fsReadMetadataPath(path) {
+		if !ok || !fsReadSamePathOrShort(path, opened) || !fsReadMetadataPath(path) {
 			return nil, nil, false
 		}
 	}
@@ -448,12 +448,15 @@ func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
 			return nil, false
 		}
 		discoveryBase = real
-		boundary = reach.admittedRoot(real)
+		if canonical := fsReadShortPathCanonical(real); canonical != "" && reach.contains(canonical) {
+			discoveryBase = canonical
+		}
+		boundary = reach.admittedRoot(discoveryBase)
 		if boundary == "" || !reach.contains(base) {
 			// Artifacts have no admittedRoot. Bound discovery to the contiguous
 			// admitted artifact subtree without probing its unadmitted parent.
-			boundary = real
-			if reach.contains(base) && reach.contains(real) {
+			boundary = discoveryBase
+			if reach.contains(base) && reach.contains(discoveryBase) {
 				for parent := filepath.Dir(boundary); parent != boundary && reach.contains(parent); parent = filepath.Dir(boundary) {
 					boundary = parent
 				}
@@ -479,7 +482,7 @@ func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
 			repo, marker = dir, info
 			break
 		}
-		if dir == boundary || filepath.Dir(dir) == dir {
+		if dir == boundary || fsReadSamePath(dir, boundary) || filepath.Dir(dir) == dir {
 			break
 		}
 	}
@@ -515,7 +518,7 @@ func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
 	rel, _ := filepath.Rel(repo, discoveryBase)
 	dir := repo
 	for _, segment := range strings.Split(rel, string(filepath.Separator)) {
-		if dir == discoveryBase {
+		if dir == discoveryBase || fsReadSamePath(dir, discoveryBase) {
 			break
 		}
 		rules = append(rules, o.readIgnoreRules(filepath.Join(dir, ".gitignore"), dir)...)

@@ -74,11 +74,11 @@
       if (swapBoot) ConvoScroll.pinPhased(); else pinConvo();
       restoreSessionView();
       if (typeof entryJumpFromHash === "function") {
-        if (swapBoot && location.hash) sessionRaf(function () { entryJumpFromHash(); });
+        if (swapBoot && location.hash) sessionRaf(function () { entryJumpFromHash(); }, "entryJumpFromHash");
         else entryJumpFromHash();
       }
       if (typeof topicJumpFromHash === "function") {
-        if (swapBoot && location.hash) sessionRaf(function () { topicJumpFromHash(); });
+        if (swapBoot && location.hash) sessionRaf(function () { topicJumpFromHash(); }, "topicJumpFromHash");
         else topicJumpFromHash();
       }
       nearTop();

@@ -32,6 +32,7 @@ var bottomSettle = null;
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
 var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
 var frameQueued = false, batchTask = null, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
+var settlePostJob = null, flowPending = false;
 var unread = 0, extraKeeps = [];
 var keysDown = new Set(), pointersIn = new Set(), pointersAll = new Set(), touching = false;
 
@@ -199,6 +200,8 @@ const frameOwner = "board-viewport";
 function frameJob() { return { owner: frameOwner, key: "frame", gen: epoch }; }
 function cancelFrame() {
   cancelExtraKeeps();
+  if (settlePostJob) { settlePostJob.cancel(); settlePostJob = null; }
+  flowPending = false;
   window.wsLayoutScheduler.cancelOwner(frameOwner);
   epoch++;
   frameQueued = inFlush = settling = false;
@@ -434,12 +437,23 @@ function settle() {
 }
 function recordCardSizes(entries, g) {
   if (g !== gen || isDead(true) || !entries) return;
+  var m = getModel(), changed = false;
   for (var e of entries) {
     // Match vpElH's offsetHeight precision so a whole-pixel resize cannot leave a fractional anchor shift.
     var h = Math.round(vpBox(e)), key = !skipsMeasure(e.target, h) && keyOf(e.target);
-    if (key && h > 0 && isFinite(h)) { pending.set(key, { height: h, gen: g }); dirty |= SIZES; }
+    if (!key || !(h > 0) || !isFinite(h)) continue;
+    var cur = pending.get(key), curH = cur && cur.gen === g ? cur.height : NaN;
+    var idx = m.indexByKey.get(key);
+    if (!isNum(curH) && idx !== undefined) curH = m.heights[idx];
+    if (isNum(curH) && Math.abs(h - curH) < 1) {
+      if (idx !== undefined && !m.measured[idx]) { m.measured[idx] = true; heightCache.set(key, h); }
+      continue;
+    }
+    pending.set(key, { height: h, gen: g });
+    dirty |= SIZES;
+    changed = true;
   }
-  if (dirty & SIZES) settle();
+  if (changed) settle();
 }
 // Native echo of our own (possibly clamped) write is not user motion.
 function isEcho(top) {
@@ -457,11 +471,12 @@ function pickHeld(at, includeTop) {
 }
 // Its shift since the last frame: its card's model move plus its own move inside the card.
 function measureHeld() {
-  var found = boardReadingResolve(held, col), index = keyIndex(found ? keyOf(found.card) : held.key);
+  var pr = typeof boardReadingProbe === "function" ? boardReadingProbe() : null;
+  var found = boardReadingResolve(held, col, pr), index = keyIndex(found ? keyOf(found.card) : held.key);
   if (index < 0) return null;
   var cardTop = found ? vpTop(found.card) : 0;
   var shift = found ? vpTop(found.node) - cardTop - found.entry.rel +
-    boardReadingClamp(held, found) : 0;
+    boardReadingClamp(held, found, pr) : 0;
   var parents = found && !found.fallback ? held.chain.slice(1).map(e => {
     var top = e.card ? cardTop : e.node && found.card.contains(e.node) && (!e.node.getClientRects || e.node.getClientRects().length > 0) ? vpTop(e.node) : null;
     return isNum(top) ? { entry: e, rel: e.card ? 0 : top - cardTop } : null;
@@ -481,6 +496,7 @@ function flush() {
   inFlush = true;
   try {
     var plan = measureFrame(), corrected = !plan.correct;
+    if (!plan.settled && settlePostJob) { settlePostJob.cancel(); settlePostJob = null; }
     if (plan.correct) {
       const correct = () => {
         if (g !== gen || job.gen !== epoch || request !== intent) return;

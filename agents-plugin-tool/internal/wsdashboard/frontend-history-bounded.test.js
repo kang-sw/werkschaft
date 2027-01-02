@@ -117,7 +117,7 @@ test('500 collapsed logs stop at four pages per binding and per click, then exha
   const binding=host._wbRangeSettled;
   check('automatic ceiling',[ranges.length,host._wbHistoryFilling,gap.getAttribute('data-count'),gap.hasAttribute('data-loading')],[4,false,'250',false]);
   check('latched binding',!!binding,true);
-  check('first 200 entries join at their page seams',host.querySelectorAll('.timeline-row').map(r=>r.getAttribute('data-count')),['200','50']);
+  check('pages merge across SSR seam up to 200 then start a new fold',host.querySelectorAll('.timeline-row').map(r=>r.getAttribute('data-count')),['50','200']);
   window.wbHistory.init(root);await drain();
   check('re-init does not retry',ranges.length,4);
   click(gap.querySelector('[data-load="up"]'));
@@ -174,7 +174,7 @@ test('a page through a system run, then a target jump and palette: the cut fold 
   done();`);
 });
 
-test('a complete fold cut at an SSR seam stays split there; a non-fold overlap is refused', () => {
+test('a complete fold cut at an SSR seam merges into the SSR fold; a non-fold overlap is refused', () => {
   runCase('fold-seam', `(async function(){
   root=templates(parse(lsec('b',0,40,39,fold(40,70)+lrows(71,80))));
   window.wbHistory.init(root);await drain();ranges.forEach(r=>r.resolve(null));await drain();
@@ -183,9 +183,9 @@ test('a complete fold cut at an SSR seam stays split there; a non-fold overlap i
   requests.forEach(r=>r.resolve([{name:'b',html:full('b',gap(false,lrows(1,9)+fold(10,70)+lrows(71,79))+row(80))}]));await all;await drain();
   check('every entry once',notOnce(sec,1,80),[]);
   var held=heldRows(g);
-  check('cut fold holds only the missing part',foldOf(held[held.length-1]),['e10','30','c10','c39','system:e10','e10','30 · c10–c39',30]);
-  check('SSR fold untouched',foldOf(sec.querySelector('.history-live > .timeline-row')),['e40','31','c40','c70','system:e40','e40','',31]);
-  check('gap complete',[g.hasAttribute('data-lazy'),g.getAttribute('data-count'),g.getAttribute('data-from'),g.getAttribute('data-to')],[false,'39','','c39']);
+  check('gap holds only the rows before the merged fold',[held.length,held[0].getAttribute('data-row'),held[held.length-1].getAttribute('data-row')],[9,'e1','e9']);
+  check('cut fold merged into SSR fold',foldOf(sec.querySelector('.history-live > .timeline-row')),['e10','61','c10','c70','system:e10','e10','61 · c10–c70',61]);
+  check('gap complete',[g.hasAttribute('data-lazy'),g.getAttribute('data-count'),g.getAttribute('data-from'),g.getAttribute('data-to')],[false,'9','','']);
   root=templates(parse(lsec('c',0,10,9,row(3)+row(10))));requests=[];ranges=[];
   window.wbHistory.init(root);await drain();ranges.forEach(r=>r.resolve(null));await drain();
   var pair='<div class="timeline-row" data-row="e2"><article class="wb-entry agent" data-entry="e2" id="e2"></article><article class="wb-entry agent" data-entry="e3" id="e3"></article></div>';

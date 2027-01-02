@@ -224,21 +224,32 @@
     else {
       var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
       if (card) anchor.select(card, { smooth: false, keep: !!gate, alignBottom: revealOnly });
-      else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+      else {
+        var scrollFallback = function () {
+          if (topic.isConnected !== false) topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+        };
+        if (typeof wsWritePhase === "function" && typeof wsReadPhase === "function") wsWritePhase(scrollFallback);
+        else scrollFallback();
+      }
     }
     if (revealOnly) {
       topic.setAttribute("tabindex", "-1");
       topic.focus({ preventScroll: true });
       return;
     }
-    var popup = window.BoardPopupComposer && ensureBoardPopup();
-    if (popup && popup.isOpen() && popup.currentTarget()?.key === meta.key) {
-      popup.getEditorElement().focus({ preventScroll: true });
-      return;
+    function finishNoteOpen() {
+      if (topic.isConnected === false) return;
+      var popup = window.BoardPopupComposer && ensureBoardPopup();
+      if (popup && popup.isOpen() && popup.currentTarget()?.key === meta.key) {
+        popup.getEditorElement().focus({ preventScroll: true });
+        return;
+      }
+      var pen = meta.kind === "panel" ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === meta.key; }) : topic.querySelector(".tnote-toggle");
+      if (pen) pen.click();
+      else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
     }
-    var pen = meta.kind === "panel" ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === meta.key; }) : topic.querySelector(".tnote-toggle");
-    if (pen) pen.click();
-    else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
+    if (typeof wsWritePhase === "function" && typeof wsReadPhase === "function") wsWritePhase(finishNoteOpen);
+    else finishNoteOpen();
   }
   function parseTopicHash(h) {
     var raw = typeof h === "string" ? h : location.hash;
@@ -261,7 +272,7 @@
       function shown() {
         if (shHidden) return;
         doc.removeEventListener("ws-page-visibility", shown);
-        sessionRaf(function () { if (pendingTopicHash === clear) topicJumpFromHash(hash); });
+        sessionRaf(function () { if (pendingTopicHash === clear) topicJumpFromHash(hash); }, "topicJumpFromHash");
       }
       function clear() { cancel(); sessionUnscope(cancel); }
       pendingTopicHash = clear;

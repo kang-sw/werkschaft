@@ -220,6 +220,8 @@
       if (pass) {
         panelDirty = false;
         finishPanels(pass);
+      } else if (deferred) {
+        pruneDisconnectedTargets();
       }
       drawPanels(line, !!pass);
       publish(state);
@@ -386,27 +388,79 @@
     }
     if (window.ResizeObserver) ro = new ResizeObserver(onResize);
   }
-  var boardWidth = -1;
+  var lastSize = typeof WeakMap === "function" ? new WeakMap() : null;
+  function entrySize(e) {
+    var b = e && e.borderBoxSize && e.borderBoxSize[0];
+    var r = e && e.contentRect;
+    var rw = b && typeof b.inlineSize === "number" ? b.inlineSize : (r && typeof r.width === "number" ? r.width : NaN);
+    var rh = b && typeof b.blockSize === "number" ? b.blockSize : (r && typeof r.height === "number" ? r.height : NaN);
+    if (isNaN(rw) && isNaN(rh)) return null;
+    return { w: isNaN(rw) ? -1 : Math.round(rw), h: isNaN(rh) ? -1 : Math.round(rh) };
+  }
   function onResize(entries) {
     if (stopped) return;
-    if (entries && entries.length && host.hasAttribute && host.hasAttribute("data-board-free")) {
-      var onlyBoardHeight = true;
-      for (var ei = 0; ei < entries.length; ei++) {
-        var et = entries[ei].target;
-        var isBoard = et && (et.id === "r-board" || (et.classList && et.classList.contains("r-board")));
-        if (!isBoard) { onlyBoardHeight = false; break; }
-        var w = entries[ei].contentRect ? Math.round(entries[ei].contentRect.width) : -1;
-        if (w >= 0 && boardWidth >= 0 && w !== boardWidth) { onlyBoardHeight = false; boardWidth = w; break; }
-        if (w >= 0) boardWidth = w;
+    if (!entries || !entries.length) { reflow(); return; }
+    var anyChanged = false, needReflow = false;
+    for (var ei = 0; ei < entries.length; ei++) {
+      var entry = entries[ei], et = entry && entry.target;
+      if (et && targetDetached(et)) {
+        if (ro && typeof ro.unobserve === "function") try { ro.unobserve(et); } catch (e) {}
+        observedLayoutTargets.delete(et);
+        continue;
       }
-      if (onlyBoardHeight) { kick(); return; }
+      var sz = entrySize(entry);
+      if (!et || !sz) { anyChanged = true; needReflow = true; continue; }
+      var prev = lastSize ? lastSize.get(et) : null;
+      if (prev && Math.abs(sz.w - prev.w) < 1 && Math.abs(sz.h - prev.h) < 1) continue;
+      if (lastSize) lastSize.set(et, sz);
+      anyChanged = true;
+      var isBoard = et.id === "r-board" || (et.classList && et.classList.contains("r-board"));
+      if (isBoard) {
+        if (prev && sz.w >= 0 && prev.w >= 0 && Math.abs(sz.w - prev.w) >= 1) needReflow = true;
+      } else {
+        needReflow = true;
+      }
     }
+    if (!anyChanged) return;
+    var onlyBoardHeight = !needReflow;
+    if (onlyBoardHeight) { kick(); return; }
     reflow();
   }
   // ResizeObserver delivers an initial entry for every newly observed target.
   // Keep the registration set stable so that delivery causes one reflow for
   // new geometry, not a disconnect/reobserve loop on every dirty pass.
   var observedLayoutTargets = new Set();
+  function targetDetached(el) {
+    return !el || el.isConnected === false || (host && typeof host.contains === "function" && !host.contains(el));
+  }
+  function pruneDisconnectedTargets() {
+    if (ro && observedLayoutTargets.size) {
+      observedLayoutTargets.forEach(function (target) {
+        if (targetDetached(target)) {
+          if (typeof ro.unobserve === "function") try { ro.unobserve(target); } catch (e) {}
+          observedLayoutTargets.delete(target);
+        }
+      });
+    }
+    if (panelRows.length) {
+      var hasDetached = false;
+      for (var pi = 0; pi < panelRows.length; pi++) {
+        if (!panelRows[pi] || !panelRows[pi].panel || targetDetached(panelRows[pi].panel)) {
+          hasDetached = true;
+          break;
+        }
+      }
+      if (hasDetached) {
+        panelRows = panelRows.filter(function (r) {
+          return r && r.panel && !targetDetached(r.panel);
+        });
+      }
+    }
+    if (panelStuck && targetDetached(panelStuck)) {
+      clearPanel(panelStuck);
+      panelStuck = null;
+    }
+  }
   function observeLayoutTargets() {
     if (!ro) return;
     var next = new Set([box]);
@@ -424,6 +478,7 @@
     }
     observedLayoutTargets = next;
   }
+  st.prune = pruneDisconnectedTargets;
   st.refresh = function () {
     if (stopped) return;
     if (st.host !== host || host.isConnected === false || st.sessionID !== sessionID) {
@@ -442,6 +497,7 @@
     clearProbes();
     if (ro) ro.disconnect();
     observedLayoutTargets.clear();
+    if (typeof WeakMap === "function") lastSize = new WeakMap();
     if (mo) mo.disconnect();
     if (scroller) {
       host.removeEventListener("toggle", reflow, true);
@@ -452,6 +508,7 @@
     }
     // Keep off callable without rooting this installation through window.
     st.off = inactive;
+    st.prune = null;
     st.refresh = null;
     st.host = null;
     st.sessionID = null;

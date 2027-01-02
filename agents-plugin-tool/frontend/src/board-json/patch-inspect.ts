@@ -51,6 +51,7 @@ export interface PatchTopicOptions extends ConflictActions {
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
   readonly isPanelProtected?: IsProtectedFn;
   readonly evictedEntries?: (history: Element) => Iterable<string>;
+  readonly labelFold?: (fold: Element, from: string, to: string) => void;
   readonly forceKeys?: ReadonlySet<string>;
 }
 

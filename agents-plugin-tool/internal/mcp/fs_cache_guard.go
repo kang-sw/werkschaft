@@ -411,6 +411,8 @@ func (g *fsCacheGuard) hidesEntry(path string) bool {
 	return v != fsGuardOutside && v != fsGuardAllow
 }
 
+const fsVerifiedDirCap = 256
+
 // fsProtection is one fs.* call's path policy: the provider and native
 // credential checks shared with other readers, composed with the call's cache
 // guard (nil for none).
@@ -419,8 +421,26 @@ type fsProtection struct {
 	guard *fsCacheGuard
 	// opened and openedPath remember the handle CheckOpened last resolved,
 	// so a directory read can judge its entries by the opened spelling.
-	opened     *os.File
-	openedPath string
+	opened       *os.File
+	openedPath   string
+	verifiedDirs map[string]string
+}
+
+func (p *fsProtection) recordVerifiedDir(dir, openedDir string) {
+	if p.verifiedDirs == nil {
+		p.verifiedDirs = make(map[string]string)
+	} else if _, exists := p.verifiedDirs[dir]; !exists && len(p.verifiedDirs) >= fsVerifiedDirCap {
+		p.verifiedDirs = make(map[string]string)
+	}
+	p.verifiedDirs[dir] = openedDir
+}
+
+func (p *fsProtection) isVerifiedDirEntry(dir, openedDir, name string) bool {
+	if openedDir == "" || name == "" || name == "." || name == ".." ||
+		strings.ContainsAny(name, `/\`) || filepath.VolumeName(name) != "" {
+		return false
+	}
+	return p.verifiedDirs != nil && p.verifiedDirs[dir] == openedDir
 }
 
 func newFSProtection(guard *fsCacheGuard) *fsProtection {
@@ -531,7 +551,14 @@ func (p *fsProtection) CheckOpened(file *os.File, info os.FileInfo) error {
 		if err := p.cred.CheckResolvedHandlePath(path); err != nil {
 			return err
 		}
-		return reach.check(file.Name(), path, filepath.IsAbs(path), file.Name() != reach.requested)
+		admitted, err := reach.checkAdmitted(file.Name(), path, filepath.IsAbs(path), file.Name() != reach.requested)
+		if err != nil {
+			return err
+		}
+		if admitted && info != nil && info.IsDir() && path != "" && !reach.containsFast(file.Name()) {
+			p.recordVerifiedDir(file.Name(), path)
+		}
+		return nil
 	}
 	return nil
 }
@@ -569,7 +596,13 @@ func (p *fsProtection) DeniesEntry(dir, openedDir, name string) bool {
 	if p.guard.hidesEntry(real) || p.guard.reach != nil && p.cred.DeniesName(real) {
 		return true
 	}
-	return p.guard.reach != nil && p.guard.reach.check(path, real, true, true) != nil
+	if p.guard.reach != nil {
+		if p.isVerifiedDirEntry(dir, openedDir, name) {
+			return p.guard.reach.check(real, real, true, true) != nil
+		}
+		return p.guard.reach.check(path, real, true, true) != nil
+	}
+	return false
 }
 
 // DeniesLink reports whether a listed symlink leads into protected cache or

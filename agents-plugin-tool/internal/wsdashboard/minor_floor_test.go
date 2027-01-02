@@ -388,10 +388,12 @@ func TestEnsurePassesStartIntentAndAgreesWithStartDaemon(t *testing.T) {
 				sp := &inProcessSpawner{t: t, dir: dir, versions: []string{tc.candVer}}
 				defer sp.closeAll()
 				var captured []string
-				opts := ensureOpts(dir, tc.candVer, func(args []string) error {
+				opts, logBuf := positiveEnsureOpts(dir, tc.candVer, sp)
+				spawn := opts.Spawn
+				opts.Spawn = func(args []string) error {
 					captured = append([]string(nil), args...)
-					return sp.spawn(args)
-				})
+					return spawn(args)
+				}
 				opts.Replace = tc.replace
 				opts.SpawnBeforeShutdown = tc.spawnBefore
 				if tc.spawnBefore {
@@ -407,7 +409,7 @@ func TestEnsurePassesStartIntentAndAgreesWithStartDaemon(t *testing.T) {
 				}
 				outcome, err := Ensure(context.Background(), opts)
 				if err != nil || outcome != tc.wantOutcome {
-					t.Fatalf("Ensure = (%s, %v), want %s", outcome, err, tc.wantOutcome)
+					t.Fatalf("Ensure = (%s, %v), want %s (%s)", outcome, err, tc.wantOutcome, ensureFailureDetails(sp, logBuf))
 				}
 				if old != nil {
 					waitDone(t, old)
@@ -445,6 +447,7 @@ func TestEnsurePassesStartIntentAndAgreesWithStartDaemon(t *testing.T) {
 				})
 				if d != nil {
 					d.Close()
+					waitDone(t, d)
 				}
 				if (checkErr == nil) != tc.wantAllow || (startErr == nil) != tc.wantAllow {
 					t.Fatalf("intent=%s cand=%s below=%v: CheckMinorFloor=%v StartDaemon=%v wantAllow=%v",
@@ -689,16 +692,7 @@ func runMinorFloorDevAdvancementAndPriorLockout(t *testing.T, b minorFloorBounda
 			t.Fatalf("initial floor = %q, want %q", got, priorFloorFile)
 		}
 		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{b.devVersion}}
-		closeSpawned := func() {
-			sp.closeAll()
-			sp.mu.Lock()
-			daemons := append([]*Daemon(nil), sp.daemons...)
-			sp.mu.Unlock()
-			for _, d := range daemons {
-				waitDone(t, d)
-			}
-		}
-		defer closeSpawned()
+		defer sp.closeAll()
 
 		endpointBefore, err := os.ReadFile(filepath.Join(dir, endpointFileName))
 		if err != nil {
@@ -779,7 +773,7 @@ func runMinorFloorDevAdvancementAndPriorLockout(t *testing.T, b minorFloorBounda
 			t.Fatalf("Ensure(%s vs live %s) = (%s, %v), want running", b.livePrior, b.devVersion, keepOutcome, keepErr)
 		}
 
-		closeSpawned()
+		sp.closeAll()
 		coldOpts := ensureOpts(dir, b.livePrior, func([]string) error {
 			t.Fatalf("unexpected spawn of %s under %s floor", b.livePrior, b.nextFloor)
 			return nil

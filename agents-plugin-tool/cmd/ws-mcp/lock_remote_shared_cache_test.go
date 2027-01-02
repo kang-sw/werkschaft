@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -464,7 +465,7 @@ func TestSharedCacheUnsafeRootIsolation(t *testing.T) {
 			if err == nil {
 				t.Fatal("unsafe cache not diagnosed")
 			}
-			if !strings.Contains(err.Error(), bad) {
+			if !strings.Contains(err.Error(), strconv.Quote(bad)) {
 				t.Fatalf("missing root diagnostic: %v", err)
 			}
 			if victim != "" {
@@ -542,7 +543,7 @@ func TestSharedCachePartialSweepNoticeAndIndependentPasses(t *testing.T) {
 	if err != nil || notice.ReclaimedBytes != 39 || notice.Failure == "" {
 		t.Fatalf("notice=%+v err=%v", notice, err)
 	}
-	if !strings.Contains(notice.Failure, busy) || !strings.Contains(notice.Failure, "busy") {
+	if !strings.Contains(notice.Failure, strconv.Quote(busy)) || !strings.Contains(notice.Failure, "busy") {
 		t.Fatalf("busy reader missing from partial-sweep notice: %+v", notice)
 	}
 	stat, err := os.Stat(filepath.Join(o.Root, ".ws-prune-notice"))
