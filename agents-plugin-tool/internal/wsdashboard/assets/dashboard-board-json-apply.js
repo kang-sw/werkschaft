@@ -134,8 +134,10 @@
           section.hasAttribute("data-state-filtered") || section.hasAttribute("data-wb-offwindow") ||
           section.hasAttribute("data-wb-virtual") || section.classList.contains("wb-collapsed")) return;
       if (ovHolding && section !== ovPreview) return;
+      // Omit slots so free-canvas isNear checks mounted.has(section) rather
+      // than readingIndex() +/- 0, which would drop other viewport-visible topics.
       if (freeCanvas && !section.hasAttribute("data-has-panel-max") &&
-          typeof BoardViewport.isNear === "function" && !BoardViewport.isNear(section, 0)) return;
+          typeof BoardViewport.isNear === "function" && !BoardViewport.isNear(section)) return;
       if (!section.querySelectorAll) return;
       var openPanels = section.querySelectorAll("div.entry-panel[data-open]");
       if (openPanels && openPanels.length) candidates.push({ section: section, panels: openPanels });

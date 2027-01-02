@@ -455,7 +455,7 @@ test('pre-write capture honors WsOverview.holding() preview restriction and Tier
   assert.equal(pFar._rectCalls, 0, 'far panel skipped before getBoundingClientRect');
   assert.equal(sUntouched._queryAllCalls, 0, 'topics outside changes are never scanned');
   assert.equal(pUntouched._rectCalls, 0);
-  assert.deepEqual(nearCalls, [['near', 0], ['far', 0]]);
+  assert.deepEqual(nearCalls, [['near', undefined], ['far', undefined]]);
 
   // Overview holding keeps only the preview section.
   h.win.WsOverview = { holding: () => true, previewNode: () => sNear };
