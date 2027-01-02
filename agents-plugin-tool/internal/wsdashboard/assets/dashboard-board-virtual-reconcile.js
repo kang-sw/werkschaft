@@ -85,7 +85,7 @@
       }
       var s = list[i];
       virtualPostPending.delete(s);
-      if (!s || (deferred && s.isConnected === false)) continue;
+      if (!s || (deferred && (s.isConnected === false || (s.hasAttribute && s.hasAttribute("data-wb-virtual"))))) continue;
       var imm = immAll || !!(immSet && immSet.has(s)), k = topicKey(s);
       if (typeof bandBoard === "function") bandBoard(s);
       if (imm && typeof mountFrames === "function") mountFrames(s);

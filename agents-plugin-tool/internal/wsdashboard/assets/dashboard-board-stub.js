@@ -67,10 +67,9 @@
     var st = stubState;
     stubClearRecovery();
     stubCancelIdle(st);
-    st.wantDirty = false;
-    if (st.post) st.post.length = 0;
-    if (st.postImm) st.postImm.clear();
-    stubMissReset(st);
+    if (st.drain && typeof cancelAnimationFrame === "function") cancelAnimationFrame(st.drain);
+    if (st.loading) stubLoadingApply(false);
+    stubState = undefined;
   }
   if (typeof onSessionReset === "function") onSessionReset(stubSessionReset);
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
@@ -101,6 +100,7 @@
     var st = stubSt(), gen = BoardViewport.generation();
     if (st.gen !== null && st.gen !== gen) {
       stubClearRecovery();
+      stubCancelIdle(st);
       if (st.loading) stubLoadingApply(false);
       stubState = undefined;
       st = stubSt();
@@ -486,7 +486,7 @@
     }).sort(function (x, y) { return x.d - y.d || x.j - y.j; }).map(function (x) { return x.n; });
   }
   function boardStubSchedule(delay) {
-    var st = stubSt();
+    var st = typeof BoardViewport !== "undefined" && BoardViewport ? stubSession() : stubSt();
     if (st.idle || st.load || st.fails >= STUB_FAILS) return;
     st.idle = true;
     var seq = st.idleSeq = (st.idleSeq || 0) + 1;
@@ -681,7 +681,7 @@
   // boardStubStreamOpen runs as the stream (re)opens: a transient outage that
   // stopped the fill retries from scratch.
   function boardStubStreamOpen() {
-    var st = stubSt(), stopped = st.fails >= STUB_FAILS;
+    var st = typeof BoardViewport !== "undefined" && BoardViewport ? stubSession() : stubSt(), stopped = st.fails >= STUB_FAILS;
     var missed = st.unavailable.size + (st.bgMismatch ? st.bgMismatch.size : 0);
     stubClearRecovery();
     st.unavailable.clear();

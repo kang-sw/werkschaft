@@ -1949,3 +1949,60 @@ test('stubMiss ring is bounded CAP=64 privacy-safe and emits at most one summary
   const afterReset = w.ctx.WsBoardStubAvailability([w.nodes[0]]).stubMiss;
   assert.deepEqual(JSON.parse(JSON.stringify(afterReset)), { cap: 64, total: 0, dropped: 0, entries: [] });
 });
+
+test('stubSessionReset cancels pending idle timers and boardStubSchedule rebinds on new session', async () => {
+  const w = world(['t1', 't2'], 0, { raf: true });
+  const c = w.ctx;
+  assert.ok(w.calls.timers.length > 0, 'initial stubs armed idle timer');
+  const stBefore = c.stubSt();
+  assert.equal(stBefore.idle, true);
+  assert.ok(stBefore.idleTimer, 'idle timer handle recorded');
+  c.stubSessionReset();
+  assert.equal(c.stubState, undefined, 'stubSessionReset clears stubState');
+  assert.equal(stBefore.idle, false, 'stubSessionReset clears idle flag');
+  assert.equal(stBefore.idleTimer, 0, 'stubSessionReset clears idleTimer handle');
+  // Firing any stale timer callback after reset must not trigger a fetch.
+  w.runTimers();
+  await flush();
+  assert.equal(w.calls.fetches.length, 0, 'cancelled idle timer does not fetch after stubSessionReset');
+  // Scheduling again creates fresh state bound to current generation and fetches cleanly.
+  c.boardStubSchedule(0);
+  assert.notEqual(c.stubState, undefined);
+  assert.equal(c.stubState.gen, c.BoardViewport.generation());
+  w.runTimers();
+  await flush();
+  assert.equal(w.calls.fetches.length, 1, 'freshly scheduled stub fetch runs after session boot');
+});
+
+test('deferred virtualHydratePost skips topics that were re-collapsed to data-wb-virtual', () => {
+  const reconcileSrc = readAssetSource('wsdashboard', 'dashboard-board-virtual-reconcile.js');
+  const m = reconcileSrc.match(/^  function virtualHydratePost\([\s\S]*?^  \}/m);
+  assert.ok(m, 'found virtualHydratePost');
+  const decorated = [], refreshed = [];
+  const pending = new Set();
+  const makeSec = (k, virtual) => ({
+    isConnected: true,
+    hasAttribute: a => a === 'data-wb-virtual' && virtual,
+    _k: k,
+  });
+  const liveSec = makeSec('live', false);
+  const collapsedSec = makeSec('collapsed', true);
+  pending.add(liveSec);
+  pending.add(collapsedSec);
+  const ctx = {
+    virtualPostPending: pending,
+    topicKey: s => s._k,
+    bandBoard: s => decorated.push('band:' + s._k),
+    mountFramesPaced: s => decorated.push('mount:' + s._k),
+    fmtTimes() {},
+    virtualRefreshTopic: s => refreshed.push(s._k),
+    window: {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(m[0], ctx);
+  const processed = ctx.virtualHydratePost([collapsedSec, liveSec], { deferred: true });
+  assert.equal(processed, 1, 'only still-hydrated section processed');
+  assert.deepEqual(decorated, ['band:live', 'mount:live'], 're-collapsed topic skips bandBoard and mountFramesPaced');
+  assert.deepEqual(refreshed, ['live']);
+  assert.equal(pending.size, 0, 'both sections removed from virtualPostPending');
+});

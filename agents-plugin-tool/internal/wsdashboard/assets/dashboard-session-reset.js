@@ -99,7 +99,8 @@
     if (typeof ConvoScroll !== "undefined" && ConvoScroll && ConvoScroll.reset) ConvoScroll.reset();
     if (window.wbHistory && window.wbHistory.reset) window.wbHistory.reset();
     if (typeof boardRevealRaf !== "undefined" && boardRevealRaf) { cancelAnimationFrame(boardRevealRaf); boardRevealRaf = 0; }
-    if (typeof stubState !== "undefined" && stubState) {
+    if (typeof stubSessionReset === "function") stubSessionReset();
+    else if (typeof stubState !== "undefined" && stubState) {
       if (stubState.drain && typeof cancelAnimationFrame === "function") cancelAnimationFrame(stubState.drain);
       stubState = undefined;
     }

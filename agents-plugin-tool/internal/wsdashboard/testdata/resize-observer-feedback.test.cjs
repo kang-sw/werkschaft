@@ -451,3 +451,115 @@ test('paneObserver in dashboard.js performs zero synchronous scrollTop reads and
   assert.equal(ctx.paneVisible.convo, false);
   assert.equal(readCalls.length, 0, 'owner pane and hidden pane do not schedule notePanes');
 });
+
+test('unmountFrames in dashboard-frames.js unbands div.doc-frame[data-srcdoc] placeholders and retires landing watches', () => {
+  const src = readAssetSource('wsdashboard', 'dashboard-frames.js');
+  const fnUnband = extractFunc(src, 'frameUnband');
+  const fnUnmount = extractFunc(src, 'unmountFrames');
+  const unwatched = [], retired = [], unmounted = [];
+  const placeholderWatched = {
+    wbFrameNear: false,
+    wbFrameBand: { unwatch() { unwatched.push(placeholderWatched); } },
+  };
+  const placeholderPlain = { wbFrameBand: null };
+  const liveIframe = { wbNext: false, wbOut: false };
+  const topic = {};
+  const ctx = {
+    doc: { activeElement: null },
+    mpend: null,
+    window: {},
+    q(sel, root) {
+      assert.equal(root, topic);
+      if (sel.includes('iframe.doc-frame')) return [liveIframe];
+      if (sel === 'div.doc-frame[data-srcdoc]') return [placeholderWatched, placeholderPlain];
+      return [];
+    },
+    unmountFrame(f) { unmounted.push(f); },
+    boardLandingRetire(f) { retired.push(f); },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fnUnband + '\n' + fnUnmount, ctx);
+  ctx.unmountFrames(topic);
+  assert.deepEqual(unmounted, [liveIframe], 'mounted iframes still unmount');
+  assert.deepEqual(unwatched, [placeholderWatched], 'watched div.doc-frame[data-srcdoc] placeholders are unbanded');
+  assert.equal(placeholderWatched.wbFrameBand, null, 'wbFrameBand reference cleared');
+  assert.equal(placeholderWatched.wbFrameNear, undefined, 'wbFrameNear deleted');
+  assert.deepEqual(retired, [placeholderWatched], 'boardLandingRetire called for unbanded placeholder');
+});
+
+test('rail.js unobserves and prunes detached layout targets when topics collapse', () => {
+  const layoutPhaseSrc = readAssetSource('wswhiteboard', 'layout-phase.js');
+  const railSrc = readAssetSource('wswhiteboard', 'rail.js');
+
+  let roCb = null, seq = 0;
+  const frames = new Map();
+  const observed = new Set(), unobserved = [];
+  const makeEl = (tag, opts = {}) => {
+    const cls = new Set(opts.cls || []);
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const el = {
+      nodeType: 1, tagName: tag.toUpperCase(), id: opts.id || '', children: [],
+      isConnected: true, hidden: false,
+      scrollTop: 0, scrollHeight: 2400, clientHeight: 800, offsetHeight: opts.h || 40,
+      classList: { contains: c => cls.has(c), add: c => cls.add(c), remove: c => cls.delete(c), toggle: (c, f) => (f ? cls.add(c) : cls.delete(c)) },
+      hasAttribute: k => attrs.has(k), getAttribute: k => attrs.get(k) || null, setAttribute: (k, v) => attrs.set(k, String(v)),
+      addEventListener() {}, removeEventListener() {},
+      style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+      getBoundingClientRect: () => ({ top: 0, bottom: opts.h || 40, height: opts.h || 40, width: 600 }),
+      querySelector: () => null,
+      querySelectorAll(sel) { return el._qsa ? el._qsa(sel) : []; },
+      contains(n) { return !!n && n.isConnected !== false; },
+    };
+    return el;
+  };
+  const host = makeEl('div', { id: 'bcol', h: 800 });
+  const board = makeEl('div', { id: 'r-board', cls: ['r-board'], h: 1600 });
+  const topic = makeEl('section', { cls: ['topic'], attrs: { 'data-topic': 't1' }, h: 500 });
+  const head = makeEl('div', { cls: ['tophead'], h: 36 });
+  const panel = makeEl('div', { cls: ['entry-panel'], h: 200 });
+  let livePanels = [head, panel];
+  topic.children = [head, panel];
+  topic.querySelector = sel => (sel === ':scope > .tophead' ? head : null);
+  board.children = [topic];
+  host.children = [board];
+  host.querySelector = sel => (sel === '#r-board, .r-board' ? board : null);
+  host._qsa = sel => {
+    if (sel === 'section.topic[data-topic], div.bcard[data-rail]') return [topic];
+    if (sel === '.entry-panel, .tophead') return livePanels.slice();
+    return [];
+  };
+  const document = {
+    body: makeEl('body'),
+    getElementById: id => (id === 'bcol' ? host : null),
+    querySelector: () => null,
+    createElement: t => makeEl(t),
+  };
+  const win = {
+    document, innerHeight: 800, performance: { now: () => 0 },
+    addEventListener() {}, removeEventListener() {},
+    getComputedStyle: e => ({ overflowY: e === host ? 'auto' : 'visible', paddingTop: '0px', getPropertyValue: () => '' }),
+    requestAnimationFrame(fn) { const id = ++seq; frames.set(id, fn); return id; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    ResizeObserver: class {
+      constructor(cb) { roCb = cb; }
+      observe(t) { observed.add(t); }
+      unobserve(t) { observed.delete(t); unobserved.push(t); }
+      disconnect() { observed.clear(); }
+    },
+  };
+  win.window = win;
+  const ctx = { ...win, window: win, document };
+  vm.createContext(ctx);
+  vm.runInContext(layoutPhaseSrc, ctx);
+  vm.runInContext(railSrc, ctx);
+  const flush = () => { const list = [...frames.values()]; frames.clear(); list.forEach(fn => fn()); };
+  flush();
+  assert.ok(observed.has(panel), 'panel observed initially');
+
+  // Collapse topic: panel detaches and RO delivers stale notification for detached panel.
+  panel.isConnected = false;
+  livePanels = [head];
+  roCb([{ target: panel, borderBoxSize: [{ inlineSize: 0, blockSize: 0 }] }]);
+  assert.equal(observed.has(panel), false, 'detached panel immediately unobserved inside RO callback');
+  assert.ok(unobserved.includes(panel));
+});

@@ -385,11 +385,17 @@
   // unmountFrames turns topic t's frames back into placeholders, except a
   // frame the page still holds: a graft's pair (wbNext, wbOut), the focused
   // frame, one reporting a live selection, and the one
-  // a mention button stands over (mpend).
+  // a mention button stands over (mpend). Also drop placeholder band watches
+  // so a collapsed topic's detached stream is not retained by wbHistory.
   function unmountFrames(t) {
     q("iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame", t).forEach(function (f) {
       if (f.wbNext || f.wbOut || (window.WsBoardSelection && window.WsBoardSelection.frameActive(f)) || f === doc.activeElement || (mpend && mpend.frame === f)) return;
       unmountFrame(f);
+    });
+    q("div.doc-frame[data-srcdoc]", t).forEach(function (f) {
+      if (!f.wbFrameBand) return;
+      frameUnband(f);
+      boardLandingRetire(f);
     });
   }
   // Cards may have detached their bodies while taking the outgoing snapshot.

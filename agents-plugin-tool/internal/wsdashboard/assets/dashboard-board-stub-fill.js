@@ -369,4 +369,5 @@
     var stubConnected = connected;
     connected = function (on) { stubConnected(on); if (on) boardStubStreamOpen(); };
   }
+  if (typeof onSessionBoot === "function") onSessionBoot(function () { if (boardStubs().length) boardStubSchedule(0); });
   if (boardStubs().length) boardStubSchedule(0);

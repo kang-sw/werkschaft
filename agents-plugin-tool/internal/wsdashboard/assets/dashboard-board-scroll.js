@@ -121,7 +121,7 @@ function vpComputeFrame(m, input) {
 
 // Thin ResizeObserver adapter: inner cards only. A delivery runs the frame's
 // anchor hold before paint; mount changes wait for the next animation frame.
-var vpCardRO = null, vpCardROGen = 0, vpObserved = new Set(), vpColRO = null, vpColROGen = 0, vpColSeen = new Map(), vpFaceEl = null, vpReplyEl = null;
+var vpCardRO = null, vpCardROGen = 0, vpObserved = new Set(), vpColRO = null, vpColROGen = 0, vpColSeen = new WeakMap(), vpFaceEl = null, vpReplyEl = null;
 const vpBox = e => e.borderBoxSize?.[0]?.blockSize ?? e.contentRect?.height ?? 0;
 const vpBoxW = e => e.borderBoxSize?.[0]?.inlineSize ?? e.contentRect?.width ?? 0;
 const vpRO = (m, n) => { if (vpCardRO) try { vpCardRO[m](n); } catch {} };
@@ -147,7 +147,7 @@ function vpSyncReplyObserver(reply) {
 }
 function vpAttachColObserver(col) {
   if (typeof ResizeObserver !== "function" || !col) return;
-  vpColRO?.disconnect(); vpColSeen.clear(); vpFaceEl = anchorToolbarFace(); vpReplyEl = col.querySelector?.(".reply") || null;
+  vpColRO?.disconnect(); vpColSeen = new WeakMap(); vpFaceEl = anchorToolbarFace(); vpReplyEl = col.querySelector?.(".reply") || null;
   var g = vpColROGen = BoardViewport.generation();
   var observer = vpColRO = new ResizeObserver(es => {
     if (observer !== vpColRO || g !== vpColROGen || g !== BoardViewport.generation()) return;
@@ -165,4 +165,4 @@ function vpAttachColObserver(col) {
   });
   for (var t of [col, vpFaceEl, vpReplyEl]) if (t) vpColRO.observe(t);
 }
-function vpDisconnectObservers() { vpCardRO?.disconnect(); vpColRO?.disconnect(); vpCardRO = vpColRO = vpFaceEl = vpReplyEl = null; vpColROGen = 0; vpColSeen.clear(); vpObserved.clear(); }
+function vpDisconnectObservers() { vpCardRO?.disconnect(); vpColRO?.disconnect(); vpCardRO = vpColRO = vpFaceEl = vpReplyEl = null; vpColROGen = 0; vpColSeen = new WeakMap(); vpObserved.clear(); }

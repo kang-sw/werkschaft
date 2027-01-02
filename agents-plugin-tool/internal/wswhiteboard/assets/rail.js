@@ -220,6 +220,8 @@
       if (pass) {
         panelDirty = false;
         finishPanels(pass);
+      } else {
+        pruneDisconnectedTargets();
       }
       drawPanels(line, !!pass);
       publish(state);
@@ -401,6 +403,11 @@
     var anyChanged = false, needReflow = false;
     for (var ei = 0; ei < entries.length; ei++) {
       var entry = entries[ei], et = entry && entry.target;
+      if (et && targetDetached(et)) {
+        if (ro && typeof ro.unobserve === "function") try { ro.unobserve(et); } catch (e) {}
+        observedLayoutTargets.delete(et);
+        continue;
+      }
       var sz = entrySize(entry);
       if (!et || !sz) { anyChanged = true; needReflow = true; continue; }
       var prev = lastSize ? lastSize.get(et) : null;
@@ -423,6 +430,28 @@
   // Keep the registration set stable so that delivery causes one reflow for
   // new geometry, not a disconnect/reobserve loop on every dirty pass.
   var observedLayoutTargets = new Set();
+  function targetDetached(el) {
+    return !el || el.isConnected === false || (host && typeof host.contains === "function" && !host.contains(el));
+  }
+  function pruneDisconnectedTargets() {
+    if (ro && observedLayoutTargets.size) {
+      observedLayoutTargets.forEach(function (target) {
+        if (targetDetached(target)) {
+          if (typeof ro.unobserve === "function") try { ro.unobserve(target); } catch (e) {}
+          observedLayoutTargets.delete(target);
+        }
+      });
+    }
+    if (panelRows.length) {
+      panelRows = panelRows.filter(function (r) {
+        return r && r.panel && !targetDetached(r.panel);
+      });
+    }
+    if (panelStuck && targetDetached(panelStuck)) {
+      clearPanel(panelStuck);
+      panelStuck = null;
+    }
+  }
   function observeLayoutTargets() {
     if (!ro) return;
     var next = new Set([box]);
