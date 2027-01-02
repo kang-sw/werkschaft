@@ -30,6 +30,9 @@ func pageDataBase(view View, a *pageAssets) *pageData {
 		for _, panel := range t.PanelRecaps {
 			p.panelOnPage[panel.PanelID] = true
 		}
+		for _, pid := range t.deferredPanelIDs {
+			p.panelOnPage[pid] = true
+		}
 	}
 	p.CountBulk = p.CountAcks
 	return p

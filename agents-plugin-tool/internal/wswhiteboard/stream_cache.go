@@ -109,16 +109,15 @@ func cloneEntryPages(in []EntryPage) []EntryPage {
 }
 
 // estimateStreamBytes conservatively accounts one stream master's
-// residency: fixed per-page overhead plus, per entry, estimateEntryViewBytes
-// (which counts the entry text and payloads, the retained diff old text,
-// its edit storage, the paired reply and the projected item). Latest
-// panel recaps are counted on top of the pages that also carry them;
-// the estimate errs on the side of evicting sooner.
+// residency: fixed per-page overhead plus, per entry in stream and older,
+// estimateEntryViewBytes (which counts the entry text and payloads, the
+// retained diff old text, its edit storage, the paired reply and the
+// projected item). Every entry in latest (PanelRecaps) also appears in
+// stream or older sharing its immutable string payloads, so latest charges
+// only fixed per-element struct/slice overhead rather than double-counting
+// entry payloads.
 func estimateStreamBytes(latest []EntryView, stream EntryPage, older []EntryPage) int {
-	n := 128
-	for i := range latest {
-		n += 64 + estimateEntryViewBytes(&latest[i])
-	}
+	n := 128 + len(latest)*256
 	n += estimateEntryPageBytes(stream)
 	for i := range older {
 		n += estimateEntryPageBytes(older[i])

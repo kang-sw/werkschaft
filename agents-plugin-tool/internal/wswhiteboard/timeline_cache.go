@@ -195,36 +195,33 @@ type timelineAdmission struct {
 	view  *cachedTimelineView
 }
 
-// timelineAdmissionTracker buffers only this pass's new candidates
-// against the immutable published-base usage, evicting queue fronts as
-// it goes, so resident clones never exceed the budgets plus one entry.
-// It never copies the warm snapshot: survivors are merged against the
-// latest warm set under warmMu in storeWarmedTimeline, which assigns
-// their final admission sequence there.
+// timelineAdmissionTracker buffers only this pass's new candidates up to
+// the per-board hard budgets, evicting oldest local queue fronts as it
+// goes, so resident clones never exceed the budgets plus one entry.
+// It never copies the published base or warm snapshot: survivors are
+// merged and bounded against the combined cache under warmMu in
+// storeWarmedTimeline, which assigns their final admission sequence there.
 type timelineAdmissionTracker struct {
-	set  *timelineCacheSet // nil until the first buffered candidate
-	base timelineCacheUsage
-	loc  *time.Location
-	seq  uint64 // local encounter order for the temporary set
+	set *timelineCacheSet // nil until the first buffered candidate
+	loc *time.Location
+	seq uint64 // local encounter order for the temporary set
 }
 
-// newTimelineAdmissionTracker returns nil when the base alone already
-// fills the entry or byte budget, so callers skip all cloning.
-func newTimelineAdmissionTracker(base timelineCacheUsage, loc *time.Location) *timelineAdmissionTracker {
-	if base.entries >= maxCachedTimelineEntries || base.bytes >= maxCachedTimelineBytes {
-		return nil
-	}
-	return &timelineAdmissionTracker{base: base, loc: loc}
+// newTimelineAdmissionTracker returns a per-pass buffer bounded by the
+// combined hard ceilings. Even when the inherited base is already full,
+// new candidates can still be buffered and admitted through combined-cache
+// eviction in storeWarmedTimeline.
+func newTimelineAdmissionTracker(loc *time.Location) *timelineAdmissionTracker {
+	return &timelineAdmissionTracker{loc: loc}
 }
 
-// fits reports whether an entry of the given estimate could fit against
-// the immutable base alone; buffered candidates may still be evicted to
-// make room, but base entries never are.
+// fits reports whether a single entry of the given estimate can fit within
+// the per-board hard budgets (other entries may be evicted to make room).
 func (t *timelineAdmissionTracker) fits(est int, closedIdle bool) bool {
-	if t.base.entries >= maxCachedTimelineEntries || t.base.bytes+est > maxCachedTimelineBytes {
+	if est > maxCachedTimelineBytes {
 		return false
 	}
-	return !closedIdle || t.base.closed < maxCachedClosedTimelineEntries
+	return !closedIdle || maxCachedClosedTimelineEntries > 0
 }
 
 func (t *timelineAdmissionTracker) admit(topic string, v *cachedTimelineView) {
@@ -241,7 +238,7 @@ func (t *timelineAdmissionTracker) admit(topic string, v *cachedTimelineView) {
 	t.seq++
 	v.admitSeq = t.seq
 	t.set.add(key, v)
-	t.set.enforce(t.base)
+	t.set.enforce(timelineCacheUsage{})
 }
 
 // survivors derives the still-buffered candidates in admission order

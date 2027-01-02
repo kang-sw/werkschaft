@@ -439,11 +439,10 @@ func harvestTimelineCache(prev *BoardDisplayProjection, nextMeta *State, topicRe
 			out.add(k, v)
 		})
 	}
-	add(prev.baseCacheSet())
-	if prev.warm != nil {
-		if warm := prev.warm.warmSnap.Load(); warm != nil {
-			add(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
-		}
+	if warm := prev.loadWarmSnapshot(); warm != nil {
+		add(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
+	} else {
+		add(prev.baseCacheSet())
 	}
 	out.enforce(timelineCacheUsage{})
 	return out, locs
@@ -488,11 +487,10 @@ func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProje
 			out.add(k, v)
 		})
 	}
-	copyFrom(p.baseCacheSet())
-	if p.warm != nil {
-		if warm := p.warm.warmSnap.Load(); warm != nil {
-			copyFrom(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
-		}
+	if warm := p.loadWarmSnapshot(); warm != nil {
+		copyFrom(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
+	} else {
+		copyFrom(p.baseCacheSet())
 	}
 	out.enforce(timelineCacheUsage{})
 	filtered := &BoardDisplayProjection{
@@ -525,13 +523,12 @@ func (p *BoardDisplayProjection) loadWarmSnapshot() *timelineWarmSnapshot {
 
 func (p *BoardDisplayProjection) lookupTimelineCached(warm *timelineWarmSnapshot, topic string, loc *time.Location, rev topicRevision) (*cachedTimelineView, bool) {
 	key := timelineTopicLocKey{topic: topic, loc: loc}
-	if v := p.timelineCache[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
-		return v, true
-	}
+	entries := p.timelineCache
 	if warm != nil {
-		if v := warm.entries[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
-			return v, true
-		}
+		entries = warm.entries
+	}
+	if v := entries[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
+		return v, true
 	}
 	return nil, false
 }
@@ -560,7 +557,7 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 	if old != nil {
 		set = timelineCacheSetFrom(old.entries, old.usage, old.activeQ, old.closedQ)
 	} else {
-		set = newTimelineCacheSet()
+		set = timelineCacheSetFrom(p.timelineCache, p.timelineUsage, p.timelineActiveQ, p.timelineClosedQ)
 	}
 	added := false
 	for _, m := range missed {
@@ -569,7 +566,10 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 			continue
 		}
 		key := timelineTopicLocKey{topic: m.topic, loc: loc}
-		if p.timelineCache[key] != nil || set.get(key) != nil || v.estBytes > maxCachedTimelineBytes {
+		if existing := set.get(key); existing != nil && existing.entryRev == v.entryRev && existing.itemsRev == v.itemsRev && existing.holdRev == v.holdRev {
+			continue
+		}
+		if v.estBytes > maxCachedTimelineBytes {
 			continue
 		}
 		// Final admission sequence under warmMu: concurrent warmers then
@@ -588,9 +588,10 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 		copy(nextLocs, locs)
 		nextLocs[len(locs)] = loc
 	}
-	// The published base map is immutable; only warm entries are evicted so
-	// the combined residency stays within every budget.
-	set.enforce(p.timelineUsage)
+	// Combined budgets apply across inherited base plus warm admissions;
+	// p.timelineCache stays immutable for concurrent readers that loaded
+	// warm == nil before this snapshot published.
+	set.enforce(timelineCacheUsage{})
 	activeQ, closedQ := set.publishQueues()
 	p.warm.warmSnap.Store(&timelineWarmSnapshot{entries: set.entries, locs: nextLocs, usage: set.usage, activeQ: activeQ, closedQ: closedQ})
 }
