@@ -15,8 +15,8 @@ import (
 
 const shortPathShare = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 
-func fsReadShortPathPrefix(root, path string) (string, string) {
-	return fsReadShortPathMatch(root, path, fsReadShortPathProbe)
+func fsReadShortPathDefaultProbe() func(string) fsShortPathIdentity {
+	return fsReadShortPathProbe
 }
 
 func fsReadShortPathEqual(a, b string) bool {
@@ -151,13 +151,13 @@ func fsShortPathFinalName(handle windows.Handle) (string, bool) {
 	}
 }
 
-// fsReadWindowsNoReparseRaw inspects every raw component of a Windows drive
+// fsReadWindowsNoReparsePath inspects every raw component of a Windows drive
 // path before collapsing ".." so NTFS junctions or reparse points preceding
-// ".." fail closed.
-func fsReadWindowsNoReparseRaw(path string) bool {
+// ".." fail closed, returning the cleaned lexical path on success.
+func fsReadWindowsNoReparsePath(path string) (string, bool) {
 	vol, rest, ok := fsReadWindowsDriveRaw(path)
 	if !ok {
-		return false
+		return "", false
 	}
 	cur := vol + `\`
 	parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '\\' || r == '/' })
@@ -172,13 +172,23 @@ func fsReadWindowsNoReparseRaw(path string) bool {
 		next := filepath.Join(cur, part)
 		info, err := os.Lstat(next)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return false
+			return "", false
 		}
 		attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
 		if !ok || attr.FileAttributes&(syscall.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
-			return false
+			return "", false
 		}
 		cur = next
 	}
-	return true
+	return cur, true
+}
+
+func fsReadWindowsNoReparseRaw(path string) bool {
+	_, ok := fsReadWindowsNoReparsePath(path)
+	return ok
+}
+
+func fsReadMetadataPathPlatform(path string) bool {
+	cur, ok := fsReadWindowsNoReparsePath(path)
+	return ok && fsReadSamePath(path, cur)
 }

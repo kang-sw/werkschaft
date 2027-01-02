@@ -41,11 +41,7 @@ func fsReadSamePathOrShort(a, b string) bool {
 // point, even in warn mode. In addition to this pre-open proof, its handle
 // must name this exact path (or a proven no-reparse 8.3 equivalent on Windows).
 func fsReadMetadataPath(path string) bool {
-	if !fsReadWindowsNoReparseRaw(path) {
-		return false
-	}
-	real, ok := fsReadPhysicalPath(path)
-	return ok && fsReadSamePath(path, real)
+	return fsReadMetadataPathPlatform(path)
 }
 
 func (o *fsWalkOptions) readGitMetadata(path string) ([]byte, os.FileInfo, bool) {

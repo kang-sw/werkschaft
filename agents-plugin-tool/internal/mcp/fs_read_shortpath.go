@@ -17,6 +17,11 @@ type fsShortPathIdentity struct {
 	isDir  bool
 }
 
+type fsShortPathRootCache struct {
+	probed bool
+	id     fsShortPathIdentity
+}
+
 func (id fsShortPathIdentity) valid() bool {
 	return id.stored != "" && (id.high != 0 || id.low != 0)
 }
@@ -116,19 +121,6 @@ func fsReadWindowsJoin(vol string, segs []string) string {
 	return vol + `\` + strings.Join(segs, `\`)
 }
 
-func fsReadHasShortSegment(path string) bool {
-	_, segs, ok := fsReadWindowsCleanSplit(path)
-	if !ok {
-		return false
-	}
-	for _, seg := range segs {
-		if fsReadIsShortSegment(seg) {
-			return true
-		}
-	}
-	return false
-}
-
 // fsReadShortStoredConsistent ensures stored is an exact same-volume, same-depth
 // 8.3 expansion of input so SUBST/mount-point redirection or hard-link aliases
 // cannot pass as short-name reconciliation.
@@ -146,14 +138,27 @@ func fsReadShortStoredConsistent(input, stored string) bool {
 	return true
 }
 
-// fsReadShortPathMatch mirrors Darwin's fsReadCaseMatch for Windows 8.3 short
-// names. It returns zero syscalls unless root and path share a drive, path is at
-// least as deep as root, and every differing authority-prefix segment has a
-// syntactic 8.3 short name on at least one side.
-func fsReadShortPathMatch(root, path string, probe func(string) fsShortPathIdentity) (matched, stored string) {
+// fsReadShortPathMatchCached reconciles root and path (prefix when !exactDepth,
+// full depth when exactDepth) across Windows 8.3 short-name segments using an
+// optional per-root cache. It returns ("", "") with zero allocations when
+// neither input contains '~' or the cached root probe already failed.
+func fsReadShortPathMatchCached(root, path string, exactDepth bool, cache *fsShortPathRootCache, probe func(string) fsShortPathIdentity) (matched, stored string) {
+	if probe == nil || (cache != nil && cache.probed && !cache.id.valid()) {
+		return "", ""
+	}
+	if strings.IndexByte(root, '~') < 0 && strings.IndexByte(path, '~') < 0 {
+		return "", ""
+	}
 	rVol, rSegs, rOK := fsReadWindowsCleanSplit(root)
 	pVol, pSegs, pOK := fsReadWindowsCleanSplit(path)
-	if !rOK || !pOK || len(rSegs) == 0 || len(pSegs) < len(rSegs) || !strings.EqualFold(rVol, pVol) {
+	if !rOK || !pOK || len(rSegs) == 0 || !strings.EqualFold(rVol, pVol) {
+		return "", ""
+	}
+	if exactDepth {
+		if len(pSegs) != len(rSegs) {
+			return "", ""
+		}
+	} else if len(pSegs) < len(rSegs) {
 		return "", ""
 	}
 	differ := false
@@ -169,61 +174,70 @@ func fsReadShortPathMatch(root, path string, probe func(string) fsShortPathIdent
 	if !differ {
 		return "", ""
 	}
-	cleanRoot := fsReadWindowsJoin(rVol, rSegs)
-	prefix := fsReadWindowsJoin(pVol, pSegs[:len(rSegs)])
-	rootID := probe(cleanRoot)
-	if !rootID.valid() || !fsReadShortStoredConsistent(cleanRoot, rootID.stored) {
+	var rootID fsShortPathIdentity
+	if cache != nil && cache.probed {
+		rootID = cache.id
+	} else {
+		cleanRoot := fsReadWindowsJoin(rVol, rSegs)
+		rootID = probe(cleanRoot)
+		if !rootID.valid() || !fsReadShortStoredConsistent(cleanRoot, rootID.stored) {
+			rootID = fsShortPathIdentity{}
+		}
+		if cache != nil {
+			cache.probed = true
+			cache.id = rootID
+		}
+	}
+	if !rootID.valid() {
 		return "", ""
 	}
+	stVol, stSegs, stOK := fsReadWindowsStrictSplit(rootID.stored)
+	if !stOK || !strings.EqualFold(stVol, pVol) || len(stSegs) != len(rSegs) {
+		return "", rootID.stored
+	}
+	for i := range stSegs {
+		if !strings.EqualFold(stSegs[i], pSegs[i]) && !fsReadIsShortSegment(pSegs[i]) {
+			return "", rootID.stored
+		}
+	}
+	prefix := fsReadWindowsJoin(pVol, pSegs[:len(rSegs)])
 	prefixID := probe(prefix)
 	if !prefixID.valid() || !fsReadShortStoredConsistent(prefix, prefixID.stored) {
-		return "", ""
+		return "", rootID.stored
 	}
 	if !rootID.sameObject(prefixID) || rootID.stored != prefixID.stored {
-		return "", ""
+		return "", rootID.stored
 	}
 	return prefix, rootID.stored
+}
+
+// fsReadShortPathMatch mirrors Darwin's fsReadCaseMatch for Windows 8.3 short
+// names. It returns zero syscalls unless root and path share a drive, path is at
+// least as deep as root, and every differing authority-prefix segment has a
+// syntactic 8.3 short name on at least one side.
+func fsReadShortPathMatch(root, path string, probe func(string) fsShortPathIdentity) (matched, stored string) {
+	matched, stored = fsReadShortPathMatchCached(root, path, false, nil, probe)
+	if matched == "" {
+		return "", ""
+	}
+	return matched, stored
 }
 
 // fsReadShortPathSame proves that two distinct cleaned Windows drive paths
 // differing only in 8.3 short-name segments refer to the exact same no-reparse
 // filesystem object with identical canonical stored path.
 func fsReadShortPathSame(a, b string, probe func(string) fsShortPathIdentity) bool {
-	aVol, aSegs, aOK := fsReadWindowsCleanSplit(a)
-	bVol, bSegs, bOK := fsReadWindowsCleanSplit(b)
-	if !aOK || !bOK || len(aSegs) == 0 || len(aSegs) != len(bSegs) || !strings.EqualFold(aVol, bVol) {
-		return false
-	}
-	differ := false
-	for i := range aSegs {
-		if strings.EqualFold(aSegs[i], bSegs[i]) {
-			continue
-		}
-		if !fsReadIsShortSegment(aSegs[i]) && !fsReadIsShortSegment(bSegs[i]) {
-			return false
-		}
-		differ = true
-	}
-	if !differ {
-		return false
-	}
-	cleanA := fsReadWindowsJoin(aVol, aSegs)
-	cleanB := fsReadWindowsJoin(bVol, bSegs)
-	idA := probe(cleanA)
-	if !idA.valid() || !fsReadShortStoredConsistent(cleanA, idA.stored) {
-		return false
-	}
-	idB := probe(cleanB)
-	if !idB.valid() || !fsReadShortStoredConsistent(cleanB, idB.stored) {
-		return false
-	}
-	return idA.sameObject(idB) && idA.stored == idB.stored
+	matched, _ := fsReadShortPathMatchCached(a, b, true, nil, probe)
+	return matched != ""
 }
 
 // fsReadShortPathCanonicalWith returns the proven no-reparse canonical stored
 // spelling of path when path contains at least one 8.3 short-name segment and
 // no "." or ".." segments.
 func fsReadShortPathCanonicalWith(path string, probe func(string) fsShortPathIdentity) string {
+	if strings.IndexByte(path, '~') < 0 {
+		return ""
+	}
 	vol, segs, ok := fsReadWindowsStrictSplit(path)
 	if !ok || len(segs) == 0 {
 		return ""
