@@ -676,19 +676,6 @@
     },
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
       "registered_at": "2027-01-01T23:58:23Z"
-    },
-    "270102-refactor-wswhiteboard-projection-cache-and-delta-alloc-diet": {
-      "registered_at": "2027-01-02T04:51:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2027-01-02T07:54:03Z",
-        "impl": {
-          "branch": "impl/develop/relax-shine-snuff"
-        }
-      }
     }
   }
 }
