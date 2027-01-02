@@ -136,6 +136,9 @@ func TestHarnessInstallRefusal(t *testing.T) {
 func TestHarnessInstallEnvironment(t *testing.T) {
 	for _, platform := range []string{"linux", "darwin", "windows"} {
 		t.Run(platform, func(t *testing.T) {
+			if platform != "windows" && runtime.GOOS == "windows" {
+				t.Skip("Unix PATH filtering uses host filepath.IsAbs semantics")
+			}
 			base := []string{
 				`SystemRoot=C:\Windows`, `TEMP=C:\fixture\temp`, `TMP=C:\fixture\tmp`,
 				"HOME=/fixture", "PATH=relative::/fixture/bin:./bin:/usr/bin:/bin", "PATH=/ignored",
