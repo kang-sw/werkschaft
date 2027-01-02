@@ -545,7 +545,7 @@
   // height) is left as it was before the bands.
   function topicResized(list) {
     if (shHidden) return;
-    var w = window.wbHistory;
+    var w = window.wbHistory, candidates = [];
     list.forEach(function (e) {
       var t = e.target, was = t.wbSize, box = e.borderBoxSize && e.borderBoxSize[0], h = box ? box.blockSize : e.contentRect.height;
       if (!t.isConnected) { topicRO.unobserve(t); return; }
@@ -557,11 +557,40 @@
       if (inBoard(t) && region("board") && region("board").contains(t)) return;
       var banded = topicSettling(t);
       if (!banded || !was || !h || Math.abs(h - was) < 0.5 || t.hasAttribute("data-max")) return;
-      var s = topicScroller(t);
-      if (s.wbScrollOwner || (w && w.keeping && w.keeping(s))) return;
-      var r = t.getBoundingClientRect(), top = s === doc.scrollingElement ? 0 : s.getBoundingClientRect().top + s.clientTop;
-      if (r.height && r.bottom - (h - was) <= top) s.scrollTop += h - was;
+      candidates.push({ t: t, delta: h - was });
     });
+    if (!candidates.length) return;
+    if (typeof wsReadPhase === "function" && typeof wsWritePhase === "function") {
+      wsReadPhase(function () {
+        var moves = [];
+        for (var i = 0; i < candidates.length; i++) {
+          var c = candidates[i], t = c.t;
+          if (!t.isConnected) continue;
+          var s = topicScroller(t);
+          if (!s || s.isConnected === false || s.wbScrollOwner || (w && w.keeping && w.keeping(s))) continue;
+          var r = t.getBoundingClientRect(), top = s === doc.scrollingElement ? 0 : s.getBoundingClientRect().top + s.clientTop;
+          if (r.height && r.bottom - c.delta <= top) moves.push({ t: t, s: s, delta: c.delta });
+        }
+        if (!moves.length) return;
+        wsWritePhase(function () {
+          for (var j = 0; j < moves.length; j++) {
+            var m = moves[j];
+            if (m.t.isConnected && m.s.isConnected !== false && !m.s.wbScrollOwner && !(w && w.keeping && w.keeping(m.s))) {
+              m.s.scrollTop += m.delta;
+            }
+          }
+        });
+      });
+      return;
+    }
+    for (var k = 0; k < candidates.length; k++) {
+      var d = candidates[k], dt = d.t;
+      if (!dt.isConnected) continue;
+      var ds = topicScroller(dt);
+      if (!ds || ds.isConnected === false || ds.wbScrollOwner || (w && w.keeping && w.keeping(ds))) continue;
+      var dr = dt.getBoundingClientRect(), dtop = ds === doc.scrollingElement ? 0 : ds.getBoundingClientRect().top + ds.clientTop;
+      if (dr.height && dr.bottom - d.delta <= dtop) ds.scrollTop += d.delta;
+    }
   }
   // topicSettling tells whether topic t's last size change is the bands'
   // own: it holds a frame whose first height has just landed as a change
@@ -586,7 +615,7 @@
     var list = [$("bcol")];
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
-      if (s && s.contains(t) && s.scrollHeight > s.clientHeight && /auto|scroll/.test(getComputedStyle(s).overflowY)) return s;
+      if (s && s.contains(t) && s.scrollHeight > s.clientHeight && /auto|scroll/.test((window.getComputedStyle || globalThis.getComputedStyle)(s).overflowY)) return s;
     }
     return doc.scrollingElement;
   }

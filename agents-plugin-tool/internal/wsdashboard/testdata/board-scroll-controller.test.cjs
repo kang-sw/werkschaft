@@ -627,3 +627,127 @@ test('destination frame follows card Y plus relative minus offset before a held 
   assert.equal(c.vpComputeFrame(m, { ...input, dest: { ...input.dest, key: 'gone' } }).clearDest, true);
   assert.equal(c.vpComputeFrame(m, { ...input, dest: { ...input.dest, relative: NaN } }).write, false, 'unresolved first measurement holds still');
 });
+
+test('settle() keeps scrollTop, mounted-card style.top, and minHeight before paint while deferring observer/box writes to next frame', () => {
+  const w = world(12), { ctx, bcol, board, nodes } = w;
+  ctx.WsBoardAnchor.select(nodes[5], { smooth: false });
+  w.flushRaf();
+  w.fire('scroll');
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.state(), 'READING');
+
+  const cardRO = w.ros.find(r => r.observed.has(nodes[5]));
+  assert.ok(cardRO, 'card ResizeObserver is attached');
+  const logs = { boardVars: [], roOps: [], attrWrites: [] };
+  const origSetProp = bcol.style.setProperty.bind(bcol.style);
+  bcol.style.setProperty = (k, v) => {
+    if (k.startsWith('--board-')) logs.boardVars.push([k, v]);
+    return origSetProp(k, v);
+  };
+  const origObserve = cardRO.observe.bind(cardRO);
+  const origUnobserve = cardRO.unobserve.bind(cardRO);
+  cardRO.observe = n => { logs.roOps.push(['observe', n.id]); return origObserve(n); };
+  cardRO.unobserve = n => { logs.roOps.push(['unobserve', n.id]); return origUnobserve(n); };
+  for (const n of nodes) {
+    const origSetAttr = n.setAttribute.bind(n);
+    const origRemAttr = n.removeAttribute.bind(n);
+    n.setAttribute = (k, v) => {
+      if (k === 'data-wb-offwindow' || k === 'inert') logs.attrWrites.push(['set', n.id, k, v]);
+      return origSetAttr(k, v);
+    };
+    n.removeAttribute = k => {
+      if (k === 'data-wb-offwindow' || k === 'inert') logs.attrWrites.push(['del', n.id, k]);
+      return origRemAttr(k);
+    };
+  }
+
+  const m = ctx.BoardViewport.model();
+  const beforeScroll = bcol.scrollTop;
+  const beforeCard5Top = parseFloat(nodes[5].style.top);
+  const beforeMinH = parseFloat(board.style.minHeight);
+  const newH = nodes[2].offsetHeight + 80;
+  w.fireCardResize(nodes[2], newH);
+  w.flushMicrotasks();
+
+  // Before paint: scrollTop compensation, mounted-card style.top repositioning, and minHeight expansion all landed.
+  assert.equal(bcol.scrollTop, beforeScroll + 80, 'scrollTop compensated before paint');
+  assert.equal(parseFloat(nodes[5].style.top), beforeCard5Top + 80, 'mounted card style.top repositioned before paint');
+  assert.equal(parseFloat(board.style.minHeight), beforeMinH + 80, 'board minHeight expanded before paint');
+  // Deferred: no --board-* custom properties, no RO observe/unobserve churn, no offwindow/inert attribute writes during settle.
+  assert.deepEqual(logs.boardVars, [], 'anchorApplySizes deferred out of settle microtask');
+  assert.deepEqual(logs.roOps, [], 'vpSyncObserved deferred out of settle microtask');
+  assert.deepEqual(logs.attrWrites, [], 'offwindow/inert transitions deferred out of settle microtask');
+
+  // Next animation frame completes deferred writes cleanly.
+  bcol.clientHeight = 820;
+  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.viewport);
+  w.flushRaf();
+  assert.ok(logs.boardVars.some(([k, v]) => k === '--board-h' && v === '820px'), 'next frame applies deferred --board-* sizes');
+});
+
+test('settle() near-bottom !early growth expands minHeight before paint so scrollTop clamping works', () => {
+  const w = world(10), { ctx, bcol, board, nodes } = w;
+  ctx.WsBoardAnchor.select(nodes[9], { alignBottom: true, smooth: false });
+  w.flushRaf();
+  w.fire('scroll');
+  w.flushRaf();
+  const beforeScroll = bcol.scrollTop;
+  const beforeMinH = parseFloat(board.style.minHeight);
+  // Make scrollHeight reflect board.style.minHeight so !early clamping is exercised.
+  Object.defineProperty(bcol, 'scrollHeight', {
+    configurable: true,
+    get() { return Math.max(800, parseFloat(board.style.minHeight) || 0); },
+  });
+  w.fireCardResize(nodes[7], nodes[7].offsetHeight + 100);
+  w.flushMicrotasks();
+  assert.equal(parseFloat(board.style.minHeight), beforeMinH + 100, 'board minHeight expanded before !early scrollTop write');
+  assert.equal(bcol.scrollTop, beforeScroll + 100, '!early scrollTop compensation lands before paint');
+});
+
+test('post-apply unchanged-delta vpCardRO and vpColRO deliveries do not re-trigger settle()', () => {
+  const w = world(10), { ctx, bcol, nodes } = w;
+  ctx.WsBoardAnchor.select(nodes[4], { smooth: false });
+  w.flushRaf();
+  w.fire('scroll');
+  w.flushRaf();
+
+  let flushes = 0;
+  const origFlush = ctx.BoardViewport.flush;
+  ctx.BoardViewport.flush = function () { flushes++; return origFlush.apply(this, arguments); };
+
+  const cardRO = w.ros.find(r => r.observed.has(nodes[4]));
+  const colRO = w.ros.find(r => r.observed.has(bcol));
+  assert.ok(cardRO && colRO, 'card and column observers are attached');
+
+  // Unchanged card height (and subpixel <1px jitter) does not re-trigger settle().
+  const h4 = ctx.BoardViewport.model().heights[4];
+  cardRO.cb([{ target: nodes[4], borderBoxSize: [{ blockSize: h4 }] }]);
+  cardRO.cb([{ target: nodes[4], borderBoxSize: [{ blockSize: h4 + 0.4 }] }]);
+  w.flushMicrotasks();
+  assert.equal(flushes, 0, 'unchanged card RO delta skips settle');
+
+  // Real >=1px card height change triggers one settle, and a post-apply echo at the same height is suppressed.
+  nodes[4].offsetHeight = h4 + 50;
+  cardRO.cb([{ target: nodes[4], borderBoxSize: [{ blockSize: h4 + 50 }] }]);
+  w.flushMicrotasks();
+  assert.equal(flushes, 1, 'real card resize triggers settle');
+  w.flushRaf();
+  flushes = 0;
+  cardRO.cb([{ target: nodes[4], borderBoxSize: [{ blockSize: h4 + 50 }] }]);
+  w.flushMicrotasks();
+  assert.equal(flushes, 0, 'post-apply unchanged card RO echo does not re-trigger settle');
+
+  // Column observer seeds on first delivery and suppresses identical/subpixel post-apply deliveries.
+  colRO.cb([{ target: bcol, borderBoxSize: [{ inlineSize: 500, blockSize: 800 }] }]);
+  w.flushMicrotasks();
+  w.flushRaf();
+  flushes = 0;
+  colRO.cb([{ target: bcol, borderBoxSize: [{ inlineSize: 500.3, blockSize: 799.7 }] }]);
+  w.flushMicrotasks();
+  assert.equal(flushes, 0, 'unchanged col RO delta skips recordViewportSizes');
+
+  bcol.clientHeight = 840;
+  colRO.cb([{ target: bcol, borderBoxSize: [{ inlineSize: 500, blockSize: 840 }] }]);
+  w.flushMicrotasks();
+  assert.equal(flushes, 1, 'changed col RO height triggers settle');
+});

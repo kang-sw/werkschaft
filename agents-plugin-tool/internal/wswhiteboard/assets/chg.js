@@ -5,31 +5,62 @@
 // <!--wbchg:del--> go before the block they mark, <!--wbchg:delafter--> after
 // the last block. The bars live in a zero-height layer after the body, so the
 // body's own layout and :first-child/:last-child rules stay as written.
-function wbChangeBars(body) {
+function wbChangeMarks(body) {
   var marks = [], walk = document.createTreeWalker(body, NodeFilter.SHOW_COMMENT), c;
   while ((c = walk.nextNode())) if (c.data.indexOf("wbchg:") === 0) marks.push(c);
+  return marks;
+}
+
+function wbChangeLayer(body) {
   var layer = body.nextElementSibling;
-  if (layer && !layer.classList.contains("wb-chg-layer")) layer = null;
+  return layer && layer.classList.contains("wb-chg-layer") ? layer : null;
+}
+
+function wbChangeMeasure(body) {
+  if (!body || body.isConnected === false) return null;
+  var marks = wbChangeMarks(body), layer = wbChangeLayer(body);
+  if (!marks.length) return { remove: !!layer, layer: layer, w: -1, h: -1 };
+  if (!layer) return { needsLayer: true, w: -1, h: -1 };
+  var origin = layer.getBoundingClientRect(), box = body.getBoundingClientRect();
+  var w = Math.round(box.width), h = Math.round(box.height);
+  if (!box.width) return { empty: true, layer: layer, stale: body.classList.contains("chg-stale"), w: w, h: h };
+  // 9px left of the text column; the body's padding is the gutter.
+  var x = box.left + parseFloat((window.getComputedStyle || globalThis.getComputedStyle)(body).paddingLeft || "0") - 9 - origin.left;
+  var bars = [];
+  for (var i = 0; i < marks.length; i++) {
+    var m = marks[i], kind = m.data.slice(6), el = kind === "delafter" ? m.previousElementSibling : m.nextElementSibling;
+    if (!el) continue;
+    var r = el.getBoundingClientRect();
+    if (kind === "new" || kind === "mod") {
+      // A list item's bar stops where its nested list starts: the nested
+      // items carry their own marks.
+      var bh = r.height, nested = el.querySelector(":scope > ul, :scope > ol");
+      if (nested) bh = nested.getBoundingClientRect().top - r.top;
+      if (bh > 0) bars.push({ kind: kind, top: r.top - origin.top, height: bh, wide: false });
+    } else {
+      bars.push({ kind: "del", top: (kind === "del" ? r.top : r.bottom) - origin.top - 1, height: 0, wide: true });
+    }
+  }
+  return { layer: layer, boxLeft: box.left, originLeft: origin.left, x: x, stale: body.classList.contains("chg-stale"), bars: bars, w: w, h: h };
+}
+
+function wbChangeApply(body, plan) {
+  if (!plan) return;
+  var layer = plan.layer;
   function hideTip() {
     if (!layer || !layer.wbTip) return;
     layer.wbTip.hidden = true;
     if (layer.wbTip.wbBodyAgeEnd) layer.wbTip.wbBodyAgeEnd();
   }
   hideTip();
-  if (!marks.length) { if (layer) layer.remove(); return; }
-  if (!layer) {
-    layer = document.createElement("div");
-    layer.className = "wb-chg-layer";
-    body.parentNode.insertBefore(layer, body.nextSibling);
-  }
+  if (plan.remove) { if (layer) layer.remove(); return; }
+  if (!layer) return;
   // A body whose topic moved on after its edit (chg-stale) keeps its bars,
   // dimmed. Set here rather than in page.css because it is runtime state.
-  layer.style.opacity = body.classList.contains("chg-stale") ? ".35" : "";
+  layer.style.opacity = plan.stale ? ".35" : "";
   layer.textContent = "";
-  var origin = layer.getBoundingClientRect(), box = body.getBoundingClientRect();
-  if (!box.width) return;
-  // 9px left of the text column; the body's padding is the gutter.
-  var x = box.left + parseFloat(getComputedStyle(body).paddingLeft || "0") - 9 - origin.left;
+  if (plan.empty || !plan.bars) return;
+  var x = plan.x, boxLeft = plan.boxLeft, originLeft = plan.originLeft;
   function bar(kind, top, height, wide) {
     var b = document.createElement("div");
     b.className = "wb-chg-bar " + kind;
@@ -39,7 +70,7 @@ function wbChangeBars(body) {
     var hit = document.createElement("div"), hitHeight = Math.max(12, height || 2), pad = (hitHeight - (height || 2)) / 2;
     hit.className = "wb-chg-hit";
     var paintedLeft = wide ? x - 3 : x;
-    var hitLeft = wide ? Math.max(box.left - origin.left, x - 8) : x - 5;
+    var hitLeft = wide ? Math.max(boxLeft - originLeft, x - 8) : x - 5;
     hit.style.left = hitLeft + "px";
     hit.style.top = (top - pad) + "px";
     hit.style.height = hitHeight + "px";
@@ -80,26 +111,77 @@ function wbChangeBars(body) {
     });
     hit.addEventListener("pointerleave", hideTip);
   }
-  marks.forEach(function (m) {
-    var kind = m.data.slice(6), el = kind === "delafter" ? m.previousElementSibling : m.nextElementSibling;
-    if (!el) return;
-    var r = el.getBoundingClientRect();
-    if (kind === "new" || kind === "mod") {
-      // A list item's bar stops where its nested list starts: the nested
-      // items carry their own marks.
-      var h = r.height, nested = el.querySelector(":scope > ul, :scope > ol");
-      if (nested) h = nested.getBoundingClientRect().top - r.top;
-      if (h > 0) bar(kind, r.top - origin.top, h, false);
-    } else {
-      bar("del", (kind === "del" ? r.top : r.bottom) - origin.top - 1, 0, true);
-    }
-  });
+  for (var i = 0; i < plan.bars.length; i++) {
+    var item = plan.bars[i];
+    bar(item.kind, item.top, item.height, item.wide);
+  }
+}
+
+function wbChangeBars(body) {
+  var marks = wbChangeMarks(body), layer = wbChangeLayer(body);
+  if (!marks.length) {
+    wbChangeApply(body, { remove: !!layer, layer: layer });
+    return null;
+  }
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.className = "wb-chg-layer";
+    body.parentNode.insertBefore(layer, body.nextSibling);
+  }
+  var plan = wbChangeMeasure(body);
+  wbChangeApply(body, plan);
+  return plan;
 }
 
 // wbWatchChanges keeps body's bars in step with its layout: a body that opens,
 // resizes, or loads an image lays out again.
+var wbChangeWatchSeq = 0;
 function wbWatchChanges(body) {
-  wbChangeBars(body);
-  if (window.ResizeObserver) new ResizeObserver(function () { wbChangeBars(body); }).observe(body);
+  var initial = wbChangeBars(body);
+  if (window.ResizeObserver) {
+    var lastW = initial && typeof initial.w === "number" ? initial.w : -1;
+    var lastH = initial && typeof initial.h === "number" ? initial.h : -1;
+    var job = { owner: "wb-chg", key: "bars-" + (++wbChangeWatchSeq) };
+    var fallbackQueued = false;
+    function scheduleBars() {
+      if (typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function") {
+        window.wsReadPhase(function () {
+          if (body.isConnected === false) return;
+          var plan = wbChangeMeasure(body);
+          if (!plan) return;
+          window.wsWritePhase(function () {
+            if (body.isConnected === false) return;
+            if (plan.needsLayer) { wbChangeBars(body); return; }
+            wbChangeApply(body, plan);
+          }, job);
+        }, job);
+        return;
+      }
+      if (fallbackQueued) return;
+      fallbackQueued = true;
+      var runFallback = function () {
+        fallbackQueued = false;
+        if (body.isConnected === false) return;
+        wbChangeBars(body);
+      };
+      if (typeof queueMicrotask === "function") queueMicrotask(runFallback);
+      else Promise.resolve().then(runFallback);
+    }
+    new ResizeObserver(function (entries) {
+      var entry = entries && entries[0];
+      if (entry) {
+        var b = entry.borderBoxSize && entry.borderBoxSize[0];
+        var r = entry.contentRect;
+        var rw = b && typeof b.inlineSize === "number" ? b.inlineSize : (r && typeof r.width === "number" ? r.width : NaN);
+        var rh = b && typeof b.blockSize === "number" ? b.blockSize : (r && typeof r.height === "number" ? r.height : NaN);
+        if (isFinite(rw) && isFinite(rh)) {
+          var w = Math.round(rw), h = Math.round(rh);
+          if (w === lastW && h === lastH) return;
+          lastW = w; lastH = h;
+        }
+      }
+      scheduleBars();
+    }).observe(body);
+  }
   window.addEventListener("load", function () { wbChangeBars(body); });
 }

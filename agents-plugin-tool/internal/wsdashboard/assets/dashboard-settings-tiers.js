@@ -509,6 +509,7 @@
       bundleModal.dispose();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();
+      if (dockWriteHandle && typeof dockWriteHandle.cancel === "function") { dockWriteHandle.cancel(); dockWriteHandle = null; }
       if (dockSentinel) dockSentinel.disconnect();
       if (lifetime) lifetime.disconnect();
       clearTimeout(toastTimer);
@@ -523,8 +524,34 @@
       lifetime = new MutationObserver(function () { if (!card.isConnected) dispose(); });
       lifetime.observe(document.body, { childList: true, subtree: true });
     }
+    var dockWriteHandle = null;
     if (typeof ResizeObserver === "function") {
-      dockObserver = new ResizeObserver(function () { card.style.setProperty("--dock-h", dock.offsetHeight + "px"); });
+      var lastDockH = -1, pendingDockH = -1, dockWriteQueued = false;
+      var dockJob = { owner: "settings-tiers-dock", key: "dock-h" };
+      function applyDockH() {
+        dockWriteQueued = false;
+        dockWriteHandle = null;
+        if (!card.isConnected || pendingDockH < 0) return;
+        card.style.setProperty("--dock-h", pendingDockH + "px");
+      }
+      dockObserver = new ResizeObserver(function (entries) {
+        var entry = entries && entries[0];
+        if (!entry) return;
+        var box = entry.borderBoxSize && entry.borderBoxSize[0];
+        var raw = box && typeof box.blockSize === "number" ? box.blockSize : (entry.contentRect && typeof entry.contentRect.height === "number" ? entry.contentRect.height : NaN);
+        if (!isFinite(raw)) return;
+        var h = Math.round(raw);
+        if (h === lastDockH) return;
+        lastDockH = h;
+        pendingDockH = h;
+        if (typeof window.wsWritePhase === "function") {
+          dockWriteHandle = window.wsWritePhase(applyDockH, dockJob);
+        } else if (!dockWriteQueued) {
+          dockWriteQueued = true;
+          if (typeof queueMicrotask === "function") queueMicrotask(applyDockH);
+          else Promise.resolve().then(applyDockH);
+        }
+      });
       dockObserver.observe(dock);
     }
     if (typeof IntersectionObserver === "function") {
