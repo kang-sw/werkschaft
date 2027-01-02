@@ -1112,6 +1112,9 @@ for(const outcome of ['success','failure','abort']){
       ranges[0].resolve(`+(outcome==='success'?"{topic:'a',entry:'e10',body_html:'<strong>loaded</strong>',incarnation:''}":'null')+`);
       await pending;
       must('pin and registry cleared',[api.seeks(),api.protected(target)],[0,false]);
+      // Seek opened e10's panel in this on-screen fixture; mark the topic off-window so
+      // rollingRead's viewport-visible open-panel guard does not retain it after unpin.
+      h.closest('.topic').setAttribute('data-wb-offwindow','parked');
       window.wbHistory.evictOffscreen(h,{offscreenTopic:true,force:true});
       await waitUntil('released target eviction',()=>!h.querySelector('[id="e10"]'));
     `);
