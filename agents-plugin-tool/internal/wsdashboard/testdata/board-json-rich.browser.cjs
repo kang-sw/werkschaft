@@ -310,29 +310,63 @@ const [base, controls] = process.argv.slice(2);
       revealGate.callbacks.splice(0).forEach(fn => fn());
     });
     await page.waitForFunction(() => !sheet.frame.isConnected && !document.querySelector('#p1 .doc-frame-next'));
-    assert.equal(await page.locator('#e1 .entry-panel').evaluate(el => el.hasAttribute('data-open')), false);
+    const checkSheetHistory = async label => {
+      await unique();
+      assert.deepEqual(await page.evaluate(() => [
+        document.querySelector('#p1') === sheet.shell, document.querySelector('#p1 iframe') === sheet.next,
+        sheet.next.contentWindow === sheet.nextView, sheet.next.wbOld, !!sheet.next.wbCancelReveal,
+        document.querySelector('#e1 iframe') !== sheet.next, sheet.loads
+      ]), [true,true,true,null,false,true,0], label);
+      const historical = await (await page.locator('#e1 .entry-body iframe').elementHandle()).contentFrame();
+      assert.equal(await historical.locator('.doc-body p').first().textContent(), 'Version one.');
+      const promoted = await (await panel.locator('iframe').elementHandle()).contentFrame();
+      assert.equal(await promoted.locator('.doc-body p').first().evaluate(p => {
+        // The diff keeps the previous word in a deletion alongside the inserted one.
+        const current = p.cloneNode(true);
+        current.querySelectorAll('del.pdg-w').forEach(n => n.remove());
+        return current.textContent;
+      }), 'Version two.');
+    };
+    const historicalOpenState = () => page.locator('#e1 .entry-panel').evaluate(el => {
+      const body = el.querySelector(':scope > .entry-body');
+      const buttons = [...el.querySelectorAll(':scope > .entry-panel-head, :scope > .entry-panel-tools > .pchev')];
+      return {
+        open: el.hasAttribute('data-open'),
+        hidden: body ? body.hidden : null,
+        hasButtons: buttons.length > 0,
+        expanded: buttons.map(b => b.getAttribute('aria-expanded')),
+      };
+    });
+    await page.locator('#e1 .entry-body iframe').waitFor({state:'attached'});
+    const retainedHistory = await historicalOpenState();
+    assert.equal(retainedHistory.open, true, 'version promotion keeps historical #e1 panel open');
+    assert.equal(retainedHistory.hidden, false, 'retained historical #e1 body stays visible');
+    assert.equal(retainedHistory.hasButtons, true, 'historical #e1 panel has disclosure controls');
+    assert.equal(retainedHistory.expanded.every(v => v === 'true'), true, 'retained historical #e1 disclosure controls stay aria-expanded="true"');
+    await checkSheetHistory('retained history stays independent of the promoted document');
+
+    await page.locator('.entry-panel[data-max] > .entry-panel-tools > .d-min').click();
+    await page.waitForFunction(() => !document.querySelector('#p1')?.hasAttribute('data-max'));
+    await page.locator('#e1 .entry-panel > .entry-panel-head').click();
+    await page.waitForFunction(() => {
+      const p = document.querySelector('#e1 .entry-panel');
+      if (!p || p.hasAttribute('data-open')) return false;
+      if (p.querySelector(':scope > .entry-body')?.hidden !== true) return false;
+      const buttons = [...p.querySelectorAll(':scope > .entry-panel-head, :scope > .entry-panel-tools > .pchev')];
+      return buttons.length > 0 && buttons.every(b => b.getAttribute('aria-expanded') === 'false');
+    });
     await page.evaluate(() => { location.hash = '#e1'; });
     await page.locator('#e1').waitFor({state:'attached'});
+    await page.waitForFunction(() => {
+      const p = document.querySelector('#e1 .entry-panel');
+      return !!p && p.hasAttribute('data-open') && p.querySelector(':scope > .entry-body')?.hidden === false;
+    });
     await page.locator('#e1 .entry-body iframe').waitFor({state:'attached'});
     assert.equal(await page.locator('#e1').evaluate(el => {
       for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open || p.matches('div.entry-panel:not([data-open])')) return false;
       return true;
     }), true, 'historical version deep link opens its disclosure ancestors');
-    await unique();
-    assert.deepEqual(await page.evaluate(() => [
-      document.querySelector('#p1') === sheet.shell, document.querySelector('#p1 iframe') === sheet.next,
-      sheet.next.contentWindow === sheet.nextView, sheet.next.wbOld, !!sheet.next.wbCancelReveal,
-      document.querySelector('#e1 iframe') !== sheet.next, sheet.loads
-    ]), [true,true,true,null,false,true,0], 'history opens independently of the promoted document');
-    const historical = await (await page.locator('#e1 .entry-body iframe').elementHandle()).contentFrame();
-    assert.equal(await historical.locator('.doc-body p').first().textContent(), 'Version one.');
-    const promoted = await (await panel.locator('iframe').elementHandle()).contentFrame();
-    assert.equal(await promoted.locator('.doc-body p').first().evaluate(p => {
-      // The diff keeps the previous word in a deletion alongside the inserted one.
-      const current = p.cloneNode(true);
-      current.querySelectorAll('del.pdg-w').forEach(n => n.remove());
-      return current.textContent;
-    }), 'Version two.');
+    await checkSheetHistory('history opens independently of the promoted document');
     console.log('sheet version, double buffer and historical eN link', JSON.stringify(version));
 
     await open('ordered');
