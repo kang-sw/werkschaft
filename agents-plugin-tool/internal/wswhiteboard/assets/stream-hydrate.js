@@ -212,7 +212,7 @@
       return true;
     };
   }
-  // Reconciled ranges use the same cursor/ownership rules as rangeFillGap,
+  // Reconciled ranges use the same cursor and seam-merge rules as rangeFillGap,
   // but keep their payload inert until every bounded transfer has finished.
   function hydrateRangeGap(work, gap, full, valid) {
     var state = rangeIdentity(gap), staging = document.createElement('template').content, rows, index = 0;

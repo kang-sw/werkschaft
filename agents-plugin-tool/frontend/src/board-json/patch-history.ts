@@ -272,7 +272,7 @@ function coalesceAdjacentFolds(
       const newerCount = foldEventCount(newerFold, nextSibling);
       const combined = curCount + newerCount;
       if (combined > FOLD_MAX) {
-        if (!touchedRows.has(nextSibling)) break;
+        if (!touchedRows.has(nextSibling) && visited.has(seed)) break;
         cur = nextSibling;
         curFold = newerFold;
         curCount = newerCount;
@@ -423,8 +423,10 @@ function indexHistory(host: Element, options: PatchTopicOptions): Mounted | null
       rows.set(key, row);
       for (const child of row.children) {
         if (child.classList.contains("system-run")) {
-          for (const id of (child.getAttribute("data-entries") ?? "").split(" ")) if (id) absent.add(id);
           for (const member of child.children) if (!register(member)) return null;
+          for (const id of (child.getAttribute("data-entries") ?? "").split(" ")) {
+            if (id && !entries.has(id)) absent.add(id);
+          }
         } else if (!register(child)) return null;
       }
     } else if (!register(row)) return null;
@@ -658,8 +660,9 @@ export function planHistory(
       const primary = entries.get(rowID);
       const row = rows.get(rowID) ?? (primary?.classList.contains("wb-pair-reply")
         ? undefined : primary?.closest(".timeline-row") ?? primary);
+      const connectedRow = row?.parentElement === host ? row : undefined;
       if (same.has(key)) {
-        if (row?.parentElement === host) anchor = row;
+        if (connectedRow) anchor = connectedRow;
         continue;
       }
       const leaves: string[] = [];
@@ -669,10 +672,21 @@ export function planHistory(
         else if (n.kind !== "input") leaves.push(k);
       }
       collect(key);
+      let oldestRow: Element | undefined;
+      let newestRow: Element | undefined;
+      const noteMountedRow = (el: Element | undefined) => {
+        if (!el || el.classList.contains("wb-pair-reply")) return;
+        const candidate = el.closest(".timeline-row") ?? el;
+        if (candidate.parentElement !== host) return;
+        if (!oldestRow) oldestRow = candidate;
+        newestRow = candidate;
+      };
       const missing: Element[] = [];
       let firstLeafMissing = false;
       for (let i = 0; i < leaves.length; i++) {
         const leaf = leaves[i]!;
+        const mountedByLeaf = entries.get(leaf);
+        if (mountedByLeaf) noteMountedRow(mountedByLeaf);
         if (guarded.has(leaf)) { deferred.add(leaf); continue; }
         if (blocked.has(leaf) || retiring.has(leaf) || absent.has(leaf)) continue;
         if (same.has(leaf)) continue;
@@ -684,6 +698,7 @@ export function planHistory(
           missing.push(fresh);
           continue;
         }
+        if (!mountedByLeaf) noteMountedRow(old);
         if (old.classList.contains("wb-pair-reply") && fresh.classList.contains("wb-entry")) {
           if (options.isProtected(old)) deferred.add(leaf);
           else {
@@ -696,8 +711,10 @@ export function planHistory(
         merge(leaf, patchEntryDerived(old, fresh, options));
       }
       const foldKey = node.children?.find(k => next.nodes[k]?.kind === "fold");
-      if (row && row.parentElement === host) {
-        const fold = row.querySelector(":scope > .system-run");
+      const targetRow = newestRow ?? connectedRow;
+      const anchorRow = connectedRow ?? oldestRow ?? targetRow;
+      if (targetRow) {
+        const fold = targetRow.querySelector(":scope > .system-run");
         if (fold && fold.hasAttribute("data-stub")) {
           // Mixed-stub guard: never append live leaves into a stub fold or
           // rewrite its summary/metadata. Mount new live entries in fresh eager
@@ -715,12 +732,12 @@ export function planHistory(
               touchedRows.add(freshRow);
             }
           }
-          anchor = row;
+          anchor = anchorRow!;
           continue;
         }
         if (fold) {
-          touchedRows.add(row);
-          const existingCount = foldEventCount(fold, row);
+          touchedRows.add(targetRow);
+          const existingCount = foldEventCount(fold, targetRow);
           const missingGroups = groupElements(missing);
           const room = Math.max(0, FOLD_MAX - existingCount);
           const fitGroups = missingGroups.slice(0, room);
@@ -735,12 +752,12 @@ export function planHistory(
           if (fit.length) {
             const shellTo = node.kind === "row" ? shellOf(key).getAttribute("data-to") : null;
             const to = overflow.length === 0 ? (shellTo || lastClock(fit)) : lastClock(fit);
-            if (to) row.setAttribute("data-to", to);
-            if (!row.getAttribute("data-from")) {
+            if (to) targetRow.setAttribute("data-to", to);
+            if (!targetRow.getAttribute("data-from")) {
               const from = firstClock(foldMemberElements(fold));
-              if (from) row.setAttribute("data-from", from);
+              if (from) targetRow.setAttribute("data-from", from);
             }
-            row.setAttribute("data-count", String(total));
+            targetRow.setAttribute("data-count", String(total));
           }
           if (overflow.length) {
             const overflowRows = buildEagerFoldRows(
@@ -763,7 +780,7 @@ export function planHistory(
             if (summaryProtected) {
               if (foldKey) deferred.add(foldKey);
             } else {
-              dirtyChrome.add(row);
+              dirtyChrome.add(targetRow);
               ctx.mutations++;
             }
           } else if (foldKey && !same.has(foldKey)) {
@@ -772,15 +789,15 @@ export function planHistory(
           }
         } else {
           for (const leaf of missing) {
-            mount(row, leaf, null);
+            mount(targetRow, leaf, null);
             finish(leaf);
           }
           if (node.kind === "row" && missing.length) {
             const to = shellOf(key).getAttribute("data-to");
-            if (to !== null) row.setAttribute("data-to", to);
+            if (to !== null) targetRow.setAttribute("data-to", to);
           }
         }
-        anchor = row;
+        anchor = anchorRow!;
       } else if (missing.length) {
         const fresh = node.kind === "row" ? parse(key) : missing[0]!;
         if (node.kind === "row" && missing.length !== leaves.length) {

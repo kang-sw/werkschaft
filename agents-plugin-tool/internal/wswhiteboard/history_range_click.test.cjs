@@ -1812,3 +1812,93 @@ test('1-event system-only stub carries data-preview through writeStub, foldMembe
     [1,'2 events · '+clockOf(40)+'–'+clockOf(70),'log 40',false,true]);
   `);
 });
+
+test('rangeMerge refuses to merge when either the older or newer fold row carries data-wb-held', () => {
+  stubCase('range-merge-held-refusal', `
+  // 1. Newer fold carries data-wb-held -> upward page merge refuses (both eager and stub).
+  for(const [olderKind,newerKind] of [[eager,eager],[stub,stub]]){
+    const [h,g]=setup(0,100,40,newerKind([70,80])+row(100));await drain();ranges=[];
+    foldRows(h)[0].setAttribute('data-wb-held','1');
+    await page(h,g,olderKind([40,50]),40,69,39);
+    must('held newer blocks merge',foldRows(h).map(r=>attrs(r,['row','count'])),[['e40','2'],['e70','2']]);
+  }
+
+  // 2. Older fold carries data-wb-held -> downward page merge refuses.
+  let [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,100,40)+row(100)));await drain();ranges=[];
+  foldRows(h)[0].setAttribute('data-wb-held','1');
+  await page(h,g,eager([40,50]),40,69,39,true);
+  must('held older blocks downward merge',foldRows(h).map(r=>attrs(r,['row','count'])),[['e10','2'],['e40','2']]);
+
+  // 3. Older fold carries data-wb-held -> empty gap drop (rangeDrop) refuses merge.
+  [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,5)+eager([70,80])+row(100)));await drain();ranges=[];
+  foldRows(h)[0].setAttribute('data-wb-held','1');
+  await page(h,g,'',21,69,0);
+  must('held older blocks rangeDrop merge',[bounds(h),foldRows(h).map(r=>attrs(r,['row','count']))],[[],[['e10','2'],['e70','2']]]);
+  `);
+});
+
+test('in-flight expandFold is cancelled via cancelFold when rangeDrop or a seam merge removes the expanding fold', () => {
+  stubCase('cancel-fold-on-seam-and-drop', `
+  // 1. rangeDrop removes the expanding newer stub fold and transfers expansion to the merged survivor.
+  let [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,5)+stub([70,80])+row(100)));await drain();ranges=[];
+  let expanding=folds(h)[1];
+  disclose(expanding);
+  const dropExpand=api.expand(expanding);
+  must('expanding stub is busy before rangeDrop',[asked(),loadingOf(expanding),api.slots()],[[foldQuery(70,80)],[true,true,true],[1,0]]);
+  await page(h,g,'',21,69,0);
+  must('cancelled expandFold resolves false and clears detached loading',[await dropExpand,loadingOf(expanding),folds(h).length],[false,[false,false,false],1]);
+  let survivor=folds(h)[0];
+  must('merged survivor opens and re-requests stub span',[survivor.open,mounted(survivor),survivor.getAttribute('data-segments'),asked(2)],
+    [true,['e10','e20'],'e70:e80',[foldQuery(70,80)]]);
+  // Late resolution of the cancelled read must not mount onto the detached fold.
+  await send(0,expansion([70,80]));
+  must('late cancelled response ignored on detached fold',mounted(expanding),[]);
+  await send(2,expansion([70,80]));
+  must('survivor finishes expanding cleanly',[mounted(survivor),loadingOf(survivor),api.slots()],[['e10','e20','e70','e80'],[false,false,false],[0,0]]);
+
+  // 2. rangeFillGap seam merge removes the expanding newer stub fold via cancelFold.
+  api.reset();ranges=[];
+  [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,2)+stub([70,80])+row(100)));await drain();ranges=[];
+  expanding=folds(h)[1];
+  disclose(expanding);
+  const fillExpand=api.expand(expanding);
+  must('expanding stub is busy before rangeFillGap',[asked(),loadingOf(expanding),api.slots()],[[foldQuery(70,80)],[true,true,true],[1,0]]);
+  const fullDoc=templates(parse(full('a',eager([10,20])+eager([40,50])+stub([70,80])+row(100))));
+  must('rangeFillGap fills gap and merges seams',api.fill(g,fullDoc),1);
+  must('seam merge cancels expanding fold',[await fillExpand,loadingOf(expanding),folds(h).length],[false,[false,false,false],1]);
+  survivor=folds(h)[0];
+  must('survivor holds eager rows and asks stub span',[survivor.open,mounted(survivor),survivor.getAttribute('data-segments'),asked(1)],
+    [true,['e10','e20','e40','e50'],'e70:e80',[foldQuery(70,80)]]);
+  await send(0,expansion([70,80]));
+  must('late cancelled response ignored after seam merge',mounted(expanding),[]);
+  await send(1,expansion([70,80]));
+  must('survivor completes expansion after seam merge',[mounted(survivor),loadingOf(survivor),api.slots()],[['e10','e20','e40','e50','e70','e80'],[false,false,false],[0,0]]);
+  `);
+});
+
+test('rangeDrop calls admitted once on empty gap drop and skips duplicate admitted when pageInsert already admits', () => {
+  stubCase('range-drop-skip-admit', `
+  let admits=0;
+  const origBind=window.wbBindBoard;
+  window.wbBindBoard=function(node){admits++;if(origBind)return origBind.apply(this,arguments);};
+  try{
+    // 1. Empty gap drop (rows.length === 0) merging two folds calls admitted(h) once.
+    let [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,5)+eager([70,80])+row(100)));await drain();ranges=[];
+    admits=0;
+    await page(h,g,'',21,69,0);
+    must('empty gap drop admits once after merge',[admits,bounds(h),folds(h).length,mounted(folds(h)[0])],[1,[],1,['e10','e20','e70','e80']]);
+
+    // 2. Non-empty exhausting page (rows.length > 0) merging across gap drop calls admitted(h) once, not twice.
+    [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,2)+eager([70,80])+row(100)));await drain();ranges=[];
+    admits=0;
+    await page(h,g,eager([40,50]),40,50,0);
+    must('non-empty pageInsert skips duplicate admitted on rangeDrop',[admits,bounds(h),folds(h).length,mounted(folds(h)[0])],[1,[],1,['e10','e20','e40','e50','e70','e80']]);
+
+    // 3. Empty gap drop without mergeable neighbors does not call admitted(h).
+    [h,g]=freshHistory(full('a',row(10)+lgap(10,70,5)+row(70)+row(100)));await drain();ranges=[];
+    admits=0;
+    await page(h,g,'',11,69,0);
+    must('empty gap drop without merge does not admit',[admits,bounds(h)],[0,[]]);
+  }finally{window.wbBindBoard=origBind;}
+  `);
+});

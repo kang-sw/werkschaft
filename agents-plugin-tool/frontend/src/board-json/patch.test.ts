@@ -2626,6 +2626,18 @@ test("owner-input, non-foldable entries, held rows, protected rows, and history-
     "protected e7 neither absorbed into e5 nor absorbs e8");
   assert.equal(host.children[4], e7Row);
   selection.collapse();
+
+  // Follow-up patch after selection collapses coalesces previously split e5 + e7 + e8 + e9.
+  const p4 = resetLiveProjection(base, "0000000000000074");
+  addFoldRowToProjection(p4, dict, [{ id: "e9", clock: "10:09", text: "Post-collapse coalescing" }]);
+  assert.equal(patchTopicDOM(section.dom, p3, p4, dict, opts).status, "patched");
+  assert.deepEqual(host.children.map(el => el.getAttribute("data-row")), ["e1", "e2", "e3", "e5"],
+    "post-collapse patch coalesces e7, e8, and e9 into e5");
+  assert.equal(host.children[3]!.getAttribute("data-count"), "5");
+  assert.equal(
+    host.children[3]!.querySelectorAll(".wb-entry").map(el => el.id).join(","),
+    "e5,e6,e7,e8,e9",
+  );
 });
 
 test("BoardJsonOptions.labelFold threads into live history fold coalescing", () => {
@@ -2796,5 +2808,348 @@ test("single tail arrival does not scan or relabel untouched distant folds earli
     const id = dRow.getAttribute("data-row")!;
     assert.equal(inspectedRows.has(id), false, `distant row ${id} should not be inspected`);
     assert.equal(inspectedRows.has("system:" + id), false, `distant fold system:${id} should not be inspected`);
+  }
+});
+
+test("F1(a): live arrival in server A2 row spanning split 190+15 folds appends to newest fold and anchors at oldest", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+  const opts = { isProtected: defaultIsProtected, wsT: foldWsT };
+
+  function makeSpec(n: number): FoldEntrySpec {
+    const hh = String(8 + Math.floor(n / 60)).padStart(2, "0");
+    const mm = String(n % 60).padStart(2, "0");
+    return { id: `e${n}`, kind: "system", clock: `${hh}:${mm}`, text: `Event ${n}` };
+  }
+
+  // Gap-loaded eager fold row1 (e5..e194, count 190) + live tail fold row2 (e195..e209, count 15),
+  // kept split because 190 + 15 = 205 > 200.
+  const specs1: FoldEntrySpec[] = [];
+  for (let i = 5; i <= 194; i++) specs1.push(makeSpec(i));
+  const specs2: FoldEntrySpec[] = [];
+  for (let i = 195; i <= 209; i++) specs2.push(makeSpec(i));
+
+  const row1 = parseRoot(
+    doc,
+    `<div class="timeline-row" data-row="e5" data-count="190" data-from="${specs1[0]!.clock}" data-to="${specs1.at(-1)!.clock}">` +
+      foldDetailsShellHtml("e5", specs1, specs1[0]!.clock, specs1.at(-1)!.clock)
+        .replace("<wb-children></wb-children>", specs1.map(foldEntryHtml).join("")) +
+      "</div>",
+  );
+  const row2 = parseRoot(
+    doc,
+    `<div class="timeline-row" data-row="e195" data-count="15" data-from="${specs2[0]!.clock}" data-to="${specs2.at(-1)!.clock}">` +
+      foldDetailsShellHtml("e195", specs2, specs2[0]!.clock, specs2.at(-1)!.clock)
+        .replace("<wb-children></wb-children>", specs2.map(foldEntryHtml).join("")) +
+      "</div>",
+  );
+  host.appendChild(row1);
+  host.appendChild(row2);
+  const row1ToBefore = row1.getAttribute("data-to");
+
+  // Live event e210 arrives inside server A2 row:e161 (e161..e210, 50 events) preceded by a surviving gap (e1..e4).
+  const tailSpecs: FoldEntrySpec[] = [];
+  for (let i = 161; i <= 210; i++) tailSpecs.push(makeSpec(i));
+  const p = resetLiveProjection(base, "0000000000000101");
+  p.nodes.live!.children!.push("gap:0:5");
+  p.nodes["gap:0:5"] = { kind: "gap", ref: "gap05", match: ".history-gap" };
+  putFragment(dict, "gap05", '<div class="history-gap" data-after="0" data-before="5" data-count="4"><span class="gap-label">4 older</span></div>');
+  addFoldRowToProjection(p, dict, tailSpecs);
+
+  const res = patchTopicDOM(section.dom, undefined, p, dict, opts);
+  assert.equal(res.status, "patched");
+  assert.equal(host.children.length, 3, "gap mounts before row1, row1 and row2 remain split");
+  assert.equal(host.children[0]!.classList.contains("history-gap"), true, "gap anchored before oldest mounted row (row1)");
+  assert.equal(host.children[1], row1);
+  assert.equal(host.children[2], row2);
+
+  assert.equal(row1.getAttribute("data-count"), "190", "row1 count untouched");
+  assert.equal(row1.getAttribute("data-to"), row1ToBefore, "row1 data-to untouched");
+  assert.equal(row1.querySelectorAll(".wb-entry").length, 190);
+  assert.equal(row1.querySelector("#e210"), null, "e210 never appended to older row1");
+
+  assert.equal(row2.getAttribute("data-count"), "16", "row2 count incremented to 16");
+  assert.equal(row2.getAttribute("data-to"), makeSpec(210).clock);
+  assert.equal(row2.querySelectorAll(".wb-entry").length, 16);
+  const allIds = host.querySelectorAll(".wb-entry").map(el => el.id);
+  assert.deepEqual(
+    allIds,
+    Array.from({ length: 206 }, (_, i) => `e${i + 5}`),
+    "strict chronological order e5..e210 preserved across split folds",
+  );
+});
+
+test("F1(b): live arrival across protected split folds appends to newer fold and coalesces in order after unprotect", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+  const opts = { isProtected: defaultIsProtected, wsT: foldWsT };
+
+  const s1: FoldEntrySpec[] = [
+    { id: "e1", clock: "10:01", text: "One" },
+    { id: "e2", clock: "10:02", text: "Two" },
+  ];
+  const s2: FoldEntrySpec[] = [{ id: "e3", clock: "10:03", text: "Three" }];
+  const row1 = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e1" data-count="2" data-from="10:01" data-to="10:02">' +
+      foldDetailsShellHtml("e1", s1, "10:01", "10:02")
+        .replace("<wb-children></wb-children>", s1.map(foldEntryHtml).join("")) +
+      "</div>",
+  );
+  const row2 = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e3" data-count="1" data-from="10:03" data-to="10:03">' +
+      foldDetailsShellHtml("e3", s2, "10:03", "10:03")
+        .replace("<wb-children></wb-children>", s2.map(foldEntryHtml).join("")) +
+      "</div>",
+  );
+  host.appendChild(row1);
+  host.appendChild(row2);
+
+  // Protect row1 with an active text selection.
+  const selection = setSelection(doc, row1.querySelector(".entry-text")!);
+
+  // Live event e4 arrives in server row:e1 ([e1, e2, e3, e4]).
+  const allFour: FoldEntrySpec[] = [...s1, ...s2, { id: "e4", clock: "10:04", text: "Four" }];
+  const p1 = resetLiveProjection(base, "0000000000000102");
+  addFoldRowToProjection(p1, dict, allFour);
+  assert.equal(patchTopicDOM(section.dom, undefined, p1, dict, opts).status, "patched");
+
+  assert.equal(host.children.length, 2, "protected row1 stays split from row2");
+  assert.equal(host.children[0], row1);
+  assert.equal(host.children[1], row2);
+  assert.deepEqual(row1.querySelectorAll(".wb-entry").map(el => el.id), ["e1", "e2"]);
+  assert.deepEqual(row2.querySelectorAll(".wb-entry").map(el => el.id), ["e3", "e4"]);
+  assert.equal(row1.getAttribute("data-count"), "2");
+  assert.equal(row2.getAttribute("data-count"), "2");
+
+  // Clear protection and apply next patch -> coalesces to [e1, e2, e3, e4] (never [e1, e2, e4, e3]).
+  selection.collapse();
+  const p2 = resetLiveProjection(base, "0000000000000103");
+  addFoldRowToProjection(p2, dict, allFour);
+  assert.equal(patchTopicDOM(section.dom, p1, p2, dict, opts).status, "patched");
+
+  assert.equal(host.children.length, 1, "unprotected split folds coalesce");
+  assert.equal(host.children[0], row1);
+  assert.equal(row1.getAttribute("data-count"), "4");
+  assert.equal(row1.getAttribute("data-from"), "10:01");
+  assert.equal(row1.getAttribute("data-to"), "10:04");
+  assert.deepEqual(row1.querySelectorAll(".wb-entry").map(el => el.id), ["e1", "e2", "e3", "e4"]);
+});
+
+test("F2: mounted tail entry inside a mixed data-stub fold receives patchEntryDerived without duplicating unmounted members", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+  const opts = { isProtected: defaultIsProtected, wsT: foldWsT };
+
+  const e10Open =
+    '<article class="wb-entry system" id="e10" data-history-anchor="e10" data-entry="e10" data-kind="system" data-history-item="7" data-fold-preview="Item (07) open">' +
+    '<div class="wb-hitem" data-state="open"><time class="entry-at" data-at="1700000600000" data-stamp="2027-01-02 08:10">08:10</time><span>Open ask</span></div></article>';
+  const e11Html = foldEntryHtml({ id: "e11", clock: "08:11", text: "Mounted follow-up" });
+  const stubHtml =
+    '<div class="timeline-row" data-row="e1" data-count="4" data-from="08:01" data-to="08:11">' +
+    '<details class="system-run wb-lfold" data-key="system:e1" data-history-anchor="e1" ' +
+    'data-stub="1" data-first="e1" data-last="e11" data-count="4" data-log-count="0" ' +
+    'data-from="08:01" data-to="08:11" data-entries="e1 e2 e10 e11" data-routes="1@0 2@0 10@0:7 11@0" data-segments="e1:e2">' +
+    '<summary aria-expanded="false"><span class="wb-fbar"><span class="lbl">4 events · <span class="wb-range-at">08:01–08:11</span></span>' +
+    '<span class="wb-fl2" data-fold-summary=""><span class="wb-fpv wb-fpv-none">System events only</span></span></span></summary>' +
+    e10Open + e11Html +
+    "</details></div>";
+  const stubRow = parseRoot(doc, stubHtml);
+  host.appendChild(stubRow);
+  const stubFold = stubRow.querySelector("details.system-run.wb-lfold")!;
+  const stubSummaryBefore = stubFold.querySelector("summary")!.dom.outerHTML;
+  const e10Node = elementById(stubFold, "e10");
+
+  // Live board-json delta updates e10's derived .wb-hitem state while also referencing a suppressed gap covering e1..e2.
+  const p = resetLiveProjection(base, "0000000000000104");
+  p.nodes.live!.children!.push("gap:0:10");
+  p.nodes["gap:0:10"] = { kind: "gap", ref: "gap010", match: ".history-gap" };
+  putFragment(dict, "gap010", '<div class="history-gap" data-after="0" data-before="10" data-count="2"></div>');
+  p.nodes.live!.children!.push("row:e10");
+  p.nodes["row:e10"] = { kind: "row", ref: "row:e10@104", match: '.timeline-row[data-row="e10"]', children: ["fold:e10"] };
+  putFragment(dict, "row:e10@104", foldRowShellHtml("e10", 2, "08:10", "08:11"));
+  p.nodes["fold:e10"] = { kind: "fold", ref: "fold:e10@104", match: 'details.system-run[data-key="system:e10"]', children: ["e10", "e11"] };
+  putFragment(dict, "fold:e10@104", foldDetailsShellHtml("e10", [
+    { id: "e10", clock: "08:10", foldPreview: "Item (07) answered" },
+    { id: "e11", clock: "08:11", text: "Mounted follow-up" },
+  ], "08:10", "08:11"));
+  p.nodes.e10 = { kind: "entry", ref: "e10@104", match: "#e10" };
+  p.nodes.e11 = { kind: "entry", ref: "e11@104", match: "#e11" };
+  p.entries_order.push("e10", "e11");
+  p.entries.e10 = { node: "e10", kind: "system", fold: "system:e10" };
+  p.entries.e11 = { node: "e11", kind: "system", fold: "system:e10" };
+  putFragment(
+    dict,
+    "e10@104",
+    '<article class="wb-entry system" id="e10" data-history-anchor="e10" data-entry="e10" data-kind="system" data-history-item="7" data-fold-preview="Item (07) answered">' +
+      '<div class="wb-hitem" data-state="answered"><time class="entry-at" data-at="1700000600000" data-stamp="2027-01-02 08:10">08:10</time><span>Answered ask</span></div></article>',
+  );
+  putFragment(dict, "e11@104", e11Html);
+
+  const res = patchTopicDOM(section.dom, undefined, p, dict, opts);
+  assert.equal(res.status, "patched");
+  assert.equal(host.children.length, 1, "suppressed gap not mounted and stub row preserved");
+  assert.equal(host.children[0], stubRow);
+  assert.equal(elementById(stubFold, "e10"), e10Node, "e10 patched in place");
+  assert.equal(e10Node.querySelector(".wb-hitem")!.getAttribute("data-state"), "answered");
+  assert.equal(e10Node.querySelector(".wb-hitem")!.querySelector("span")!.textContent, "Answered ask");
+  assert.deepEqual(stubFold.querySelectorAll(".wb-entry").map(el => el.id), ["e10", "e11"], "unmounted e1..e2 stay absent");
+  assert.equal(stubFold.getAttribute("data-stub"), "1");
+  assert.equal(stubFold.getAttribute("data-entries"), "e1 e2 e10 e11");
+  assert.equal(stubFold.getAttribute("data-routes"), "1@0 2@0 10@0:7 11@0");
+  assert.equal(stubFold.getAttribute("data-segments"), "e1:e2");
+  assert.equal(stubFold.querySelector("summary")!.dom.outerHTML, stubSummaryBefore, "stub summary untouched");
+});
+
+test("M1: coalesceAdjacentFolds reaches touched seed past a FOLD_MAX prefix split ([100, 90, 20, 10] -> [190, 30])", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+  const opts = { isProtected: defaultIsProtected, wsT: foldWsT };
+
+  function makeRangeRow(start: number, count: number): TestElement {
+    const specs: FoldEntrySpec[] = [];
+    for (let i = start; i < start + count; i++) {
+      const hh = String(8 + Math.floor(i / 60)).padStart(2, "0");
+      const mm = String(i % 60).padStart(2, "0");
+      specs.push({ id: `e${i}`, kind: "system", clock: `${hh}:${mm}`, text: `Event ${i}` });
+    }
+    const first = specs[0]!, last = specs.at(-1)!;
+    return parseRoot(
+      doc,
+      `<div class="timeline-row" data-row="${first.id}" data-count="${count}" data-from="${first.clock}" data-to="${last.clock}">` +
+        foldDetailsShellHtml(first.id, specs, first.clock, last.clock)
+          .replace("<wb-children></wb-children>", specs.map(foldEntryHtml).join("")) +
+        "</div>",
+    );
+  }
+
+  // Pre-mount R0(100), R1(90), R2(20), R3(9), then append e220 into R3 so R3 becomes 10 and is touched.
+  const r0 = makeRangeRow(1, 100);
+  const r1 = makeRangeRow(101, 90);
+  const r2 = makeRangeRow(191, 20);
+  const r3 = makeRangeRow(211, 9);
+  host.appendChild(r0);
+  host.appendChild(r1);
+  host.appendChild(r2);
+  host.appendChild(r3);
+
+  const r3Specs: FoldEntrySpec[] = [];
+  for (let i = 211; i <= 220; i++) {
+    const hh = String(8 + Math.floor(i / 60)).padStart(2, "0");
+    const mm = String(i % 60).padStart(2, "0");
+    r3Specs.push({ id: `e${i}`, kind: "system", clock: `${hh}:${mm}`, text: `Event ${i}` });
+  }
+  const p = resetLiveProjection(base, "0000000000000105");
+  addFoldRowToProjection(p, dict, r3Specs);
+
+  assert.equal(patchTopicDOM(section.dom, undefined, p, dict, opts).status, "patched");
+  assert.equal(host.children.length, 2, "R0+R1 merged to 190 and R2+R3 merged to 30");
+  assert.deepEqual(host.children.map(el => el.getAttribute("data-row")), ["e1", "e191"]);
+  assert.deepEqual(host.children.map(el => el.getAttribute("data-count")), ["190", "30"]);
+  assert.deepEqual(
+    host.querySelectorAll(".wb-entry").map(el => el.id),
+    Array.from({ length: 220 }, (_, i) => `e${i + 1}`),
+  );
+});
+
+test("M8(a): moveReply removing an emptied reply row between two eager folds coalesces the newly adjacent folds", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+  const opts = { isProtected: defaultIsProtected, wsT: foldWsT };
+
+  const fold1 = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e1" data-count="1" data-from="10:01" data-to="10:01">' +
+      foldDetailsShellHtml("e1", [{ id: "e1", clock: "10:01", text: "Before reply" }], "10:01", "10:01")
+        .replace("<wb-children></wb-children>", foldEntryHtml({ id: "e1", clock: "10:01", text: "Before reply" })) +
+      "</div>",
+  );
+  const replyRow = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e2"><article class="wb-entry" data-entry="e2" id="e2"><div class="wb-rcard"><div class="wb-rbody">Paired reply</div></div></article></div>',
+  );
+  const fold2 = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e3" data-count="1" data-from="10:03" data-to="10:03">' +
+      foldDetailsShellHtml("e3", [{ id: "e3", clock: "10:03", text: "After reply" }], "10:03", "10:03")
+        .replace("<wb-children></wb-children>", foldEntryHtml({ id: "e3", clock: "10:03", text: "After reply" })) +
+      "</div>",
+  );
+  const replyEl = replyRow.firstElementChild!;
+  const replyBody = replyEl.querySelector(".wb-rbody")!;
+  host.appendChild(fold1);
+  host.appendChild(replyRow);
+  host.appendChild(fold2);
+
+  // Panel e4 arrives pairing e2, emptying replyRow between fold1 and fold2.
+  const p = resetLiveProjection(base, "0000000000000106");
+  p.nodes.live!.children!.push("row:e4");
+  p.nodes["row:e4"] = { kind: "row", ref: "row:e4@106", match: '.timeline-row[data-row="e4"]', children: ["e4"] };
+  putFragment(dict, "row:e4@106", '<div class="timeline-row" data-row="e4"><wb-children></wb-children></div>');
+  p.nodes.e4 = { kind: "entry", ref: "e4@106", match: "#e4" };
+  p.entries_order.push("e4");
+  p.entries.p1 = p.entries.e4 = { node: "e4", kind: "panel", panel: "p1" };
+  p.entries.e2 = { node: "e4", kind: "reply", parent: "e4" };
+  putFragment(
+    dict,
+    "e4@106",
+    '<article class="wb-entry" id="e4" data-entry="e4" data-panel="p1" data-reply-entry="e2">' +
+      '<div class="entry-panel" id="p1"><div class="wb-pair-reply" id="e2" data-entry="e2"><div class="wb-rbody">Paired reply</div></div></div></article>',
+  );
+
+  assert.equal(patchTopicDOM(section.dom, undefined, p, dict, opts).status, "patched");
+  assert.deepEqual(host.children.map(el => el.getAttribute("data-row")), ["e1", "e4"], "emptied reply row removed and fold1+fold2 coalesced");
+  assert.equal(host.children[0], fold1);
+  assert.equal(fold1.getAttribute("data-count"), "2");
+  assert.equal(fold1.getAttribute("data-from"), "10:01");
+  assert.equal(fold1.getAttribute("data-to"), "10:03");
+  assert.deepEqual(fold1.querySelectorAll(".wb-entry").map(el => el.id), ["e1", "e3"]);
+  assert.equal(replyEl.parentElement?.id, "p1");
+  assert.equal(replyEl.querySelector(".wb-rbody"), replyBody);
+});
+
+test("M8(b): trimmed fresh row strips .owner-input when first leaf is not missing and keeps it when first leaf is missing", () => {
+  // Case 1: e1 is absent (firstLeafMissing === false) -> .owner-input must be stripped from trimmed row e2.
+  {
+    const { section, doc, host, next: base, dict } = mountedTimeline();
+    const opts = { isProtected: defaultIsProtected, wsT: foldWsT, evictedEntries: () => ["e1"] };
+    const spacer = doc.createElement("div");
+    spacer.className = "wb-history-spacer";
+    host.appendChild(spacer);
+
+    const p = resetLiveProjection(base, "0000000000000107");
+    addFoldRowToProjection(
+      p,
+      dict,
+      [
+        { id: "e1", clock: "12:00", text: "Evicted first" },
+        { id: "e2", clock: "12:05", text: "Remaining second" },
+      ],
+      { ownerInput: true },
+    );
+    assert.equal(patchTopicDOM(section.dom, undefined, p, dict, opts).status, "patched");
+    const mountedRow = host.children[1]!;
+    assert.equal(mountedRow.getAttribute("data-row"), "e2");
+    assert.equal(mountedRow.querySelector(".owner-input"), null, ".owner-input stripped when first leaf was absent");
+  }
+
+  // Case 2: e1 is missing while e2 is absent (firstLeafMissing === true) -> .owner-input is preserved.
+  {
+    const { section, doc, host, next: base, dict } = mountedTimeline();
+    const opts = { isProtected: defaultIsProtected, wsT: foldWsT, evictedEntries: () => ["e2"] };
+    const spacer = doc.createElement("div");
+    spacer.className = "wb-history-spacer";
+    host.appendChild(spacer);
+
+    const p = resetLiveProjection(base, "0000000000000108");
+    addFoldRowToProjection(
+      p,
+      dict,
+      [
+        { id: "e1", clock: "12:00", text: "Missing first" },
+        { id: "e2", clock: "12:05", text: "Evicted second" },
+      ],
+      { ownerInput: true },
+    );
+    assert.equal(patchTopicDOM(section.dom, undefined, p, dict, opts).status, "patched");
+    const mountedRow = host.children[1]!;
+    assert.equal(mountedRow.getAttribute("data-row"), "e1");
+    assert.notEqual(mountedRow.querySelector(".owner-input"), null, ".owner-input kept when first leaf is missing");
   }
 });
