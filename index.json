@@ -678,7 +678,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T07:26:58Z"
+        "touched_at": "2027-01-02T07:29:07Z",
+        "impl": {
+          "branch": "impl/develop/value-quail-puppy"
+        }
       }
     },
     "270102-bug-v0573-windows-runtime-card-open-prepare-and-8dot3-confinement": {
