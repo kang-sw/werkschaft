@@ -107,6 +107,98 @@ func (c *conv) state() State { return c.stateWithKeyCheck(true) }
 
 func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
 
+// spawnProjectionState snapshots only the fields read by seedSpawnRows and
+// SpawnAgentEvents under c.mu, skipping unrelated clones (access lists,
+// capability grants, approvals, maps). Returned pointer/slice fields alias
+// conv-owned immutable values and must be treated as strictly read-only.
+func (c *conv) spawnProjectionState() State {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st := State{
+		ID:                c.rec.ReplyID,
+		Backend:           c.rec.Backend,
+		Model:             c.rec.Model,
+		Effort:            c.rec.Effort,
+		Label:             c.rec.Label,
+		Tier:              c.rec.Tier,
+		TierBundle:        c.rec.TierBundle,
+		TierBundleTier:    c.rec.bundleTier(),
+		ActiveMs:          c.rec.ActiveMs,
+		LastTurnStartedAt: c.rec.LastTurnStartedAt,
+		Parent:            c.rec.Parent,
+		Status:            StatusIdle,
+	}
+	if c.turn {
+		st.Status = StatusRunning
+		if !c.closed && c.rec.Parent != nil && c.rec.TurnOpen {
+			st.TurnStartedAt = c.rec.TurnStartedAt
+		}
+	}
+	if c.rec.Parent != nil && !c.closed {
+		st.ActivityStartedAt = c.rec.ActivityStartedAt
+	}
+	if c.closed {
+		st.Status = StatusClosed
+		if c.rec.ClosedAt == "" && c.rec.handedOff() {
+			st.Status = StatusHandedOff
+		}
+	}
+	if !c.closed && c.r != nil {
+		st.WakeBlocked = c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil
+		st.LiveExec = c.r.observedExecLive(c.rec.ReplyID) > 0
+	}
+	st.Process = c.proc != nil
+	// Keep the lock-free tree projection honest for callers that set
+	// proc under mu without a setStatus sync.
+	c.procMirror.Store(c.proc != nil && !c.closed)
+	st.Holding = c.holding && !c.closed
+	st.HoldingShell = st.Holding && c.holdingShell
+	st.Held = c.held + len(c.rec.Mail) + len(c.rec.Queued) + len(c.rec.Reports)
+	st.Error = c.lastErr
+	if c.unrequestedCmdWarn != "" {
+		st.Error = appendDiagnostic(st.Error, c.unrequestedCmdWarn)
+	}
+	st.ContextTokens = c.contextTokens
+	st.ContextWindow, st.ContextCompaction = c.contextWindow, c.contextCompaction
+	if pi, ok := c.proc.(*pirpcProcess); ok && !c.closed {
+		if selected := pi.m.selection.Load(); selected != nil {
+			if selected.window != st.ContextWindow {
+				st.ContextWindow, st.ContextCompaction = selected.window, nil
+			}
+		}
+	}
+	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
+	st.CompactionWarnings = c.cmpWarn
+	st.Observed = c.observed
+	st.Observations = c.observations
+	st.Batches = c.batches
+	if c.turn && !c.closed {
+		st.OutputTps = c.outputTps
+	}
+	st.BackgroundTasks = c.bgTasks
+	if c.rec.Lead && c.r != nil {
+		st = c.r.permissionState(st, c.rec, c.dir)
+	}
+	if accepted := c.pendingCompanionChoice; accepted != nil {
+		st.Backend = accepted.backend
+		st.Model, st.Effort = accepted.model, accepted.effort
+		st.Tier, st.TierBundle, st.TierBundleTier = accepted.tier, accepted.tierBundle, accepted.tierBundleTier
+	}
+	return st
+}
+
+func (c *conv) wsKey() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rec.WSKey
+}
+
+func (c *conv) compactionWarnings() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cmpWarn
+}
+
 func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	c.mu.Lock()
 	replyID := c.rec.ReplyID
