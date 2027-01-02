@@ -673,15 +673,7 @@ func (b *BoardDB) refreshCrossDirtyLocked(next *boardDisplayCache, work *State, 
 					for i := range work.Topics {
 						docsByName[work.Topics[i].Name] = &work.Topics[i]
 					}
-					itemsByTopic = map[string]map[int]Item{}
-					for _, item := range work.Items {
-						byID := itemsByTopic[item.Topic]
-						if byID == nil {
-							byID = map[int]Item{}
-							itemsByTopic[item.Topic] = byID
-						}
-						byID[item.ID] = item
-					}
+					itemsByTopic = topicItemsByName(work.Items)
 				}
 				if doc := docsByName[name]; doc != nil {
 					shells := summary.TailRows

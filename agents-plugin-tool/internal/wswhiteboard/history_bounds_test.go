@@ -35,6 +35,26 @@ func TestHistoryTailSpansRandomDifferential(t *testing.T) {
 			case 3:
 				e.Text = "Panel [p1](#p1) added: hidden"
 			}
+			if rng.Intn(13) == 0 {
+				sent := stateNow.Add(time.Duration(i) * time.Minute).UnixMilli()
+				h := inputHeader{InboxID: fmt.Sprintf("in-%d-%d", seed, i), SentAt: sent}
+				switch rng.Intn(4) {
+				case 0:
+					h.Excerpt = fmt.Sprintf("owner input %d", i)
+				case 1:
+					h.ChipIDs = []string{"1"}
+				case 2:
+					h.Excerpt = fmt.Sprintf("owner input %d", i)
+					h.ChipIDs = []string{"1"}
+				case 3:
+					h.ChipIDs = []string{"999"} // non-topic chip: invisible header
+				}
+				raw, err := json.Marshal([]inputHeader{h})
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.Inputs = raw
+			}
 			doc.Entries = append(doc.Entries, e)
 		}
 		// Keep the newest renderable row outside every tested raw tail, and

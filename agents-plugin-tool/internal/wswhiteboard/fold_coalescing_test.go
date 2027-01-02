@@ -220,7 +220,7 @@ func TestContiguousFoldableTailCrossTopicIncrementalParity(t *testing.T) {
 	// Initially no input header on Seq 3: e2, e3, e4 all coalesce live.
 	assertParity(t, "initial", dir, &b, []string{"e2", "e3", "e4"}, []string{"e1"})
 
-	// (a) Append cross-topic input header for Seq 3 on topic "b" -> refreshCrossDirty
+	// (a) Append cross-topic input header for Seq 3 on topic "b" -> refreshCrossDirtyLocked
 	// must retarget untouched topic "a" so e2 drops to gap and [e3, e4] stays live.
 	if err := b.Update(func(st *State) error {
 		st.EntrySeq++
@@ -261,7 +261,7 @@ func TestContiguousFoldableTailCrossTopicIncrementalParity(t *testing.T) {
 
 	// (c) Structural reorder moving "c" after "b" changes the Seq 3 winner from
 	// "b"'s visible excerpt to "c"'s foreign-chip-only header ->
-	// prepareRestructuredDisplayLocked + refreshCrossDirty must widen "a" back to [e2..e8].
+	// prepareRestructuredDisplayLocked + refreshCrossDirtyLocked must widen "a" back to [e2..e8].
 	if err := b.Update(func(st *State) error {
 		st.Topics[1], st.Topics[2] = st.Topics[2], st.Topics[1]
 		return nil

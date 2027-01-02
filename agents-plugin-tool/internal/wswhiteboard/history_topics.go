@@ -40,15 +40,7 @@ func (b *BoardDB) historyTopicsLocked(names []string, tail int) (*BoardDisplayPr
 	p.history = context
 	var itemsByTopic map[string]map[int]Item
 	if tail > 0 && len(names) > 1 {
-		itemsByTopic = map[string]map[int]Item{}
-		for _, item := range meta.Items {
-			byID := itemsByTopic[item.Topic]
-			if byID == nil {
-				byID = map[int]Item{}
-				itemsByTopic[item.Topic] = byID
-			}
-			byID[item.ID] = item
-		}
+		itemsByTopic = topicItemsByName(meta.Items)
 	}
 	seen := map[string]bool{}
 	for _, name := range names {
