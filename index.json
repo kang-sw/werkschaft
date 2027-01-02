@@ -664,7 +664,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2027-01-02T07:34:23Z",
         "impl": {
           "branch": "impl/develop/gone-wife-ducky"
