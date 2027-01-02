@@ -320,7 +320,7 @@ Grade holistically and record tier, scale, and driving axes. **Low** is containe
 
 ## Review (/lead-review)
 
-`review-handler` runs reviewers and stamps the ledger (`Stamp: track`) or returns ordered stamps (`Stamp: return`); the lead resolves the target and brings decisions to the user. Range reviews honor explicit mandatory full coverage first; otherwise auto-exclude pure internal-document units, then route remaining code lenses from `Pre-Review:` receipts and supported ancestry while declared `full-suite:` runs independently.
+`review-handler` runs reviewers and stamps the ledger (`Stamp: track`) or returns ordered stamps (`Stamp: return`); the lead resolves the target and brings decisions to the user. Range reviews honor explicit mandatory full coverage first; otherwise auto-exclude pure internal-document units, then route remaining code lenses from `Pre-Review:` receipts and supported ancestry while declared `full-suite:` runs independently. Default review routing is governed by `review-router:small` and layered `review.rules.<slot>` rules, adjustable per scope (`session`/`project`/`repo`/`global`) via `/lead-tune` (`ws/config.tune`).
 
 ### Target
 

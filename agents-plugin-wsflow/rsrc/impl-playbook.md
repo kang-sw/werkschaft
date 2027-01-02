@@ -93,22 +93,29 @@
   does not prove completed `:large` coverage; do not summarize, weaken, or add a
   pre-review triage or scope-selection round). Omit both `escalation:` and
   `escalated_lenses:` when no reviewer emitted a signal.
-- **Review-scope query:** Honor an explicit task review scope first, then an
-  explicit route scope override (even under `lite` or `off`), without querying;
-  automatic allocation alone does not pin scope. Otherwise, when `review_phase`
-  is `full`, commit the candidate after edits and verification pass, then send
-  the lead a compact `review-scope` message (summary, `branch`,
-  `<base>..<head>`, `diff --stat`, verification, `proposed: skip|lite|full` +
-  1-line reason; never ask the user) and pause for its reply — run only the
-  selected option (replacing full dispatch and its two-round policy when `skip`
-  or `lite` is chosen). Under builtin `lite`, run one-pass `lite` directly
-  without a scope query or scope-selection escalation (still relay any
-  reviewer-emitted `escalation:` line verbatim); under unoverridden `off`, skip
-  review:
-  - `skip`: no reviewers; log `review skipped by lead (<reason>)` under
-    `omitted:`.
-  - `lite`: one-pass `code-review-lite` (+ `code-review-performance:medium` on
-    runtime/asset diffs), no re-review.
+- **Review routing:** Honor an explicit task review scope first, then an
+  explicit route scope override (even under `lite` or `off`). Apply 0-cost
+  deterministic fast-paths before spawning `review-router:small`:
+  `review_phase == "off"` (skip), unpinned `review_phase == "full"` (direct
+  4-lens `:large` `full`, retiring the legacy lead scope pause), `plain` folder,
+  explicit caller/task/route override, `Mandatory full: yes`, `PureDocsRange`,
+  or unchanged-scope `Retry:`. Otherwise (under `review_phase == "lite"`),
+  commit the candidate after edits and verification pass, spawn read-only
+  `review-router:small` with a compact packet (`Caller: worker`,
+  `Target: <base>..<head>` + ticket stem, `diff --stat`, changed files, Route
+  Facts, existing knobs), and execute its decision:
+  - `skip`: no code reviewers; on a code-bearing branch the router records a
+    `routed_skip` receipt via `{{.McpNamespace}}/review.receipt` before
+    returning; log `matched_rules` and `rationale` under `omitted:`.
+  - `lite`: one-pass `code-review-lite` (no re-review), plus
+    `code-review-performance:medium` in parallel when the router includes
+    `performance`.
+  - `selective`: dispatch the router's targeted `:large` lenses in parallel (up
+    to two rounds); when your worker tier clamps `:large`, directly emit
+    `escalation:` and `escalated_lenses:` from those selective lenses.
   - `full`: `code-review-correctness:large`, `code-review-fit:large`,
-    `code-review-test:large`, `code-review-performance:large` in parallel (up to
-    two rounds).
+    `code-review-test:large`, and `code-review-performance:large` in parallel (up
+    to two rounds).
+  Carry `matched_rules` and executed `lenses` into your report for
+  `## AI Context` and `Pre-Review:` mapping (`selective` `:large` / `full` →
+  `full`, `lite` → `lite`, `skip` → `skip`).

@@ -375,7 +375,14 @@ func renderPlaybookBodyWithManualParts(s *Server, parts *preparePartCollector, m
 		}
 		guideVars = wsrsrc.GuideVars(topics)
 	}
-	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace(), guideVars)
+	var reviewRules string
+	if slices.Contains(pb.Meta.Variables, "ReviewRules") {
+		reviewRules, err = s.resolveReviewRulesVar(callerKey, configOpts)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace(), guideVars, reviewRules)
 	if err != nil {
 		return "", "", err
 	}

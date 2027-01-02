@@ -46,7 +46,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemWorkflowProfile:                      "direct",
 		wsconfig.ItemWorkflowMode:                         string(wsflowmode.DefaultID()),
 		wsconfig.ItemSageReview:                           "auto",
-		wsconfig.ItemSageReviewDesign:                     "off",
+		wsconfig.ItemSageReviewDesign:                     "auto",
 		wsconfig.ItemTicketReviewAutoAck:                  "on",
 		wsconfig.ItemReviewPhase:                          "lite",
 		wsconfig.ItemBootstrapAlarm:                       "on",
@@ -79,6 +79,9 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemAgentWorkerSupervisorAlertCap:        workerSupervisorAlertCapKey.Default,
 	}
 	for key, value := range wsconfig.CompactionDefaults {
+		defaults[key] = value
+	}
+	for key, value := range builtinReviewRuleDefaults() {
 		defaults[key] = value
 	}
 	return defaults

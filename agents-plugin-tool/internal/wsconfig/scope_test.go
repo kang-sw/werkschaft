@@ -743,9 +743,29 @@ func TestScopedShowOmitsRetiredSageCompletenessSetting(t *testing.T) {
 	if keys["sage_review_completeness"] {
 		t.Fatal("config list advertises the retired completeness setting")
 	}
-	for _, key := range []string{ItemSageReview, ItemSageReviewDesign, ItemReviewPhase, ItemSageReviewDesignTier, ItemSageReviewCompletenessTier} {
+	for _, dead := range []string{"sage_review_design_tier", "sage_review_completeness_tier"} {
+		if keys[dead] {
+			t.Errorf("config list still advertises deleted key %q", dead)
+		}
+	}
+	for _, key := range []string{ItemSageReview, ItemSageReviewDesign, ItemReviewPhase} {
 		if !keys[key] {
 			t.Errorf("config list missing active Sage setting %q", key)
 		}
+	}
+}
+
+func TestReviewRuleKeyScopeAndAllowlist(t *testing.T) {
+	key := ReviewRulePrefix + "default_posture"
+	if got := DefaultScope(key); got != ScopeProject {
+		t.Fatalf("DefaultScope(%q) = %s, want %s", key, got, ScopeProject)
+	}
+	for _, scope := range []Scope{ScopeSession, ScopeProject, ScopeRepo, ScopeGlobal} {
+		if !ScopeAllowed(key, scope) {
+			t.Errorf("ScopeAllowed(%q, %s) = false, want true", key, scope)
+		}
+	}
+	if !RepoScoped(key, true) {
+		t.Errorf("RepoScoped(%q, true) = false, want true", key)
 	}
 }

@@ -181,7 +181,7 @@ class WsflowSkillBundleTest(unittest.TestCase):
                 "worker-supervisor-triage",
             },
         )
-        self.assertEqual(tier_roles, 35)
+        self.assertEqual(tier_roles, 36)
 
     def test_preload_blocks_name_their_own_playbook(self):
         # The Claude mod expands a block only when its playbook attribute names

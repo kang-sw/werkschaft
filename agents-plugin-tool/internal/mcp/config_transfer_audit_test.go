@@ -37,6 +37,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"review.watermark_mode":                       "workflow/portable",
 		"review.watermark_merges":                     "workflow/portable",
 		"review.watermark_lines":                      "workflow/portable",
+		"review.rules.*":                              "workflow/portable",
 		"agent.werk_endpoints":                        "/excluded",
 		"workflow.lang":                               "workflow/portable",
 		"workflow.profile":                            "workflow/portable",

@@ -6142,6 +6142,7 @@
   "js.tiers.playbook.prose-writer.description": "Rédiger ou réviser des textes destinés aux lecteurs dans le périmètre défini et rendre compte du résultat.",
   "js.tiers.playbook.reference-discovery.description": "Find relevant references and report evidence for the requested topic.",
   "js.tiers.playbook.review-handler.description": "Coordinate independent reviewers and consolidate their findings.",
+  "js.tiers.playbook.review-router.description": "Achemine les revues de code, les balayages de plage et les revues Sage de tickets à l’aide de la configuration en couches review.rules.*.",
   "js.tiers.playbook.reviewer.description": "Review the assigned changes independently and report actionable findings.",
   "js.tiers.playbook.ship-handler.description": "Run a configured release as a delegating sublead through the Final Gate, then publish once approved.",
   "js.tiers.playbook.ticket-batch-selector.description": "Select a compatible batch of ready tickets for execution.",
@@ -9861,5 +9862,15 @@
   "js.harness_install.remote_missing": "Installez la CLI sur l’hôte, puis relancez la détection.",
   "js.harness_install.device_code": "Saisissez ce code sur la page de vérification.",
   "js.harness_install.reverify": "Vérifier la connexion",
-  "js.harness_install.reverify_failed": "Impossible de vérifier la connexion. Réessayez."
+  "js.harness_install.reverify_failed": "Impossible de vérifier la connexion. Réessayez.",
+  "js.settings.key.review.rules.*.description": "Emplacements superposés de règles de routage de revue injectés dans {{.ReviewRules}} (session > project > repo > global > builtin). Une valeur vide masque l’emplacement.",
+  "js.settings.key.review.rules.*.label": "Règles de routage de revue",
+  "js.settings.review_rules.add": "Ajouter un emplacement de règle",
+  "js.settings.review_rules.description": "Règles de routage superposées injectées dans {{.ReviewRules}} (session > project > repo > global > builtin).",
+  "js.settings.review_rules.hidden_from_rules": "Masqué dans {0} · exclu de {{.ReviewRules}}",
+  "js.settings.review_rules.hide_help": "Enregistrez une valeur vide à cette couche pour masquer l’emplacement dans {{.ReviewRules}}.",
+  "js.settings.review_rules.preview": "Aperçu de ReviewRules",
+  "js.settings.review_rules.preview_empty": "(aucun emplacement review.rules.* actif ; tous sont masqués)",
+  "js.settings.review_rules.reset_help": "Supprimez la valeur de cette couche pour révéler la valeur de repli. Les emplacements intégrés reviennent à leur texte par défaut.",
+  "js.settings.review_rules.title": "Règles de routage de revue"
 }

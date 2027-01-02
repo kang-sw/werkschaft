@@ -6142,6 +6142,7 @@
   "js.tiers.playbook.prose-writer.description": "Redactar o revisar textos para lectores dentro del alcance asignado e informar del resultado.",
   "js.tiers.playbook.reference-discovery.description": "Find relevant references and report evidence for the requested topic.",
   "js.tiers.playbook.review-handler.description": "Coordinate independent reviewers and consolidate their findings.",
+  "js.tiers.playbook.review-router.description": "Enruta revisiones de código, barridos de rango y revisiones Sage de tickets usando la configuración por capas review.rules.*.",
   "js.tiers.playbook.reviewer.description": "Review the assigned changes independently and report actionable findings.",
   "js.tiers.playbook.ship-handler.description": "Run a configured release as a delegating sublead through the Final Gate, then publish once approved.",
   "js.tiers.playbook.ticket-batch-selector.description": "Select a compatible batch of ready tickets for execution.",
@@ -9861,5 +9862,15 @@
   "js.harness_install.remote_missing": "Instala la CLI en el equipo anfitrión y vuelve a buscar.",
   "js.harness_install.device_code": "Introduce este código en la página de verificación.",
   "js.harness_install.reverify": "Comprobar inicio de sesión",
-  "js.harness_install.reverify_failed": "No se pudo comprobar el inicio de sesión. Vuelve a intentarlo."
+  "js.harness_install.reverify_failed": "No se pudo comprobar el inicio de sesión. Vuelve a intentarlo.",
+  "js.settings.key.review.rules.*.description": "Ranuras en capas de reglas de enrutamiento de revisión inyectadas en {{.ReviewRules}} (session > project > repo > global > builtin). Un valor vacío oculta la ranura.",
+  "js.settings.key.review.rules.*.label": "Reglas de enrutamiento de revisión",
+  "js.settings.review_rules.add": "Añadir ranura de regla",
+  "js.settings.review_rules.description": "Reglas de enrutamiento en capas inyectadas en {{.ReviewRules}} (session > project > repo > global > builtin).",
+  "js.settings.review_rules.hidden_from_rules": "Oculta en {0} · excluida de {{.ReviewRules}}",
+  "js.settings.review_rules.hide_help": "Escribe un valor vacío en esta capa para ocultar la ranura de {{.ReviewRules}}.",
+  "js.settings.review_rules.preview": "Vista previa de ReviewRules",
+  "js.settings.review_rules.preview_empty": "(sin ranuras review.rules.* activas; todas las ranuras están ocultas)",
+  "js.settings.review_rules.reset_help": "Quita el valor de esta capa para revelar el respaldo. Las ranuras integradas vuelven a su texto predeterminado.",
+  "js.settings.review_rules.title": "Reglas de enrutamiento de revisión"
 }

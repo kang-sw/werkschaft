@@ -227,9 +227,9 @@ declare namespace ws {
        */
       ticket_stem: string;
       /**
-       * Review verdict.
+       * Review verdict. routed_skip requires a read-only review-router session and nonblank matched_rules and rationale.
        */
-      verdict: "clean" | "non-clean" | "blocked";
+      verdict: "clean" | "non-clean" | "blocked" | "routed_skip";
       /**
        * Your ws session key.
        */
@@ -246,6 +246,14 @@ declare namespace ws {
        * Optional findings artifact path or reference.
        */
       findings_path?: string;
+      /**
+       * Matched review.rules slots/basis; required nonblank for routed_skip.
+       */
+      matched_rules?: string;
+      /**
+       * Brief routing rationale; required nonblank for routed_skip.
+       */
+      rationale?: string;
       /**
        * "json" for structured output.
        */
@@ -396,7 +404,7 @@ declare namespace ws {
        */
       stage: "design" | "completeness" | "combined";
       /**
-       * Reviewer verdicts: [{reviewer, verdict, issues:[{title, severity, resolution}]}]. verdict is pass|concern|block.
+       * Reviewer verdicts: [{reviewer, verdict, issues:[{title, severity, resolution}], reason?, matched_rules?}]. verdict is pass|concern|block|skipped; skipped requires nonblank reason or matched_rules and is refused for epic design review.
        */
       verdicts: Array<object>;
       /**

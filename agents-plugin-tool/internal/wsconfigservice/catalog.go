@@ -28,6 +28,8 @@ type Rule struct {
 	Key, Type        string
 	Default          string
 	Seed             *string
+	// BuiltinSlots seeds per-slot default text for slot-map families (review.rules.*).
+	BuiltinSlots     map[string]string
 	Enum             []string
 	Minimum, Maximum *int64
 	Harnesses        []string
@@ -93,6 +95,21 @@ func (c *Catalog) rule(key string) (Rule, bool) {
 		rule, ok := c.rules["preference.*"]
 		rule.Key = key
 		return rule, ok
+	case wsconfig.ValidReviewRuleKey(key):
+		rule, ok := c.rules[wsconfig.ReviewRulePrefix+"*"]
+		if !ok {
+			return Rule{}, false
+		}
+		rule.Key = key
+		if def, exists := rule.BuiltinSlots[key]; exists {
+			seed := def
+			rule.Default = def
+			rule.Seed = &seed
+		} else {
+			rule.Default = ""
+			rule.Seed = nil
+		}
+		return rule, true
 	case strings.HasPrefix(key, wsconfig.HarnessInstructionsPrefix), strings.HasPrefix(key, "worktree.profile."), strings.HasPrefix(key, "agent.profile."):
 		family := FamilyKey(key)
 		rule, ok := c.rules[family]
@@ -104,7 +121,7 @@ func (c *Catalog) rule(key string) (Rule, bool) {
 }
 
 func FamilyKey(key string) string {
-	for _, prefix := range []string{wsconfig.HarnessInstructionsPrefix, "preference.", "prompt.", "worktree.profile.", "agent.profile."} {
+	for _, prefix := range []string{wsconfig.HarnessInstructionsPrefix, "preference.", wsconfig.ReviewRulePrefix, "prompt.", "worktree.profile.", "agent.profile."} {
 		if strings.HasPrefix(key, prefix) {
 			return prefix + "*"
 		}

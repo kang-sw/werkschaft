@@ -5,7 +5,7 @@
   function create(ctx) {
     var state = ctx.state;
     var {view, query, scopes, adapters, filterLabels, scopeLabels, sectionLabels, sectionNotes,
-      buckets, warnings, openLayers, catalog, specs, families, extension, preferences, content, search,
+      buckets, warnings, openLayers, catalog, specs, families, extension, preferences, reviewRules, content, search,
       count, tr, el, button, append, send, navigate, workspaceName, globalContextWorktree,
       projectForWorktree, rememberedProject, effectiveWorkflowSnapshot, refreshWorkflowModeSnapshot,
       loadProjectWorkflowSnapshot, isCompanionSection, isMachineSection,
@@ -385,7 +385,7 @@
           if (window.WsSettingsAppearanceShaderDev) entries = entries.concat(window.WsSettingsAppearanceShaderDev.searchEntries(tr));
           return entries;
         },
-        view, search, catalog, content, buckets, warnings, openLayers, extension, preferences,
+        view, search, catalog, content, buckets, warnings, openLayers, extension, preferences, reviewRules,
         adapters, scopes, filterLabels, sectionNotes,
         getScope: () => state.scope, getSelection: () => state.selection, getSnapshot: () => state.snapshot,
         getEffectiveWorkflowSnapshot: () => effectiveWorkflowSnapshot(),

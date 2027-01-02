@@ -13,7 +13,7 @@ import (
 // stages point to none.
 var packagedTierGroupMapping = map[string][]string{
 	"explore":     {"playbook-explore", "reference-discovery", "wsflow-guide", "whiteboard-explore"},
-	"triage":      {"ticket-selector", "ticket-batch-selector", "ticket-classifier"},
+	"triage":      {"ticket-selector", "review-router", "ticket-batch-selector", "ticket-classifier"},
 	"implement":   {"implementer", "delegate-implementer", "ticket-worker", "file-editor"},
 	"orchestrate": {"ticket-worker-elevated", "ticket-handler", "ship-handler", "review-handler"},
 	"review":      {"code-review-integration", "reviewer", "code-review-correctness", "code-review-performance", "code-review-lite", "code-review-test", "ticket-fact-populator", "ticket-reviewer-completeness"},
@@ -47,8 +47,8 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 			}
 		}
 	}
-	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 30 {
-		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 30", len(packagedTierGroupMapping), routed)
+	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 31 {
+		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 31", len(packagedTierGroupMapping), routed)
 	}
 	if got := parents[whiteboardExecutorPlaybook]; got != "@lead.medium" {
 		t.Fatalf("executor parent = %q, want @lead.medium", got)

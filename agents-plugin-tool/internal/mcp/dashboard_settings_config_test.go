@@ -43,7 +43,7 @@ func TestDashboardSettingsCatalog(t *testing.T) {
 				t.Fatalf("adapter namespaces = %v, want %v", actual, namespaces)
 			}
 			keys := slices.Sorted(maps.Keys(normalized))
-			for _, family := range []string{"prompt.*", "agent.profile.*", "worktree.profile.*", "preference.*"} {
+			for _, family := range []string{"prompt.*", "agent.profile.*", "worktree.profile.*", "preference.*", "review.rules.*"} {
 				if !slices.Contains(keys, family) {
 					t.Errorf("missing family %q", family)
 				}
@@ -222,5 +222,61 @@ func TestDashboardAdapterReadLimitsKeepHarnessKeyScopes(t *testing.T) {
 		if noRepo != tc.noRepo || noSession != tc.noSess {
 			t.Errorf("%s: limits = (%v, %v), want (%v, %v)", tc.key, noRepo, noSession, tc.noRepo, tc.noSess)
 		}
+	}
+}
+
+func TestDashboardSettingsReviewRuleBuiltinsAndTombstone(t *testing.T) {
+	t.Setenv(wspackage.EnvDevCheckout, "")
+	catalog, err := DashboardConfigCatalog("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := catalog.Entries(wsconfig.ScopeProject, wsconfigservice.Layers{
+		Files: map[wsconfig.Scope]wsconfig.Config{
+			wsconfig.ScopeGlobal:  {},
+			wsconfig.ScopeProject: {},
+		},
+	})
+	found := make(map[string]wsconfigservice.Entry)
+	for _, entry := range entries {
+		if wsconfig.ValidReviewRuleKey(entry.Key) {
+			found[entry.Key] = entry
+		}
+	}
+	builtins := builtinReviewRuleDefaults()
+	if len(found) != len(builtins) || len(builtins) != 5 {
+		t.Fatalf("found review.rules.* entries = %d, want %d", len(found), len(builtins))
+	}
+	for key, want := range builtins {
+		e, ok := found[key]
+		if !ok {
+			t.Fatalf("missing built-in entry %q", key)
+		}
+		if e.SourceScope != wsconfig.ScopeBuiltin || e.Default != want || e.Value != want || want == "" {
+			t.Fatalf("%s = %+v, want non-empty builtin %q", key, e, want)
+		}
+		m, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: key, Action: "set", Value: ""})
+		if err != nil || m.Scalar != "" || m.StoredKey != key {
+			t.Fatalf("tombstone validate %s = %+v, %v", key, m, err)
+		}
+	}
+	if _, err := catalog.Validate(wsconfig.ScopeGlobal, wsconfigservice.Operation{Key: wsconfig.PreferencePrefix + "default", Action: "set", Value: ""}); err != nil {
+		t.Fatalf("preference tombstone validate failed: %v", err)
+	}
+	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
+	targetKey := wsconfig.ReviewRulePrefix + "default_posture"
+	m, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: targetKey, Action: "set", Value: ""})
+	if err != nil {
+		t.Fatalf("review rule tombstone Validate failed: %v", err)
+	}
+	if err := m.Apply(wsconfig.ScopeProject, opts, "", nil); err != nil {
+		t.Fatalf("review rule tombstone Apply failed: %v", err)
+	}
+	cfg, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := cfg.Overrides[targetKey]; !ok || v != "" {
+		t.Fatalf("stored tombstone = %q (ok=%v), want empty string", v, ok)
 	}
 }

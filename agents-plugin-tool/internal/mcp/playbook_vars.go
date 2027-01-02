@@ -227,6 +227,8 @@ func undeclaredContextHint(declared []string) string {
 //     unconditionally, same as namespace vars — see resolveTierModelVars.
 //  6. Only keys present in declared, plus namespace reserved vars, are included
 //     in the result.
+//  7. Server-resolved ReviewRules overwrites caller context when ReviewRules is
+//     declared (falling back to emptyReviewRulesFallback when empty).
 //
 // Caller context keys that are neither declared nor namespace reserved return an
 // ErrUndeclaredVar so the contract "undeclared caller context → loud error" is
@@ -238,7 +240,9 @@ func undeclaredContextHint(declared []string) string {
 // RoleModel resolution. configOpts is forwarded unchanged to both
 // resolveRoleModelVar (RoleModel) and resolveTierModelVars (the fixed-tier vars).
 // workflowLang is the resolved workflow.lang value; it drives WorkflowLang injection.
-func buildPlaybookVars(declared []string, callerContext map[string]string, harness string, terminology map[string]string, tier string, configOpts wsconfig.Options, workflowLang, namespace string, guideVars map[string]string) (map[string]string, error) {
+// reviewRules is the server-resolved formatted review.rules.* block for playbooks
+// declaring ReviewRules.
+func buildPlaybookVars(declared []string, callerContext map[string]string, harness string, terminology map[string]string, tier string, configOpts wsconfig.Options, workflowLang, namespace string, guideVars map[string]string, reviewRules string) (map[string]string, error) {
 	declaredSet := make(map[string]bool, len(declared))
 	for _, v := range declared {
 		declaredSet[v] = true
@@ -295,6 +299,16 @@ func buildPlaybookVars(declared []string, callerContext map[string]string, harne
 	// the playbook declares WorkflowLang and a language is configured.
 	if declaredSet["WorkflowLang"] {
 		merged["WorkflowLang"] = resolveWorkflowLangVar(workflowLang)
+	}
+
+	// Layer 7: server-resolved review.rules.* slots — injected only when the
+	// playbook declares ReviewRules. Overwrites any caller-supplied value so
+	// routing rules cannot be spoofed through render context.
+	if declaredSet["ReviewRules"] {
+		if reviewRules == "" {
+			reviewRules = emptyReviewRulesFallback
+		}
+		merged["ReviewRules"] = reviewRules
 	}
 
 	return merged, nil

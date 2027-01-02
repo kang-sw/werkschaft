@@ -133,6 +133,9 @@ func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 	if wsconfig.ValidPreferenceKey(key) {
 		return preferenceKnobEntry(key), true
 	}
+	if wsconfig.ValidReviewRuleKey(key) {
+		return reviewRuleKnobEntry(key), true
+	}
 	if strings.HasPrefix(key, "prompt.") {
 		return promptKnobEntry(strings.TrimPrefix(key, "prompt.")), true
 	}
@@ -204,7 +207,7 @@ func normalizeTuneScalar(entry configKeyEntry, value string, hasValue bool) (str
 			return "", fmt.Errorf("config.tune: %s value %w", key, err)
 		}
 		value = normalized
-	} else if wsconfig.ValidPreferenceKey(entry.Key) {
+	} else if wsconfig.ValidPreferenceKey(entry.Key) || wsconfig.ValidReviewRuleKey(entry.Key) {
 		if !hasValue {
 			return "", fmt.Errorf("config.tune: %s value is required unless reset is true", key)
 		}

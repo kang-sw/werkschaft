@@ -77,6 +77,21 @@ while (cur) { if (cur === doc.body || cur === doc.documentElement) return true; 
 return false;
 }
 get firstElementChild() { return this.children[0] || null; }
+get nextElementSibling() {
+if (!this.parentNode) return null;
+const i = this.parentNode.children.indexOf(this);
+return i >= 0 ? this.parentNode.children[i + 1] || null : null;
+}
+contains(node) {
+let cur = node;
+while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+return false;
+}
+replaceWith(next) {
+if (!this.parentNode) return;
+this.parentNode.insertBefore(next, this);
+this.remove();
+}
 get firstChild() { return this.childNodes[0] || null; }
 get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
 get className() { return this._className; }
@@ -535,6 +550,7 @@ for (const name of [
 "dashboard-settings-rows.js",
 "dashboard-settings-tier-matrix.js",
 "dashboard-settings-nav.js",
+"dashboard-settings-preferences.js",
 "dashboard-settings-search.js",
 "dashboard-settings-adapters.js",
 "dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"
@@ -1045,4 +1061,36 @@ const card = h.content.querySelector("[data-settings-search-target='scenery-weat
 assert.ok(card);
 assert.ok(card.focused > 0);
 assert.equal(card.querySelector(".weather-status").textContent, readLocale("en")["js.settings.weather.unavailable"]);
+});
+
+test("review.rules.* search matches wildcard key, slot key, and slot text and jumps cleanly to the review card", async () => {
+const entries = makeEntries().filter(entry => !entry.key.startsWith("review.rules."));
+entries.push(
+{
+key: "review.rules.default_posture", type: "string", selectors: {}, editable: true,
+default: "Trivial edits skip", seed: "Trivial edits skip", value: "Trivial edits skip",
+layers: [{scope: "builtin", present: true, value: "Trivial edits skip"}]
+},
+{
+key: "review.rules.custom-slot", type: "string", selectors: {}, editable: true,
+default: "", value: "UniqueTokenSentinel",
+layers: [{scope: "global", present: true, selected: "UniqueTokenSentinel", value: "UniqueTokenSentinel"}]
+}
+);
+const h = await mountSettings({entries});
+// Search by slot text.
+h.typeSearch("UniqueTokenSentinel");
+const textHit = h.content.querySelector("[data-search-hit-key='review.rules.custom-slot']");
+assert.ok(textHit, "search finds review.rules slot by rule text");
+assert.equal(textHit.dataset.searchHitSection, "review");
+// Search by built-in slot key and jump.
+h.typeSearch("review.rules.default_posture");
+const slotHit = h.content.querySelector("[data-search-hit-key='review.rules.default_posture']");
+assert.ok(slotHit, "search finds review.rules.default_posture");
+slotHit.click();
+assert.equal(h.search.value, "", "clears search on jump");
+const card = h.content.querySelector("[data-config-key='review.rules.*']");
+assert.ok(card, "mounted review.rules.* editor card inside review section");
+assert.ok(card.classList.contains("krow-jump"), "highlighted review.rules.* card");
+assert.ok(card.closest("[data-subgroup='review-policy']"), "card sits inside review-policy subgroup");
 });

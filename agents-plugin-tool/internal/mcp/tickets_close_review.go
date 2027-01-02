@@ -176,7 +176,7 @@ func (s *Server) checkTicketsCloseReviewGate(ctx context.Context, root string, a
 	closingIDs := s.reviewIdentityIDsForKey(sessionKey)
 	accepted, receiptDiags := s.evaluateReviewReceipts(ctx, runner, root, head, rows, closingIDs, implementerIDs)
 	if accepted != nil && provDiag == "" {
-		gate.StatusLine = fmt.Sprintf("review-receipt: satisfied ticket %s branch %s head %s reviewer %s reviewed_head %s verdict clean", stem, branch, head, accepted.ReviewerReplyID, accepted.ReviewedHead)
+		gate.StatusLine = fmt.Sprintf("review-receipt: satisfied ticket %s branch %s head %s reviewer %s reviewed_head %s verdict %s", stem, branch, head, accepted.ReviewerReplyID, accepted.ReviewedHead, accepted.Verdict)
 		return gate, nil
 	}
 	parts := make([]string, 0, len(receiptDiags)+2)
@@ -185,7 +185,7 @@ func (s *Server) checkTicketsCloseReviewGate(ctx context.Context, root string, a
 	}
 	parts = append(parts, receiptDiags...)
 	if accepted != nil {
-		parts = append(parts, fmt.Sprintf("review receipt from %s at %s is clean, but HEAD commit_provenance is required to verify implementer independence", accepted.ReviewerReplyID, accepted.ReviewedHead))
+		parts = append(parts, fmt.Sprintf("review receipt from %s at %s has verdict %s, but HEAD commit_provenance is required to verify implementer independence", accepted.ReviewerReplyID, accepted.ReviewedHead, accepted.Verdict))
 	}
 	if len(parts) == 0 {
 		parts = append(parts, fmt.Sprintf("no acceptable review receipt for ticket %s on branch %s at HEAD %s", stem, branch, head))
@@ -309,13 +309,15 @@ func reviewIdentityIntersects(a, b map[string]struct{}) bool {
 }
 
 type reviewReceiptReasons struct {
-	invalidReviewer  bool
-	invalidAuthority bool
-	nonclean         bool
-	invalidHead      bool
-	stale            bool
-	selfClosing      bool
-	selfImplementer  bool
+	invalidReviewer     bool
+	invalidAuthority    bool
+	nonclean            bool
+	invalidRoutedSkip   bool
+	invalidHead         bool
+	stale               bool
+	codeAfterRoutedSkip bool
+	selfClosing         bool
+	selfImplementer     bool
 }
 
 func (r reviewReceiptReasons) diagnostics() []string {
@@ -325,9 +327,11 @@ func (r reviewReceiptReasons) diagnostics() []string {
 	}{
 		{r.invalidReviewer, "review receipt(s) have invalid reviewer reply-id(s)"},
 		{r.invalidAuthority, "review receipt(s) were not emitted with read-only authority"},
-		{r.nonclean, "review receipt(s) are not clean (a clean independent read-only receipt is required)"},
+		{r.nonclean, "review receipt(s) are not clean (a clean or valid routed_skip independent read-only receipt is required)"},
+		{r.invalidRoutedSkip, "routed_skip receipt(s) are invalid (must come from review-router with nonblank matched_rules and rationale)"},
 		{r.invalidHead, "review receipt(s) have reviewed_head values that are not full 40-character hex commit SHAs"},
 		{r.stale, "review receipt reviewed head(s) are not ancestors of the current HEAD (stale or other-branch receipts ignored)"},
+		{r.codeAfterRoutedSkip, "code changes landed after routed_skip receipt(s) (or could not verify pure-docs diff after reviewed_head)"},
 		{r.selfClosing, "review receipt reviewer identity is the closing caller (self-review refused, including identity aliases)"},
 		{r.selfImplementer, "review receipt reviewer identity is the HEAD commit_provenance implementer (self-review refused, including identity aliases)"},
 	}
@@ -399,6 +403,7 @@ func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner
 	trimmedHead := strings.TrimSpace(head)
 	var reasons reviewReceiptReasons
 	ancestorCache := map[string]bool{}
+	pureDocsCache := map[string]bool{}
 	var best wsdostate.ReviewReceipt
 	found := false
 	for i := range rows {
@@ -412,8 +417,13 @@ func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner
 			reasons.invalidAuthority = true
 			continue
 		}
-		if row.Verdict != "clean" {
+		isRoutedSkip := row.Verdict == "routed_skip"
+		if row.Verdict != "clean" && !isRoutedSkip {
 			reasons.nonclean = true
+			continue
+		}
+		if isRoutedSkip && (row.ReviewerPlaybook != "review-router" || strings.TrimSpace(row.MatchedRules) == "" || strings.TrimSpace(row.Rationale) == "") {
+			reasons.invalidRoutedSkip = true
 			continue
 		}
 		if !reviewPinnedSHARE.MatchString(row.ReviewedHead) {
@@ -428,6 +438,11 @@ func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner
 			reasons.selfImplementer = true
 			continue
 		}
+		// Skip redundant git subprocesses (ancestry and PureDocsBetween) once a
+		// valid receipt is already found that outranks this candidate.
+		if found && !reviewReceiptBetter(row, best, trimmedHead) {
+			continue
+		}
 		reviewedHead := strings.ToLower(row.ReviewedHead)
 		ancestor, cached := ancestorCache[reviewedHead]
 		if !cached {
@@ -439,10 +454,20 @@ func (s *Server) evaluateReviewReceipts(ctx context.Context, runner wsgit.Runner
 			reasons.stale = true
 			continue
 		}
-		if !found || reviewReceiptBetter(row, best, trimmedHead) {
-			best = row
-			found = true
+		if isRoutedSkip && !strings.EqualFold(reviewedHead, trimmedHead) {
+			pure, cached := pureDocsCache[reviewedHead]
+			if !cached {
+				ok, err := wsreview.PureDocsBetween(ctx, runner, root, reviewedHead, head)
+				pure = err == nil && ok
+				pureDocsCache[reviewedHead] = pure
+			}
+			if !pure {
+				reasons.codeAfterRoutedSkip = true
+				continue
+			}
 		}
+		best = row
+		found = true
 	}
 	if found {
 		return &best, nil

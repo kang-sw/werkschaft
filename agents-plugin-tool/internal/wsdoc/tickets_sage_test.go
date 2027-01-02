@@ -2230,3 +2230,242 @@ func TestSageFreshnessLegacyRawCrlfStampReadsFresh(t *testing.T) {
 		}
 	}
 }
+
+func TestSageRecordSkippedVerdicts(t *testing.T) {
+	t.Run("single-stage-design-and-completeness", func(t *testing.T) {
+		for _, tc := range []struct {
+			stage  string
+			field  string
+			reason string
+			rules  string
+		}{
+			{"design", "sage-review-design", "simple 1-phase edit", ""},
+			{"completeness", "sage-review-completeness", "", "review.rules.sage"},
+		} {
+			t.Run(tc.stage, func(t *testing.T) {
+				root := t.TempDir()
+				stem := "260101-feat-skip-" + tc.stage
+				otherField := "sage-review-completeness"
+				if tc.stage == "completeness" {
+					otherField = "sage-review-design"
+				}
+				path := writeSageTicket(t, root, stem, map[string]string{
+					tc.field:   "required",
+					otherField: "completed",
+				})
+				res, err := SageRecord(root, SageRecordOptions{
+					TicketStem: stem,
+					Stage:      tc.stage,
+					Today:      "2027-01-02",
+					Verdicts: []SageVerdict{{
+						Reviewer:     tc.stage,
+						Verdict:      "skipped",
+						Reason:       tc.reason,
+						MatchedRules: tc.rules,
+					}},
+				})
+				if err != nil {
+					t.Fatalf("SageRecord(%s skipped): %v", tc.stage, err)
+				}
+				if res.Verdict != "skipped" || res.Posture[tc.field] != "skipped" || res.BlockedSection != "" {
+					t.Fatalf("unexpected result: %+v", res)
+				}
+				body := readFileString(t, path)
+				if !strings.Contains(body, tc.field+": skipped") {
+					t.Fatalf("expected %s: skipped:\n%s", tc.field, body)
+				}
+				if strings.Contains(body, tc.field+"-reviewed:") {
+					t.Fatalf("skipped stage must not stamp %s-reviewed:\n%s", tc.field, body)
+				}
+				readyRel := filepath.Join("ai-docs", "tickets", "ready", stem+".md")
+				mustWrite(t, root, readyRel, body)
+				verify, err := TicketVerify(root, []string{filepath.ToSlash(readyRel)})
+				if err != nil {
+					t.Fatalf("TicketVerify: %v", err)
+				}
+				if !verify.OK {
+					t.Fatalf("TicketVerify failed ready-sage-posture: %+v", verify.Findings)
+				}
+			})
+		}
+	})
+
+	t.Run("combined-design-skipped-completeness-pass", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-comb-skip-d"
+		path := writeSageTicket(t, root, stem, map[string]string{
+			"sage-review-design":       "required",
+			"sage-review-completeness": "required",
+		})
+		res, err := SageRecord(root, SageRecordOptions{
+			TicketStem: stem,
+			Stage:      "combined",
+			Today:      "2027-01-02",
+			Verdicts: []SageVerdict{
+				{Reviewer: "design", Verdict: "skipped", MatchedRules: "review.rules.sage", Reason: "bounded bugfix"},
+				{Reviewer: "completeness", Verdict: "pass"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("SageRecord combined: %v", err)
+		}
+		if res.Verdict != "pass" || res.Posture["sage-review-design"] != "skipped" || res.Posture["sage-review-completeness"] != "completed" {
+			t.Fatalf("unexpected combined result: %+v", res)
+		}
+		body := readFileString(t, path)
+		if !strings.Contains(body, "sage-review-design: skipped") || !strings.Contains(body, "sage-review-completeness: completed") {
+			t.Fatalf("unexpected frontmatter:\n%s", body)
+		}
+		if strings.Contains(body, "sage-review-design-reviewed:") {
+			t.Fatalf("skipped design must not stamp digest:\n%s", body)
+		}
+		if !strings.Contains(body, "sage-review-completeness-reviewed:") {
+			t.Fatalf("completed completeness must stamp digest:\n%s", body)
+		}
+		readyRel := filepath.Join("ai-docs", "tickets", "ready", stem+".md")
+		mustWrite(t, root, readyRel, body)
+		verify, err := TicketVerify(root, []string{filepath.ToSlash(readyRel)})
+		if err != nil || !verify.OK {
+			t.Fatalf("TicketVerify = %+v, err = %v", verify, err)
+		}
+	})
+
+	t.Run("combined-both-skipped", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-comb-both-skip"
+		path := writeSageTicket(t, root, stem, map[string]string{
+			"sage-review-design":       "required",
+			"sage-review-completeness": "required",
+		})
+		res, err := SageRecord(root, SageRecordOptions{
+			TicketStem: stem,
+			Stage:      "combined",
+			Today:      "2027-01-02",
+			Verdicts: []SageVerdict{
+				{Reviewer: "design", Verdict: "skipped", MatchedRules: "review.rules.sage"},
+				{Reviewer: "completeness", Verdict: "skipped", Reason: "trivial 1-phase edit"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("SageRecord both skipped: %v", err)
+		}
+		if res.Verdict != "skipped" || res.Posture["sage-review-design"] != "skipped" || res.Posture["sage-review-completeness"] != "skipped" {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		body := readFileString(t, path)
+		if strings.Contains(body, "-reviewed:") {
+			t.Fatalf("both skipped must not stamp digests:\n%s", body)
+		}
+		readyRel := filepath.Join("ai-docs", "tickets", "ready", stem+".md")
+		mustWrite(t, root, readyRel, body)
+		verify, err := TicketVerify(root, []string{filepath.ToSlash(readyRel)})
+		if err != nil || !verify.OK {
+			t.Fatalf("TicketVerify = %+v, err = %v", verify, err)
+		}
+	})
+
+	t.Run("combined-design-skipped-completeness-block", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-comb-skip-blk"
+		path := writeSageTicket(t, root, stem, map[string]string{
+			"sage-review-design":       "required",
+			"sage-review-completeness": "required",
+		})
+		res, err := SageRecord(root, SageRecordOptions{
+			TicketStem: stem,
+			Stage:      "combined",
+			Today:      "2027-01-02",
+			Verdicts: []SageVerdict{
+				{Reviewer: "design", Verdict: "skipped", MatchedRules: "review.rules.sage"},
+				{Reviewer: "completeness", Verdict: "block", Issues: []SageIssue{{Title: "Missing fact", Severity: "high"}}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("SageRecord skip+block: %v", err)
+		}
+		if res.Verdict != "block" || res.Posture["sage-review-design"] != "skipped" || res.Posture["sage-review-completeness"] != "blocked" {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		if strings.Contains(res.BlockedSection, "Design Reviewer") || !strings.Contains(res.BlockedSection, "Completeness Reviewer") {
+			t.Fatalf("blocked section must only include non-skipped stage:\n%s", res.BlockedSection)
+		}
+		body := readFileString(t, path)
+		if !strings.Contains(body, "sage-review-design: skipped") || !strings.Contains(body, "sage-review-completeness: blocked") {
+			t.Fatalf("unexpected frontmatter:\n%s", body)
+		}
+	})
+
+	t.Run("blank-metadata-refused", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-skip-blank"
+		path := writeSageTicket(t, root, stem, map[string]string{"sage-review-design": "required"})
+		before := readFileString(t, path)
+		if _, err := SageRecord(root, SageRecordOptions{
+			TicketStem: stem, Stage: "design", Today: "2027-01-02",
+			Verdicts: []SageVerdict{{Reviewer: "design", Verdict: "skipped", Reason: "   ", MatchedRules: "\t"}},
+		}); err == nil || !strings.Contains(err.Error(), "reason or matched_rules") {
+			t.Fatalf("expected blank metadata refusal, got %v", err)
+		}
+		if got := readFileString(t, path); got != before {
+			t.Fatalf("refused skip mutated ticket:\n%s", got)
+		}
+	})
+
+	t.Run("epic-design-skip-refused", func(t *testing.T) {
+		for _, stage := range []string{"design", "combined"} {
+			t.Run(stage, func(t *testing.T) {
+				root := t.TempDir()
+				stem := "260101-epic-noskip"
+				path := writeSageTicket(t, root, stem, map[string]string{"sage-review-design": "required"})
+				before := readFileString(t, path)
+				verdicts := []SageVerdict{{Reviewer: "design", Verdict: "skipped", Reason: "attempt skip"}}
+				if stage == "combined" {
+					verdicts = append(verdicts, SageVerdict{Reviewer: "completeness", Verdict: "skipped", Reason: "n/a"})
+				}
+				if _, err := SageRecord(root, SageRecordOptions{
+					TicketStem: stem, Stage: stage, Today: "2027-01-02", Verdicts: verdicts,
+				}); err == nil || !strings.Contains(err.Error(), "epic") {
+					t.Fatalf("stage %s: expected epic design skip refusal, got %v", stage, err)
+				}
+				if got := readFileString(t, path); got != before {
+					t.Fatalf("refused epic skip mutated ticket:\n%s", got)
+				}
+			})
+		}
+	})
+
+	t.Run("blocked-stage-skip-refused", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-skip-blocked"
+		path := writeSageTicket(t, root, stem, map[string]string{"sage-review-design": "blocked", "sage-review-completeness": "required"})
+		before := readFileString(t, path)
+		if _, err := SageRecord(root, SageRecordOptions{
+			TicketStem: stem, Stage: "design", Today: "2027-01-02",
+			Verdicts: []SageVerdict{{Reviewer: "design", Verdict: "skipped", Reason: "try skip"}},
+		}); err == nil || !strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("expected blocked skip refusal, got %v", err)
+		}
+		if got := readFileString(t, path); got != before {
+			t.Fatalf("refused blocked skip mutated ticket:\n%s", got)
+		}
+	})
+
+	t.Run("combined-skips-missing-issue-on-skipped-stage", func(t *testing.T) {
+		root := t.TempDir()
+		stem := "260101-feat-skip-issues"
+		writeSageTicket(t, root, stem, map[string]string{"sage-review-design": "required", "sage-review-completeness": "required"})
+		res, err := SageRecord(root, SageRecordOptions{
+			TicketStem: stem, Stage: "combined", Today: "2027-01-02",
+			Verdicts: []SageVerdict{
+				{Reviewer: "design", Verdict: "skipped", Reason: "skip", Issues: []SageIssue{{Title: "ignored", Resolution: "missing"}}},
+				{Reviewer: "completeness", Verdict: "pass"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("SageRecord: %v", err)
+		}
+		if res.Verdict != "pass" || res.Missing != 0 {
+			t.Fatalf("issues on skipped stage should not escalate: %+v", res)
+		}
+	})
+}

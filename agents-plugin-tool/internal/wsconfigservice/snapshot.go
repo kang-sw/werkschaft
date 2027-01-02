@@ -73,7 +73,7 @@ func (c *Catalog) Entries(scope wsconfig.Scope, layers Layers) []Entry {
 			add(key)
 		}
 		for key := range layer.Overrides {
-			if wsconfig.ValidPreferenceKey(key) {
+			if wsconfig.ValidPreferenceKey(key) || wsconfig.ValidReviewRuleKey(key) {
 				add(key)
 			}
 		}
@@ -82,11 +82,16 @@ func (c *Catalog) Entries(scope wsconfig.Scope, layers Layers) []Entry {
 		add(key)
 	}
 	for key := range layers.Session.Effective {
-		if wsconfig.ValidPreferenceKey(key) {
+		if wsconfig.ValidPreferenceKey(key) || wsconfig.ValidReviewRuleKey(key) {
 			add(key)
 		}
 	}
 	keys["preference.default"] = true
+	if rule, ok := c.rules[wsconfig.ReviewRulePrefix+"*"]; ok {
+		for slotKey := range rule.BuiltinSlots {
+			keys[slotKey] = true
+		}
+	}
 
 	out := make([]Entry, 0, len(keys))
 	for _, key := range slices.Sorted(maps.Keys(keys)) {

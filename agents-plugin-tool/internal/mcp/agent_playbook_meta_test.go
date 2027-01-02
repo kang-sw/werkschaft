@@ -45,8 +45,8 @@ func TestAgentSpawnPlaybookMetaIsDisplayOnly(t *testing.T) {
 		if parent, ok := keys.store.policyParentOf(dirs, rec.WSKey); !ok || parent != f.key {
 			t.Fatalf("prompt metadata changed policy lineage: %q, %v", parent, ok)
 		}
-		if rec.Lead || rec.PlaybookCredential != nil || spec.PermissionLevel != wsagent.PermissionReadOnly {
-			t.Fatal("prompt metadata changed lead status, inline credential, or process authority")
+		if rec.Lead || rec.PlaybookCredential != nil || rec.PlaybookVerified || spec.PermissionLevel != wsagent.PermissionReadOnly {
+			t.Fatal("prompt metadata changed lead status, inline credential, verified playbook flag, or process authority")
 		}
 		state, err := f.runner.Get(rec.ReplyID)
 		if err != nil || state.PermissionLevel != wsagent.PermissionReadOnly {
