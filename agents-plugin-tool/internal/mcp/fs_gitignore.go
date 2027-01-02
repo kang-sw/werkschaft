@@ -482,7 +482,7 @@ func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
 			repo, marker = dir, info
 			break
 		}
-		if dir == boundary || filepath.Dir(dir) == dir {
+		if dir == boundary || fsReadSamePath(dir, boundary) || filepath.Dir(dir) == dir {
 			break
 		}
 	}
@@ -518,7 +518,7 @@ func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
 	rel, _ := filepath.Rel(repo, discoveryBase)
 	dir := repo
 	for _, segment := range strings.Split(rel, string(filepath.Separator)) {
-		if dir == discoveryBase {
+		if dir == discoveryBase || fsReadSamePath(dir, discoveryBase) {
 			break
 		}
 		rules = append(rules, o.readIgnoreRules(filepath.Join(dir, ".gitignore"), dir)...)

@@ -1,8 +1,27 @@
 package mcp
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func fsReadHasShortSegment(path string) bool {
+	_, segs, ok := fsReadWindowsCleanSplit(path)
+	if !ok {
+		return false
+	}
+	for _, seg := range segs {
+		if fsReadIsShortSegment(seg) {
+			return true
+		}
+	}
+	return false
+}
 
 func TestFSReadIsShortSegment(t *testing.T) {
 	valid := []string{
@@ -388,5 +407,274 @@ func TestFSReadShortPathCanonicalWith(t *testing.T) {
 
 	if !fsReadHasShortSegment(shortDir) || fsReadHasShortSegment(longDir) || fsReadHasShortSegment(`\\server\share\RUNNER~1`) {
 		t.Fatal("fsReadHasShortSegment returned unexpected result")
+	}
+}
+
+func TestFSReadShortPathReachMultiRootCaching(t *testing.T) {
+	shortRoot := filepath.FromSlash("C:/Users/RUNNER~1/work")
+	longRoot := filepath.FromSlash("C:/Users/runneradmin/work")
+	grantRoot := filepath.FromSlash("C:/Users/runneradmin/grant")
+	workID := fsShortPathIdentity{
+		stored: longRoot,
+		volume: 0x1234,
+		high:   0x0001,
+		low:    0x0002,
+		isDir:  true,
+	}
+
+	t.Run("contains short-circuits in-memory on second root", func(t *testing.T) {
+		probes := 0
+		r := &fsReadReach{
+			root:  shortRoot,
+			roots: []string{shortRoot, grantRoot},
+			shortProbe: func(path string) fsShortPathIdentity {
+				probes++
+				t.Fatalf("unexpected short-path probe(%q) when r.roots[1] matches in memory", path)
+				return fsShortPathIdentity{}
+			},
+		}
+		if !r.contains(filepath.FromSlash("C:/Users/runneradmin/grant/file.txt")) || probes != 0 {
+			t.Fatalf("contains failed or probed: probes=%d", probes)
+		}
+	})
+
+	t.Run("single root probe caches canonical long spelling and skips non-matching prefix", func(t *testing.T) {
+		var probed []string
+		r := &fsReadReach{
+			root:  shortRoot,
+			roots: []string{shortRoot},
+			shortProbe: func(path string) fsShortPathIdentity {
+				probed = append(probed, path)
+				if path == `C:\Users\RUNNER~1\work` || path == `C:\Users\runneradmin\work` {
+					return workID
+				}
+				return fsShortPathIdentity{}
+			},
+		}
+		if got := r.admittedRoot(filepath.FromSlash("C:/Users/alice/work/file.txt")); got != "" {
+			t.Fatalf("non-matching path admitted: %q", got)
+		}
+		if len(probed) != 1 || probed[0] != `C:\Users\RUNNER~1\work` {
+			t.Fatalf("probed = %v, want single root probe only", probed)
+		}
+		if len(r.caseRoots) != 1 || r.caseRoots[0] != longRoot {
+			t.Fatalf("caseRoots = %v, want [%q]", r.caseRoots, longRoot)
+		}
+		// Subsequent non-8.3 outside paths pay zero probes.
+		for _, outside := range []string{
+			filepath.FromSlash("C:/Users/bob/work/file.txt"),
+			filepath.FromSlash("C:/Users/charlie/other/file.txt"),
+		} {
+			if got := r.admittedRoot(outside); got != "" {
+				t.Fatalf("outside %q admitted: %q", outside, got)
+			}
+		}
+		if len(probed) != 1 {
+			t.Fatalf("non-8.3 outside paths triggered extra probes: %v", probed)
+		}
+		// Canonical long path under root is now admitted in-memory with zero probes.
+		if got := r.admittedRoot(filepath.FromSlash("C:/Users/runneradmin/work/sub/file.txt")); got != longRoot {
+			t.Fatalf("canonical long path admittedRoot = %q, want %q", got, longRoot)
+		}
+		if !r.contains(filepath.FromSlash("C:/Users/runneradmin/work/sub/file.txt")) || len(probed) != 1 {
+			t.Fatalf("canonical long path triggered extra probes: %v", probed)
+		}
+	})
+
+	t.Run("invalid root negative-probe cache stops after one probe", func(t *testing.T) {
+		probes := 0
+		juncRoot := filepath.FromSlash("C:/Users/RUNNER~1/junc")
+		r := &fsReadReach{
+			root:  juncRoot,
+			roots: []string{juncRoot},
+			shortProbe: func(string) fsShortPathIdentity {
+				probes++
+				return fsShortPathIdentity{}
+			},
+		}
+		for _, path := range []string{
+			filepath.FromSlash("C:/Users/runneradmin/junc/a.txt"),
+			filepath.FromSlash("C:/Users/RUNNER~2/junc/b.txt"),
+			filepath.FromSlash("C:/Users/other/junc/c.txt"),
+		} {
+			if got := r.admittedRoot(path); got != "" {
+				t.Fatalf("junction root admitted %q: %q", path, got)
+			}
+		}
+		if probes != 1 {
+			t.Fatalf("probes = %d, want 1", probes)
+		}
+	})
+
+	t.Run("hybrid short-long path reuses cached root without re-probing root", func(t *testing.T) {
+		shortHybridRoot := filepath.FromSlash("C:/Users/RUNNER~1/WORKDI~1")
+		longHybridRoot := filepath.FromSlash("C:/Users/runneradmin/WorkDirectory")
+		hybridID := fsShortPathIdentity{
+			stored: longHybridRoot,
+			volume: 0x2345,
+			high:   0x0010,
+			low:    0x0020,
+			isDir:  true,
+		}
+		var probed []string
+		r := &fsReadReach{
+			root:  shortHybridRoot,
+			roots: []string{shortHybridRoot},
+			shortProbe: func(path string) fsShortPathIdentity {
+				probed = append(probed, path)
+				switch path {
+				case `C:\Users\RUNNER~1\WORKDI~1`,
+					`C:\Users\runneradmin\WorkDirectory`,
+					`C:\Users\runneradmin\WORKDI~1`:
+					return hybridID
+				default:
+					return fsShortPathIdentity{}
+				}
+			},
+		}
+		if got := r.admittedRoot(filepath.FromSlash("C:/Users/runneradmin/WorkDirectory/a.txt")); got != `C:\Users\runneradmin\WorkDirectory` {
+			t.Fatalf("initial match = %q", got)
+		}
+		if len(probed) != 2 {
+			t.Fatalf("initial probes = %v, want 2", probed)
+		}
+		probed = nil
+		if got := r.admittedRoot(filepath.FromSlash("C:/Users/runneradmin/WORKDI~1/b.txt")); got != `C:\Users\runneradmin\WORKDI~1` {
+			t.Fatalf("hybrid match = %q, want %q", got, `C:\Users\runneradmin\WORKDI~1`)
+		}
+		if len(probed) != 1 || probed[0] != `C:\Users\runneradmin\WORKDI~1` {
+			t.Fatalf("hybrid probes = %v, want single prefix probe only", probed)
+		}
+	})
+}
+
+func openNamedDirHandleForTest(t *testing.T, name string) *os.File {
+	t.Helper()
+	fd, err := syscall.Open(os.DevNull, syscall.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := os.NewFile(uintptr(fd), name)
+	if f == nil {
+		t.Fatalf("os.NewFile(%v, %q) returned nil", fd, name)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+func TestFSReadShortPathVerifiedDirDeniesEntryZeroProbes(t *testing.T) {
+	isolateFSProviderEnv(t)
+	base := wstestutil.CanonicalTempDir(t)
+	realRoot := filepath.Join(base, "work")
+	outsideDir := filepath.Join(base, "outside")
+	for _, dir := range []string{realRoot, outsideDir} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirInfo, err := os.Stat(realRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	longRoot := filepath.FromSlash("C:/Users/runneradmin/work")
+	shortDir := filepath.FromSlash("C:/Users/RUNNER~1/work/sub")
+	workID := fsShortPathIdentity{
+		stored: longRoot,
+		volume: 0x1234,
+		high:   0x0001,
+		low:    0x0002,
+		isDir:  true,
+	}
+
+	probes := 0
+	p, d := fsReadUnitProtection("enforce", longRoot, shortDir, shortDir, realRoot)
+	p.guard.reach.handlePath = func(*os.File) (string, bool) {
+		return realRoot, true
+	}
+	p.guard.reach.shortProbe = func(path string) fsShortPathIdentity {
+		probes++
+		if path == `C:\Users\runneradmin\work` || path == `C:\Users\RUNNER~1\work` {
+			return workID
+		}
+		return fsShortPathIdentity{}
+	}
+
+	shortHandle := openNamedDirHandleForTest(t, shortDir)
+	if err := p.CheckOpened(shortHandle, dirInfo); err != nil || d.active {
+		t.Fatalf("CheckOpened(shortDir) = %v, active=%v", err, d.active)
+	}
+	if probes == 0 {
+		t.Fatal("expected initial CheckOpened to exercise short-path probe")
+	}
+
+	// Repeated DeniesEntry calls for verified (shortDir, realRoot) pay 0 short-path probes.
+	probes = 0
+	for i := 0; i < 20; i++ {
+		name := fmt.Sprintf("file%d.txt", i)
+		if p.DeniesEntry(shortDir, realRoot, name) {
+			t.Fatalf("DeniesEntry denied verified entry %q", name)
+		}
+	}
+	if probes != 0 || d.active {
+		t.Fatalf("verified DeniesEntry probed %d times, active=%v; want 0 and false", probes, d.active)
+	}
+
+	// Unverified (dir, outside) and (outside, root) fail closed.
+	if !p.DeniesEntry(shortDir, outsideDir, "file.txt") {
+		t.Fatal("DeniesEntry admitted unverified (dir, outside)")
+	}
+	if !p.DeniesEntry(outsideDir, realRoot, "file.txt") {
+		t.Fatal("DeniesEntry admitted unverified (outside, root)")
+	}
+
+	// Traversal and path-separator entry names never take the verified-dir shortcut.
+	for _, bad := range []string{"../escape", "sub/file", `sub\file`, "..", ".", ""} {
+		if p.isVerifiedDirEntry(shortDir, realRoot, bad) {
+			t.Fatalf("isVerifiedDirEntry unexpectedly accepted %q", bad)
+		}
+	}
+	if !p.DeniesEntry(shortDir, realRoot, "../escape") {
+		t.Fatal("DeniesEntry admitted traversal entry ../escape")
+	}
+	probes = 0
+	_ = p.DeniesEntry(shortDir, realRoot, "sub/file")
+	if probes == 0 {
+		t.Fatal("separator entry sub/file bypassed reach.check short-path verification")
+	}
+
+	// Warn-mode unadmitted dir must not be recorded in verifiedDirs.
+	pWarn, dWarn := fsReadUnitProtection("warn", longRoot, shortDir, shortDir, realRoot)
+	pWarn.guard.reach.handlePath = func(*os.File) (string, bool) {
+		return outsideDir, true
+	}
+	pWarn.guard.reach.shortProbe = func(path string) fsShortPathIdentity {
+		if path == `C:\Users\runneradmin\work` || path == `C:\Users\RUNNER~1\work` {
+			return workID
+		}
+		return fsShortPathIdentity{}
+	}
+	if err := pWarn.CheckOpened(shortHandle, dirInfo); err != nil {
+		t.Fatalf("warn CheckOpened = %v", err)
+	}
+	if !dWarn.active {
+		t.Fatal("warn CheckOpened on outside handle did not emit diagnostic")
+	}
+	if pWarn.isVerifiedDirEntry(shortDir, outsideDir, "file.txt") {
+		t.Fatal("warn-mode unadmitted dir was recorded in verifiedDirs")
+	}
+	if pWarn.DeniesEntry(shortDir, outsideDir, "file.txt") {
+		t.Fatal("warn-mode DeniesEntry unexpectedly denied")
+	}
+	if len(dWarn.walked.entries) == 0 {
+		t.Fatal("warn-mode DeniesEntry on unadmitted dir failed to record walk diagnostic")
+	}
+
+	// verifiedDirs stays bounded by fsVerifiedDirCap.
+	for i := 0; i < fsVerifiedDirCap+10; i++ {
+		p.recordVerifiedDir(fmt.Sprintf("%s/%d", shortDir, i), realRoot)
+	}
+	if len(p.verifiedDirs) > fsVerifiedDirCap {
+		t.Fatalf("len(verifiedDirs) = %d, exceeds cap %d", len(p.verifiedDirs), fsVerifiedDirCap)
 	}
 }

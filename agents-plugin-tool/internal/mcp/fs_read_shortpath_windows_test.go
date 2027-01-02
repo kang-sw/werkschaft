@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"golang.org/x/sys/windows"
 )
 
@@ -82,28 +84,13 @@ func windowsEnsureShortSpelling(t *testing.T, baseLong, baseShort, fullLong stri
 	return filepath.Join(baseShort, rel)
 }
 
-func windowsRewriteHiddenFile(t *testing.T, path, content string) {
-	t.Helper()
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, writeErr := f.WriteString(content)
-	closeErr := f.Close()
-	if writeErr != nil {
-		t.Fatal(writeErr)
-	}
-	if closeErr != nil {
-		t.Fatal(closeErr)
-	}
-}
-
 func TestFSReadShortPathWindowsConfinementAndPipe(t *testing.T) {
 	isolateFSProviderEnv(t)
 	longBase, shortBase := windowsShortDirFixture(t)
 	longWork := filepath.Join(longBase, "ChildWorktreeFor83Test")
+	grantLong := filepath.Join(longBase, "GrantedDirectoryFor83Test")
 	extLong := filepath.Join(longBase, "ExternalDirectoryFor83Test")
-	for _, dir := range []string{longWork, extLong} {
+	for _, dir := range []string{longWork, grantLong, extLong} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -112,22 +99,31 @@ func TestFSReadShortPathWindowsConfinementAndPipe(t *testing.T) {
 	mustWrite(t, longWork, "sample.txt", "shortpath needle\n")
 	mustWrite(t, longWork, "ignored.txt", "ignored needle\n")
 	mustWrite(t, longWork, ".gitignore", "ignored.txt\n")
+	mustWrite(t, grantLong, "sample.txt", "granted needle\n")
+	mustWrite(t, grantLong, "ignored.txt", "ignored needle\n")
+	mustWrite(t, grantLong, ".gitignore", "ignored.txt\n")
 	mustWrite(t, extLong, "secret.txt", "outside secret\n")
 
 	shortWork := windowsEnsureShortSpelling(t, longBase, shortBase, longWork)
+	grantShort := windowsEnsureShortSpelling(t, longBase, shortBase, grantLong)
 	extShort := windowsEnsureShortSpelling(t, longBase, shortBase, extLong)
 
 	for _, shape := range []string{"live", "rehydrated"} {
 		t.Run(shape, func(t *testing.T) {
 			f := newFSPipeAdapterFixture(t)
-			f.s.root = shortWork
-			f.binding.Root, f.binding.Cwd = shortWork, shortWork
-			rec, ok := f.reader.RecordByReplyID(f.s.conversation)
-			if !ok {
-				t.Fatal("missing fixture child record")
+			parent := &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: wsmailbox.ReplyID(f.leadKey)}
+			shortKey, err := f.s.sessions.mintWithPolicyParent(shortWork, roleDelegate, "", f.leadKey)
+			if err != nil {
+				t.Fatal(err)
 			}
-			rec.Root = shortWork
-			f.reader.Set(rec)
+			f.key = shortKey
+			f.s.root = shortWork
+			f.s.conversation = wsmailbox.ReplyID(shortKey)
+			f.s.env = newProcEnv(append(f.s.environ(), wsagent.EnvAgentSessionKey+"="+shortKey))
+			f.binding.Root, f.binding.Cwd = shortWork, shortWork
+			f.reader.Set(wsagent.Record{ReplyID: wsmailbox.ReplyID(shortKey), WSKey: shortKey, Root: shortWork, Parent: parent})
+			setFSPipeEnabled(t, f.s, shortKey, "true")
+			f.setGrants(grantShort)
 			if shape == "rehydrated" {
 				f.binding.LiveAuthority = false
 				f.binding.CurrentAuthority = nil
@@ -136,26 +132,36 @@ func TestFSReadShortPathWindowsConfinementAndPipe(t *testing.T) {
 
 			for _, mode := range []string{"warn", "enforce"} {
 				f.setMode(t, f.key, mode)
-				for _, targetRoot := range []string{shortWork, longWork} {
+				for _, target := range []struct {
+					root   string
+					needle string
+				}{
+					{shortWork, "shortpath needle"},
+					{longWork, "shortpath needle"},
+					{grantShort, "granted needle"},
+					{grantLong, "granted needle"},
+					{strings.ToLower(grantLong), "granted needle"},
+				} {
 					for _, action := range fsReadConfinementActions() {
-						resp := fsReadConfinementInvoke(t, f, false, action.tool, action.args(targetRoot, f.key))
+						resp := fsReadConfinementInvoke(t, f, false, action.tool, action.args(target.root, f.key))
 						_, diagnostic := fsReadConfinementBlocks(t, resp)
 						text := fsReadConfinementPayload(t, resp)
 						want := "sample.txt"
 						if !action.directory {
-							want = "shortpath needle"
+							want = target.needle
 						}
 						if responseIsError(resp) || diagnostic != "" || !strings.Contains(text, want) {
-							t.Fatalf("%s/%s/%s (%s): text=%q diagnostic=%q", shape, mode, action.name, targetRoot, text, diagnostic)
+							t.Fatalf("%s/%s/%s (%s): text=%q diagnostic=%q", shape, mode, action.name, target.root, text, diagnostic)
 						}
 						if (action.tool == "fs.grep" || action.tool == "fs.glob") && strings.Contains(text, "ignored.txt") {
-							t.Fatalf("%s/%s/%s lost .gitignore: %q", shape, mode, action.name, text)
+							t.Fatalf("%s/%s/%s (%s) lost .gitignore: %q", shape, mode, action.name, target.root, text)
 						}
 					}
 				}
 			}
 
 			// ws/fs.pipe enforces child reach unconditionally regardless of fs_read_confinement mode.
+			f.setMode(t, f.key, "off")
 			for _, script := range []string{"true", "cat sample.txt | grep needle"} {
 				resp := fsPipeAdapterCall(f.s, map[string]any{"script": script}, nil)
 				_, diagnostic := fsReadConfinementBlocks(t, resp)
@@ -166,6 +172,17 @@ func TestFSReadShortPathWindowsConfinementAndPipe(t *testing.T) {
 				if script != "true" && !strings.Contains(value.Stdout, "shortpath needle") {
 					t.Fatalf("%s pipe %q stdout=%q", shape, script, value.Stdout)
 				}
+			}
+			for _, extFile := range []string{
+				filepath.Join(extLong, "secret.txt"),
+				filepath.Join(extShort, "secret.txt"),
+			} {
+				resp := fsPipeAdapterCall(f.s, map[string]any{"script": fmt.Sprintf("cat %q", filepath.ToSlash(extFile))}, nil)
+				value := fsPipeAdapterValue(t, resp)
+				if value.ExitCode == 0 || value.Stdout != "" {
+					t.Fatalf("%s pipe external read admitted %q: %+v", shape, extFile, value)
+				}
+				assertFSReadConfinementIssue(t, resp, "enforce", shortWork, extFile, "outside_reach")
 			}
 
 			// Explicit external reads (both long and 8.3 spellings) must fail closed.
@@ -212,9 +229,9 @@ func TestFSReadShortPathWindowsLinkedWorktreeMetadata(t *testing.T) {
 
 	linkedShort := windowsEnsureShortSpelling(t, longBase, shortBase, linkedLong)
 	adminShort := windowsEnsureShortSpelling(t, longBase, shortBase, adminLong)
+	commonShort := windowsEnsureShortSpelling(t, longBase, shortBase, commonLong)
 	linkedGitShort := filepath.Join(linkedShort, ".git")
 
-	windowsRewriteHiddenFile(t, filepath.Join(linkedLong, ".git"), "gitdir: "+filepath.ToSlash(adminShort)+"\n")
 	mustWrite(t, adminLong, "gitdir", filepath.ToSlash(linkedGitShort)+"\n")
 	mustWrite(t, commonLong, "info/exclude", "excluded.txt\n")
 	mustWrite(t, linkedLong, ".gitignore", "ignored.txt\n")
@@ -222,33 +239,47 @@ func TestFSReadShortPathWindowsLinkedWorktreeMetadata(t *testing.T) {
 		mustWrite(t, linkedLong, name, "needle\n")
 	}
 
-	for _, tc := range []struct {
-		name string
-		root string
+	for _, layout := range []struct {
+		name      string
+		gitdir    string
+		commondir string
 	}{
-		{"short-root", linkedShort},
-		{"long-root", linkedLong},
+		{"short-gitdir-relative-commondir", adminShort, "../.."},
+		{"short-gitdir-short-commondir", adminShort, filepath.ToSlash(commonShort)},
+		{"long-gitdir-short-commondir", adminLong, filepath.ToSlash(commonShort)},
 	} {
-		for _, mode := range []string{"warn", "enforce"} {
-			t.Run(fmt.Sprintf("%s/%s", tc.name, mode), func(t *testing.T) {
-				for _, tool := range []string{"glob", "grep"} {
-					p, d := fsReadUnitProtection(mode, tc.root, tc.root, ".")
-					var out string
-					var err error
-					if tool == "glob" {
-						out, err = fsGlob(fsLimits{}, p.guard, tc.root, "*.txt", true, 0, 200, false)
-					} else {
-						out, err = fsGrepWithOptions(tc.root, tc.root, "needle", "*.txt", fsGrepOptions{
-							guard: p.guard, mode: "files", respectIgnore: true,
-						})
-					}
-					if err != nil || !strings.Contains(out, "visible.txt") ||
-						strings.Contains(out, "excluded.txt") || strings.Contains(out, "ignored.txt") || d.active {
-						t.Fatalf("%s/%s/%s = %q, %v; diagnostics=%s", tc.name, mode, tool, out, err, d.text(fsResultBudget))
-					}
+		t.Run(layout.name, func(t *testing.T) {
+			rewriteExistingFile(t, filepath.Join(linkedLong, ".git"), "gitdir: "+filepath.ToSlash(layout.gitdir)+"\n")
+			mustWrite(t, adminLong, "commondir", layout.commondir+"\n")
+			for _, tc := range []struct {
+				name string
+				root string
+			}{
+				{"short-root", linkedShort},
+				{"long-root", linkedLong},
+			} {
+				for _, mode := range []string{"warn", "enforce"} {
+					t.Run(fmt.Sprintf("%s/%s", tc.name, mode), func(t *testing.T) {
+						for _, tool := range []string{"glob", "grep"} {
+							p, d := fsReadUnitProtection(mode, tc.root, tc.root, ".")
+							var out string
+							var err error
+							if tool == "glob" {
+								out, err = fsGlob(fsLimits{}, p.guard, tc.root, "*.txt", true, 0, 200, false)
+							} else {
+								out, err = fsGrepWithOptions(tc.root, tc.root, "needle", "*.txt", fsGrepOptions{
+									guard: p.guard, mode: "files", respectIgnore: true,
+								})
+							}
+							if err != nil || !strings.Contains(out, "visible.txt") ||
+								strings.Contains(out, "excluded.txt") || strings.Contains(out, "ignored.txt") || d.active {
+								t.Fatalf("%s/%s/%s = %q, %v; diagnostics=%s", tc.name, mode, tool, out, err, d.text(fsResultBudget))
+							}
+						}
+					})
 				}
-			})
-		}
+			}
+		})
 	}
 
 	// Explicit reads of linked git metadata must still fail closed.
@@ -340,7 +371,7 @@ func TestFSReadShortPathWindowsReparseFailClosed(t *testing.T) {
 	}
 	linkedShort := windowsEnsureShortSpelling(t, longBase, shortBase, linkedLong)
 	adminShort := windowsEnsureShortSpelling(t, longBase, shortBase, adminLong)
-	windowsRewriteHiddenFile(t, filepath.Join(linkedLong, ".git"), "gitdir: "+filepath.ToSlash(adminShort)+"\n")
+	rewriteExistingFile(t, filepath.Join(linkedLong, ".git"), "gitdir: "+filepath.ToSlash(adminShort)+"\n")
 
 	for _, mode := range []string{"warn", "enforce"} {
 		pr, diag := fsReadUnitProtection(mode, linkedShort, linkedShort, ".")
