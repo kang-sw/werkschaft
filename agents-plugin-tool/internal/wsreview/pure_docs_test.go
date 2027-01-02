@@ -132,3 +132,92 @@ func (r pureDocsDiffFailureRunner) RunGit(ctx context.Context, root string, args
 	}
 	return r.inner.RunGit(ctx, root, args...)
 }
+
+func TestPureDocsBetweenRealGit(t *testing.T) {
+	ctx := context.Background()
+	runner := wsgit.ExecRunner{}
+
+	t.Run("identical-sha", func(t *testing.T) {
+		root := pureDocsBranchRepo(t, "impl/develop/between-same")
+		head := checkpointTestCommitFiles(t, root, "code", map[string][]byte{"app/main.go": []byte("package app\n")})
+		pure, err := PureDocsBetween(ctx, runner, root, head, head)
+		if err != nil || !pure {
+			t.Fatalf("PureDocsBetween identical = %v, %v; want true, nil", pure, err)
+		}
+	})
+
+	t.Run("docs-only-between", func(t *testing.T) {
+		root := pureDocsBranchRepo(t, "impl/develop/between-docs")
+		from := checkpointTestCommitFiles(t, root, "code", map[string][]byte{"app/main.go": []byte("package app\n")})
+		to := checkpointTestCommitFiles(t, root, "result", map[string][]byte{"ai-docs/tickets/todo/270102-feat-x.md": []byte("result\n")})
+		pure, err := PureDocsBetween(ctx, runner, root, from, to)
+		if err != nil || !pure {
+			t.Fatalf("PureDocsBetween docs-only = %v, %v; want true, nil", pure, err)
+		}
+	})
+
+	t.Run("code-between", func(t *testing.T) {
+		root := pureDocsBranchRepo(t, "impl/develop/between-code")
+		from := checkpointTestCommitFiles(t, root, "base", map[string][]byte{"app/main.go": []byte("package app\n")})
+		to := checkpointTestCommitFiles(t, root, "more code", map[string][]byte{"app/util.go": []byte("package app\n")})
+		pure, err := PureDocsBetween(ctx, runner, root, from, to)
+		if err != nil || pure {
+			t.Fatalf("PureDocsBetween code = %v, %v; want false, nil", pure, err)
+		}
+	})
+
+	t.Run("doc-to-code-rename", func(t *testing.T) {
+		root := pureDocsBranchRepo(t, "impl/develop/between-rename")
+		from := checkpointTestCommitFiles(t, root, "seed doc", map[string][]byte{"ai-docs/guide.md": []byte("body\n")})
+		if err := os.MkdirAll(filepath.Join(root, "app"), 0o755); err != nil {
+			t.Fatalf("mkdir app: %v", err)
+		}
+		reviewTestRunGit(t, root, "mv", "ai-docs/guide.md", "app/guide.go")
+		reviewTestRunGit(t, root, "commit", "-m", "rename doc to code")
+		to := strings.TrimSpace(string(reviewTestRunGitOutput(t, root, "rev-parse", "HEAD")))
+		pure, err := PureDocsBetween(ctx, runner, root, from, to)
+		if err != nil || pure {
+			t.Fatalf("PureDocsBetween doc-to-code rename = %v, %v; want false, nil", pure, err)
+		}
+	})
+
+	t.Run("configured-exclude", func(t *testing.T) {
+		root := pureDocsBranchRepo(t, "impl/develop/between-exclude")
+		mustWriteReviewLocalConfig(t, root, "## Checkpoint Nudge\nexclude: generated/**\n")
+		from := checkpointTestCommitFiles(t, root, "base", map[string][]byte{"app/main.go": []byte("package app\n")})
+		to := checkpointTestCommitFiles(t, root, "gen", map[string][]byte{"generated/out.go": []byte("package generated\n")})
+		pure, err := PureDocsBetween(ctx, runner, root, from, to)
+		if err != nil || !pure {
+			t.Fatalf("PureDocsBetween excluded = %v, %v; want true, nil", pure, err)
+		}
+	})
+
+	t.Run("invalid-or-blank-sha", func(t *testing.T) {
+		root := pureDocsBranchRepo(t, "impl/develop/between-invalid")
+		head := checkpointTestCommitFiles(t, root, "seed", map[string][]byte{"ai-docs/notes.md": []byte("doc\n")})
+		for _, tc := range []struct {
+			name, from, to string
+		}{
+			{"blank-from", " ", head},
+			{"blank-to", head, ""},
+			{"unresolved-from", "missing-from", head},
+			{"unresolved-to", head, "missing-to"},
+		} {
+			pure, err := PureDocsBetween(ctx, runner, root, tc.from, tc.to)
+			if err == nil || pure {
+				t.Fatalf("PureDocsBetween %s = %v, %v; want false, error", tc.name, pure, err)
+			}
+		}
+	})
+
+	t.Run("diff-failure", func(t *testing.T) {
+		root := pureDocsBranchRepo(t, "impl/develop/between-diff-failure")
+		from := checkpointTestCommitFiles(t, root, "a", map[string][]byte{"ai-docs/a.md": []byte("a\n")})
+		to := checkpointTestCommitFiles(t, root, "b", map[string][]byte{"ai-docs/b.md": []byte("b\n")})
+		sentinel := errors.New("injected diff failure")
+		pure, err := PureDocsBetween(ctx, pureDocsDiffFailureRunner{inner: runner, err: sentinel}, root, from, to)
+		if !errors.Is(err, sentinel) || pure || !strings.Contains(err.Error(), "pure-docs: diff") {
+			t.Fatalf("PureDocsBetween diff failure = %v, %v; want conservative wrapped diff error", pure, err)
+		}
+	})
+}

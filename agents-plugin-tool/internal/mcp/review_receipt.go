@@ -38,6 +38,8 @@ type reviewReceiptJSON struct {
 	Authority        string `json:"authority"`
 	Verdict          string `json:"verdict"`
 	FindingsPath     string `json:"findings_path,omitempty"`
+	MatchedRules     string `json:"matched_rules,omitempty"`
+	Rationale        string `json:"rationale,omitempty"`
 	Worktree         string `json:"worktree"`
 	CreatedAt        string `json:"created_at"`
 }
@@ -81,14 +83,38 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
 	}
 	switch verdict {
-	case "clean", "non-clean", "blocked":
+	case "clean", "non-clean", "blocked", "routed_skip":
 	default:
-		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: invalid verdict %q (want clean, non-clean, or blocked)", verdict))
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: invalid verdict %q (want clean, non-clean, blocked, or routed_skip)", verdict))
+	}
+
+	matchedRules := ""
+	if raw, present, err := optionalReviewString(args, "matched_rules"); err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
+	} else if present {
+		matchedRules = raw
+	}
+	rationale := ""
+	if raw, present, err := optionalReviewString(args, "rationale"); err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
+	} else if present {
+		rationale = raw
+	}
+	if verdict == "routed_skip" {
+		if matchedRules == "" {
+			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires nonblank matched_rules"))
+		}
+		if rationale == "" {
+			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires nonblank rationale"))
+		}
 	}
 
 	caller, err := s.resolveReviewReceiptCaller(key)
 	if err != nil {
 		return toolTextResponse(id, "", err)
+	}
+	if verdict == "routed_skip" && caller.Playbook != "review-router" {
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires an authenticated read-only review-router session (got playbook %q)", caller.Playbook))
 	}
 	root := strings.TrimSpace(caller.Root)
 	if root == "" {
@@ -155,6 +181,8 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 		Verdict:          verdict,
 		FindingsPath:     findingsPath,
 		CreatedAt:        createdAt,
+		MatchedRules:     matchedRules,
+		Rationale:        rationale,
 	}
 	store, storeDir, err := s.reviewEvidenceStore(ctx, root)
 	if err != nil {
@@ -178,6 +206,8 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 			Authority:        row.Authority,
 			Verdict:          verdict,
 			FindingsPath:     findingsPath,
+			MatchedRules:     matchedRules,
+			Rationale:        rationale,
 			Worktree:         caller.Worktree,
 			CreatedAt:        createdAt,
 		}, nil)
@@ -200,6 +230,12 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 	}
 	if findingsPath != "" {
 		fmt.Fprintf(&b, " findings %s", findingsPath)
+	}
+	if matchedRules != "" {
+		fmt.Fprintf(&b, " matched_rules %q", matchedRules)
+	}
+	if rationale != "" {
+		fmt.Fprintf(&b, " rationale %q", rationale)
 	}
 	fmt.Fprintf(&b, " at %s\n", createdAt)
 	return toolTextResponse(id, b.String(), nil)

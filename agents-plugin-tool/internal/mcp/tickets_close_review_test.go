@@ -963,3 +963,186 @@ func TestTicketsCloseReviewGateReceiptRecencySelection(t *testing.T) {
 		}
 	})
 }
+
+func TestTicketsCloseReviewGateRoutedSkip(t *testing.T) {
+	const (
+		matchedRules = "review.rules.default_posture: 1-file mechanical edit"
+		rationale    = "localized helper edit with focused test"
+	)
+
+	t.Run("exact-head-accepted", func(t *testing.T) {
+		repo := newCloseReviewRepo(t, closeReviewStem, map[string]string{"app/main.go": "package app\n"})
+		cache, config := closeReviewEnv(t)
+		closer := closeReviewKey(t, repo.root, cache, config, roleLead, "")
+		impl := closeReviewKey(t, repo.root, cache, config, roleDelegate, "")
+		router, routerKey, routerRec := newReviewReceiptChildServer(t, repo.root, cache, config, roleDelegate, "", true, "review-router", "small")
+		reader := newTestRecordReader(closeReviewRec(closer, repo.root), closeReviewRec(impl, repo.root), routerRec)
+		s := newCloseReviewServer(t, repo.root, cache, config, reader)
+		closeReviewRecordProvenance(t, s, repo, wsmailbox.ReplyID(impl))
+		closeReviewIssueReceipt(t, router, routerKey, map[string]any{
+			"ticket_stem": repo.stem, "verdict": "routed_skip", "base": repo.base,
+			"matched_rules": matchedRules, "rationale": rationale,
+		})
+		resp := closeReviewCall(t, s, closer, map[string]any{"stem": repo.stem, "status": "done"})
+		if responseIsError(resp) {
+			t.Fatalf("exact-head routed_skip close failed: %s", doResponseText(resp))
+		}
+		if text := doResponseText(resp); !strings.Contains(text, "verdict routed_skip") {
+			t.Fatalf("close response missing verdict routed_skip:\n%s", text)
+		}
+		requireCloseReviewTicketMoved(t, repo, ".done")
+	})
+
+	t.Run("ancestor-with-docs-only-result-commit-accepted", func(t *testing.T) {
+		repo := newCloseReviewRepo(t, closeReviewStem, map[string]string{"app/main.go": "package app\n"})
+		reviewedHead := repo.head
+		mustWrite(t, repo.root, "ai-docs/tickets/todo/"+repo.stem+".md", "---\ntitle: Close review gate\n---\n# Close review gate\n\n### Result\nDone.\n")
+		runGit(t, repo.root, "add", "ai-docs/tickets/todo/"+repo.stem+".md")
+		runGit(t, repo.root, "commit", "-m", "docs: add result")
+		repo.head = strings.TrimSpace(string(runGitOutput(t, repo.root, "rev-parse", "HEAD")))
+
+		cache, config := closeReviewEnv(t)
+		closer := closeReviewKey(t, repo.root, cache, config, roleLead, "")
+		impl := closeReviewKey(t, repo.root, cache, config, roleDelegate, "")
+		router, routerKey, routerRec := newReviewReceiptChildServer(t, repo.root, cache, config, roleDelegate, "", true, "review-router", "small")
+		reader := newTestRecordReader(closeReviewRec(closer, repo.root), closeReviewRec(impl, repo.root), routerRec)
+		s := newCloseReviewServer(t, repo.root, cache, config, reader)
+		closeReviewRecordProvenance(t, s, repo, wsmailbox.ReplyID(impl))
+		closeReviewIssueReceipt(t, router, routerKey, map[string]any{
+			"ticket_stem": repo.stem, "verdict": "routed_skip", "base": repo.base, "head": reviewedHead,
+			"matched_rules": matchedRules, "rationale": rationale,
+		})
+		resp := closeReviewCall(t, s, closer, map[string]any{"stem": repo.stem, "status": "done"})
+		if responseIsError(resp) {
+			t.Fatalf("docs-only post-routed_skip close failed: %s", doResponseText(resp))
+		}
+		text := doResponseText(resp)
+		for _, want := range []string{"reviewed_head " + reviewedHead, "verdict routed_skip"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("close response missing %q:\n%s", want, text)
+			}
+		}
+		requireCloseReviewTicketMoved(t, repo, ".done")
+	})
+
+	t.Run("ancestor-with-code-commit-rejected", func(t *testing.T) {
+		repo := newCloseReviewRepo(t, closeReviewStem, map[string]string{"app/main.go": "package app\n"})
+		reviewedHead := repo.head
+		mustWrite(t, repo.root, "app/after.go", "package app\n")
+		runGit(t, repo.root, "add", "app/after.go")
+		runGit(t, repo.root, "commit", "-m", "code after routed_skip")
+		repo.head = strings.TrimSpace(string(runGitOutput(t, repo.root, "rev-parse", "HEAD")))
+
+		cache, config := closeReviewEnv(t)
+		closer := closeReviewKey(t, repo.root, cache, config, roleLead, "")
+		impl := closeReviewKey(t, repo.root, cache, config, roleDelegate, "")
+		router, routerKey, routerRec := newReviewReceiptChildServer(t, repo.root, cache, config, roleDelegate, "", true, "review-router", "small")
+		reader := newTestRecordReader(closeReviewRec(closer, repo.root), closeReviewRec(impl, repo.root), routerRec)
+		s := newCloseReviewServer(t, repo.root, cache, config, reader)
+		closeReviewRecordProvenance(t, s, repo, wsmailbox.ReplyID(impl))
+		closeReviewIssueReceipt(t, router, routerKey, map[string]any{
+			"ticket_stem": repo.stem, "verdict": "routed_skip", "base": repo.base, "head": reviewedHead,
+			"matched_rules": matchedRules, "rationale": rationale,
+		})
+		resp := closeReviewCall(t, s, closer, map[string]any{"stem": repo.stem, "status": "done"})
+		requireCloseReviewRefused(t, resp, "code changes landed after routed_skip")
+		requireCloseReviewTicketInPlace(t, repo)
+	})
+
+	t.Run("self-review-implementer-missing-prov-and-forged-row-rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			setup   func(t *testing.T, s *Server, repo closeReviewRepo, closer, impl, router string)
+			wantErr string
+		}{
+			{
+				name: "self-closing",
+				setup: func(t *testing.T, s *Server, repo closeReviewRepo, closer, impl, _ string) {
+					closeReviewRecordProvenance(t, s, repo, wsmailbox.ReplyID(impl))
+					if err := closeReviewStore(t, s, repo.root).UpsertReviewReceipt(context.Background(), wsdostate.ReviewReceipt{
+						TicketStem: repo.stem, Branch: repo.branch, ReviewedHead: repo.head,
+						ReviewerReplyID: wsmailbox.ReplyID(closer), ReviewerPlaybook: "review-router",
+						Authority: "read-only", Verdict: "routed_skip",
+						MatchedRules: matchedRules, Rationale: rationale, CreatedAt: "2027-01-02T05:00:00Z",
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantErr: "closing caller",
+			},
+			{
+				name: "self-implementer",
+				setup: func(t *testing.T, s *Server, repo closeReviewRepo, _, impl, _ string) {
+					closeReviewRecordProvenance(t, s, repo, wsmailbox.ReplyID(impl))
+					if err := closeReviewStore(t, s, repo.root).UpsertReviewReceipt(context.Background(), wsdostate.ReviewReceipt{
+						TicketStem: repo.stem, Branch: repo.branch, ReviewedHead: repo.head,
+						ReviewerReplyID: wsmailbox.ReplyID(impl), ReviewerPlaybook: "review-router",
+						Authority: "read-only", Verdict: "routed_skip",
+						MatchedRules: matchedRules, Rationale: rationale, CreatedAt: "2027-01-02T05:00:00Z",
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantErr: "HEAD commit_provenance implementer",
+			},
+			{
+				name: "missing-provenance",
+				setup: func(t *testing.T, s *Server, repo closeReviewRepo, _, _, router string) {
+					if err := closeReviewStore(t, s, repo.root).UpsertReviewReceipt(context.Background(), wsdostate.ReviewReceipt{
+						TicketStem: repo.stem, Branch: repo.branch, ReviewedHead: repo.head,
+						ReviewerReplyID: wsmailbox.ReplyID(router), ReviewerPlaybook: "review-router",
+						Authority: "read-only", Verdict: "routed_skip",
+						MatchedRules: matchedRules, Rationale: rationale, CreatedAt: "2027-01-02T05:00:00Z",
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantErr: "has verdict routed_skip, but HEAD commit_provenance is required",
+			},
+			{
+				name: "forged-non-router-playbook",
+				setup: func(t *testing.T, s *Server, repo closeReviewRepo, _, impl, router string) {
+					closeReviewRecordProvenance(t, s, repo, wsmailbox.ReplyID(impl))
+					if err := closeReviewStore(t, s, repo.root).UpsertReviewReceipt(context.Background(), wsdostate.ReviewReceipt{
+						TicketStem: repo.stem, Branch: repo.branch, ReviewedHead: repo.head,
+						ReviewerReplyID: wsmailbox.ReplyID(router), ReviewerPlaybook: "explore",
+						Authority: "read-only", Verdict: "routed_skip",
+						MatchedRules: matchedRules, Rationale: rationale, CreatedAt: "2027-01-02T05:00:00Z",
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantErr: "routed_skip receipt(s) are invalid",
+			},
+			{
+				name: "forged-blank-rationale",
+				setup: func(t *testing.T, s *Server, repo closeReviewRepo, _, impl, router string) {
+					closeReviewRecordProvenance(t, s, repo, wsmailbox.ReplyID(impl))
+					if err := closeReviewStore(t, s, repo.root).UpsertReviewReceipt(context.Background(), wsdostate.ReviewReceipt{
+						TicketStem: repo.stem, Branch: repo.branch, ReviewedHead: repo.head,
+						ReviewerReplyID: wsmailbox.ReplyID(router), ReviewerPlaybook: "review-router",
+						Authority: "read-only", Verdict: "routed_skip",
+						MatchedRules: matchedRules, Rationale: "   ", CreatedAt: "2027-01-02T05:00:00Z",
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantErr: "routed_skip receipt(s) are invalid",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				repo := newCloseReviewRepo(t, closeReviewStem, map[string]string{"app/main.go": "package app\n"})
+				cache, config := closeReviewEnv(t)
+				closer := closeReviewKey(t, repo.root, cache, config, roleLead, "")
+				impl := closeReviewKey(t, repo.root, cache, config, roleDelegate, "")
+				router := closeReviewKey(t, repo.root, cache, config, roleDelegate, "")
+				reader := newTestRecordReader(closeReviewRec(closer, repo.root), closeReviewRec(impl, repo.root), closeReviewRec(router, repo.root))
+				s := newCloseReviewServer(t, repo.root, cache, config, reader)
+				tc.setup(t, s, repo, closer, impl, router)
+				resp := closeReviewCall(t, s, closer, map[string]any{"stem": repo.stem, "status": "done"})
+				requireCloseReviewRefused(t, resp, tc.wantErr)
+				requireCloseReviewTicketInPlace(t, repo)
+			})
+		}
+	})
+}

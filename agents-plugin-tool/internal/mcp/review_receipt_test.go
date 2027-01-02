@@ -828,3 +828,104 @@ func boundedReviewReceiptCall(t *testing.T, release func(), fn func() response) 
 	wstestutil.WaitSignal(t, "bounded review receipt handler", done)
 	return result
 }
+
+func TestReviewReceiptRoutedSkipValidationAndCallerRestriction(t *testing.T) {
+	repo := newReviewReceiptRepo(t, reviewReceiptTestBranch)
+	cache, config := t.TempDir(), t.TempDir()
+	router, routerKey, _ := newReviewReceiptChildServer(t, repo.root, cache, config, roleDelegate, "", true, "review-router", "small")
+	explore, exploreKey, _ := newReviewReceiptChildServer(t, repo.root, cache, config, roleDelegate, "", true, "explore", "small")
+	unmarked, unmarkedKey, _ := newReviewReceiptChildServer(t, repo.root, cache, config, roleDelegate, "", true, "", "small")
+	writable, writableKey, _ := newReviewReceiptChildServer(t, repo.root, cache, config, roleDelegate, "", false, "review-router", "small")
+
+	matchedRules := "review.rules.default_posture: 1-file mechanical edit"
+	rationale := "small helper edit covered by focused test"
+	createdAt := reviewReceiptTestTime.Format(time.RFC3339)
+	replyID := wsmailbox.ReplyID(routerKey)
+	worktree := reviewReceiptWorktree(t, router, repo.root)
+
+	// Missing or blank matched_rules / rationale fail closed before store creation.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"missing-matched-rules", map[string]any{"ticket_stem": reviewReceiptTestStem, "verdict": "routed_skip", "rationale": rationale}, "matched_rules"},
+		{"blank-matched-rules", map[string]any{"ticket_stem": reviewReceiptTestStem, "verdict": "routed_skip", "matched_rules": " \t ", "rationale": rationale}, "matched_rules"},
+		{"missing-rationale", map[string]any{"ticket_stem": reviewReceiptTestStem, "verdict": "routed_skip", "matched_rules": matchedRules}, "rationale"},
+		{"blank-rationale", map[string]any{"ticket_stem": reviewReceiptTestStem, "verdict": "routed_skip", "matched_rules": matchedRules, "rationale": "\n  "}, "rationale"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireReviewReceiptRefused(t, reviewReceiptCall(t, router, routerKey, tc.args), tc.want)
+			if reviewReceiptStoreFileExists(t, router, repo.root) {
+				t.Fatalf("%s refusal created the store", tc.name)
+			}
+		})
+	}
+
+	validArgs := func(extra map[string]any) map[string]any {
+		args := map[string]any{
+			"ticket_stem":   reviewReceiptTestStem,
+			"verdict":       "routed_skip",
+			"base":          repo.base,
+			"matched_rules": matchedRules,
+			"rationale":     rationale,
+		}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return args
+	}
+
+	// Non-router read-only callers and writable callers are refused.
+	for _, tc := range []struct {
+		name string
+		s    *Server
+		key  string
+		want string
+	}{
+		{"readonly-explore", explore, exploreKey, "review-router"},
+		{"readonly-empty-playbook", unmarked, unmarkedKey, "review-router"},
+		{"writable-review-router", writable, writableKey, "read-only authority"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireReviewReceiptRefused(t, reviewReceiptCall(t, tc.s, tc.key, validArgs(nil)), tc.want)
+			if reviewReceiptStoreFileExists(t, tc.s, repo.root) {
+				t.Fatalf("%s refusal created the store", tc.name)
+			}
+		})
+	}
+
+	// Authenticated read-only review-router succeeds in text and JSON and persists metadata.
+	compact := reviewReceiptCall(t, router, routerKey, validArgs(nil))
+	if responseIsError(compact) {
+		t.Fatalf("compact routed_skip failed: %s", doResponseText(compact))
+	}
+	text := doResponseText(compact)
+	for _, want := range []string{"verdict routed_skip", fmt.Sprintf("matched_rules %q", matchedRules), fmt.Sprintf("rationale %q", rationale)} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("compact routed_skip response %q missing %q", text, want)
+		}
+	}
+
+	gotJSON := reviewReceiptParseJSON(t, reviewReceiptCall(t, router, routerKey, validArgs(map[string]any{"format": "json"})))
+	wantJSON := reviewReceiptJSON{
+		TicketStem: reviewReceiptTestStem, Branch: repo.branch, ReviewedHead: repo.head,
+		ReviewedBase: repo.base, ReviewerReplyID: replyID, ReviewerPlaybook: "review-router",
+		ReviewerTier: "small", Authority: string(wsfs.AuthorityReadOnly),
+		Verdict: "routed_skip", MatchedRules: matchedRules, Rationale: rationale,
+		Worktree: worktree, CreatedAt: createdAt,
+	}
+	if !reflect.DeepEqual(gotJSON, wantJSON) {
+		t.Fatalf("routed_skip JSON = %+v, want %+v", gotJSON, wantJSON)
+	}
+	wantRow := wsdostate.ReviewReceipt{
+		TicketStem: reviewReceiptTestStem, Branch: repo.branch, ReviewedHead: repo.head,
+		ReviewerReplyID: replyID, ReviewerPlaybook: "review-router", ReviewerTier: "small",
+		Authority: string(wsfs.AuthorityReadOnly), ReviewedBase: repo.base,
+		Verdict: "routed_skip", CreatedAt: createdAt,
+		MatchedRules: matchedRules, Rationale: rationale,
+	}
+	if rows := reviewReceiptRows(t, router, repo.root, reviewReceiptTestStem, repo.branch); !reflect.DeepEqual(rows, []wsdostate.ReviewReceipt{wantRow}) {
+		t.Fatalf("routed_skip rows = %+v, want [%+v]", rows, wantRow)
+	}
+}

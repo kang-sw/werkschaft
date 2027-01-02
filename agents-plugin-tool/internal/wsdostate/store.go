@@ -368,6 +368,9 @@ func (s *Store) migrateWithRetry(ctx context.Context, retry retryPolicy) error {
 				return err
 			}
 		}
+		if err := ensureReviewReceiptColumns(ctx, conn); err != nil {
+			return err
+		}
 		return nil
 	}, retry)
 }
