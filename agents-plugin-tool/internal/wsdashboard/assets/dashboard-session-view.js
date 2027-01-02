@@ -81,27 +81,75 @@
       // anchor. This fallback cannot preserve a reading panel as layout grows.
       var ref = el.firstElementChild;
       if (!ref || !w || !w.place) return;
-      var edge = el === doc.scrollingElement ? 0 : el.getBoundingClientRect().top + el.clientTop;
-      w.place(ref, { offset: ref.getBoundingClientRect().top - edge + el.scrollTop - top });
+      var readOffset = function () {
+        var edge = el === doc.scrollingElement ? 0 : el.getBoundingClientRect().top + el.clientTop;
+        return ref.getBoundingClientRect().top - edge + el.scrollTop - top;
+      };
+      if (typeof wsReadPhase === "function" && typeof wsWritePhase === "function") {
+        wsReadPhase(function () {
+          if (el.isConnected === false || ref.isConnected === false) return;
+          var offset = readOffset();
+          wsWritePhase(function () {
+            if (el.isConnected === false || ref.isConnected === false) return;
+            var cur = window.wbHistory;
+            if (cur && cur.place) cur.place(ref, { offset: offset });
+          });
+        });
+      } else w.place(ref, { offset: readOffset() });
     } else el.scrollTop = top;
   }
   function sessionBoardReloadPending() { return false; }
   function restoreSessionBoard(records) {
     var w = window.wbHistory;
     if (!w || !w.place || !Array.isArray(records)) return;
+    // Resolve candidate topics and live panels before entering wsReadPhase so
+    // the contract checker does not propagate a read-phase context into
+    // boardLivePanels' optional admit callback.
+    var boxes = boardBoxes();
+    var topics = boxes.flatMap(function (box) { return q("section.topic[data-topic]", box); });
+    var candidates = [];
     records.forEach(function (r) {
       if (!r || !Number.isFinite(r.offset)) return;
       var s = r.scroller === "document" ? doc.scrollingElement : $(r.scroller);
-      if (!visible(s)) return;
-      var topic = boardBoxes().flatMap(function (box) { return q("section.topic[data-topic]", box); }).find(function (n) { return topicKey(n) === r.topic; });
+      if (!s) return;
+      var topic = topics.find(function (n) { return topicKey(n) === r.topic; });
       var n = topic && boardLivePanels(topic).find(function (p) { return boardPanelKey(p) === r.key; });
-      if ((!n || !n.getBoundingClientRect().height) && /^(p|e)[1-9][0-9]*$/.test(r.key || "") && w.loadTarget) {
-        (topic ? [topic] : boardBoxes()).some(function (box) { n = w.loadTarget(box, r.key, window.WsCards && window.WsCards.unfoldTopic); return !!n; });
-      }
-      n = n || topic;
-      if (n) w.place(n, { readingOffset: r.offset });
-      else placeSessionScroll(s, r.top);
+      var isKey = /^(p|e)[1-9][0-9]*$/.test(r.key || "");
+      candidates.push({ r: r, s: s, topic: topic, n: n, isKey: isKey });
     });
+    if (!candidates.length) return;
+    function readBatch() {
+      var plan = [];
+      candidates.forEach(function (c) {
+        if (c.s.isConnected === false || !visible(c.s)) return;
+        var n = c.n && c.n.isConnected !== false ? c.n : null;
+        var needsLoad = c.isKey && !!w.loadTarget && (!n || !n.getBoundingClientRect().height);
+        plan.push({ r: c.r, s: c.s, topic: c.topic, n: n, needsLoad: needsLoad });
+      });
+      return plan;
+    }
+    function applyBatch(plan) {
+      plan.forEach(function (item) {
+        var cur = window.wbHistory;
+        if (!cur || !cur.place || (item.s && item.s.isConnected === false)) return;
+        var n = item.n;
+        if (item.needsLoad && cur.loadTarget) {
+          (item.topic ? [item.topic] : boardBoxes()).some(function (box) {
+            n = cur.loadTarget(box, item.r.key, window.WsCards && window.WsCards.unfoldTopic);
+            return !!n;
+          });
+        }
+        n = n || item.topic;
+        if (n) cur.place(n, { readingOffset: item.r.offset });
+        else placeSessionScroll(item.s, item.r.top);
+      });
+    }
+    if (typeof wsReadPhase === "function" && typeof wsWritePhase === "function") {
+      wsReadPhase(function () {
+        var plan = readBatch();
+        if (plan.length) wsWritePhase(function () { applyBatch(plan); });
+      });
+    } else applyBatch(readBatch());
   }
   function restoreSessionConversation(saved) {
     if (!convo) return;

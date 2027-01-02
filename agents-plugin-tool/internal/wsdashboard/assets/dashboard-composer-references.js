@@ -220,25 +220,30 @@
     var navigate = revealOnly && window.wbHistory && window.wbHistory.navigate;
     if (!navigate && window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
     if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
-    if (navigate) window.wbHistory.navigate(topic, { alignBottom: true, behavior: "instant", keep: !!gate });
-    else {
-      var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
-      if (card) anchor.select(card, { smooth: false, keep: !!gate, alignBottom: revealOnly });
-      else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+    if (revealOnly) topic.setAttribute("tabindex", "-1");
+    function finish() {
+      if (topic.isConnected === false) return;
+      if (navigate) window.wbHistory.navigate(topic, { alignBottom: true, behavior: "instant", keep: !!gate });
+      else {
+        var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
+        if (card) anchor.select(card, { smooth: false, keep: !!gate, alignBottom: revealOnly });
+        else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
+      if (revealOnly) {
+        topic.focus({ preventScroll: true });
+        return;
+      }
+      var popup = window.BoardPopupComposer && ensureBoardPopup();
+      if (popup && popup.isOpen() && popup.currentTarget()?.key === meta.key) {
+        popup.getEditorElement().focus({ preventScroll: true });
+        return;
+      }
+      var pen = meta.kind === "panel" ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === meta.key; }) : topic.querySelector(".tnote-toggle");
+      if (pen) pen.click();
+      else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
     }
-    if (revealOnly) {
-      topic.setAttribute("tabindex", "-1");
-      topic.focus({ preventScroll: true });
-      return;
-    }
-    var popup = window.BoardPopupComposer && ensureBoardPopup();
-    if (popup && popup.isOpen() && popup.currentTarget()?.key === meta.key) {
-      popup.getEditorElement().focus({ preventScroll: true });
-      return;
-    }
-    var pen = meta.kind === "panel" ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === meta.key; }) : topic.querySelector(".tnote-toggle");
-    if (pen) pen.click();
-    else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
+    if (typeof wsWritePhase === "function" && typeof wsReadPhase === "function") wsWritePhase(finish);
+    else finish();
   }
   function parseTopicHash(h) {
     var raw = typeof h === "string" ? h : location.hash;
