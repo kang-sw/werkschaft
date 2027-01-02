@@ -48,7 +48,7 @@
     }
   }
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), bgMismatch: new Map(), recovery: new Map(), load: null, wait: null, waitAttempt: null, idle: false, idleTimer: 0, idleCb: 0, idleSeq: 0, wantDirty: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], post: [], postImm: new Set(), docked: [], settle: false, reconcile: false, flow: false, tail: null, update: null, dockQueued: false, searches: 0, chips: false, sliceEnd: 0, missRing: stubNewMissRing() });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), bgMismatch: new Map(), recovery: new Map(), load: null, wait: null, waitAttempt: null, idle: false, idleTimer: 0, idleCb: 0, idleSeq: 0, wantDirty: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], post: [], postImm: new Set(), docked: [], settle: false, reconcile: false, flow: false, tail: null, update: null, dockQueued: false, searches: 0, chips: false, sliceEnd: 0, missRing: null });
   }
   function stubCancelIdle(st) {
     if (!st) return;

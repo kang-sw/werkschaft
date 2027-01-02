@@ -220,19 +220,25 @@
     var navigate = revealOnly && window.wbHistory && window.wbHistory.navigate;
     if (!navigate && window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
     if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
-    if (revealOnly) topic.setAttribute("tabindex", "-1");
-    function finish() {
-      if (topic.isConnected === false) return;
-      if (navigate) window.wbHistory.navigate(topic, { alignBottom: true, behavior: "instant", keep: !!gate });
+    if (navigate) window.wbHistory.navigate(topic, { alignBottom: true, behavior: "instant", keep: !!gate });
+    else {
+      var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
+      if (card) anchor.select(card, { smooth: false, keep: !!gate, alignBottom: revealOnly });
       else {
-        var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
-        if (card) anchor.select(card, { smooth: false, keep: !!gate, alignBottom: revealOnly });
-        else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+        var scrollFallback = function () {
+          if (topic.isConnected !== false) topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+        };
+        if (typeof wsWritePhase === "function" && typeof wsReadPhase === "function") wsWritePhase(scrollFallback);
+        else scrollFallback();
       }
-      if (revealOnly) {
-        topic.focus({ preventScroll: true });
-        return;
-      }
+    }
+    if (revealOnly) {
+      topic.setAttribute("tabindex", "-1");
+      topic.focus({ preventScroll: true });
+      return;
+    }
+    function finishNoteOpen() {
+      if (topic.isConnected === false) return;
       var popup = window.BoardPopupComposer && ensureBoardPopup();
       if (popup && popup.isOpen() && popup.currentTarget()?.key === meta.key) {
         popup.getEditorElement().focus({ preventScroll: true });
@@ -242,8 +248,8 @@
       if (pen) pen.click();
       else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
     }
-    if (typeof wsWritePhase === "function" && typeof wsReadPhase === "function") wsWritePhase(finish);
-    else finish();
+    if (typeof wsWritePhase === "function" && typeof wsReadPhase === "function") wsWritePhase(finishNoteOpen);
+    else finishNoteOpen();
   }
   function parseTopicHash(h) {
     var raw = typeof h === "string" ? h : location.hash;
