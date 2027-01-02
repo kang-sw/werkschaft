@@ -122,6 +122,59 @@
     return /(^|\s)closed(\s|$)/.test(attrs.class || "") !== section.classList.contains("closed") ||
       ["data-order-seq", "data-order-at"].some(function (attr) { return (attrs[attr] ?? null) !== section.getAttribute(attr); });
   }
+  function boardJsonCaptureVisiblePanels(changes, reset) {
+    if (reset || !doc || doc.hidden || !changes || !changes.size) return null;
+    var ovHolding = !!(typeof window !== "undefined" && window.WsOverview && window.WsOverview.holding && window.WsOverview.holding());
+    var ovPreview = ovHolding && window.WsOverview.previewNode ? window.WsOverview.previewNode() : null;
+    var freeCanvas = typeof BoardViewport !== "undefined" && BoardViewport && typeof BoardViewport.free === "function" && BoardViewport.free();
+    var candidates = [];
+    changes.forEach(function (name) {
+      var section = boardJsonSection(name);
+      if (!section || !section.isConnected || section.hidden ||
+          section.hasAttribute("data-state-filtered") || section.hasAttribute("data-wb-offwindow") ||
+          section.hasAttribute("data-wb-virtual") || section.classList.contains("wb-collapsed")) return;
+      if (ovHolding && section !== ovPreview) return;
+      if (freeCanvas && !section.hasAttribute("data-has-panel-max") &&
+          typeof BoardViewport.isNear === "function" && !BoardViewport.isNear(section, 0)) return;
+      if (!section.querySelectorAll) return;
+      var openPanels = section.querySelectorAll("div.entry-panel[data-open]");
+      if (openPanels && openPanels.length) candidates.push({ section: section, panels: openPanels });
+    });
+    if (!candidates.length) return null;
+    function measure() {
+      var col = typeof $ === "function" ? $("bcol") : null;
+      var board = typeof region === "function" ? region("board") : null;
+      if (!col || !board || typeof boardReadingBand !== "function") return null;
+      var set = new WeakSet(), bands = new Map();
+      var main = col.closest && col.closest(".dgrid.board") ? (doc.scrollingElement || doc.documentElement) : col;
+      for (var i = 0; i < candidates.length; i++) {
+        var cand = candidates[i], section = cand.section, openPanels = cand.panels;
+        var box = board.contains(section) ? main : section.querySelector(":scope > .gal-pbody");
+        for (var j = 0; j < openPanels.length; j++) {
+          var panel = openPanels[j];
+          if (panel.hasAttribute("data-max")) { set.add(panel); continue; }
+          if (!box) continue;
+          if (!bands.has(box)) bands.set(box, boardReadingBand(box));
+          var b = bands.get(box);
+          if (!b || b.bot <= b.top || b.right <= b.left) continue;
+          var r = panel.getBoundingClientRect();
+          if (r && r.height > 0 && r.bottom > b.top && r.top < b.bot) set.add(panel);
+        }
+      }
+      return set;
+    }
+    var scheduler = typeof window !== "undefined" && window.wsLayoutScheduler;
+    if (scheduler && typeof scheduler.phase === "function") {
+      var phase = scheduler.phase();
+      if (phase === "write") return null;
+      if (!phase && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
+        var measured = false, result = null;
+        boardFlushCapture(wsReadPhase(function () { result = measure(); measured = true; }), function () { return measured; });
+        return result;
+      }
+    }
+    return measure();
+  }
   function boardJsonPrepare(hash, input, still, blocked, reconcileOrder) {
     if (!boardJsonActive || !input?.boardJson) return null;
     if (input !== boardJsonInput) {
@@ -170,11 +223,14 @@
     if (closing) layout = true;
     var view = !reset && (closing || reorder || shellChanged) ? boardPresentation() : null;
     if (reconcileOrder && view) view.reconcileOrder = true;
+    var visiblePanels = boardJsonCaptureVisiblePanels(changes, reset);
     var token = layout ? BoardScroll.beginUpdate("board") : null;
     var done = false;
     function finish() {
       if (done) return;
       done = true;
+      if (boardJsonVisiblePanels === visiblePanels) boardJsonVisiblePanels = null;
+      visiblePanels = null;
       if (token) BoardScroll.commitUpdate(token);
     }
     function apply() {
@@ -185,11 +241,12 @@
           return input !== boardJsonInput ? "coalesced" : "generation";
         }
         var fresh = !boardLatest || boardLatest.hash !== hash;
+        boardJsonVisiblePanels = visiblePanels;
         patch();
         if (token) {
           token.arrivals = fresh ? change.arrivals : 0;
         }
-      } finally { finish(); boardMotionPrune(); }
+      } finally { boardJsonVisiblePanels = null; finish(); boardMotionPrune(); }
       if (fresh && !still && !input.snapshot) boardMotionPlay(change, input);
       return true;
     }

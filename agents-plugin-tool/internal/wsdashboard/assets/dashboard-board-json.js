@@ -1,6 +1,7 @@
   // Classic integration only: the module owns projection validation and DOM patches;
   // transport, visibility and coalescing remain with the region scheduler.
   var boardJsonModule = null, boardJsonCtrl = null, boardJsonInput = null;
+  var boardJsonVisiblePanels = null;
   var boardJsonActive = false, boardJsonReady = false, boardJsonBoot = null;
   var boardJsonReconcileDirty = false, boardJsonOrderDirty = false;
   var boardJsonDirty = new Set();
@@ -232,6 +233,40 @@
       },
       wsT: wsT, hydrate: boardJsonHydrate,
       composing: boardJsonComposition.isComposing,
+      keepHistoricalOpen: function (oldPanel, priorArticle) {
+        if (!oldPanel) return false;
+        if (boardJsonVisiblePanels && boardJsonVisiblePanels.has(oldPanel)) return true;
+        var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+        if (disc && typeof disc.keyOf === "function" && typeof disc.get === "function") {
+          var dk = disc.keyOf(oldPanel);
+          if (dk && disc.get(dk) === true) return true;
+        }
+        if (typeof openKey === "function" && typeof openState === "object" && openState) {
+          var ok = openKey(oldPanel);
+          if (ok && openState[ok] === true) return true;
+        }
+        return false;
+      },
+      onHistoricalOpen: function (historyPanel, priorArticle) {
+        if (!historyPanel) return;
+        if (typeof openKey === "function" && typeof openState === "object" && openState) {
+          var hk = openKey(historyPanel);
+          if (hk) openState[hk] = true;
+        }
+        var disc = typeof window !== "undefined" && window.wbHistory && window.wbHistory.disclosure;
+        if (disc && typeof disc.keyOf === "function" && typeof disc.set === "function") {
+          var hdk = disc.keyOf(historyPanel);
+          if (hdk) disc.set(hdk, true);
+        }
+        var lazyBody = historyPanel.querySelector && historyPanel.querySelector(":scope > .entry-body[data-lazy]");
+        if (lazyBody) {
+          if (typeof window !== "undefined" && window.wbHistory && typeof window.wbHistory.loadEntry === "function") {
+            window.wbHistory.loadEntry(lazyBody);
+          } else {
+            boardJsonHydrate(historyPanel);
+          }
+        }
+      },
       onChoiceReset: function (card) {
         if (controller !== boardJsonCtrl || !card || !card.isConnected) return;
         boardChoiceResetNotice(card);
@@ -310,7 +345,7 @@
   }
   function boardJsonDowngrade() {
     if (boardJsonActive) { boardMotionReset(); boardJsonStats.downgrades++; }
-    boardJsonActive = false; boardJsonInput = null; boardJsonRejected = false; boardJsonRetryPending = false; boardJsonReconcileDirty = false;
+    boardJsonActive = false; boardJsonInput = null; boardJsonVisiblePanels = null; boardJsonRejected = false; boardJsonRetryPending = false; boardJsonReconcileDirty = false;
     boardJsonDirty.clear(); boardJsonOrderDirty = false;
     boardJsonShellRef = null; boardJsonAppliedShell = ""; boardJsonFramePending = Object.create(null);
     if (boardJsonCtrl) boardJsonCtrl.resetProjection();
