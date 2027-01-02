@@ -315,3 +315,64 @@ func TestTransferFileOperationMeasurements(t *testing.T) {
 		})
 	}
 }
+
+func TestTransferReviewRulesRoundTripAndTombstone(t *testing.T) {
+	c, err := NewCatalog([]Rule{{
+		Key:          wsconfig.ReviewRulePrefix + "*",
+		Type:         "string",
+		BuiltinSlots: map[string]string{wsconfig.ReviewRulePrefix + "default_posture": "builtin"},
+		Normalize:    func(v string) (string, error) { return v, nil },
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
+	customKey := wsconfig.ReviewRulePrefix + "custom-slot"
+	hiddenKey := wsconfig.ReviewRulePrefix + "default_posture"
+	saveTransferConfig(t, opts, wsconfig.ScopeProject, wsconfig.Config{Overrides: map[string]string{
+		customKey: "custom rule",
+		hiddenKey: "",
+	}})
+	bundle, err := c.StoredTransfer(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bundle.Records) != 2 {
+		t.Fatalf("records = %+v, want 2", bundle.Records)
+	}
+	var selection []string
+	for _, r := range bundle.Records {
+		selection = append(selection, r.ID)
+	}
+	zipData, err := c.ExportTransfer(opts, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeTransferBundle(zipData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
+	preview, err := c.PreviewTransfer(dest, wsconfig.ScopeProject, decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range preview.Rows {
+		if !row.Applicable || row.Category != "workflow" || row.Status != "changed" {
+			t.Fatalf("unexpected row = %+v", row)
+		}
+	}
+	if _, err := c.ApplyTransfer(dest, wsconfig.ScopeProject, decoded, selection, preview.Revision); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := wsconfig.ReadStoredConfig(dest, wsconfig.ScopeProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := cfg.Overrides[hiddenKey]; !ok || v != "" {
+		t.Fatalf("hiddenKey = %q (ok=%v), want empty tombstone", v, ok)
+	}
+	if cfg.Overrides[customKey] != "custom rule" {
+		t.Fatalf("customKey = %q, want %q", cfg.Overrides[customKey], "custom rule")
+	}
+}

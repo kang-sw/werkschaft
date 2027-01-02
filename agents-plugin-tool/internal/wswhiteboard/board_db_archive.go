@@ -162,6 +162,7 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	b.invalidateNoticeRevisionLocked()
 	b.display = display
 	b.entryLookup = nil
+	b.panelPriorLookup = nil
 	b.holds = map[int]boardItemHold{}
 	b.holdRev++
 	b.hygieneReceipts, b.topicHygiene = nil, nil

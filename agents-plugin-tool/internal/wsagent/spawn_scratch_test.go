@@ -72,9 +72,16 @@ func assertSpawnScratchCleared(t *testing.T, scratch *spawnSeedScratch) {
 	for i := range v.NumField() {
 		f := v.Field(i)
 		name := v.Type().Field(i).Name
-		limit := spawnScratchRowLimit
-		if i < 6 {
+		var limit int
+		switch name {
+		case "nodes", "seen", "queue", "keep", "protectedKeep", "relevant", "children", "childCounts", "childBuf":
 			limit = spawnScratchDescendantLimit
+		case "events":
+			limit = spawnScratchEventLimit
+		case "known", "rows", "agentIDs", "order", "omitted", "emitted", "rest", "candidates", "restoreIDs":
+			limit = spawnScratchRowLimit
+		default:
+			t.Fatalf("unexpected scratch field %q", name)
 		}
 		if f.Len() != 0 {
 			t.Fatalf("%s retains %d entries", name, f.Len())
@@ -162,29 +169,55 @@ func TestSeedSpawnScratchBurstRelease(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		n    int
+		obs  int
 		live bool
 	}{
-		{"descendants", spawnScratchDescendantLimit + 1, false},
-		{"kept-rows", spawnScratchRowLimit + 1, true},
+		{"descendants", spawnScratchDescendantLimit + 1, 0, false},
+		{"kept-rows", spawnScratchRowLimit + 1, 0, true},
+		{"events-burst", 200, 11, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, parent := seedTestTree(t, Options{})
 			for i := range tc.n {
 				child := addSeedChild(r, fmt.Sprintf("kid-%05d", i), "parent", "a")
 				child.turn = tc.live
+				if tc.obs > 0 {
+					child.observations = make([]wslive.ModelObservation, tc.obs)
+					for j := range tc.obs {
+						child.observations[j] = wslive.ModelObservation{
+							ID: fmt.Sprintf("%d-%d", i, j), Model: "m", Source: "pi.assistant", At: int64(j + 1),
+						}
+					}
+				}
 			}
 			seedNow(parent)
 			seedNow(parent) // known/rows see the reducer's bounded retained subset
 			s := parent.spawnScratch
 			assertSpawnScratchCleared(t, s)
-			if tc.live {
-				// The reducer retains at most 64 running rows; known/rows stay small.
-				if s.order != nil || s.events != nil {
+			switch tc.name {
+			case "kept-rows":
+				// Row containers drop above spawnScratchRowLimit=256 while events
+				// stay retained below spawnScratchEventLimit=2048.
+				if s.order != nil || s.candidates != nil || s.restoreIDs != nil {
 					t.Fatal("oversized kept-row containers retained")
 				}
-			} else if s.nodes != nil || s.seen != nil || s.queue != nil ||
-				s.keep != nil || s.protectedKeep != nil || s.relevant != nil {
-				t.Fatal("oversized descendant containers retained")
+				if s.events == nil {
+					t.Fatal("events below spawnScratchEventLimit were dropped")
+				}
+			case "events-burst":
+				// 200 * (1 + 11) = 2400 events > spawnScratchEventLimit=2048,
+				// while 200 kept rows <= spawnScratchRowLimit=256.
+				if s.events != nil {
+					t.Fatal("oversized events slice retained past spawnScratchEventLimit")
+				}
+				if s.order == nil || s.candidates == nil {
+					t.Fatal("row containers within spawnScratchRowLimit were dropped")
+				}
+			default:
+				if s.nodes != nil || s.seen != nil || s.queue != nil ||
+					s.keep != nil || s.protectedKeep != nil || s.relevant != nil {
+					t.Fatal("oversized descendant containers retained")
+				}
 			}
 			// Following a burst, return to a small selection and reuse normally.
 			r.childrenIndex = make(map[ParentRef]map[string]bool)
@@ -199,31 +232,128 @@ func TestSeedSpawnScratchBurstRelease(t *testing.T) {
 	}
 }
 
+func TestSeedSpawnScratchEventReuseAboveRowLimit(t *testing.T) {
+	r, parent := seedTestTree(t, Options{})
+	// 60 live children * (1 lifecycle + 7 observations) = 480 events:
+	// strictly above spawnScratchRowLimit (256) and below spawnScratchEventLimit (2048).
+	var first *conv
+	for i := range 60 {
+		child := addSeedChild(r, fmt.Sprintf("kid-%03d", i), "parent", fmt.Sprintf("2026-01-01T00:%02d:00Z", i))
+		child.turn = true
+		child.observations = make([]wslive.ModelObservation, 7)
+		for j := range 7 {
+			child.observations[j] = wslive.ModelObservation{
+				ID: fmt.Sprintf("o-%d-%d", i, j), Model: "m", Source: "pi.assistant", At: int64(j + 1),
+			}
+		}
+		if i == 0 {
+			first = child
+		}
+	}
+	seedNow(parent)
+	s := parent.spawnScratch
+	assertSpawnScratchCleared(t, s)
+	if cap(s.events) < 480 || cap(s.events) > spawnScratchEventLimit {
+		t.Fatalf("events cap = %d, want in [480, %d]", cap(s.events), spawnScratchEventLimit)
+	}
+	eventBase := &s.events[:cap(s.events)][0]
+	childBufBase := &s.childBuf[:cap(s.childBuf)][0]
+	childrenPtr := reflect.ValueOf(s.children).Pointer()
+	childCountsPtr := reflect.ValueOf(s.childCounts).Pointer()
+	for i := range 4 {
+		// Mutate one child each pass so materialization actively populates s.events.
+		first.rec.Label = fmt.Sprintf("pass-%d", i)
+		seedNow(parent)
+		assertSpawnScratchCleared(t, s)
+		if &s.events[:cap(s.events)][0] != eventBase {
+			t.Fatalf("pass %d discarded reusable >256-event scratch slice", i)
+		}
+		if &s.childBuf[:cap(s.childBuf)][0] != childBufBase ||
+			reflect.ValueOf(s.children).Pointer() != childrenPtr ||
+			reflect.ValueOf(s.childCounts).Pointer() != childCountsPtr {
+			t.Fatalf("pass %d discarded reusable CSR order scratch", i)
+		}
+	}
+}
+
 // Exercise the capacity boundary separately from entry high-water: maps have no
 // exposed bucket cap, while even a short slice can retain an oversized array.
 func TestSpawnScratchCapacityAndMapHighWater(t *testing.T) {
 	for _, n := range []int{spawnScratchRowLimit, spawnScratchRowLimit + 1} {
 		s := &spawnSeedScratch{
 			known: make(map[string]bool), rows: make(map[string]wslive.AgentRow),
-			omitted: make([]string, 1, n), events: make([]wslive.Event, 1, n), order: make([]int, 1, n),
+			agentIDs: make(map[string]string), emitted: make(map[int]bool),
+			omitted: make([]string, 1, n), order: make([]int, 1, n), rest: make([]int, 1, n),
+			candidates: make([]spawnRowCandidate, 1, n), restoreIDs: make([]string, 1, n),
+			events: make([]wslive.Event, 1, n),
 		}
-		s.omitted[0], s.events[0].Observed = "retained", &wslive.ModelObservation{ID: "retained"}
+		s.omitted[0], s.restoreIDs[0] = "retained", "retained"
+		s.candidates[0] = spawnRowCandidate{st: State{ID: "retained"}, wsKey: "retained", agentID: "retained"}
+		s.events[0].Observed = &wslive.ModelObservation{ID: "retained"}
 		s.events[0].Batches = []json.RawMessage{json.RawMessage("retained")}
 		for i := range n {
 			key := fmt.Sprint(i)
-			s.known[key], s.rows[key] = true, wslive.AgentRow{ID: key}
+			s.known[key], s.rows[key], s.agentIDs[key], s.emitted[i] = true, wslive.AgentRow{ID: key}, key, true
 		}
-		oldEvents, oldOmitted := s.events[:cap(s.events)], s.omitted[:cap(s.omitted)]
+		oldEvents, oldOmitted, oldCandidates := s.events[:cap(s.events)], s.omitted[:cap(s.omitted)], s.candidates[:cap(s.candidates)]
 		s.release()
 		assertSpawnScratchCleared(t, s)
-		if n > spawnScratchRowLimit && (s.known != nil || s.rows != nil || s.omitted != nil || s.events != nil || s.order != nil) {
-			t.Fatal("burst storage not dropped")
+		if n > spawnScratchRowLimit {
+			if s.known != nil || s.rows != nil || s.agentIDs != nil || s.omitted != nil ||
+				s.order != nil || s.emitted != nil || s.rest != nil || s.candidates != nil || s.restoreIDs != nil {
+				t.Fatal("burst row storage not dropped")
+			}
+			// events has a decoupled higher ceiling (2048), so 257 is retained.
+			if s.events == nil {
+				t.Fatal("events at spawnScratchRowLimit+1 dropped despite decoupled event ceiling")
+			}
+		} else {
+			if s.known == nil || s.rows == nil || s.agentIDs == nil || s.order == nil ||
+				s.emitted == nil || s.rest == nil || s.candidates == nil || s.restoreIDs == nil || s.events == nil {
+				t.Fatal("storage at the row boundary dropped")
+			}
 		}
-		if n == spawnScratchRowLimit && (s.known == nil || s.rows == nil || s.events == nil) {
-			t.Fatal("storage at the boundary dropped")
-		}
-		if !reflect.ValueOf(oldEvents[0]).IsZero() || oldOmitted[0] != "" {
+		if !reflect.ValueOf(oldEvents[0]).IsZero() || oldOmitted[0] != "" || !reflect.ValueOf(oldCandidates[0]).IsZero() {
 			t.Fatal("discarded storage was not cleared")
+		}
+	}
+	for _, n := range []int{spawnScratchEventLimit, spawnScratchEventLimit + 1} {
+		s := &spawnSeedScratch{events: make([]wslive.Event, 1, n)}
+		s.events[0].Observed = &wslive.ModelObservation{ID: "retained"}
+		oldEvents := s.events[:cap(s.events)]
+		s.release()
+		assertSpawnScratchCleared(t, s)
+		if n > spawnScratchEventLimit && s.events != nil {
+			t.Fatal("events above spawnScratchEventLimit not dropped")
+		}
+		if n == spawnScratchEventLimit && s.events == nil {
+			t.Fatal("events at spawnScratchEventLimit dropped")
+		}
+		if !reflect.ValueOf(oldEvents[0]).IsZero() {
+			t.Fatal("discarded event storage was not cleared")
+		}
+	}
+	for _, n := range []int{spawnScratchDescendantLimit, spawnScratchDescendantLimit + 1} {
+		s := &spawnSeedScratch{
+			children: make(map[int][]int), childCounts: make(map[int]int),
+			childBuf: make([]int, 1, n),
+		}
+		s.childBuf[0] = 42
+		for i := range n {
+			s.children[i] = s.childBuf[:1]
+			s.childCounts[i] = 1
+		}
+		oldBuf := s.childBuf[:cap(s.childBuf)]
+		s.release()
+		assertSpawnScratchCleared(t, s)
+		if n > spawnScratchDescendantLimit && (s.children != nil || s.childCounts != nil || s.childBuf != nil) {
+			t.Fatal("burst CSR order storage not dropped")
+		}
+		if n == spawnScratchDescendantLimit && (s.children == nil || s.childCounts == nil || s.childBuf == nil) {
+			t.Fatal("CSR order storage at descendant boundary dropped")
+		}
+		if oldBuf[0] != 0 {
+			t.Fatal("discarded childBuf was not cleared")
 		}
 	}
 }

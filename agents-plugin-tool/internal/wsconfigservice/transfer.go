@@ -202,7 +202,7 @@ func (c *Catalog) StoredTransfer(opts wsconfig.Options) (TransferBundle, error) 
 			if known[key] {
 				continue
 			}
-			if wsconfig.ValidPreferenceKey(key) {
+			if wsconfig.ValidPreferenceKey(key) || wsconfig.ValidReviewRuleKey(key) {
 				known[key] = true
 				add(key, nil, value)
 				continue

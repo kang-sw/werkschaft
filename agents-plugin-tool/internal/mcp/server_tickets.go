@@ -407,6 +407,8 @@ func formatSageRecord(result wsdoc.SageRecordResult) string {
 		} else {
 			b.WriteString(" Recorded but not committed; include this posture change in the caller's next commit.")
 		}
+	case "skipped":
+		b.WriteString(" Sage review skipped posture recorded but not committed; include this change in the caller's next commit.")
 	default:
 		b.WriteString(" Sage review posture recorded but not committed; include this change in the caller's next commit.")
 	}
@@ -507,6 +509,20 @@ func parseSageVerdicts(raw any) ([]wsdoc.SageVerdict, error) {
 			return nil, fmt.Errorf("verdict items must use reviewer (design or completeness), not stage")
 		}
 		v.Verdict, _ = m["verdict"].(string)
+		if reason, present := m["reason"]; present {
+			var ok bool
+			v.Reason, ok = reason.(string)
+			if !ok {
+				return nil, fmt.Errorf("verdict item reason must be a string")
+			}
+		}
+		if matchedRules, present := m["matched_rules"]; present {
+			var ok bool
+			v.MatchedRules, ok = matchedRules.(string)
+			if !ok {
+				return nil, fmt.Errorf("verdict item matched_rules must be a string")
+			}
+		}
 		if issuesRaw, ok := m["issues"].([]any); ok {
 			for _, ir := range issuesRaw {
 				im, ok := ir.(map[string]any)

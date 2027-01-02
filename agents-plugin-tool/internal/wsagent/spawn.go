@@ -167,6 +167,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 		rec.TierBundleTier = spec.TierBundleTier
 	}
 	rec.Playbook, rec.Role = spec.Playbook, spec.Role
+	rec.PlaybookVerified = spec.inlinePlaybook != nil && spec.Playbook != ""
 	rec.SystemPrompt = spec.SystemPrompt != ""
 	rec.WebResearchOnly = spec.WebResearchOnly
 	rec.CloseAfterReport = spec.owned != nil && !spec.owned.isPersistent()

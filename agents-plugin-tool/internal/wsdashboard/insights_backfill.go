@@ -97,7 +97,10 @@ func (h *insightsHost) enqueueDelta(id string, added []wslive.RingRecord) {
 		}
 		return
 	}
-	h.queue = append(h.queue, insightsDelta{id, append([]wslive.RingRecord(nil), added...)})
+	// wslive.RingObserver delivers read-only, exact-cap shared slices; retain
+	// added directly without copying (Ingest copies before sorting and
+	// rememberInsightsEvidence only reads).
+	h.queue = append(h.queue, insightsDelta{id, added})
 	h.queueRecords += len(added)
 }
 

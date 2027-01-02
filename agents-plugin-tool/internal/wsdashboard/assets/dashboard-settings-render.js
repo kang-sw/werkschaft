@@ -5,7 +5,7 @@
   function create(ctx, sectionUI) {
     var state = ctx.state;
     var {syncShell, view, query, requestedProvider, adapters, sectionNotes, compactionThresholdKeys,
-      buckets, catalog, extension, preferences, content, search, tr, el, button, append, send,
+      buckets, catalog, extension, preferences, reviewRules, content, search, tr, el, button, append, send,
       navigate, transferProjectInfo, workflowContextInfo, loadProjectWorkflowSnapshot,
       projectWorkflowRequestUrl, isCompanionSection} = ctx;
     var {scopeHref, scopeName, svgIcon, renderHeader, specFor, editable, sectionName, request,
@@ -25,6 +25,7 @@
       }
       if (state.searchUI.query()) {
         state.preferenceEditor = null;
+        state.reviewRulesEditor = null;
         teardownHarnessInstructions();
         state.searchUI.renderResults();
         return;
@@ -33,6 +34,7 @@
       if (state.activeSection === "appearance" && state.appearancePanel) {
         if (!state.appearancePanel.element.isConnected) {
           state.preferenceEditor = null;
+          state.reviewRulesEditor = null;
           teardownHarnessInstructions();
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("appearance")),
             el("p", "", tr(sectionNotes.appearance))), state.appearancePanel.element);
@@ -44,6 +46,7 @@
       if (state.activeSection === "account") {
         if (!state.account.panel.isConnected) {
           state.preferenceEditor = null;
+          state.reviewRulesEditor = null;
           teardownHarnessInstructions();
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("account")),
             el("p", "", tr(sectionNotes.account))), state.account.panel);
@@ -54,6 +57,7 @@
       if (state.activeSection === "voice" && state.voice && state.voicePanel) {
         if (!state.voicePanel.isConnected) {
           state.preferenceEditor = null;
+          state.reviewRulesEditor = null;
           teardownHarnessInstructions();
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("voice")),
             el("p", "", tr(sectionNotes.voice))), state.voicePanel);
@@ -64,6 +68,7 @@
       if (state.activeSection === "extensions" && state.extensionsPanel) {
         if (!state.extensionsPanel.element.isConnected) {
           state.preferenceEditor = null;
+          state.reviewRulesEditor = null;
           teardownHarnessInstructions();
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("extensions")),
             el("p", "", tr(sectionNotes.extensions))), state.extensionsPanel.element);
@@ -74,6 +79,7 @@
       if (state.activeSection === "http_auth" && state.httpAuthPanel) {
         if (!state.httpAuthPanel.element.isConnected) {
           state.preferenceEditor = null;
+          state.reviewRulesEditor = null;
           teardownHarnessInstructions();
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("http_auth")),
             el("p", "", tr(sectionNotes.http_auth))), state.httpAuthPanel.element);
@@ -84,6 +90,7 @@
       if (state.activeSection === "about" && state.aboutPanel) {
         if (!state.aboutPanel.element.isConnected) {
           state.preferenceEditor = null;
+          state.reviewRulesEditor = null;
           teardownHarnessInstructions();
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("about")),
             el("p", "", tr(sectionNotes.about))), state.aboutPanel.element);
@@ -92,6 +99,7 @@
         return;
       }
       state.preferenceEditor = null;
+      state.reviewRulesEditor = null;
       teardownHarnessInstructions();
       content.replaceChildren();
       if (!state.snapshot) {
@@ -250,12 +258,31 @@
       }
       var grouper = state.searchUI.createGrouper(list);
       var cmpMounted = false;
+      var reviewRulesMounted = false;
       for (var spec of catalog) {
         if (spec.section !== (state.activeSection === "adapters" ? state.adapter : state.activeSection)) continue;
         if (spec.control === "harness_instructions") continue;
+        if (spec.key === "review.rules.*" && reviewRules) {
+          if (!reviewRulesMounted) {
+            reviewRulesMounted = true;
+            state.reviewRulesEditor = reviewRules.render({
+              selection: state.selection, entries: () => sectionEntries("review"),
+              matches: entry => matches(entry, specFor(entry.key)),
+              unfiltered: state.filter === "all" && !search.value.trim(),
+              targetFor: state.rows.preferenceTarget, scopeName, scopeHref, navigate,
+              submit: state.rows.changePreferences, statusText: state.rows.statusText,
+              pending: entry => extension.hasDraft(entry, state.selection),
+              drafts: () => extension.operations(state.selection),
+              discard: entry => extension.discard(entry, state.selection)
+            });
+            if (state.reviewRulesEditor) grouper.add(spec, state.reviewRulesEditor.card, "block");
+          }
+          continue;
+        }
         for (var [key, listRows] of byKey) {
           if (specFor(key) !== spec) continue;
           if (preferences && preferences.replaces(key, listRows)) continue;
+          if (reviewRules && reviewRules.replaces(key, listRows)) continue;
           if (state.activeSection === "compaction" && compactionThresholdKeys.includes(key) && window.WsCompactionWidget) {
             if (!cmpMounted) {
               cmpMounted = true;

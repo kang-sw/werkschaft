@@ -37,7 +37,10 @@ import (
 // rule, since a direct lead has no board index, and the +245-byte
 // guide-lookups.md part, which takes the guide self-help bullet out of
 // wsflow-lookups-and-artifacts.md and adds live doc/config discovery
-// (261228-feat-companion-werkschaft-self-knowledge-and-product-guide).
+// (261228-feat-companion-werkschaft-self-knowledge-and-product-guide), and the
+// +231-byte review-section.md awareness line pointing leads to
+// review-router:small and layered review.rules.<slot> config via lead-tune
+// (270102-feat-review-router-small-and-layered-review-rules).
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -45,9 +48,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 53049, "b64132dcb8e431965d25ceaf0fbecc2dae66128d9e9eb8855aa42e9289f63b4a"},
-		{"codex", 53376, "35894ea5f74c25a51ed8d73b0a0e08263dc6fcb74b19ab3c88a67ce7a7d3d55a"},
-		{"claude", 53242, "2cc617ea717a61e908f3a4c78972369bca135402b5f6f41161b06f5596f67528"},
+		{"", 53280, "43f2b9001812ad5e61383cf99a99d4a283fdcab146d888f8391367a1c06203c9"},
+		{"codex", 53607, "a347c3d200d11d6a27d32ba3bc8cb577733aaea18b6690f9fd03fcebc03372bf"},
+		{"claude", 53473, "05285c760f464352c780b1fceeaa45ecd47956c3dd5af795a9650bccb22b365c"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {

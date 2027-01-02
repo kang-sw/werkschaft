@@ -1,6 +1,7 @@
 package wslive
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -52,6 +53,8 @@ type ringSegMeta struct {
 	count int
 }
 
+const ringEncodeBufMaxCap = 256 << 10 // 256 KiB retention ceiling for ringMem.encodeBuf
+
 type ringMem struct {
 	mu          sync.Mutex
 	dir         string
@@ -64,6 +67,7 @@ type ringMem struct {
 	legacySet   map[string]struct{} // fast membership check for SyncExternalRing
 	file        *os.File
 	idle        appendIdleHandle
+	encodeBuf   bytes.Buffer // reused segment JSONL encode buffer; dropped past ringEncodeBufMaxCap and on full close()
 	segSeq      uint64
 	segEntries  int
 	segBytes    int64
@@ -86,6 +90,11 @@ var (
 // RingObserver receives incremental ring additions and RingHistoryCap evictions
 // after the ring write commits. Callbacks run outside the ring's mutex so
 // downstream index writers never block conversation ring updates.
+//
+// The delivered added and evicted slices are read-only, exact-capacity
+// (len == cap, clipped with [:len:len]) shared slices owned immutably across
+// observers: observers may retain and pass them across goroutines without
+// copying, and MUST NOT mutate elements.
 type RingObserver func(dir string, added []RingRecord, evicted []string)
 
 // RegisterRingObserver registers fn to receive added and evicted ring entries
@@ -129,11 +138,15 @@ func notifyRingObservers(dir string, added []RingRecord, evicted []string) {
 	cleanDir := filepath.Clean(dir)
 	var addedCopy []RingRecord
 	if len(added) > 0 {
-		addedCopy = append([]RingRecord(nil), added...)
+		addedCopy = make([]RingRecord, len(added))
+		copy(addedCopy, added)
+		addedCopy = addedCopy[:len(added):len(added)]
 	}
 	var evictedCopy []string
 	if len(evicted) > 0 {
-		evictedCopy = append([]string(nil), evicted...)
+		evictedCopy = make([]string, len(evicted))
+		copy(evictedCopy, evicted)
+		evictedCopy = evictedCopy[:len(evicted):len(evicted)]
 	}
 	for _, fn := range fns {
 		fn(cleanDir, addedCopy, evictedCopy)
@@ -269,6 +282,7 @@ func (rm *ringMem) close() error {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.closed = true
+	rm.encodeBuf = bytes.Buffer{}
 	dropCtxBreakdown(rm.dir, rm.ctx)
 	return rm.closeAppendLocked()
 }

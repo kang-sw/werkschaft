@@ -442,7 +442,7 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 	appendKnob(sageReviewDesignEntry, tuningKnob{
 		ID:          sageReviewDesignEntry.Key,
 		Kind:        "sage_review",
-		Description: "Design review at actionable ready/ promotion (builtin off: design review is opt-in). auto requires one design-reviewer pass before the ticket reaches ready/; ask asks the user whether to run it; off skips it. Cost: one large-tier reviewer (builtin tier) per promotion. Lowering it loses an independent challenge of the ticket's decisions before implementation; a flawed design then surfaces in code review or after merge, where changing it costs more. Epic design review runs whenever it is invoked, regardless of this knob.",
+		Description: "Design review at actionable ready/ promotion (builtin auto). auto requires one design-reviewer pass before the ticket reaches ready/; ask asks the user whether to run it; off skips it. Cost: one large-tier reviewer (builtin tier) per promotion. Lowering it loses an independent challenge of the ticket's decisions before implementation; a flawed design then surfaces in code review or after merge, where changing it costs more. Epic design review runs whenever it is invoked, regardless of this knob.",
 		Writer:      tuningWriter{Tool: sageReviewDesignEntry.WriterTool, FixedArguments: map[string]string{"key": sageReviewDesignEntry.Key}},
 		Reset: &tuningWriter{
 			Tool:           sageReviewDesignEntry.ResetTool,
@@ -512,6 +512,22 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 		SelectorFields: preferenceEntry.SelectorFields,
 		ValueFields:    preferenceEntry.ValueFields,
 		Current:        preferences,
+	})
+
+	reviewRules, err := resolver.ListScalars(sessionKey, wsconfig.ReviewRulePrefix)
+	if err != nil {
+		return tuningCatalog{}, err
+	}
+	reviewRuleEntry := reviewRuleKnobEntry("review.rules.<slot>")
+	appendKnob(reviewRuleEntry, tuningKnob{
+		ID:             reviewRuleEntry.Key,
+		Kind:           "review_rules",
+		Description:    "Named layered review routing rules for review-router. Replace <slot> with a name matching ^[a-z0-9][a-z0-9_-]*$. Slots accumulate across session > project > repo > global > builtin; the first value per slot wins, and writes default to project scope. An empty string hides the slot; reset removes the chosen scope's entry. Built-in slots: default_posture, high_risk, lenses, sage, sweep.",
+		Writer:         tuningWriter{Tool: reviewRuleEntry.WriterTool, FixedArguments: map[string]string{"key": reviewRuleEntry.Key}},
+		Reset:          &tuningWriter{Tool: reviewRuleEntry.ResetTool, FixedArguments: map[string]string{"key": reviewRuleEntry.Key, "reset": "true"}},
+		SelectorFields: reviewRuleEntry.SelectorFields,
+		ValueFields:    reviewRuleEntry.ValueFields,
+		Current:        reviewRules,
 	})
 
 	agentTiers, err := currentAgentTierMappings(configOpts)

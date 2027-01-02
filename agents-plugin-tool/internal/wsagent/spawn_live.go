@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,16 @@ func stateBundleTier(st State) string {
 // legacy reducer statuses here; the dashboard derives Pi sleep/deleted labels
 // at render time so older snapshot writers can still retain these rows.
 func SpawnAgentEvent(st State, key string) wslive.Event {
+	// An explicit empty list clears the previous activity on the row.
+	batches := make([]json.RawMessage, 0, len(st.Batches))
+	for _, batch := range st.Batches {
+		raw, _ := json.Marshal(batch)
+		batches = append(batches, raw)
+	}
+	return spawnAgentEventWithBatches(st, key, spawnAgentID(st.ID), batches)
+}
+
+func spawnAgentEventWithBatches(st State, key, agentID string, batches []json.RawMessage) wslive.Event {
 	status := wslive.StatusDone
 	switch {
 	case st.Status == StatusClosed:
@@ -46,7 +57,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	// snapshots written by older daemons (TestAgentSpawnHostedWorkerRows).
 	showLiveness := st.Status != StatusClosed && (!st.WakeBlocked || st.Status == StatusRunning)
 	holding := showLiveness && st.Holding
-	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: spawnAgentID(st.ID),
+	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: agentID,
 		AgentKind: wslive.AgentKindPi, Harness: st.Backend, Label: label, Status: status,
 		Model: st.Model, Effort: st.Effort, TierBundle: st.TierBundle, TierBundleTier: stateBundleTier(st), Observed: st.Observed, SessionKey: key,
 		ContextTokens: st.ContextTokens, OutputTps: st.OutputTps,
@@ -57,7 +68,8 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 		HoldingShell:      holding && st.HoldingShell,
 		Alive:             showLiveness && (st.Process || st.LiveExec),
 		Compacting:        showLiveness && st.Compacting,
-		Compactions:       st.Compactions, CompactionWarnings: st.CompactionWarnings, CompactOrigin: st.CompactOrigin}
+		Compactions:       st.Compactions, CompactionWarnings: st.CompactionWarnings, CompactOrigin: st.CompactOrigin,
+		Batches: batches}
 	if st.Status == StatusRunning {
 		ev.TurnStartedAt = st.TurnStartedAt
 	}
@@ -75,12 +87,6 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	if showLiveness && st.BackgroundTasks > 0 {
 		ev.BackgroundTasks = st.BackgroundTasks
 	}
-	// An explicit empty list clears the previous activity on the row.
-	ev.Batches = make([]json.RawMessage, 0, len(st.Batches))
-	for _, batch := range st.Batches {
-		raw, _ := json.Marshal(batch)
-		ev.Batches = append(ev.Batches, raw)
-	}
 	if st.Parent != nil && st.Parent.Kind == ParentConversation {
 		ev.ParentID = spawnAgentID(st.Parent.ReplyID)
 	}
@@ -96,13 +102,22 @@ func SpawnAgentEvents(st State, key string) []wslive.Event {
 // appendSpawnAgentEvents reuses only the outer event storage. Observations and
 // batch payloads retain the same independent allocation/ownership as publication.
 func appendSpawnAgentEvents(out []wslive.Event, st State, key string) []wslive.Event {
-	row := SpawnAgentEvent(st, key)
-	if len(st.Observations) == 0 {
+	return appendSpawnAgentEventRow(out, SpawnAgentEvent(st, key), st.Observations)
+}
+
+// appendSpawnAgentEventsCached reuses caller-supplied read-only marshaled
+// batches (clipped cap == len) for internal seedSpawnRows passes.
+func appendSpawnAgentEventsCached(out []wslive.Event, st State, key, agentID string, rawBatches []json.RawMessage) []wslive.Event {
+	return appendSpawnAgentEventRow(out, spawnAgentEventWithBatches(st, key, agentID, rawBatches), st.Observations)
+}
+
+func appendSpawnAgentEventRow(out []wslive.Event, row wslive.Event, observations []wslive.ModelObservation) []wslive.Event {
+	if len(observations) == 0 {
 		return append(out, row)
 	}
 	row.Observed = nil
 	out = append(out, row)
-	for _, o := range st.Observations {
+	for _, o := range observations {
 		ev := row
 		ev.Batches, ev.Model, ev.Effort, ev.ContextTokens, ev.OutputTps = nil, "", "", nil, nil
 		ev.ContextWindow, ev.ContextCompaction = nil, nil
@@ -234,11 +249,15 @@ func (c *conv) seedSpawnRows() {
 	if scratch.rows == nil {
 		scratch.rows = make(map[string]wslive.AgentRow, len(existing))
 	}
-	known, rows := scratch.known, scratch.rows
+	if scratch.agentIDs == nil {
+		scratch.agentIDs = make(map[string]string, len(existing))
+	}
+	known, rows, agentIDs := scratch.known, scratch.rows, scratch.agentIDs
 	for _, a := range existing {
 		rows[a.ID] = a
 		if id, ok := strings.CutPrefix(a.ID, spawnAgentIDPrefix); ok {
 			known[id] = true
+			agentIDs[id] = a.ID
 		}
 	}
 	if c.r.opts.spawnListed != nil {
@@ -284,13 +303,16 @@ func (c *conv) seedSpawnRows() {
 	}
 	if keptCount == 0 {
 		c.live.invalidateSeedProjection()
+		c.live.clearSeedBatchCache()
 		return
 	}
 	restoreMiss := false
+	candidates := slices.Grow(scratch.candidates[:0], len(order))
+	restoreIDs := slices.Grow(scratch.restoreIDs[:0], len(order))
 	for _, i := range order {
 		node := &nodes[i]
 		var st State
-		var rec Record
+		var wsKey string
 		var ok bool
 		// Resolve residency now, not at collection: an unpark since then
 		// swapped in a fresh conv, and pairing its record with the stale
@@ -300,17 +322,18 @@ func (c *conv) seedSpawnRows() {
 			cur = node.conv
 		}
 		if cur != nil {
-			st = cur.memoryState()
+			st = cur.spawnProjectionState()
 		} else {
 			// Kept closed row: materialize its presentation (and record for
 			// the WSKey) only now, never for deselected cold summaries.
-			rec, ok = c.r.memoryRecordOf(node.id)
-			if !ok {
+			rec, recOK := c.r.memoryRecordOf(node.id)
+			if !recOK {
 				if node.status == StatusClosed && known[node.id] {
 					c.r.scheduleClosedHydration(node.id)
 				}
 				continue
 			}
+			wsKey = rec.WSKey
 			c.r.mu.Lock()
 			st = c.r.memoryClosedState(rec)
 			st.LiveExec = c.r.parked[node.id] && c.r.observedExecLive(node.id) > 0
@@ -323,14 +346,18 @@ func (c *conv) seedSpawnRows() {
 			c.r.scheduleClosedHydration(st.ID)
 		}
 		if cur != nil {
-			rec, ok = c.r.memoryRecordOf(st.ID)
+			wsKey, ok = c.r.memoryWSKeyOf(st.ID)
 			if !ok {
 				continue
 			}
 		}
+		agentID, hasID := agentIDs[st.ID]
+		if !hasID {
+			agentID = spawnAgentID(st.ID)
+		}
 		// A restarted runner counts compactions from zero: the restored row's
 		// count wins; a child absent this run republishes the row's count.
-		if row, held := rows[spawnAgentID(st.ID)]; held {
+		if row, held := rows[agentID]; held {
 			child := c.r.resident(st.ID)
 			if row.Compactions > st.Compactions {
 				if child != nil {
@@ -343,7 +370,7 @@ func (c *conv) seedSpawnRows() {
 			if row.CompactionWarnings > st.CompactionWarnings {
 				if child != nil {
 					child.seedCompactionWarnings(row.CompactionWarnings)
-					st.CompactionWarnings = child.memoryState().CompactionWarnings
+					st.CompactionWarnings = child.compactionWarnings()
 				} else {
 					st.CompactionWarnings = row.CompactionWarnings
 				}
@@ -356,13 +383,37 @@ func (c *conv) seedSpawnRows() {
 			// fences the rows comparison cannot see; force a real apply.
 			restoreMiss = true
 		}
-		c.live.st.RestoreSpawnRows([]string{spawnAgentID(st.ID)})
-		scratch.events = appendSpawnAgentEvents(scratch.events, st, rec.WSKey)
+		restoreIDs = append(restoreIDs, agentID)
+		candidates = append(candidates, spawnRowCandidate{st: st, wsKey: wsKey, agentID: agentID})
+	}
+	scratch.candidates = candidates
+	scratch.restoreIDs = restoreIDs
+	if len(restoreIDs) > 0 {
+		c.live.st.RestoreSpawnRows(restoreIDs)
+	}
+	// Pre-materialization skip: Evict/Restore, hydration, and compaction
+	// seeding above already ran. Skip marshaling/materialization when every
+	// projected input, cached batch payload, revision, and AgentRows match.
+	if len(candidates) > 0 && c.live.seedCandidatesUnchanged(candidates, evicted, rows, restoreMiss) {
+		return
+	}
+	if len(candidates) > 0 {
+		totalEvents := 0
+		for i := range candidates {
+			totalEvents += 1 + len(candidates[i].st.Observations)
+		}
+		scratch.events = slices.Grow(scratch.events[:0], totalEvents)
+		c.live.seedBatchCache.beginPass()
+		for i := range candidates {
+			cand := &candidates[i]
+			rawBatches := c.live.seedBatchCache.getOrMarshal(cand.agentID, cand.st.Batches)
+			scratch.events = appendSpawnAgentEventsCached(scratch.events, cand.st, cand.wsKey, cand.agentID, rawBatches)
+		}
+		c.live.seedBatchCache.pruneUnseen()
 	}
 	events := scratch.events
-	// Skip only a projection identical to the last applied batch while the
-	// writer revision and current AgentRows confirm no external divergence.
-	// Evict/Restore, hydration, and compaction seeding above already ran.
+	// Belt-and-suspenders guard (e.g. a batch cache miss or eviction that
+	// produced identical marshaled JSON bytes).
 	if len(events) > 0 && c.live.seedProjectionUnchanged(events, evicted, rows, restoreMiss) {
 		return
 	}
@@ -372,9 +423,10 @@ func (c *conv) seedSpawnRows() {
 	c.live.applyQuietBatch(events)
 	release()
 	if len(events) > 0 {
-		c.live.storeSeedProjection(events)
+		c.live.storeSpawnSeedProjection(events)
 	} else {
 		c.live.invalidateSeedProjection()
+		c.live.clearSeedBatchCache()
 	}
 }
 

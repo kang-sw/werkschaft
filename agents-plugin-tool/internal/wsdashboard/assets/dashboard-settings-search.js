@@ -182,7 +182,8 @@
     function matches(entry, spec) {
       var term = query().toLocaleLowerCase();
       if (term) {
-        var text = [entry.key, tr(spec.label), tr(spec.description)].join(" ").toLocaleLowerCase();
+        var extra = spec.key === "review.rules.*" && typeof entry.value === "string" ? entry.value : "";
+        var text = [entry.key, tr(spec.label), tr(spec.description), extra].join(" ").toLocaleLowerCase();
         if (!text.includes(term)) return false;
       }
       return entryMatchesFilter(entry, spec, ctx.getFilter());
@@ -266,7 +267,7 @@
                 adapterLabel: adapterLabel,
                 label: specLabel,
                 description: specDesc,
-                keywords: ""
+                keywords: spec.key === "review.rules.*" && typeof entry.value === "string" ? entry.value : ""
               });
             });
             return;
@@ -445,10 +446,17 @@
           var tierCard = content.querySelector("[data-bucket-key='agents.tier']") || content.querySelector(".tier-group");
           if (tierCard) return tierCard.closest(".sgroup") || tierCard;
         }
-        var byAttr = Array.from(content.querySelectorAll("[data-config-key]")).find(function (node) {
+        var byConfigKey = Array.from(content.querySelectorAll("[data-config-key]"));
+        var byAttr = byConfigKey.find(function (node) {
           return node.dataset.configKey === item.key;
         });
         if (byAttr) return byAttr;
+        if (item.key.startsWith("review.rules.")) {
+          var reviewRulesCard = byConfigKey.find(function (node) {
+            return node.dataset.configKey === "review.rules.*";
+          });
+          if (reviewRulesCard) return reviewRulesCard;
+        }
         if (item.key === "dashboard.companion_sources") {
           var srcGroup = content.querySelector("[data-companion-group='sources']") || content.querySelector("[data-companion-settings-panel]");
           if (srcGroup) return srcGroup;

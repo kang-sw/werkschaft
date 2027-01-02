@@ -163,7 +163,7 @@ func TestTicketsMoveOccupiedRootAllowedSessions(t *testing.T) {
 					t.Fatal(err)
 				}
 				if to == "ready" {
-					for _, want := range []string{"sage-review-design: skipped", "sage-review-completeness: required"} {
+					for _, want := range []string{"sage-review-design: required", "sage-review-completeness: required"} {
 						if !bytes.Contains(body, []byte(want)) {
 							t.Fatalf("promotion did not normalize %q: %s", want, body)
 						}

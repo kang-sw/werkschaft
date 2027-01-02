@@ -39,11 +39,16 @@ type liveWriter struct {
 	// seedPrev* cache the last seedSpawnRows projection (loop-owned): the
 	// projected evidence, the sorted AgentRows and stateRev they left.
 	// Bounded by the kept selection's evidence budget; invalidated by
-	// evictions and rev/row drift.
-	seedPrevEvidence []seedEvidence
-	seedPrevRows     []wslive.AgentRow
-	seedPrevRev      uint64
-	seedPrevValid    bool
+	// evictions and rev/row drift. seedPrevFromSpawn proves seedPrevEvidence
+	// came from seedSpawnRows's SpawnAgentEvents emitter; seedBatchCache is
+	// a bounded per-agent marshaled batch-JSON cache for pre-skip and
+	// partial-change reuse.
+	seedPrevEvidence  []seedEvidence
+	seedPrevRows      []wslive.AgentRow
+	seedPrevRev       uint64
+	seedPrevValid     bool
+	seedPrevFromSpawn bool
+	seedBatchCache    seedBatchCache
 	// lastDiskHost tracks the ForDisk-projected Host at diskRev so
 	// memory-only BgExec* host updates do not dirty disk snapshots.
 	lastDiskHost *wslive.Host

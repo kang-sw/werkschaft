@@ -103,8 +103,8 @@ const (
 	// ItemSageReviewDesign is the layered config key for the design stage of the
 	// sage review gate at actionable ready/ promotion, with the same off|ask|auto
 	// domain as ItemSageReview. Epics are exempt: an epic's explicitly invoked
-	// design review runs regardless of this key. Builtin default: off — design
-	// review is an opt-in for users who hand most work to agents.
+	// design review runs regardless of this key. Builtin default: auto —
+	// risk-gated design review governed by review.rules.sage; explicit off skips it.
 	ItemSageReviewDesign = "sage_review_design"
 
 	// ItemTicketReviewAutoAck gates whether the ticket-handler playbook can
@@ -124,15 +124,6 @@ const (
 	// remains the integration net). An explicit policy.review.override of
 	// single/partitioned wins over every value. Builtin default: lite.
 	ItemReviewPhase = "review_phase"
-
-	// ItemSageReviewDesignTier is the model capability tier for the design reviewer
-	// delegate. Accepted values mirror the ws tier vocabulary (small/medium/large/xlarge).
-	// Builtin default: "large".
-	ItemSageReviewDesignTier = "sage_review_design_tier"
-
-	// ItemSageReviewCompletenessTier is the model capability tier for the
-	// completeness reviewer delegate. Builtin default: "medium".
-	ItemSageReviewCompletenessTier = "sage_review_completeness_tier"
 
 	// ItemWorkflowLang is the layered config key for the user's preferred
 	// conversation language. When set, playbook.read injects a language-binding
@@ -486,8 +477,6 @@ func init() {
 	// project-level choice that persists across sessions. A lead's session-scope
 	// value reaches the workers it spawns through the session parent walk.
 	RegisterDefaultScope(ItemReviewPhase, ScopeProject)
-	RegisterDefaultScope(ItemSageReviewDesignTier, ScopeProject)
-	RegisterDefaultScope(ItemSageReviewCompletenessTier, ScopeProject)
 	// workflow.lang defaults to global scope: language is a cross-project user preference.
 	RegisterDefaultScope(ItemWorkflowLang, ScopeGlobal)
 	// workflow.mode is a cross-project workflow preference held on the bare
@@ -641,6 +630,12 @@ func DefaultScope(key string) Scope {
 	}
 	if ValidPreferenceKey(key) {
 		return ScopeGlobal
+	}
+	if ValidReviewRuleKey(key) {
+		// Unlike ValidPreferenceKey (ScopeGlobal, cross-project user habit),
+		// review rule slots are repo-scoped policy that defaults to project scope
+		// while allowing all five scopes (session > project > repo > global > builtin).
+		return ScopeProject
 	}
 	if s, ok := scopeRegistry[key]; ok {
 		return s

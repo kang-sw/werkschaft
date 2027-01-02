@@ -406,6 +406,9 @@ func (b *BoardDB) ensureFullLocked() error {
 	if b.entryLookup != nil {
 		b.entryLookup.state = b.state
 	}
+	if b.panelPriorLookup != nil {
+		b.panelPriorLookup.state = b.state
+	}
 	return nil
 }
 
@@ -1030,6 +1033,7 @@ func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int
 		b.displayTopicRebuilds++
 	}
 	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
+	b.attachPanelPriorLookupsLocked(p)
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)
@@ -1120,6 +1124,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	nextTimelineCache, nextTimelineLocs := harvestTimelineCache(prev, &meta, topicRevs, b.holdRev)
 
 	p := newDisplayProjection(meta, topics, b.display.References, lookup, slices.Clone(held), DisplayTail, b.display.ImagePaths)
+	b.attachPanelPriorLookupsLocked(p)
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)

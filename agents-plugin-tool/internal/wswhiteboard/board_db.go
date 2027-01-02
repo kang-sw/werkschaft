@@ -79,6 +79,7 @@ type BoardDB struct {
 	dirtyDisplayFull      bool
 	displayHeld           []int
 	entryLookup           *boardEntryLookup
+	panelPriorLookup      *boardPanelPriorLookup
 	inputTopics           map[string]map[int][]inputHeader
 	mergedInputs          map[int][]inputHeader
 	batchSeqTopics        map[int]map[string]bool

@@ -126,6 +126,25 @@ func (c *entryCache) renderFor(generation uint64, replyID string, e ConvEntry, b
 	return fragment.html, nil
 }
 
+func (c *entryCache) cacheKey(generation uint64, e ConvEntry) string {
+	return strconv.FormatUint(generation, 10) + "\x00" + entryCacheKey(e)
+}
+
+func (c *entryCache) peekFragment(replyID, key string) (*entryRowFragment, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s := c.sessions[replyID]; s != nil {
+		if el, ok := s.byKey[key]; ok {
+			s.order.MoveToFront(el)
+			return el.Value.(*cachedEntry).fragment, true
+		}
+	}
+	return nil, false
+}
+
 // renderFragmentFor keeps validation beside the immutable cached HTML so lazy
 // row construction validates an unchanged fragment only once, across renders.
 func (c *entryCache) renderFragmentFor(generation uint64, replyID string, e ConvEntry, build func() (template.HTML, error)) (*entryRowFragment, error) {
@@ -136,7 +155,17 @@ func (c *entryCache) renderFragmentFor(generation uint64, replyID string, e Conv
 		}
 		return &entryRowFragment{html: html}, nil
 	}
-	key := strconv.FormatUint(generation, 10) + "\x00" + entryCacheKey(e)
+	return c.renderFragmentWithKey(replyID, c.cacheKey(generation, e), build)
+}
+
+func (c *entryCache) renderFragmentWithKey(replyID, key string, build func() (template.HTML, error)) (*entryRowFragment, error) {
+	if c == nil {
+		html, err := build()
+		if err != nil {
+			return nil, err
+		}
+		return &entryRowFragment{html: html}, nil
+	}
 	c.mu.Lock()
 	if s := c.sessions[replyID]; s != nil {
 		if el, ok := s.byKey[key]; ok {

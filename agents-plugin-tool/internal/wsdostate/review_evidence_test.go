@@ -412,3 +412,211 @@ func TestReviewEvidenceT0OldNewOldNewRoundtrip(t *testing.T) {
 		t.Fatalf("store missing after reopen: %v", err)
 	}
 }
+
+func TestReviewEvidenceRoutedSkipMetadataRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := reviewEvidenceStore(t, t.TempDir())
+
+	row := ReviewReceipt{
+		TicketStem: "270102-feat-routed-skip", Branch: "impl/develop/routed-skip",
+		ReviewedHead: strings.Repeat("a", 40), ReviewerReplyID: "router-1",
+		ReviewerPlaybook: "review-router", ReviewerTier: "small",
+		Authority: "read-only", ReviewedBase: strings.Repeat("0", 40),
+		Verdict: "routed_skip", CreatedAt: "2027-01-02T05:00:00Z",
+		MatchedRules: "review.rules.default_posture: 1-file mechanical edit",
+		Rationale:    "localized helper edit covered by unit test",
+	}
+	if err := s.UpsertReviewReceipt(ctx, row); err != nil {
+		t.Fatalf("upsert routed_skip: %v", err)
+	}
+	got, err := s.LookupReviewReceipts(ctx, row.TicketStem, row.Branch)
+	if err != nil || !reflect.DeepEqual(got, []ReviewReceipt{row}) {
+		t.Fatalf("lookup routed_skip = %+v, %v; want [%+v]", got, err, row)
+	}
+
+	var changesBefore int64
+	if err := s.db.QueryRow("SELECT total_changes()").Scan(&changesBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertReviewReceipt(ctx, row); err != nil {
+		t.Fatalf("idempotent upsert routed_skip: %v", err)
+	}
+	var changesAfter int64
+	if err := s.db.QueryRow("SELECT total_changes()").Scan(&changesAfter); err != nil {
+		t.Fatal(err)
+	}
+	if changesAfter != changesBefore {
+		t.Fatalf("identical routed_skip upsert changed %d rows", changesAfter-changesBefore)
+	}
+
+	row.MatchedRules = "review.rules.default_posture: docs-only"
+	if err := s.UpsertReviewReceipt(ctx, row); err != nil {
+		t.Fatalf("update matched_rules: %v", err)
+	}
+	row.Rationale = "updated rationale"
+	if err := s.UpsertReviewReceipt(ctx, row); err != nil {
+		t.Fatalf("update rationale: %v", err)
+	}
+	got, err = s.LookupReviewReceipts(ctx, row.TicketStem, row.Branch)
+	if err != nil || !reflect.DeepEqual(got, []ReviewReceipt{row}) {
+		t.Fatalf("lookup updated routed_skip = %+v, %v; want [%+v]", got, err, row)
+	}
+}
+
+func createPreMigration11ColReviewReceiptsDB(t *testing.T, dir string, legacyRow ReviewReceipt) {
+	t.Helper()
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(dir, DBName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, stmt := range legacyStoreDDL() {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("legacy ddl %q: %v", stmt, err)
+		}
+	}
+	const oldDDL = "CREATE TABLE IF NOT EXISTS review_receipts (ticket_stem TEXT NOT NULL, branch TEXT NOT NULL, reviewed_head TEXT NOT NULL, reviewer_reply_id TEXT NOT NULL, reviewer_playbook TEXT NOT NULL DEFAULT '', reviewer_tier TEXT NOT NULL DEFAULT '', authority TEXT NOT NULL DEFAULT '', reviewed_base TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL DEFAULT '', findings_path TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '', PRIMARY KEY (ticket_stem, branch, reviewed_head, reviewer_reply_id))"
+	if _, err := db.Exec(oldDDL); err != nil {
+		t.Fatalf("old review_receipts ddl: %v", err)
+	}
+	if _, err := db.Exec(
+		"INSERT INTO review_receipts("+reviewReceiptLegacyColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		legacyRow.TicketStem, legacyRow.Branch, legacyRow.ReviewedHead, legacyRow.ReviewerReplyID,
+		legacyRow.ReviewerPlaybook, legacyRow.ReviewerTier, legacyRow.Authority, legacyRow.ReviewedBase,
+		legacyRow.Verdict, legacyRow.FindingsPath, legacyRow.CreatedAt,
+	); err != nil {
+		t.Fatalf("seed legacy receipt: %v", err)
+	}
+}
+
+func TestReviewEvidenceT0PreMigration11ColumnUpgradeAndReadOnly(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	legacyRow := ReviewReceipt{
+		TicketStem: "261218-feat-legacy", Branch: "impl/develop/legacy",
+		ReviewedHead: strings.Repeat("1", 40), ReviewerReplyID: "reviewer-legacy",
+		ReviewerPlaybook: "code-reviewer", ReviewerTier: "small",
+		Authority: "read-only", ReviewedBase: strings.Repeat("0", 40),
+		Verdict: "clean", FindingsPath: "ai-docs/reviews/legacy.md",
+		CreatedAt: "2026-12-18T01:00:00Z",
+	}
+	createPreMigration11ColReviewReceiptsDB(t, dir, legacyRow)
+
+	// OpenReadOnly reads a pre-migration 11-column DB cleanly without migrating.
+	ro, err := OpenReadOnly(dir)
+	if err != nil {
+		t.Fatalf("OpenReadOnly pre-migration: %v", err)
+	}
+	got, err := ro.LookupReviewReceipts(ctx, legacyRow.TicketStem, legacyRow.Branch)
+	if err != nil || !reflect.DeepEqual(got, []ReviewReceipt{legacyRow}) {
+		t.Fatalf("pre-migration read-only lookup = %+v, %v; want [%+v]", got, err, legacyRow)
+	}
+	if err := ro.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Writable Open migrates in-place while keeping SchemaVersion = 1.
+	s, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatalf("Open migrate: %v", err)
+	}
+	var version string
+	if err := s.db.QueryRow("SELECT value FROM meta WHERE key='schema_version'").Scan(&version); err != nil || version != "1" {
+		t.Fatalf("schema_version = %q, err=%v; want 1", version, err)
+	}
+	got, err = s.LookupReviewReceipts(ctx, legacyRow.TicketStem, legacyRow.Branch)
+	if err != nil || !reflect.DeepEqual(got, []ReviewReceipt{legacyRow}) {
+		t.Fatalf("migrated lookup legacy row = %+v, %v; want [%+v]", got, err, legacyRow)
+	}
+	skipRow := ReviewReceipt{
+		TicketStem: legacyRow.TicketStem, Branch: legacyRow.Branch,
+		ReviewedHead: strings.Repeat("2", 40), ReviewerReplyID: "router-1",
+		ReviewerPlaybook: "review-router", ReviewerTier: "small",
+		Authority: "read-only", ReviewedBase: legacyRow.ReviewedHead,
+		Verdict: "routed_skip", CreatedAt: "2027-01-02T05:00:00Z",
+		MatchedRules: "review.rules.default_posture",
+		Rationale:    "trivial single-file change",
+	}
+	if err := s.UpsertReviewReceipt(ctx, skipRow); err != nil {
+		t.Fatalf("upsert routed_skip after migration: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second writable Open is idempotent and preserves both rows.
+	s = reviewEvidenceStore(t, dir)
+	got, err = s.LookupReviewReceipts(ctx, legacyRow.TicketStem, legacyRow.Branch)
+	want := []ReviewReceipt{legacyRow, skipRow}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("reopen lookup = %+v, %v; want %+v", got, err, want)
+	}
+
+	// Reverse mixed-version check (v0.57.1 writer/reader on upgraded 13-column table):
+	// an explicit 11-column INSERT succeeds via DEFAULT '' on the two additive
+	// columns, an explicit 11-column SELECT reads all rows cleanly, and the new
+	// reader reads the 11-column-written row with empty MatchedRules/Rationale.
+	legacyAfterUpgrade := ReviewReceipt{
+		TicketStem: legacyRow.TicketStem, Branch: legacyRow.Branch,
+		ReviewedHead: strings.Repeat("3", 40), ReviewerReplyID: "reviewer-v0571-after-upgrade",
+		ReviewerPlaybook: "code-reviewer", ReviewerTier: "medium",
+		Authority: "read-only", ReviewedBase: skipRow.ReviewedHead,
+		Verdict: "clean", FindingsPath: "ai-docs/reviews/v0571-after-upgrade.md",
+		CreatedAt: "2027-01-02T06:00:00Z",
+	}
+	if _, err := s.db.ExecContext(ctx,
+		"INSERT INTO review_receipts("+reviewReceiptLegacyColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		legacyAfterUpgrade.TicketStem, legacyAfterUpgrade.Branch, legacyAfterUpgrade.ReviewedHead,
+		legacyAfterUpgrade.ReviewerReplyID, legacyAfterUpgrade.ReviewerPlaybook, legacyAfterUpgrade.ReviewerTier,
+		legacyAfterUpgrade.Authority, legacyAfterUpgrade.ReviewedBase, legacyAfterUpgrade.Verdict,
+		legacyAfterUpgrade.FindingsPath, legacyAfterUpgrade.CreatedAt,
+	); err != nil {
+		t.Fatalf("v0.57.1 11-column INSERT on 13-column table failed: %v", err)
+	}
+	qRows, err := s.db.QueryContext(ctx,
+		"SELECT "+reviewReceiptLegacyColumns+" FROM review_receipts WHERE ticket_stem=? AND branch=? ORDER BY reviewed_head ASC, reviewer_reply_id ASC",
+		legacyRow.TicketStem, legacyRow.Branch,
+	)
+	if err != nil {
+		t.Fatalf("v0.57.1 11-column SELECT on 13-column table failed: %v", err)
+	}
+	var legacySelected []ReviewReceipt
+	for qRows.Next() {
+		var r ReviewReceipt
+		if err := qRows.Scan(
+			&r.TicketStem, &r.Branch, &r.ReviewedHead, &r.ReviewerReplyID,
+			&r.ReviewerPlaybook, &r.ReviewerTier, &r.Authority, &r.ReviewedBase,
+			&r.Verdict, &r.FindingsPath, &r.CreatedAt,
+		); err != nil {
+			qRows.Close()
+			t.Fatalf("v0.57.1 11-column Scan failed: %v", err)
+		}
+		legacySelected = append(legacySelected, r)
+	}
+	if err := qRows.Err(); err != nil {
+		qRows.Close()
+		t.Fatalf("v0.57.1 11-column Rows.Err: %v", err)
+	}
+	qRows.Close()
+	wantLegacySelected := []ReviewReceipt{
+		legacyRow,
+		{
+			TicketStem: skipRow.TicketStem, Branch: skipRow.Branch,
+			ReviewedHead: skipRow.ReviewedHead, ReviewerReplyID: skipRow.ReviewerReplyID,
+			ReviewerPlaybook: skipRow.ReviewerPlaybook, ReviewerTier: skipRow.ReviewerTier,
+			Authority: skipRow.Authority, ReviewedBase: skipRow.ReviewedBase,
+			Verdict: skipRow.Verdict, FindingsPath: skipRow.FindingsPath,
+			CreatedAt: skipRow.CreatedAt,
+		},
+		legacyAfterUpgrade,
+	}
+	if !reflect.DeepEqual(legacySelected, wantLegacySelected) {
+		t.Fatalf("v0.57.1 11-column SELECT = %+v, want %+v", legacySelected, wantLegacySelected)
+	}
+
+	got, err = s.LookupReviewReceipts(ctx, legacyRow.TicketStem, legacyRow.Branch)
+	wantAll := []ReviewReceipt{legacyRow, skipRow, legacyAfterUpgrade}
+	if err != nil || !reflect.DeepEqual(got, wantAll) {
+		t.Fatalf("new reader lookup after v0.57.1 11-column INSERT = %+v, %v; want %+v", got, err, wantAll)
+	}
+}

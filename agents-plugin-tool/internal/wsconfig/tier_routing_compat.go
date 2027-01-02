@@ -33,6 +33,7 @@ var tierRolesAfterBundles = map[string]bool{
 	fileEditorTierRole:      true,
 	DecisionTierRole:        true,
 	PrepareTierRole:         true,
+	"review-router":         true,
 }
 
 func tierBuiltinCollisionKind(name string) (string, bool) {

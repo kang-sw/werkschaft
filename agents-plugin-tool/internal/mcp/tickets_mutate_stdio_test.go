@@ -395,10 +395,10 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeOnPlainBranch(t *testing.T) {
 
 // TestServeStdioTicketsMoveToReadyUnresolvedPostureWarnsInResponse is a C5
 // dispatch-level test: a todo/ -> ready/ move at the shipped defaults
-// (sage_review: auto -> completeness required; sage_review_design: off ->
-// design skipped, terminal) with an unresolved completeness posture
-// must succeed and carry the ready-sage-posture warning text in the actual
-// tools/call response text, not just in wsdoc.TicketMutateResult.Tip.
+// (sage_review: auto -> completeness required; sage_review_design: auto ->
+// design required) with an unresolved posture must succeed and carry the
+// ready-sage-posture warning text in the actual tools/call response text,
+// not just in wsdoc.TicketMutateResult.Tip.
 func TestServeStdioTicketsMoveToReadyUnresolvedPostureWarnsInResponse(t *testing.T) {
 	t.Parallel()
 	useLeadProfile(t)
@@ -418,7 +418,7 @@ func TestServeStdioTicketsMoveToReadyUnresolvedPostureWarnsInResponse(t *testing
 		"stem": stem,
 		"to":   "ready",
 	})
-	if !strings.Contains(moveResp, "sage-review-completeness is unreviewed") {
+	if !strings.Contains(moveResp, "sage-review-design is unreviewed") {
 		t.Fatalf("tickets.move to ready response missing unresolved-posture warning: %s", moveResp)
 	}
 	if !strings.Contains(moveResp, "ws/git.commit will fail on guardrail ready-sage-posture") {
@@ -549,7 +549,7 @@ func TestServeStdioTicketsCreateEmptyReadyUnresolvedPostureWarnsInResponse(t *te
 	if !strings.Contains(createResp, "Created ai-docs/tickets/ready/") {
 		t.Fatalf("tickets.create_empty response missing created path: %s", createResp)
 	}
-	if !strings.Contains(createResp, "sage-review-completeness is unreviewed") {
+	if !strings.Contains(createResp, "sage-review-design is unreviewed") {
 		t.Fatalf("tickets.create_empty ready response missing unresolved-posture warning: %s", createResp)
 	}
 	if !strings.Contains(createResp, "ws/git.commit will fail on guardrail ready-sage-posture") {
@@ -567,12 +567,12 @@ func TestServeStdioTicketsCreateEmptyReadyUnresolvedPostureWarnsInResponse(t *te
 		t.Fatalf("read created ticket: %v", err)
 	}
 	body := string(raw)
-	if !strings.Contains(body, "sage-review-design: skipped") || !strings.Contains(body, "sage-review-completeness: required") {
+	if !strings.Contains(body, "sage-review-design: required") || !strings.Contains(body, "sage-review-completeness: required") {
 		t.Fatalf("created ticket missing both per-stage stamped fields (C4 parity with tickets.move):\n%s", body)
 	}
 }
 
-func TestServeStdioTicketsMoveDefaultsToSkippedDesignReview(t *testing.T) {
+func TestServeStdioTicketsMoveDefaultsToRequiredDesignReview(t *testing.T) {
 	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
@@ -601,8 +601,8 @@ func TestServeStdioTicketsMoveDefaultsToSkippedDesignReview(t *testing.T) {
 		"stem": datedStem,
 		"to":   "ready",
 	})
-	if !strings.Contains(moveResp, "skipped") {
-		t.Fatalf("tickets.move response missing skipped posture tip (sage_review_design builtin default is off): %s", moveResp)
+	if !strings.Contains(moveResp, "design required") {
+		t.Fatalf("tickets.move response missing required posture tip (sage_review_design builtin default is auto): %s", moveResp)
 	}
 
 	matches, err := filepath.Glob(filepath.Join(root, "ai-docs", "tickets", "ready", "*-feat-sage-move-default.md"))
@@ -617,8 +617,64 @@ func TestServeStdioTicketsMoveDefaultsToSkippedDesignReview(t *testing.T) {
 		t.Fatalf("read moved ticket: %v", err)
 	}
 	body := string(raw)
+	if !strings.Contains(body, "sage-review-design: required") {
+		t.Fatalf("moved ticket missing required posture (sage_review_design builtin default is auto):\n%s", body)
+	}
+}
+
+func TestServeStdioTicketsMoveExplicitOffSkipsDesignReview(t *testing.T) {
+	t.Parallel()
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	cacheHome := filepath.Join(t.TempDir(), "cache")
+	configHome := filepath.Join(t.TempDir(), "config")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+configHome)
+
+	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root, CacheHome: cacheHome, ConfigHome: configHome}, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemSageReviewDesign, "off", wsconfig.SetOptions{}); err != nil {
+		t.Fatalf("set sage_review_design=off: %v", err)
+	}
+
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
+	key, _ := parseLoginResponse(t, callLogin(t, server, 902612, root, nil))
+
+	createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
+		"stem":          "feat-sage-move-off",
+		"initial_state": "todo",
+	})
+	if !strings.Contains(createResp, "Created ai-docs/tickets/todo/") {
+		t.Fatalf("tickets.create_empty response missing created path: %s", createResp)
+	}
+	createdMatches, err := filepath.Glob(filepath.Join(root, "ai-docs", "tickets", "todo", "*-feat-sage-move-off.md"))
+	if err != nil || len(createdMatches) != 1 {
+		t.Fatalf("glob created ticket: matches=%v err=%v", createdMatches, err)
+	}
+	datedStem := strings.TrimSuffix(filepath.Base(createdMatches[0]), ".md")
+
+	moveResp := callToolWithKey(t, server, 2, key, "tickets.move", map[string]any{
+		"stem": datedStem,
+		"to":   "ready",
+	})
+	if !strings.Contains(moveResp, "skipped") {
+		t.Fatalf("tickets.move response missing skipped posture tip (explicit sage_review_design=off): %s", moveResp)
+	}
+
+	matches, err := filepath.Glob(filepath.Join(root, "ai-docs", "tickets", "ready", "*-feat-sage-move-off.md"))
+	if err != nil {
+		t.Fatalf("glob moved ticket: %v", err)
+	}
+	if len(matches) != 1 {
+		t.Fatalf("moved ticket matches = %v, want exactly one", matches)
+	}
+	raw, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatalf("read moved ticket: %v", err)
+	}
+	body := string(raw)
 	if !strings.Contains(body, "sage-review-design: skipped") {
-		t.Fatalf("moved ticket missing skipped posture (sage_review_design builtin default is off):\n%s", body)
+		t.Fatalf("moved ticket missing skipped posture (explicit sage_review_design=off):\n%s", body)
 	}
 }
 

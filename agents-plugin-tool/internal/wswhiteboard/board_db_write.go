@@ -402,6 +402,9 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool,
 	if b.entryLookup != nil && b.entryLookup.state == nil {
 		b.entryLookup.state = b.state
 	}
+	if b.panelPriorLookup != nil && b.panelPriorLookup.state == nil {
+		b.panelPriorLookup.state = b.state
+	}
 	// A commit is authority-neutral only when the delta appended nothing but
 	// revision-excluded, marker-free entries and every non-entry revision
 	// component is unchanged; anything else bumps the authority generation.

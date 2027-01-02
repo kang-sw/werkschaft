@@ -129,6 +129,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	"playbook-explore":             {"explore:*", "small"},
 	"reference-discovery":          {"explore:*", "small"},
 	"ticket-selector":              {"triage:*", "small"},
+	"review-router":                {"triage:*", "small"},
 	"ticket-batch-selector":        {"triage:*", "medium"},
 	"ticket-classifier":            {"triage:*", "medium"},
 	"implementer":                  {"implement:*", "medium"},
@@ -226,8 +227,8 @@ func TestShippedPlaybooksDeclareTierRoles(t *testing.T) {
 func TestShippedHandlersDeclareAtLeastTheirReviewersTier(t *testing.T) {
 	rank := map[string]int{"small": 1, "medium": 2, "large": 3, "xlarge": 4}
 	handlers := map[string][]string{
-		"ticket-handler": {"ticket-reviewer-design", "ticket-reviewer-completeness", "explore"},
-		"review-handler": {"code-review-integration", "code-review-lite", "reviewer", "code-review-performance", "code-review-correctness", "code-review-fit", "code-review-test"},
+		"ticket-handler": {"ticket-reviewer-design", "ticket-reviewer-completeness", "explore", "review-router"},
+		"review-handler": {"code-review-integration", "code-review-lite", "reviewer", "code-review-performance", "code-review-correctness", "code-review-fit", "code-review-test", "review-router"},
 	}
 	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := filepath.Join("..", "..", "..", dir, "rsrc")

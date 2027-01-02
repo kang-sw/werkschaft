@@ -37,6 +37,7 @@ func (b *BoardDB) historyTopicsLocked(names []string, tail int) (*BoardDisplayPr
 		tail = ClampDisplayLimit(tail)
 	}
 	p := newDisplayProjection(meta, nil, b.display.References, b.generationLookupLocked(), slices.Clone(held), tail, b.display.ImagePaths)
+	b.attachPanelPriorLookupsLocked(p)
 	p.history = context
 	var itemsByTopic map[string]map[int]Item
 	if tail > 0 && len(names) > 1 {

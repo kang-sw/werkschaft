@@ -38,16 +38,19 @@ type reviewReceiptJSON struct {
 	Authority        string `json:"authority"`
 	Verdict          string `json:"verdict"`
 	FindingsPath     string `json:"findings_path,omitempty"`
+	MatchedRules     string `json:"matched_rules,omitempty"`
+	Rationale        string `json:"rationale,omitempty"`
 	Worktree         string `json:"worktree"`
 	CreatedAt        string `json:"created_at"`
 }
 
 type reviewReceiptCaller struct {
-	ReplyID  string
-	Root     string
-	Playbook string
-	Tier     string
-	Worktree string
+	ReplyID          string
+	Root             string
+	Playbook         string
+	VerifiedPlaybook string
+	Tier             string
+	Worktree         string
 }
 
 func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, args, _ map[string]any, _ string) response {
@@ -81,14 +84,41 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
 	}
 	switch verdict {
-	case "clean", "non-clean", "blocked":
+	case "clean", "non-clean", "blocked", "routed_skip":
 	default:
-		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: invalid verdict %q (want clean, non-clean, or blocked)", verdict))
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: invalid verdict %q (want clean, non-clean, blocked, or routed_skip)", verdict))
+	}
+
+	matchedRules := ""
+	if raw, present, err := optionalReviewString(args, "matched_rules"); err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
+	} else if present {
+		matchedRules = raw
+	}
+	rationale := ""
+	if raw, present, err := optionalReviewString(args, "rationale"); err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: %w", err))
+	} else if present {
+		rationale = raw
+	}
+	if verdict == "routed_skip" {
+		if matchedRules == "" {
+			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires nonblank matched_rules"))
+		}
+		if rationale == "" {
+			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires nonblank rationale"))
+		}
 	}
 
 	caller, err := s.resolveReviewReceiptCaller(key)
 	if err != nil {
 		return toolTextResponse(id, "", err)
+	}
+	if verdict == "routed_skip" && caller.VerifiedPlaybook != "review-router" {
+		if caller.Playbook == "review-router" {
+			return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires a server-verified authenticated read-only review-router session (playbook %q is display-only metadata from an unverified prompt; spawn via agent.spawn_playbook)", caller.Playbook))
+		}
+		return toolTextResponse(id, "", fmt.Errorf("review.receipt refused: routed_skip requires a server-verified authenticated read-only review-router session (got playbook %q)", caller.Playbook))
 	}
 	root := strings.TrimSpace(caller.Root)
 	if root == "" {
@@ -155,6 +185,8 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 		Verdict:          verdict,
 		FindingsPath:     findingsPath,
 		CreatedAt:        createdAt,
+		MatchedRules:     matchedRules,
+		Rationale:        rationale,
 	}
 	store, storeDir, err := s.reviewEvidenceStore(ctx, root)
 	if err != nil {
@@ -178,6 +210,8 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 			Authority:        row.Authority,
 			Verdict:          verdict,
 			FindingsPath:     findingsPath,
+			MatchedRules:     matchedRules,
+			Rationale:        rationale,
 			Worktree:         caller.Worktree,
 			CreatedAt:        createdAt,
 		}, nil)
@@ -200,6 +234,12 @@ func (s *Server) handleReviewReceipt(ctx context.Context, id json.RawMessage, ar
 	}
 	if findingsPath != "" {
 		fmt.Fprintf(&b, " findings %s", findingsPath)
+	}
+	if matchedRules != "" {
+		fmt.Fprintf(&b, " matched_rules %q", matchedRules)
+	}
+	if rationale != "" {
+		fmt.Fprintf(&b, " rationale %q", rationale)
 	}
 	fmt.Fprintf(&b, " at %s\n", createdAt)
 	return toolTextResponse(id, b.String(), nil)
@@ -278,10 +318,11 @@ func (s *Server) resolveReviewReceiptCaller(key string) (reviewReceiptCaller, er
 		return reviewReceiptCaller{}, fmt.Errorf("review.receipt refused: authenticated reply-id %q does not match daemon agent record reply-id %q", replyID, rec.ReplyID)
 	}
 	caller := reviewReceiptCaller{
-		ReplyID:  replyID,
-		Root:     entry.root,
-		Playbook: s.callerPlaybookStem(key, rec, recFound),
-		Tier:     rec.Tier,
+		ReplyID:          replyID,
+		Root:             entry.root,
+		Playbook:         s.callerPlaybookStem(key, rec, recFound),
+		VerifiedPlaybook: s.verifiedPlaybookStem(key, rec, recFound),
+		Tier:             rec.Tier,
 	}
 	caller.Worktree, _ = wsstate.WorktreeHash(s.stateOptions(), caller.Root)
 	return caller, nil

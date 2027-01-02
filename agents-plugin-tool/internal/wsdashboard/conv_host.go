@@ -285,14 +285,13 @@ func (d *Daemon) onRingDelta(ringDir string, added []wslive.RingRecord, evicted 
 	if !ok {
 		return
 	}
-	// Copy slices so the caller's buffers cannot mutate after returning.
-	addedCopy := append([]wslive.RingRecord(nil), added...)
-	evictedCopy := append([]string(nil), evicted...)
+	// wslive.RingObserver delivers read-only, exact-cap shared slices; retain
+	// them directly without copying (wsconvidx.ApplyDelta never mutates them).
 	d.convDeltaMu.Lock()
 	d.convDeltaQueue = append(d.convDeltaQueue, convRingDelta{
 		sessionID: sessionID,
-		added:     addedCopy,
-		evicted:   evictedCopy,
+		added:     added,
+		evicted:   evicted,
 	})
 	d.convDeltaMu.Unlock()
 	select {

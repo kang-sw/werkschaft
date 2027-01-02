@@ -703,6 +703,31 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 			return nil
 		}
 	}
+	return diffWSViewTrees(old, cur, oldResolved, curResolved, snapshotPage, salt)
+}
+
+// diffWSViewPreservingWSTags parses both views once with preserveWSTags enabled
+// so semantic summary extraction shares the exact same trees and locators as
+// the diff without lowering direct-child <ws:wref>/<ws:act> tags into spans.
+func diffWSViewPreservingWSTags(oldRaw, curRaw string) (result *wsViewDiff, oldTree, curTree *wsvTree) {
+	defer func() {
+		if recover() != nil {
+			result, oldTree, curTree = nil, nil, nil
+		}
+	}()
+	oldTree = parseWSView(oldRaw, &pageData{preserveWSTags: true})
+	curTree = parseWSView(curRaw, &pageData{preserveWSTags: true})
+	if oldTree == nil || curTree == nil {
+		return nil, nil, nil
+	}
+	result = diffWSViewTrees(oldTree, curTree, oldTree, curTree, &pageData{}, "")
+	if result == nil {
+		return nil, nil, nil
+	}
+	return result, oldTree, curTree
+}
+
+func diffWSViewTrees(old, cur, oldResolved, curResolved *wsvTree, snapshotPage *pageData, salt string) *wsViewDiff {
 	d := &wsViewDiff{}
 	budget := maxDiffCells
 	resolved := func(t *wsvTree, u *wsvUnit) *wsvUnit {

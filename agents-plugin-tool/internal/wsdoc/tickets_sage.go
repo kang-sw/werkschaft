@@ -76,9 +76,11 @@ type SageIssue struct {
 
 // SageVerdict is a single reviewer's result.
 type SageVerdict struct {
-	Reviewer string      `json:"reviewer"`
-	Verdict  string      `json:"verdict"`
-	Issues   []SageIssue `json:"issues"`
+	Reviewer     string      `json:"reviewer"`
+	Verdict      string      `json:"verdict"`
+	Issues       []SageIssue `json:"issues"`
+	Reason       string      `json:"reason,omitempty"`
+	MatchedRules string      `json:"matched_rules,omitempty"`
 }
 
 // SageRecordOptions carries the post-review aggregation inputs.
@@ -94,7 +96,7 @@ type SageRecordOptions struct {
 // dispatch layer returns it as-is and the caller commits separately via its
 // own ws/git.commit.
 type SageRecordResult struct {
-	Verdict        string            // aggregate: "pass" | "concern" | "block"
+	Verdict        string            // aggregate: "pass" | "concern" | "block" | "skipped"
 	Posture        map[string]string // frontmatter fields written
 	BlockedSection string            // rendered Blocked section, empty when not blocked
 
@@ -493,16 +495,34 @@ func SageRecord(root string, opts SageRecordOptions) (SageRecordResult, error) {
 
 	switch stage {
 	case "design":
-		return sageRecordSingle(ticketAbs, ticketRel, opts.Today, "design", "sage-review-design", "Design Reviewer", true, opts.Verdicts)
+		return sageRecordSingle(ticketAbs, ticketRel, stem, opts.Today, "design", "sage-review-design", "Design Reviewer", true, opts.Verdicts)
 	case "completeness":
-		return sageRecordSingle(ticketAbs, ticketRel, opts.Today, "completeness", "sage-review-completeness", "Completeness Reviewer", false, opts.Verdicts)
+		return sageRecordSingle(ticketAbs, ticketRel, stem, opts.Today, "completeness", "sage-review-completeness", "Completeness Reviewer", false, opts.Verdicts)
 	default:
-		return sageRecordCombined(ticketAbs, ticketRel, opts.Today, opts.Verdicts)
+		return sageRecordCombined(ticketAbs, ticketRel, stem, opts.Today, opts.Verdicts)
 	}
 }
 
+// validateSageSkip enforces the fail-closed preconditions for recording a
+// "skipped" sage-review verdict: epic design review is never skippable, the
+// caller must supply nonblank reason or matched_rules metadata, and a stage
+// already in "blocked" posture must be cleared by a fresh delta review instead.
+func validateSageSkip(stem, reviewer, currentPosture string, v SageVerdict) error {
+	designRequired, completenessRequired := sageReviewStageRequirement(stem)
+	if reviewer == "design" && designRequired && !completenessRequired {
+		return fmt.Errorf("epic tickets cannot skip design review: %s", stem)
+	}
+	if strings.TrimSpace(v.Reason) == "" && strings.TrimSpace(v.MatchedRules) == "" {
+		return fmt.Errorf("skipped %s verdict requires nonblank reason or matched_rules", reviewer)
+	}
+	if strings.TrimSpace(currentPosture) == "blocked" {
+		return fmt.Errorf("cannot skip %s stage while posture is blocked; a fresh reviewer delta review must clear it", reviewer)
+	}
+	return nil
+}
+
 // sageRecordSingle handles the standalone design or completeness stage.
-func sageRecordSingle(ticketAbs, ticketRel, today, reviewer, field, heading string, withResolution bool, verdicts []SageVerdict) (SageRecordResult, error) {
+func sageRecordSingle(ticketAbs, ticketRel, stem, today, reviewer, field, heading string, withResolution bool, verdicts []SageVerdict) (SageRecordResult, error) {
 	v, ok := findVerdict(verdicts, reviewer)
 	if !ok {
 		// A single verdict for a single-stage record needs no reviewer tag; any
@@ -516,6 +536,21 @@ func sageRecordSingle(ticketAbs, ticketRel, today, reviewer, field, heading stri
 	}
 	verdict := normalizeVerdict(v.Verdict)
 	res := SageRecordResult{Verdict: verdict, Posture: map[string]string{}}
+	if verdict == "skipped" {
+		designPosture, completenessPosture := effectiveSageReviewPostures(frontmatter(ticketAbs))
+		currentPosture := completenessPosture
+		if reviewer == "design" {
+			currentPosture = designPosture
+		}
+		if err := validateSageSkip(stem, reviewer, currentPosture, v); err != nil {
+			return SageRecordResult{}, err
+		}
+		res.Posture[field] = "skipped"
+		if err := writeFrontmatterField(ticketAbs, map[string]string{field: "skipped"}); err != nil {
+			return SageRecordResult{}, err
+		}
+		return res, nil
+	}
 	res.Autonomous, res.Missing = countIssueResolutions(v)
 
 	if verdict == "block" {
@@ -550,7 +585,7 @@ func sageRecordSingle(ticketAbs, ticketRel, today, reviewer, field, heading stri
 
 // sageRecordCombined handles the combined ready-promotion aggregation across
 // both reviewer verdicts (Ready-promotion Aggregation prose).
-func sageRecordCombined(ticketAbs, ticketRel, today string, verdicts []SageVerdict) (SageRecordResult, error) {
+func sageRecordCombined(ticketAbs, ticketRel, stem, today string, verdicts []SageVerdict) (SageRecordResult, error) {
 	d, dok := findVerdict(verdicts, "design")
 	c, cok := findVerdict(verdicts, "completeness")
 	if !dok || !cok {
@@ -559,11 +594,43 @@ func sageRecordCombined(ticketAbs, ticketRel, today string, verdicts []SageVerdi
 	dv := normalizeVerdict(d.Verdict)
 	cv := normalizeVerdict(c.Verdict)
 
+	if dv == "skipped" || cv == "skipped" {
+		designPosture, completenessPosture := effectiveSageReviewPostures(frontmatter(ticketAbs))
+		if dv == "skipped" {
+			if err := validateSageSkip(stem, "design", designPosture, d); err != nil {
+				return SageRecordResult{}, err
+			}
+		}
+		if cv == "skipped" {
+			if err := validateSageSkip(stem, "completeness", completenessPosture, c); err != nil {
+				return SageRecordResult{}, err
+			}
+		}
+	}
+
+	var nonSkipped []SageVerdict
+	if dv != "skipped" {
+		nonSkipped = append(nonSkipped, d)
+	}
+	if cv != "skipped" {
+		nonSkipped = append(nonSkipped, c)
+	}
+
+	hasMissing := false
+	for _, v := range nonSkipped {
+		if anyIssueResolutionMissing(v.Issues) {
+			hasMissing = true
+			break
+		}
+	}
+
 	final := "pass"
 	switch {
 	case dv == "block" || cv == "block":
 		final = "block"
-	case anyIssueResolutionMissing(d.Issues) || anyIssueResolutionMissing(c.Issues):
+	case dv == "skipped" && cv == "skipped":
+		final = "skipped"
+	case hasMissing:
 		// concern+concern/pass with a missing decision escalates to concern; the
 		// write path still marks completed (concern resolved to pass), and the
 		// concern is surfaced so the lead may escalate to block manually.
@@ -573,40 +640,67 @@ func sageRecordCombined(ticketAbs, ticketRel, today string, verdicts []SageVerdi
 	}
 
 	res := SageRecordResult{Verdict: final, Posture: map[string]string{}}
-	res.Autonomous, res.Missing = countIssueResolutions(d, c)
+	res.Autonomous, res.Missing = countIssueResolutions(nonSkipped...)
 
 	if final == "block" {
-		section := renderBlockedSection(today, []blockedReviewerSection{
-			{Heading: "Design Reviewer", Verdict: d.Verdict, Issues: d.Issues, WithResolution: true},
-			{Heading: "Completeness Reviewer", Verdict: c.Verdict, Issues: c.Issues, WithResolution: false},
-		})
+		var sections []blockedReviewerSection
+		writes := map[string]string{}
+		if dv == "skipped" {
+			res.Posture["sage-review-design"] = "skipped"
+			writes["sage-review-design"] = "skipped"
+		} else {
+			sections = append(sections, blockedReviewerSection{Heading: "Design Reviewer", Verdict: d.Verdict, Issues: d.Issues, WithResolution: true})
+			res.Posture["sage-review-design"] = "blocked"
+			writes["sage-review-design"] = "blocked"
+		}
+		if cv == "skipped" {
+			res.Posture["sage-review-completeness"] = "skipped"
+			writes["sage-review-completeness"] = "skipped"
+		} else {
+			sections = append(sections, blockedReviewerSection{Heading: "Completeness Reviewer", Verdict: c.Verdict, Issues: c.Issues, WithResolution: false})
+			res.Posture["sage-review-completeness"] = "blocked"
+			writes["sage-review-completeness"] = "blocked"
+		}
+		section := renderBlockedSection(today, sections)
 		if err := appendOrReplaceBlockedSection(ticketAbs, section); err != nil {
 			return SageRecordResult{}, err
 		}
 		res.BlockedSection = section
-		res.Posture["sage-review-design"] = "blocked"
-		res.Posture["sage-review-completeness"] = "blocked"
-		if err := writeFrontmatterField(ticketAbs, map[string]string{"sage-review-design": "blocked", "sage-review-completeness": "blocked"}); err != nil {
+		if err := writeFrontmatterField(ticketAbs, writes); err != nil {
 			return SageRecordResult{}, err
 		}
 		return res, nil
 	}
 
-	res.Posture["sage-review-design"] = "completed"
-	res.Posture["sage-review-completeness"] = "completed"
-	if err := retitleBlockedSectionsAsRounds(ticketAbs); err != nil {
-		return SageRecordResult{}, err
+	var digest string
+	if len(nonSkipped) > 0 {
+		if err := retitleBlockedSectionsAsRounds(ticketAbs); err != nil {
+			return SageRecordResult{}, err
+		}
+		var err error
+		digest, err = sageReviewCurrentBodyDigest(ticketAbs)
+		if err != nil {
+			return SageRecordResult{}, err
+		}
 	}
-	digest, err := sageReviewCurrentBodyDigest(ticketAbs)
-	if err != nil {
-		return SageRecordResult{}, err
+	writes := map[string]string{}
+	if dv == "skipped" {
+		res.Posture["sage-review-design"] = "skipped"
+		writes["sage-review-design"] = "skipped"
+	} else {
+		res.Posture["sage-review-design"] = "completed"
+		writes["sage-review-design"] = "completed"
+		writes["sage-review-design-reviewed"] = digest
 	}
-	if err := writeFrontmatterField(ticketAbs, map[string]string{
-		"sage-review-design":                "completed",
-		"sage-review-completeness":          "completed",
-		"sage-review-design-reviewed":       digest,
-		"sage-review-completeness-reviewed": digest,
-	}); err != nil {
+	if cv == "skipped" {
+		res.Posture["sage-review-completeness"] = "skipped"
+		writes["sage-review-completeness"] = "skipped"
+	} else {
+		res.Posture["sage-review-completeness"] = "completed"
+		writes["sage-review-completeness"] = "completed"
+		writes["sage-review-completeness-reviewed"] = digest
+	}
+	if err := writeFrontmatterField(ticketAbs, writes); err != nil {
 		return SageRecordResult{}, err
 	}
 	return res, nil
@@ -630,6 +724,8 @@ func normalizeVerdict(v string) string {
 		return "block"
 	case "concern":
 		return "concern"
+	case "skipped":
+		return "skipped"
 	default:
 		return "pass"
 	}

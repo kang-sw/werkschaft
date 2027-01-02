@@ -313,18 +313,72 @@ class SkillDispatchContractsTest(unittest.TestCase):
         rows = [[cell.strip() for cell in line.strip().split("|")[1:-1]]
                 for line in handler.splitlines() if line.startswith("| ")]
         self.assertEqual(len(rows[0]), 4)
-        routed = []
+        fixed_routed = set()
+        saw_router_row = False
         for row in rows[1:]:
             with self.subTest(row=row[0]):
+                named = re.findall(r"`(code-review-[a-z]+:large)`", row[2])
+                self.assertLessEqual(set(named), {integration})
+                if row[3].startswith("routed"):
+                    saw_router_row = True
+                    self.assertIn("router-selected", row[1])
+                    self.assertIn("`suite-only`", row[1])
+                    continue
                 code = 0 if row[1].startswith("none") else int(re.match(r"(\d+) `:large`", row[1]).group(1))
                 self.assertIn(code, (0, len(lenses)))
                 if row[0].startswith("Mandatory full"):
                     self.assertEqual(code, len(lenses))
-                named = re.findall(r"`(code-review-[a-z]+:large)`", row[2])
-                self.assertLessEqual(set(named), {integration})
                 self.assertEqual(int(row[3]), code + len(named))
-                routed.append(int(row[3]))
-        self.assertEqual(set(routed), {0, 1, len(lenses), len(lenses) + 1})
+                fixed_routed.add(int(row[3]))
+        self.assertEqual(fixed_routed, {0, len(lenses), len(lenses) + 1})
+        self.assertTrue(saw_router_row, "range coverage table must include a review-router-triaged row")
+
+    def test_review_router_and_tuning_guide_structural_contracts(self):
+        router = playbook_source("review-router")
+        head = frontmatter(router)
+        for field in (
+            "kind: render",
+            "delegates: false",
+            "role: delegate",
+            "tier: small",
+            "tier-role: review-router",
+            "tier-parent: triage:*",
+            "  - ReviewRules",
+        ):
+            with self.subTest(router_frontmatter=field):
+                self.assertIn(field, head)
+        for token in (
+            "{{.ReviewRules}}",
+            "{{.McpNamespace}}/review.receipt",
+            'verdict: "routed_skip"',
+            "decision:",
+            "lenses:",
+            "tier:",
+            "matched_rules:",
+            "rationale:",
+            "escalate:",
+            "omitted:",
+        ):
+            with self.subTest(router_token=token):
+                self.assertIn(token, router)
+        guide = (RSRC_DIR / "wsflow-guide-config-tuning.md").read_text(encoding="utf-8")
+        self.assertNotIn("{{.", guide)
+        for token in (
+            "review.rules.<slot>",
+            "default_posture",
+            "high_risk",
+            "lenses",
+            "sage",
+            "sweep",
+            "preference.<slot>",
+            "review.watermark_merges",
+            "review.watermark_lines",
+            "review.watermark_mode",
+            ".ws-workflow/config.json",
+            "ai-docs/_review.local.md",
+        ):
+            with self.subTest(guide_token=token):
+                self.assertIn(token, guide)
 
     def test_range_classification_matrix_guards(self):
         handler = collapsed(playbook_source("review-handler"))

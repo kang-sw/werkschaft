@@ -123,6 +123,26 @@ func (r *Runner) memoryRecordOf(id string) (Record, bool) {
 	return rec, ok
 }
 
+// memoryWSKeyOf returns id's in-memory WSKey and existence without cloning
+// record slices or synthesizing a full Record for cold summaries.
+func (r *Runner) memoryWSKeyOf(id string) (string, bool) {
+	r.mu.Lock()
+	if c := r.convs[id]; c != nil {
+		r.mu.Unlock()
+		return c.wsKey(), true
+	}
+	if rec, ok := r.closed[id]; ok {
+		r.mu.Unlock()
+		return rec.WSKey, true
+	}
+	if s, ok := r.closedIndex[id]; ok {
+		r.mu.Unlock()
+		return s.wsKey, true
+	}
+	r.mu.Unlock()
+	return "", false
+}
+
 func (r *Runner) recordOf(id string) (Record, bool) {
 	r.mu.Lock()
 	c := r.convs[id]

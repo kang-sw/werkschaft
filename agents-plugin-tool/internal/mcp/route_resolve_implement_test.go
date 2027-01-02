@@ -250,7 +250,7 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 	}
 	next, _, _ = strings.Cut(next, "\n")
 	editAt := strings.Index(next, "Edit")
-	reviewAt := strings.Index(next, "review-scope")
+	reviewAt := strings.Index(next, "partitioned: correctness, fit, test, performance review")
 	gateAt := strings.Index(next, "final action gate")
 	if editAt < 0 || reviewAt <= editAt || gateAt <= reviewAt {
 		t.Fatalf("Next instruction order: %s", next)
@@ -283,7 +283,10 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 		t.Fatalf("route.resolve_implement did not replace todo list: %v", keysOf(record.Todos))
 	}
 	review := readTodoInstruction(t, server, 6, key, "review")
-	for _, token := range []string{"review-scope", "skip:", "lite:", "full:", "code-review-lite", "code-review-correctness"} {
+	if strings.Contains(review, "review-scope") {
+		t.Fatalf("stored full review must not pause for review-scope: %s", review)
+	}
+	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "Round 2"} {
 		if !strings.Contains(review, token) {
 			t.Fatalf("stored review missing %q: %s", token, review)
 		}

@@ -80,37 +80,45 @@ and report the total warning count whenever warnings remain.
 ## Review dispatch
 
 Skip unless the assignment either requests independent review or directs
-applying project review policy. Honor an explicit assignment scope first without
-querying (even under `lite` or `off`); otherwise read effective project
-`review_phase` via `{{.McpNamespace}}/config.get` (unset means builtin `lite`;
-no `route.resolve_implement` or lead query under `lite`). Commit the candidate
-after verification passes before sending a review range or dispatching
-reviewers. If scope is unpinned and `review_phase` is `full`, send the lead a
-compact `review-scope` message (summary, `<base>..<head>`, `diff --stat`,
-verification, `proposed: skip|lite|full` + reason; never ask the user) and
-pause for its reply — execute only the selected option (replacing full dispatch
-and its two-round policy when `skip` or `lite` is chosen). Under builtin `lite`,
-run one-pass `lite` directly without a scope query or scope-selection escalation
-(still relay any reviewer-emitted `escalation:` line verbatim); under
-unoverridden `off`, skip review:
-- **Skip:** no reviewers; record `review skipped by lead (<reason>)` under
-  `omitted:`.
+applying project review policy. Honor an explicit assignment scope first (even
+under `lite` or `off`); otherwise read effective project `review_phase` via
+`{{.McpNamespace}}/config.get` (unset means builtin `lite`). Apply 0-cost
+deterministic fast-paths before spawning `review-router:small`:
+`review_phase == "off"` (skip), unpinned `review_phase == "full"` (direct
+4-lens `:large` `full`, retiring the legacy lead scope pause), `plain` folder,
+explicit scope override, `Mandatory full: yes`, `PureDocsRange`, or
+unchanged-scope `Retry:`. Commit the candidate after verification passes before
+sending a review range or dispatching `review-router:small` or reviewers.
+Otherwise (under `review_phase == "lite"`), spawn read-only
+`review-router:small` with a compact packet (`Caller: delegate`,
+`Target: <base>..<head>`, `diff --stat`, changed files, risk hints, existing
+knobs, plus ticket stem when ticket-backed) and execute its decision:
+- **Skip:** no code reviewers; on a ticket-backed code-bearing branch the router
+  records a `routed_skip` receipt via `{{.McpNamespace}}/review.receipt` before
+  returning; record `matched_rules` and `rationale` under `omitted:`.
 - **Lite:** one-pass `code-review-lite` (no re-review), plus
-  `code-review-performance:medium` in parallel for runtime code/assets (skip
-  performance for docs, tickets, locales, or notes only).
+  `code-review-performance:medium` in parallel when the router includes
+  `performance` (skip performance for docs, tickets, locales, or notes only).
+- **Selective:** dispatch the router's targeted `:large` lenses in parallel (up
+  to two rounds); when your tier clamps `:large`, directly emit `escalation:`
+  and `escalated_lenses:` from those selective lenses.
 - **Full:** `code-review-correctness:large`, `code-review-fit:large`,
   `code-review-test:large`, and `code-review-performance:large` in parallel (up
   to two rounds).
+- Carry `matched_rules` and executed `lenses` into your report for
+  `## AI Context` and `Pre-Review:` mapping (`selective` `:large` / `full` →
+  `full`, `lite` → `lite`, `skip` → `skip`).
 - **Envelope boundary:** Verify Critical/Important findings against the code and
   stated contract first. Fix valid in-envelope findings; decline factually false
   premises untouched under `unresolved:` with `file:line` evidence (never
-  `[won't fix]`). In `full`, pass declined items with that evidence (and
-  `Accepted dispositions` as the sole deferral authority for lead-accepted
-  deferrals) into Round 2; `lite` records declines and unfixed Important items
-  under `unresolved:` only. Escalate spec/surrounding-code resilience boundary
-  calls to the lead with surrounding-code context instead of speculating or
-  widening scope, and report any Important finding still unresolved after the
-  round budget to the lead under `unresolved:` (only unfixable Critical stops).
+  `[won't fix]`). In `full` or `selective`, pass declined items with that
+  evidence (and `Accepted dispositions` as the sole deferral authority for
+  lead-accepted deferrals) into Round 2; `lite` records declines and unfixed
+  Important items under `unresolved:` only. Escalate spec/surrounding-code
+  resilience boundary calls to the lead with surrounding-code context instead of
+  speculating or widening scope, and report any Important finding still
+  unresolved after the round budget to the lead under `unresolved:` (only
+  unfixable Critical stops).
 - Include `Reviewer tier: <size>` in each reviewer prompt (the effective
   assigned tier after any clamping, not the requested tier). If a reviewer's
   tier exceeds your own, or `agent.spawn*` refuses a higher tier, clamp its
@@ -128,9 +136,10 @@ unoverridden `off`, skip review:
   `escalated_lenses:` field (required whenever any `escalation:` signal exists:
   `all` for a `lite` review—even if only `code-review-performance:medium`
   emitted it—or the unique comma-separated emitting lens name(s) `correctness`,
-  `performance`, or `correctness, performance` for a medium-clamped `full`
-  review; do not summarize, weaken, or add a pre-review triage round). Omit both
-  `escalation:` and `escalated_lenses:` when no reviewer emitted a signal.
+  `performance`, or `correctness, performance` for a medium-clamped `full` or
+  `selective` review; do not summarize, weaken, or add a pre-review triage
+  round). Omit both `escalation:` and `escalated_lenses:` when no reviewer
+  emitted a signal and no clamped `selective` `:large` decision triggered one.
 - Do not dispatch `code-reviewer` directly (it is a shared base include without
   a partition checklist or tier-role route; use the partition wrappers above).
 

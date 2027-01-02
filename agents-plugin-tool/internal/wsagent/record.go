@@ -337,6 +337,12 @@ type Record struct {
 	// permission selection store.
 	Playbook string `json:"playbook,omitempty"`
 	Role     string `json:"role,omitempty"`
+	// PlaybookVerified records that Playbook was established by server-side
+	// inline playbook rendering (agent.spawn_playbook), never by display-only
+	// ParsePlaybookMeta on caller-supplied agent.spawn prompts. Additive
+	// top-level member on Record (T0): older daemons ignore it and preserve it
+	// as an unknown field on rewrite; legacy records decode as false (fail closed).
+	PlaybookVerified bool `json:"playbook_verified,omitempty"`
 	// SystemPrompt marks a conversation agent.spawn gave a system prompt:
 	// its text is in the session directory's system_prompt.md, written
 	// once at spawn and appended to the harness's system prompt at every
