@@ -539,7 +539,7 @@ test('keepHistoricalOpen fails closed on viewport outside boardJsonPrepare while
   assert.equal(pDisclosure._rectCalls, 0);
 });
 
-test('onHistoricalOpen records openState + disclosure and conditionally loads only [data-lazy] bodies', () => {
+test('onHistoricalOpen records openState + disclosure and conditionally loads only [data-lazy] bodies', async () => {
   const h = createHarness();
   const nonLazyBody = makeEl('div', { cls: ['entry-body'] });
   const nonLazyHist = h.makePanel('', 'entry:e1:history', { top: 0, bottom: 100, height: 100 });
@@ -564,8 +564,10 @@ test('onHistoricalOpen records openState + disclosure and conditionally loads on
   assert.deepEqual(h.loadEntryCalls, [lazyBody], 'lazy body invokes window.wbHistory.loadEntry');
   assert.equal(h.hydrateCalls.length, 0);
 
-  // Fallback to boardJsonHydrate when window.wbHistory.loadEntry is absent.
+  // Fallback to boardJsonHydrate (deferred off the patch loop) when window.wbHistory.loadEntry is absent.
   delete h.win.wbHistory.loadEntry;
   h.getOpts().onHistoricalOpen(lazyHist, null);
+  assert.equal(h.hydrateCalls.length, 0, 'fallback defers off the synchronous patch loop');
+  await Promise.resolve();
   assert.equal(h.hydrateCalls.length, 1, 'fallback calls boardJsonHydrate when loadEntry is absent');
 });

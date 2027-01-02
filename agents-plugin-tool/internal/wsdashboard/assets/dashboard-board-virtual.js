@@ -201,7 +201,7 @@
       }
       return false;
     }
-    var isRecPanel = !!(d.panel || (d.key && d.key.indexOf("entry:") === 0) || /^p[1-9][0-9]*$/.test(d.id || ""));
+    var isRecPanel = typeof d.panel === "boolean" ? d.panel : !!((d.key && d.key.indexOf("entry:") === 0) || /^p[1-9][0-9]*$/.test(d.id || ""));
     if (!isRecPanel) return false;
     var rk = /^p[1-9][0-9]*$/.test(d.id || "") ? "panel:" + d.id : (d.key || "");
     if (!rk) return false;
@@ -245,7 +245,9 @@
         if (hasOpen) v = !!openState[ok];
         else if (shut) v = false;
         else if (typeof dv === "boolean") v = dv;
-        else v = sv;
+        else if (!st || sv === true) v = sv;
+      } else if (st && d.classList && d.classList.contains("system-run")) {
+        v = typeof dv === "boolean" ? dv : null;
       } else {
         v = typeof dv === "boolean" ? dv : sv;
       }

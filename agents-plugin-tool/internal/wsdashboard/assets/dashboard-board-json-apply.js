@@ -222,9 +222,26 @@
       return input.projections?.[name]?.closed && !previous?.projections?.[name]?.closed;
     });
     if (closing) layout = true;
-    var view = !reset && (closing || reorder || shellChanged) ? boardPresentation() : null;
+    var needView = !reset && (closing || reorder || shellChanged);
+    var view = null, visiblePanels = null;
+    var prepSched = typeof window !== "undefined" && window.wsLayoutScheduler;
+    if (needView && prepSched && typeof prepSched.phase === "function" && !prepSched.phase() &&
+        typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
+      var capDone = false;
+      boardFlushCapture(wsReadPhase(function () {
+        view = boardPresentation();
+        visiblePanels = boardJsonCaptureVisiblePanels(changes, reset);
+        capDone = true;
+      }), function () { return capDone; });
+      if (!capDone) {
+        view = boardPresentation();
+        visiblePanels = null;
+      }
+    } else {
+      view = needView ? boardPresentation() : null;
+      visiblePanels = boardJsonCaptureVisiblePanels(changes, reset);
+    }
     if (reconcileOrder && view) view.reconcileOrder = true;
-    var visiblePanels = boardJsonCaptureVisiblePanels(changes, reset);
     var token = layout ? BoardScroll.beginUpdate("board") : null;
     var done = false;
     function finish() {

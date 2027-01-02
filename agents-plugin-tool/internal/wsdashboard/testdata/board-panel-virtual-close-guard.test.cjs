@@ -431,9 +431,10 @@ test('virtualCaptureOpen records panel flag and virtualRestoreOpen restores .ent
   const pDiscWins = makePanel('entry:e12', { id: 'p12', open: false });
   const pSavedFallback = makePanel('entry:e13', { id: 'p13', open: false });
   const pIdFallback = makePanel('entry:e14-new', { id: 'p14', open: false });
+  const pStaleClosed = makePanel('entry:e15', { id: 'p15', open: true });
   const sysDisc = makeDetails('sys:10', 'system-run', false);
   const sysSaved = makeDetails('sys:11', 'system-run', false);
-  [pOpenWins, pShutWins, pDiscWins, pSavedFallback, pIdFallback, sysDisc, sysSaved].forEach(el => target.appendChild(el));
+  [pOpenWins, pShutWins, pDiscWins, pSavedFallback, pIdFallback, pStaleClosed, sysDisc, sysSaved].forEach(el => target.appendChild(el));
 
   openState['k:panel:p10'] = true;
   shutSet.add('sess-1/panel:p10');
@@ -452,8 +453,9 @@ test('virtualCaptureOpen records panel flag and virtualRestoreOpen restores .ent
     { key: 'entry:e12', id: 'p12', idx: 2, open: false, panel: true },
     { key: 'entry:e13', id: 'p13', idx: 3, open: true, panel: true },
     { key: 'entry:e14-old', id: 'p14', idx: 4, open: true, panel: true },
-    { key: 'sys:10', id: '', idx: 5, open: false, panel: false },
-    { key: 'sys:11', id: '', idx: 6, open: true, panel: false },
+    { key: 'entry:e15', id: 'p15', idx: 5, open: false, panel: true },
+    { key: 'sys:10', id: '', idx: 6, open: false, panel: false },
+    { key: 'sys:11', id: '', idx: 7, open: true, panel: false },
   ];
   ctx.virtualRestoreOpen(target, saved, { stashed: true });
 
@@ -462,8 +464,9 @@ test('virtualCaptureOpen records panel flag and virtualRestoreOpen restores .ent
   assert.equal(pDiscWins.hasAttribute('data-open'), true, 'disclosure beats saved');
   assert.equal(pSavedFallback.hasAttribute('data-open'), true, 'saved by key restores panel under stashed:true');
   assert.equal(pIdFallback.hasAttribute('data-open'), true, 'saved by id restores republished panel under stashed:true');
+  assert.equal(pStaleClosed.hasAttribute('data-open'), true, 'stale unattributed false does not collapse server-open panel under stashed:true');
   assert.equal(sysDisc.open, true, 'disclosure beats saved for .system-run');
-  assert.equal(sysSaved.open, true, 'saved restores .system-run under stashed:true');
+  assert.equal(sysSaved.open, false, 'unattributed saved state does not overwrite server .system-run under stashed:true');
 });
 
 test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphBoard, virtualStashUpdate, boardOrderClose, and boardOrderFinish', () => {

@@ -57,11 +57,12 @@
     st.update = null;
     // The viewport expires synchronous batches at a frame/user-input boundary.
     // Keep its pre-write anchor, but give hydration a fresh synchronous batch.
+    var visibleSet = full !== false && typeof virtualCaptureNonFreeVisible === "function" ? virtualCaptureNonFreeVisible() : null;
     var update = BoardScroll.beginUpdate("stub-settle");
     var hydrated = [], immSet = new Set();
     try {
       mount.forEach(function (sec) { stubHydrateMount(st, sec, hydrated, immSet); });
-      if (full !== false) virtualReconcile({ full: true });
+      if (full !== false) virtualReconcile({ full: true, visibleSet: visibleSet });
     } finally {
       if (pending) BoardScroll.commitUpdate(pending);
       BoardScroll.commitUpdate(update);

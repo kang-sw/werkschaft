@@ -263,7 +263,9 @@
           if (typeof window !== "undefined" && window.wbHistory && typeof window.wbHistory.loadEntry === "function") {
             window.wbHistory.loadEntry(lazyBody);
           } else {
-            boardJsonHydrate(historyPanel);
+            Promise.resolve().then(function () {
+              if (historyPanel.isConnected) boardJsonHydrate(historyPanel);
+            });
           }
         }
       },

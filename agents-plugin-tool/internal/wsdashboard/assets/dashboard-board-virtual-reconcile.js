@@ -388,34 +388,95 @@
     if (load && typeof boardStubFlow === "function") boardStubFlow();
   }
   var virtualNonFreeVisible = null;
-  function virtualMergeNonFreeVisible(list, near, o) {
-    if (!near) return;
-    if (o && o.visibleSet) { o.visibleSet.forEach(function (nd) { near.add(nd); }); return; }
-    if (BoardViewport.free() || doc.hidden || typeof boardReadingBand !== "function") return;
-    var scheduler = typeof window !== "undefined" && window.wsLayoutScheduler;
-    if (scheduler && typeof scheduler.phase === "function" && scheduler.phase() === "write") {
-      if (virtualNonFreeVisible) virtualNonFreeVisible.forEach(function (nd) { near.add(nd); });
-      return;
-    }
+  function virtualScanNonFreeVisible(list, cur) {
     var col = typeof $ === "function" ? $("bcol") : null;
     var board = typeof region === "function" ? region("board") : null;
-    if (!col || !board || typeof col.getBoundingClientRect !== "function") return;
+    if (!col || !board || typeof boardReadingBand !== "function" || typeof col.getBoundingClientRect !== "function") return null;
     var main = col.closest && col.closest(".dgrid.board") ? (doc.scrollingElement || doc.documentElement) : col;
-    if (!main) return;
-    var measured = false, found = null;
-    function measure() {
-      measured = true;
-      var b = boardReadingBand(main);
-      if (!b || b.bot <= b.top || b.right <= b.left) return;
-      found = [];
-      for (var i = 0; i < list.length; i++) {
-        var nd = list[i];
-        if (!nd || near.has(nd) || virtualExcluded(nd) || (nd.hasAttribute && (nd.hasAttribute("data-wb-offwindow") || nd.hasAttribute("data-wb-virtual"))) || typeof nd.getBoundingClientRect !== "function") continue;
-        var r = nd.getBoundingClientRect();
-        if (r && r.height > 0 && r.bottom > b.top && r.top < b.bot) found.push(nd);
-      }
+    if (!main) return null;
+    var b = boardReadingBand(main);
+    if (!b || b.bot <= b.top || b.right <= b.left) return [];
+    var found = [];
+    if (!list || !list.length) return found;
+    var pivot = cur ? list.indexOf(cur) : 0;
+    if (pivot < 0) pivot = 0;
+    function probe(nd) {
+      if (!nd || !nd.isConnected || virtualExcluded(nd) || (nd.hasAttribute && (nd.hasAttribute("data-wb-offwindow") || nd.hasAttribute("data-wb-virtual"))) || typeof nd.getBoundingClientRect !== "function") return null;
+      return nd.getBoundingClientRect();
     }
-    if (scheduler && typeof scheduler.phase === "function" && !scheduler.phase() && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
+    for (var up = pivot; up >= 0; up--) {
+      var uNode = list[up], ur = probe(uNode);
+      if (!ur || ur.height <= 0) continue;
+      if (ur.bottom > b.top && ur.top < b.bot) found.push(uNode);
+      if (ur.bottom <= b.top) break;
+    }
+    for (var dn = pivot + 1; dn < list.length; dn++) {
+      var dNode = list[dn], dr = probe(dNode);
+      if (!dr || dr.height <= 0) continue;
+      if (dr.bottom > b.top && dr.top < b.bot) found.push(dNode);
+      if (dr.top >= b.bot) break;
+    }
+    return found;
+  }
+  function virtualCanMeasureNonFree() {
+    if (BoardViewport.free() || doc.hidden || typeof boardReadingBand !== "function") return false;
+    var col = typeof $ === "function" ? $("bcol") : null;
+    var board = typeof region === "function" ? region("board") : null;
+    return !!(col && board && typeof col.getBoundingClientRect === "function");
+  }
+  function virtualCaptureNonFreeVisible() {
+    if (BoardViewport.free()) { virtualNonFreeVisible = null; return null; }
+    if (!virtualCanMeasureNonFree()) return null;
+    var list = typeof anchorCards === "function" ? anchorCards(true) : [];
+    var cur = typeof anchorCurrent === "function" ? (anchorCurrent() || list[0] || null) : (list[0] || null);
+    var scheduler = typeof window !== "undefined" && window.wsLayoutScheduler;
+    var phase = scheduler && typeof scheduler.phase === "function" ? scheduler.phase() : "";
+    if (phase === "write") {
+      var cached = new Set();
+      if (virtualNonFreeVisible) virtualNonFreeVisible.forEach(function (nd) { if (nd && nd.isConnected) cached.add(nd); });
+      return cached;
+    }
+    var measured = false, found = null;
+    function measure() { measured = true; found = virtualScanNonFreeVisible(list, cur); }
+    if (scheduler && !phase && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
+      boardFlushCapture(wsReadPhase(measure), function () { return measured; });
+    } else measure();
+    if (!found) return null;
+    var vis = new Set();
+    for (var i = 0; i < found.length; i++) vis.add(found[i]);
+    virtualNonFreeVisible = vis;
+    return vis;
+  }
+  function virtualMergeNonFreeVisible(list, near, cur, o) {
+    if (!near) return;
+    if (BoardViewport.free()) {
+      virtualNonFreeVisible = null;
+      if (o && o.visibleSet) o.visibleSet.forEach(function (nd) { if (nd && nd.isConnected) near.add(nd); });
+      return;
+    }
+    if (o && o.visibleSet) {
+      var snap = new Set();
+      o.visibleSet.forEach(function (nd) { if (nd && nd.isConnected) { near.add(nd); snap.add(nd); } });
+      virtualNonFreeVisible = snap;
+      return;
+    }
+    if (!virtualCanMeasureNonFree()) return;
+    var scheduler = typeof window !== "undefined" && window.wsLayoutScheduler;
+    var phase = scheduler && typeof scheduler.phase === "function" ? scheduler.phase() : "";
+    if (phase === "write" || (o && o.resumable)) {
+      if (virtualNonFreeVisible) {
+        virtualNonFreeVisible.forEach(function (nd) { if (nd && nd.isConnected) near.add(nd); });
+      } else if (o && o.resumable && typeof wsReadPhase === "function") {
+        wsReadPhase(function () {
+          var refreshed = virtualScanNonFreeVisible(list, cur);
+          if (refreshed) virtualNonFreeVisible = new Set(refreshed);
+        }, { owner: "board-virtual", key: "non-free-visible" });
+      }
+      return;
+    }
+    var measured = false, found = null;
+    function measure() { measured = true; found = virtualScanNonFreeVisible(list, cur); }
+    if (scheduler && !phase && typeof wsReadPhase === "function" && typeof boardFlushCapture === "function") {
       boardFlushCapture(wsReadPhase(measure), function () { return measured; });
     } else measure();
     if (found) {
@@ -449,10 +510,10 @@
     if (!near) {
       near = new Set();
       for (var nd of list) { yield; if (virtualIsNearNode(nd)) near.add(nd); }
-    } else if (o.visibleSet && BoardViewport.free() && !o.nearSet) {
+    } else if (o.visibleSet && BoardViewport.free()) {
       near = new Set(near);
     }
-    virtualMergeNonFreeVisible(list, near, o);
+    virtualMergeNonFreeVisible(list, near, cur, o);
     virtualStats.fullReconciles++; virtualExemptSet = new Set(); virtualExemptDirty = new Set();
     var off = [];
     for (var nd of list) {
@@ -494,8 +555,8 @@
     }
     var near = o && o.nearSet ? new Set(o.nearSet) : (BoardViewport.free() ? BoardViewport.mountedSet() : null);
     if (!near) { near = new Set(); for (var ni = 0; ni < list.length; ni++) if (virtualIsNearNode(list[ni])) near.add(list[ni]); }
-    else if (o && o.visibleSet && BoardViewport.free() && !o.nearSet) { near = new Set(near); }
-    virtualMergeNonFreeVisible(list, near, o);
+    else if (o && o.visibleSet && BoardViewport.free()) { near = new Set(near); }
+    virtualMergeNonFreeVisible(list, near, cur, o);
     var leaving = o && o.leaving, cold = !!(o && o.cold);
     if (leaving) {
       virtualStats.deltaReconciles++;
