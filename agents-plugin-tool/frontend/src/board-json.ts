@@ -117,6 +117,7 @@ export interface BoardJsonOptions {
   readonly replaceSlot?: ReplaceSlotFn;
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
   readonly evictedEntries?: (history: Element) => Iterable<string>;
+  readonly labelFold?: (fold: Element, from: string, to: string) => void;
   readonly caps?: BoardJsonCaps;
   readonly onConflictDismissed?: (topicName: string, key: string, result: PatchResult) => void;
 }
@@ -207,6 +208,7 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
     const res = patchTopicDOM(section, prev, next, state.dict(), {
       hydrate: options.hydrate,
       evictedEntries: options.evictedEntries,
+      labelFold: options.labelFold,
       isProtected,
       wsT: options.wsT,
       onChoiceReset: options.onChoiceReset,

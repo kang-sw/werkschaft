@@ -92,6 +92,19 @@ func topicItems(items []Item, topic string) map[int]Item {
 	return out
 }
 
+func topicItemsByName(items []Item) map[string]map[int]Item {
+	out := map[string]map[int]Item{}
+	for _, item := range items {
+		byID := out[item.Topic]
+		if byID == nil {
+			byID = map[int]Item{}
+			out[item.Topic] = byID
+		}
+		byID[item.ID] = item
+	}
+	return out
+}
+
 // foldWalk groups rendered entries into logical units in the request
 // direction. It joins neighbours exactly where assembleTimeline and
 // appendTimelineRow do: both are foldable, on the same side of a gap edge, and

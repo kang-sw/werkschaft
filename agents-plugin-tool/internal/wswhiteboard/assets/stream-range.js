@@ -119,13 +119,12 @@
   }
   /* A page narrows its gap, so the gap no longer matches the complete
      render's (fillRoots); a complete answer still fills it, by its cursors
-     (rangeRows). A cut part merges into the neighbouring fold this gap
-     admitted, so the run reads as the server's one fold; an SSR or other
-     gap's fold stays split at that seam (the server never folds across a
-     gap edge). The gap holds the rest, or goes when nothing is left. It is
-     marked complete only when every entry of its range the answer holds is
-     placed exactly once; otherwise it stays lazy (0). Item-only 0/0 gaps
-     span the whole history here, but cannot use the range endpoint. */
+     (rangeRows). Adjacent folds merge across gap and SSR seams up to 200
+     members when the newer row has no owner-input header. The gap holds the
+     rest, or goes when nothing is left. It is marked complete only when every
+     entry of its range the answer holds is placed exactly once; otherwise it
+     stays lazy (0). Item-only 0/0 gaps span the whole history here, but
+     cannot use the range endpoint. */
   function rangeFillGap(gap, full) {
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), held = payload(gap);
     var h = gap.closest('.wb-history') || gap.parentElement;
@@ -134,14 +133,13 @@
     if (!rows) rangeWarn(h, gap, result.reason);
     if (!rows || !rows.length) return 0;
     var older = gap.previousElementSibling, newer = gap.nextElementSibling;
-    var kept = h.isConnected !== false && [older, newer].some(function (n) { return ownsRangeRow(gap, n); }) ? kit.keep(h) : null;
-    rows.forEach(function (row) { ownRangeRow(row, gap); });
-    if (rangeMerge(gap, rows[rows.length - 1], newer, true)) rows.pop();
-    if (rows.length && rangeMerge(gap, older, rows[0], false)) rows.shift();
+    var kept = h.isConnected !== false && [older, newer].some(function (n) { return rangeSystem(n); }) ? kit.keep(h) : null;
+    if (rangeMerge(rows[rows.length - 1], newer, true)) rows.pop();
+    if (rows.length && rangeMerge(older, rows[0], false)) rows.shift();
     rows.forEach(function (row) { held.appendChild(row); });
     gap.removeAttribute('data-lazy');
     if (rows.length) refresh(gap);
-    else { gap.remove(); rangeMerge(gap, older, newer, false); }
+    else { gap.remove(); rangeMerge(older, newer, false); }
     if (kept) kept.apply();
     return 1;
   }
@@ -348,7 +346,7 @@
     var growth;
     if (budget && budget.left && rows.length) {
       var edges = [gap.previousElementSibling, gap.nextElementSibling].filter(function (row) {
-        return ownsRangeRow(gap, row) && rangeSystem(row);
+        return rangeSystem(row);
       });
       growth = { budget: budget, parent: parent, rows: rows.concat(edges), before: pageHeight(parent, edges) };
     }
@@ -396,16 +394,15 @@
     var seam = up ? gap.nextElementSibling : gap.previousElementSibling;
     rows.forEach(function (row) {
       rememberEntries(h, rowEntryIDs(row));
-      ownRangeRow(row, gap);
       parent.insertBefore(row, up ? seam : gap);
     });
-    if (rows.length) rangeMerge(gap, up ? rows[rows.length - 1] : seam, up ? seam : rows[0], up);
+    if (rows.length) rangeMerge(up ? rows[rows.length - 1] : seam, up ? seam : rows[0], up);
     var first = res.first_seq, last = res.last_seq, count = (+gap.getAttribute('data-count') || 0) - added;
     var spent = typeof first !== 'number' || typeof last !== 'number' || !(res.remaining > 0) || (up ? first <= after : last >= before);
     // A split's counts are an estimate (seekRange): at zero with cursor room
     // left, a one-row read decides whether the gap goes.
     var check = !spent && count <= 0 && gap.hasAttribute('data-wb-sought');
-    if (spent || count <= 0 && !check) rangeDrop(gap);
+    if (spent || count <= 0 && !check) rangeDrop(gap, rows.length > 0);
     else {
       gap.setAttribute(up ? 'data-before' : 'data-after', up ? first : last);
       if (rows.length) gap.setAttribute(up ? 'data-to' : 'data-from', '');
@@ -416,10 +413,10 @@
     if (rows.length) admitted(h);
     return check;
   }
-  function rangeDrop(gap) {
-    var older = gap.previousElementSibling, newer = gap.nextElementSibling;
+  function rangeDrop(gap, skipAdmit) {
+    var h = gap.closest('.wb-history'), older = gap.previousElementSibling, newer = gap.nextElementSibling;
     gap.remove();
-    rangeMerge(gap, older, newer, false);
+    if (rangeMerge(older, newer, false) && h && !skipAdmit) admitted(h);
   }
   // One row from the gap's own cursor; the page's flight stays busy until it
   // settles. A failed or outdated answer keeps the gap: never lose rows.
@@ -557,7 +554,7 @@
   function splitRange(gap, seq, rows, cut) {
     var parent = gap.parentElement, above = gap.previousElementSibling, below = gap.nextElementSibling;
     var tail = cut.newer > 0 ? cut.older > 0 ? shell(gap) : gap : null;
-    rows.forEach(function (row) { ownRangeRow(row, gap); parent.insertBefore(row, below); });
+    rows.forEach(function (row) { parent.insertBefore(row, below); });
     rangeRefused.delete(gap);
     if (tail) {
       parent.insertBefore(tail, below);
@@ -573,16 +570,11 @@
       gap.setAttribute('data-to', '');
       gap.setAttribute('data-wb-sought', '');
       rangeCount(gap, cut.older);
-      // Each seam keeps merging folds with the gap that now pages into it.
-      if (tail) {
-        if (rows.length > 1) ownRangeRow(rows[rows.length - 1], tail);
-        if (ownsRangeRow(gap, below)) ownRangeRow(below, tail);
-      }
     } else {
       if (!tail) gap.remove();
-      if (rangeMerge(gap, above, rows[0], false)) rows[0] = above;
+      if (rangeMerge(above, rows[0], false)) rows[0] = above;
     }
-    if (!tail) rangeMerge(gap, rows[rows.length - 1], below, true);
+    if (!tail) rangeMerge(rows[rows.length - 1], below, true);
     return tail;
   }
   // A standalone row can still move after keep/pin. Measure absolute

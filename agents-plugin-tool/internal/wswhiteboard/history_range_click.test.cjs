@@ -644,7 +644,7 @@ test('cached partial history restores without another GET or loading until the n
   `);
 });
 
-test('a live gap merges adjacent admitted folds but a restored fold stays split at the next page seam',()=>{
+test('a live gap and a restored fold both merge adjacent folds across page seams',()=>{
   restoreCase('restored fold seam',`
     const foldsOf=()=>sec.querySelectorAll('.history-live > .timeline-row')
       .filter(r=>r.querySelector('.system-run')).map(foldOf);
@@ -668,9 +668,8 @@ test('a live gap merges adjacent admitted folds but a restored fold stays split 
     ranges[3].resolve(answer(fold(4,5),4,5,3));await settle();
     must('click continues past the short fold',reads().at(-1),before(4));
     ranges[4].resolve(null);await settle();
-    must('restored fold stays split at the seam',foldsOf(),
-      [['e4','2','c4','c5','system:e4','e4','',2],
-       ['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
+    must('restored fold merges across the next page seam',foldsOf(),
+      [['e4','6','c4','c9','system:e4','e4','6 · c4–c9',6]]);
   `);
 });
 
@@ -1256,19 +1255,30 @@ test('a stub seam merges up to 200 members and stays split past them', () => {
   must('exactly 200 join',foldRows(h).map(r=>attrs(r,['row','count'])),[['e701','200'],['e1701','150']]);
   must('its spans stay apart',folds(h)[0].getAttribute('data-segments'),'e701:e'+c.at(-1)+' e1301:e'+b.at(-1));
   must('gap count',bounds(h),[[0,701,550]]);
-  // Eager neighbours count towards a stub's cap, but not towards their own.
-  for(const [older,newer,want] of [[stub,eager,['51','150']],[eager,stub,['51','150']],[eager,eager,['201']]]){
+  // The 200-member cap is enforced unconditionally for stub, mixed and eager seams.
+  const d=spread(1301,50,3);
+  for(const [older,newer,wantOver,wantAt] of [
+    [stub,eager,['51','150'],['200']],
+    [eager,stub,['51','150'],['200']],
+    [eager,eager,['51','150'],['200']]
+  ]){
     const [h,g]=setup(0,2001,900);await drain();
     await page(h,g,newer(a),1701,2000,1700);await page(h,g,older(b),1301,1700,1300);
-    must('mixed seam',foldRows(h).map(r=>r.getAttribute('data-count')),want);
+    must('201 stays split',foldRows(h).map(r=>r.getAttribute('data-count')),wantOver);
+    const [h2,g2]=setup(0,2001,900);await drain();
+    await page(h2,g2,newer(a),1701,2000,1700);await page(h2,g2,older(d),1301,1700,1300);
+    must('200 merges',foldRows(h2).map(r=>r.getAttribute('data-count')),wantAt);
   }
   `);
 });
 
 test('a cut stub keeps exact sparse members, item routes and span, and never repeats held entries', () => {
   stubCase('stub-cut', `
-  root=templates(parse(full('a',row(10)+lgap(10,90,20)+stub([83,90]))));window.wbHistory.init(root);
-  const h=root.querySelector('.wb-history'),g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;await drain();ranges=[];
+  // Separate the mounted stub with an owner-input header so the cut stub
+  // stays standalone for exact cut-only assertions; then verify the adjacent
+  // SSR seam merge without an owner-input header right after.
+  root=templates(parse(full('a',row(10)+lgap(10,90,20)+stub([83,90],{owner:true}))));window.wbHistory.init(root);
+  const h=root.querySelector('.wb-history'),g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;await drain();ranges.splice(0).forEach(r=>r.resolve(null));await drain();
   // e5 and e8 lie before the gap, e83 is a member of the mounted stub.
   const o={logs:[12,83],items:{8:[2],12:[4],77:[9],83:[11]}};
   await page(h,g,stub([5,8,12,40,77,83],o),12,89,3);
@@ -1278,12 +1288,18 @@ test('a cut stub keeps exact sparse members, item routes and span, and never rep
     ['system:e12','e12','e12','e77','3','1','e12 e40 e77','item-4 item-9','e12:e77']);
   must('cut routes',f.getAttribute('data-routes'),routesOf(part,o));
   must('three members left the gap',bounds(h),[[10,12,17]]);
-  must('served stub untouched',attrs(served,['entries','segments']),['e83 e90',null]);
+  must('served stub with owner-input stays split',attrs(served,['entries','segments']),['e83 e90',null]);
   must('the preview left with its log',[f.getAttribute('data-preview'),f.querySelector('.wb-fpv').textContent],['','…']);
   disclose(f);
   must('the cut is asked by its own bounds',asked(1),[foldQuery(12,77)]);
   await send(1,expansion(part,o));
   must('members and recovered preview',[mounted(f),f.getAttribute('data-preview'),f.querySelector('.wb-fpv').textContent],[['e12','ask:4','e40','e77','ask:9'],'log 12','log 12']);
+  // Without an owner-input header on the SSR stub, the cut stub merges into it.
+  root=templates(parse(full('a',row(10)+lgap(10,90,20)+stub([83,90]))));window.wbHistory.init(root);
+  const hm=root.querySelector('.wb-history'),gm=hm.querySelector('.history-gap');hm._wbRangeAuto=true;hm._wbHistoryFilling=false;await drain();ranges.splice(0).forEach(r=>r.resolve(null));await drain();
+  await page(hm,gm,stub([5,8,12,40,77,83],o),12,89,3);
+  must('cut stub merges into adjacent SSR stub',[folds(hm).length,attrs(foldRows(hm)[0],['row','count','from','to']),attrs(folds(hm)[0],['entries','segments'])],
+    [1,['e12','5',clockOf(12),clockOf(90)],['e12 e40 e77 e83 e90','e12:e77 e83:e90']]);
   // A fully held stub adds nothing and takes nothing from the gap.
   const [h2,g2]=setup(0,200,9,stub([20,50,90])+row(200));await drain();ranges=[];
   await page(h2,g2,stub([50,90]),50,199,49);
@@ -1580,5 +1596,309 @@ test('a restored page reopens cut and split stubs once, the oldest overlapping r
   must('carried state reopens once',[list.map(shown),asked(2)],[[['system:e31',true,true]],[foldQuery(31,70)]]);
   await send(2,expansion(ids,o));
   must('carried members',[mounted(list[0]),asked().length],[eids(ids),3]);
+  `);
+});
+
+test('SSR seam merges cover stub+eager, eager+stub, eager+eager, and respect owner-input and non-foldable boundaries', () => {
+  stubCase('ssr-seam-merge', `
+  // 1. SSR eager fold + incoming page stub fold -> merges into mixed fold, keeping SSR eager entries mounted.
+  let [h,g]=setup(0,100,40,eager([70,80],{logs:[80]})+row(100));await drain();ranges=[];
+  await page(h,g,stub([40,50]),40,69,39);
+  let f=folds(h)[0];
+  must('stub merges into SSR eager',[folds(h).length,mounted(f),attrs(f,['stub','entries','segments','preview'])],
+    [1,['e70','e80'],['1','e40 e50 e70 e80','e40:e50','log 80']]);
+  disclose(f);
+  must('only incoming stub span fetched',asked(1),[foldQuery(40,50)]);
+  await send(1,expansion([40,50]));
+  must('mixed SSR+stub members in order',mounted(f),['e40','e50','e70','e80']);
+
+  // 2. SSR stub fold + incoming page eager fold -> merges into mixed fold.
+  [h,g]=setup(0,100,40,stub([70,80],{logs:[80]})+row(100));await drain();ranges=[];
+  await page(h,g,eager([40,50]),40,69,39);
+  f=folds(h)[0];
+  must('eager merges into SSR stub',[folds(h).length,mounted(f),attrs(f,['stub','entries','segments','preview'])],
+    [1,['e40','e50'],['1','e40 e50 e70 e80','e70:e80','log 80']]);
+  disclose(f);
+  must('only SSR stub span fetched',asked(1),[foldQuery(70,80)]);
+  await send(1,expansion([70,80],{logs:[80]}));
+  must('mixed eager+SSR stub members in order',mounted(f),['e40','e50','e70','e80']);
+
+  // 3. SSR eager fold + incoming page eager fold -> merges into single eager fold (no stub).
+  [h,g]=setup(0,100,40,eager([70,80])+row(100));await drain();ranges=[];
+  await page(h,g,eager([40,50]),40,69,39);
+  f=folds(h)[0];
+  must('eager merges into SSR eager',[folds(h).length,mounted(f),attrs(f,['stub','key'])],[1,['e40','e50','e70','e80'],[null,'system:e40']]);
+
+  // 4. Newer SSR fold carrying .owner-input blocks merge for both eager and stub pages.
+  for(const kind of [eager,stub]){
+    [h,g]=setup(0,100,40,eager([70,80],{owner:true})+row(100));await drain();ranges=[];
+    await page(h,g,kind([40,50]),40,69,39);
+    must('owner-input on newer blocks merge',foldRows(h).map(r=>attrs(r,['row','count'])),[['e40','2'],['e70','2']]);
+  }
+
+  // 5. Older incoming fold carrying .owner-input DOES merge into newer SSR fold without .owner-input, preserving .owner-input before <details>.
+  [h,g]=setup(0,100,40,eager([70,80])+row(100));await drain();ranges=[];
+  await page(h,g,eager([40,50],{owner:true}),40,69,39);
+  must('owner-input on older merges and preserves header',[foldRows(h).length,foldRows(h)[0].firstElementChild.matches('.owner-input'),mounted(folds(h)[0])],
+    [1,true,['e40','e50','e70','e80']]);
+
+  // 6. Non-foldable row between folds blocks merge.
+  [h,g]=setup(0,100,40,row(65)+eager([70,80])+row(100));await drain();ranges=[];
+  await page(h,g,eager([40,50]),40,64,39);
+  must('non-foldable row blocks merge',foldRows(h).map(r=>attrs(r,['row','count'])),[['e40','2'],['e70','2']]);
+
+  // 7. rangeFillGap calls kit.keep(h) when merging into an adjacent SSR fold.
+  [h,g]=setup(0,100,40,eager([70,80])+row(100));await drain();ranges=[];
+  let keepApplied=0;
+  const origKeep=window.historyKit.keep;
+  window.historyKit.keep=function(node,opt){const k=origKeep.apply(this,arguments);if(!opt||opt.capture!==false){const ap=k.apply;k.apply=function(){keepApplied++;return ap&&ap.apply(this,arguments);};}return k;};
+  try{
+    const fullDoc=templates(parse(full('a',gap(false,row(10)+eager([40,70,80]))+row(100))));
+    must('rangeFillGap fills and merges into SSR fold',api.fill(g,fullDoc),1);
+    must('kit.keep applied across SSR seam merge',[keepApplied,folds(h).length,mounted(folds(h)[0])],[1,1,['e40','e70','e80']]);
+  }finally{window.historyKit.keep=origKeep;}
+  `);
+});
+
+test('pageCapture measures adjacent SSR fold edges before merge so click budget counts net growth only', () => {
+  runCase('ssr-edge-growth', `(async function(){` + phasePrelude + `
+  const [h,g]=setup(0,201,200,fold(201,210));await drain();
+  const reads=[],rect=E.prototype.getBoundingClientRect;
+  E.prototype.getBoundingClientRect=function(){
+    if(!this.matches('.timeline-row'))return rect.call(this);
+    reads.push([this.getAttribute('data-row'),lp.phase()]);
+    // SSR fold starts tall (965px) and stays 965px when a closed fold merges into it;
+    // a standalone row adds 1000px.
+    const height=this.querySelector('details')?965:1000;
+    return {top:0,bottom:height,height};
+  };
+  api.load(h,g,'up');
+  // Page 1 merges into SSR fold e201..e210 with 0 net growth -> click MUST request page 2.
+  ranges[0].resolve(answer(fold(161,200),151,200,150));await drain();
+  check('merged into SSR fold with 0 net growth so second page is requested',ranges.map(r=>r.query),
+    ['name=a&before=201&limit=50&stubs=1','name=a&before=151&limit=50&stubs=1']);
+  check('SSR edge was measured in pre-write read phase',reads.some(r=>r[0]==='e201'&&r[1]==='read'),true);
+  ranges[1].resolve(answer(row(100),51,100,50));await drain();
+  check('stopped after standalone 1000px row',ranges.length,2);
+  check('SSR fold holds merged entries',h.querySelectorAll('details').map(f=>f.querySelectorAll('.wb-entry').length),[50]);
+  done();`);
+});
+
+test('rangeLabel and labelFold render 1-event system-only inline summaries with SSR parity and 7cce9bd7 time attributes', () => {
+  stubCase('single-sys-label', `
+  window.wsT=(key,n,range)=>key==='js.wb.fold.count'?(n+' events · '+(range||'')):key==='js.wb.fold.empty'?'System events only':key;
+  function makeFold(inner,attrsExtra){
+    const div=parse('<div class="timeline-row" data-row="e10" data-count="1" data-from="12:00" data-to="12:00"><details class="system-run wb-lfold" data-key="system:e10" data-history-anchor="e10"'+(attrsExtra||'')+'><summary aria-expanded="false"><span class="wb-fbar"><span class="lbl">1 events · <span class="wb-range-at">12:00</span></span><span class="wb-fl2"><span class="wb-fpv wb-fpv-none">System events only</span></span></span></summary>'+inner+'</details></div>');
+    return div.querySelector('details.wb-lfold');
+  }
+
+  // 1. Mounted .entry-text system event: omits count prefix, strips chrome, clamps to 120 runes + ellipsis, escapes HTML via textContent.
+  const longText='Plain <script>&"quote" '+('雪'.repeat(120));
+  const fText=makeFold('<article class="wb-entry system" id="e10" data-entry="e10"><div class="entry-line"><span class="entry-text"><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time><span class="sep"> — </span><span class="body"></span><span class="ptag">current</span><span class="entry-imported">imported</span></span></div></article>');
+  fText.querySelector('.body').textContent=longText;
+  window.wbHistory.labelFold(fText,'12:00','12:00');
+  const pvText=fText.querySelector('.wb-fpv');
+  must('entry-text omits count prefix',fText.querySelector('.lbl').textContent,'12:00');
+  must('entry-text preview clamped & safe',[Array.from(pvText.textContent).length,pvText.textContent.startsWith('Plain <script>&"quote" '),pvText.textContent.endsWith('…'),pvText.children.length,pvText.classList.contains('wb-fpv-none')],[121,true,true,0,false]);
+  const rt=fText.querySelector('.wb-range-at');
+  must('entry-text range attrs',[rt.getAttribute('data-from-at'),rt.getAttribute('data-to-at'),rt.title],['1000','1000','2026-12-08 12:00 – 12:00']);
+
+  // 2. Non-.entry-text system rows using data-fold-preview: node-answer, node-timelineask (with bundled ask), item history card.
+  const cases=[
+    ['node-answer','<article class="wb-entry system owner" id="e10" data-entry="e10" data-fold-preview="Item (02) answered [policy]: a"><details class="timeline-answer"><summary><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time></summary></details></article>','Item (02) answered [policy]: a','1000'],
+    ['node-timelineask-bundled','<article class="wb-entry system timeline-ask" id="e10" data-entry="e10" data-fold-preview="Item (01) added [policy]."><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time></article><article class="wb-entry system timeline-ask" data-entry="ask:11"><time class="entry-at" data-at="2000" data-stamp="2026-12-08 12:05">12:05</time></article>','Item (01) added [policy].','2000'],
+    ['item-history-card','<article class="wb-entry system" id="e10" data-entry="e10" data-history-item="5" data-fold-preview="(05) · Commented: needs &amp; detail"><div class="srow wb-hitem"><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time></div></article>','(05) · Commented: needs & detail','1000']
+  ];
+  for(const [name,html,wantPv,wantToAt] of cases){
+    const f=makeFold(html);
+    window.wbHistory.labelFold(f,'12:00',wantToAt==='2000'?'12:05':'12:00');
+    const pv=f.querySelector('.wb-fpv'), at=f.querySelector('.wb-range-at');
+    must(name+' omits count prefix',f.querySelector('.lbl').textContent,wantToAt==='2000'?'12:00–12:05':'12:00');
+    must(name+' uses data-fold-preview',[pv.textContent,pv.classList.contains('wb-fpv-none'),at.getAttribute('data-to-at')],[wantPv,false,wantToAt]);
+  }
+
+  // 3. Empty preview on 1-event system-only fold: omits count prefix, falls back to js.wb.fold.empty with wb-fpv-none.
+  const fEmpty=makeFold('<article class="wb-entry system" id="e10" data-entry="e10"><div class="entry-line"><span class="entry-text"><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time><span class="sep"> — </span></span></div></article>');
+  window.wbHistory.labelFold(fEmpty,'12:00','12:00');
+  must('empty single-sys omits count and sets wb-fpv-none',[fEmpty.querySelector('.lbl').textContent,fEmpty.querySelector('.wb-fpv').textContent,fEmpty.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    ['12:00','System events only',true]);
+
+  // 4. 1-event log fold keeps count prefix and log preview (no wb-fpv-none).
+  const fLog=makeFold('<article class="wb-entry agent" id="e10" data-entry="e10"><div class="entry-line"><span class="entry-text"><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time><span class="sep"> — </span>solo agent log</span></div></article>');
+  window.wbHistory.labelFold(fLog,'12:00','12:00');
+  must('single log keeps count prefix',[fLog.querySelector('.lbl').textContent,fLog.querySelector('.wb-fpv').textContent,fLog.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    ['1 events · 12:00','solo agent log',false]);
+
+  // 5. 2-event system-only fold keeps count prefix and empty-log note with wb-fpv-none.
+  const fTwo=makeFold(
+    '<article class="wb-entry system" id="e10" data-entry="e10"><div class="entry-line"><span class="entry-text"><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time>a</span></div></article>'+
+    '<article class="wb-entry system" id="e11" data-entry="e11"><div class="entry-line"><span class="entry-text"><time class="entry-at" data-at="2000" data-stamp="2026-12-08 12:05">12:05</time>b</span></div></article>');
+  window.wbHistory.labelFold(fTwo,'12:00','12:05');
+  must('two-sys keeps count prefix',[fTwo.querySelector('.lbl').textContent,fTwo.querySelector('.wb-fpv').textContent,fTwo.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    ['2 events · 12:00–12:05','System events only',true]);
+
+  // 6. 7cce9bd7 invariant: data-entry-less articles still populate range time attributes.
+  const fNoId=makeFold(
+    '<article class="wb-entry"><time class="entry-at" data-at="1000" data-stamp="2026-12-08 12:00">12:00</time></article>'+
+    '<article class="wb-entry"><time class="entry-at" data-at="2000" data-stamp="2026-12-08 13:00">13:00</time></article>');
+  window.wbHistory.labelFold(fNoId,'12:00','13:00');
+  const noIdAt=fNoId.querySelector('.wb-range-at');
+  must('7cce9bd7 time attrs preserved without data-entry',[noIdAt.getAttribute('data-from-at'),noIdAt.getAttribute('data-to-at'),noIdAt.title],
+    ['1000','2000','2026-12-08 12:00 – 13:00']);
+  `);
+});
+
+test('1-event system-only stub carries data-preview through writeStub, foldMembers, cut, mountPart recovery, and 2-event merge upgrade', () => {
+  stubCase('single-sys-stub', `
+  window.wsT=(key,n,range)=>key==='js.wb.fold.count'?(n+' events · '+(range||'')):key==='js.wb.fold.empty'?'System events only':key;
+  function singleSysStub(n,preview){
+    const c=clockOf(n), pv=preview||'';
+    return '<div class="timeline-row" data-row="e'+n+'" data-count="1" data-from="'+c+'" data-to="'+c+'">'+
+      '<details class="system-run wb-lfold" data-stub="1" data-key="system:e'+n+'" data-history-anchor="e'+n+'" data-first="e'+n+'" data-last="e'+n+'" data-count="1" data-log-count="0" data-from="'+c+'" data-to="'+c+'" data-preview="'+pv+'" data-items="" data-entries="e'+n+'" data-routes="'+routeOf(n,{})+'">'+
+      '<summary aria-expanded="false"><span class="wb-fbar"><span class="lbl"><span class="wb-range-at">'+c+'</span></span><span class="wb-fl2"><span class="wb-fpv'+(pv?'':' wb-fpv-none')+'">'+(pv||'System events only')+'</span></span></span></summary></details></div>';
+  }
+  function singleSysEager(n,html){
+    const c=clockOf(n);
+    return '<div class="timeline-row" data-row="e'+n+'" data-count="1" data-from="'+c+'" data-to="'+c+'">'+
+      '<details class="system-run wb-lfold" data-key="system:e'+n+'" data-history-anchor="e'+n+'">'+
+      '<summary aria-expanded="false"><span class="wb-fbar"><span class="lbl"><span class="wb-range-at">'+c+'</span></span><span class="wb-fl2"><span class="wb-fpv"></span></span></span></summary>'+html+'</details></div>';
+  }
+
+  // 1. Server-emitted 1-event system-only stub preserves data-preview through foldMembers + rangeLabel.
+  let h=await mount(singleSysStub(20,'State -> researching')+row(100));
+  let f=folds(h)[0];
+  window.wbHistory.labelFold(f,clockOf(20),clockOf(20));
+  must('single-sys stub label & preview',[f.querySelector('.lbl').textContent,f.querySelector('.wb-fpv').textContent,f.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    [clockOf(20),'State -> researching',false]);
+
+  // 2. Cutting a multi-event stub [e12 (sys), e83 (log)] down to [e12] clears data-preview, renders empty-note with wb-fpv-none,
+  //    then mountPart recovers data-preview from mounted data-fold-preview AND removes wb-fpv-none!
+  root=templates(parse(full('a',row(10)+lgap(10,90,20)+stub([83,90],{owner:true}))));window.wbHistory.init(root);
+  h=root.querySelector('.wb-history');let g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;await drain();ranges.splice(0).forEach(r=>r.resolve(null));await drain();
+  await page(h,g,stub([12,83],{logs:[83]}),12,89,3);
+  f=folds(h)[0];
+  must('cut to 1-event system stub omits count & clears preview',[f.getAttribute('data-preview'),f.querySelector('.lbl').textContent,f.querySelector('.wb-fpv').textContent,f.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    ['',clockOf(12),'System events only',true]);
+  disclose(f);
+  await send(1,{...answer('<article class="wb-entry system owner" id="e12" data-entry="e12" data-fold-preview="Item (02) answered [policy]: a"><time class="entry-at" data-at="'+(BASE+12*MINUTE)+'" data-stamp="'+stampOf(12)+'"></time></article>',12,12,0),fold:{first:'e12',last:'e12'}});
+  must('mountPart recovers 1-event system data-fold-preview and clears wb-fpv-none',[f.getAttribute('data-preview'),f.querySelector('.wb-fpv').textContent,f.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    ['Item (02) answered [policy]: a','Item (02) answered [policy]: a',false]);
+
+  // 3. Same mountPart recovery for an .entry-text 1-event system stub with cleared data-preview.
+  h=await mount(singleSysStub(30,'')+row(100));
+  f=folds(h)[0];
+  disclose(f);
+  await send(0,{...answer('<article class="wb-entry system" id="e30" data-entry="e30"><div class="entry-line"><span class="entry-text"><time class="entry-at" data-at="'+(BASE+30*MINUTE)+'" data-stamp="'+stampOf(30)+'"></time><span class="sep"> — </span>Waiting on: owner</span></div></article>',30,30,0),fold:{first:'e30',last:'e30'}});
+  must('mountPart recovers 1-event system .entry-text preview',[f.getAttribute('data-preview'),f.querySelector('.wb-fpv').textContent,f.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    ['Waiting on: owner','Waiting on: owner',false]);
+
+  // 4. Merging two 1-event system-only folds upgrades from inline summary to 2-event fold (with js.wb.fold.count + wb-fpv-none).
+  [h,g]=setup(0,100,40,singleSysEager(70,'<article class="wb-entry system owner" id="e70" data-entry="e70" data-fold-preview="Item (02) answered"><time class="entry-at" data-at="'+(BASE+70*MINUTE)+'" data-stamp="'+stampOf(70)+'"></time></article>')+row(100));
+  await drain();ranges=[];
+  window.wbHistory.labelFold(folds(h)[0],clockOf(70),clockOf(70));
+  must('before merge: 1-event system inline summary',[folds(h)[0].querySelector('.lbl').textContent,folds(h)[0].querySelector('.wb-fpv').textContent,folds(h)[0].querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    [clockOf(70),'Item (02) answered',false]);
+  await page(h,g,singleSysStub(40,'State -> researching'),40,69,39);
+  f=folds(h)[0];
+  must('after merge: upgraded to 2-event fold with count prefix and cleared stub preview',[folds(h).length,f.getAttribute('data-preview'),f.querySelector('.lbl').textContent,f.querySelector('.wb-fpv').textContent,f.querySelector('.wb-fpv').classList.contains('wb-fpv-none')],
+    [1,'','2 events · '+clockOf(40)+'–'+clockOf(70),'System events only',true]);
+
+  // 5. Merging a 1-event log fold into a 1-event system-only SSR fold upgrades to 2-event log fold with .wb-fsys toggle.
+  [h,g]=setup(0,100,40,singleSysEager(70,'<article class="wb-entry system" id="e70" data-entry="e70"><div class="entry-line"><span class="entry-text"><time class="entry-at" data-at="'+(BASE+70*MINUTE)+'" data-stamp="'+stampOf(70)+'"></time>State -&gt; researching</span></div></article>')+row(100));
+  await drain();ranges=[];
+  await page(h,g,eager([40],{logs:[40]}),40,69,39);
+  f=folds(h)[0];
+  must('log + single-sys merge keeps log preview and adds system toggle',[folds(h).length,f.querySelector('.lbl').textContent,f.querySelector('.wb-fpv').textContent,f.querySelector('.wb-fpv').classList.contains('wb-fpv-none'),!!f.querySelector('.wb-fsys')],
+    [1,'2 events · '+clockOf(40)+'–'+clockOf(70),'log 40',false,true]);
+  `);
+});
+
+test('rangeMerge refuses to merge when either the older or newer fold row carries data-wb-held', () => {
+  stubCase('range-merge-held-refusal', `
+  // 1. Newer fold carries data-wb-held -> upward page merge refuses (both eager and stub).
+  for(const [olderKind,newerKind] of [[eager,eager],[stub,stub]]){
+    const [h,g]=setup(0,100,40,newerKind([70,80])+row(100));await drain();ranges=[];
+    foldRows(h)[0].setAttribute('data-wb-held','1');
+    await page(h,g,olderKind([40,50]),40,69,39);
+    must('held newer blocks merge',foldRows(h).map(r=>attrs(r,['row','count'])),[['e40','2'],['e70','2']]);
+  }
+
+  // 2. Older fold carries data-wb-held -> downward page merge refuses.
+  let [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,100,40)+row(100)));await drain();ranges=[];
+  foldRows(h)[0].setAttribute('data-wb-held','1');
+  await page(h,g,eager([40,50]),40,69,39,true);
+  must('held older blocks downward merge',foldRows(h).map(r=>attrs(r,['row','count'])),[['e10','2'],['e40','2']]);
+
+  // 3. Older fold carries data-wb-held -> empty gap drop (rangeDrop) refuses merge.
+  [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,5)+eager([70,80])+row(100)));await drain();ranges=[];
+  foldRows(h)[0].setAttribute('data-wb-held','1');
+  await page(h,g,'',21,69,0);
+  must('held older blocks rangeDrop merge',[bounds(h),foldRows(h).map(r=>attrs(r,['row','count']))],[[],[['e10','2'],['e70','2']]]);
+  `);
+});
+
+test('in-flight expandFold is cancelled via cancelFold when rangeDrop or a seam merge removes the expanding fold', () => {
+  stubCase('cancel-fold-on-seam-and-drop', `
+  // 1. rangeDrop removes the expanding newer stub fold and transfers expansion to the merged survivor.
+  let [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,5)+stub([70,80])+row(100)));await drain();ranges=[];
+  let expanding=folds(h)[1];
+  disclose(expanding);
+  const dropExpand=api.expand(expanding);
+  must('expanding stub is busy before rangeDrop',[asked(),loadingOf(expanding),api.slots()],[[foldQuery(70,80)],[true,true,true],[1,0]]);
+  await page(h,g,'',21,69,0);
+  must('cancelled expandFold resolves false and clears detached loading',[await dropExpand,loadingOf(expanding),folds(h).length],[false,[false,false,false],1]);
+  let survivor=folds(h)[0];
+  must('merged survivor opens and re-requests stub span',[survivor.open,mounted(survivor),survivor.getAttribute('data-segments'),asked(2)],
+    [true,['e10','e20'],'e70:e80',[foldQuery(70,80)]]);
+  // Late resolution of the cancelled read must not mount onto the detached fold.
+  await send(0,expansion([70,80]));
+  must('late cancelled response ignored on detached fold',mounted(expanding),[]);
+  await send(2,expansion([70,80]));
+  must('survivor finishes expanding cleanly',[mounted(survivor),loadingOf(survivor),api.slots()],[['e10','e20','e70','e80'],[false,false,false],[0,0]]);
+
+  // 2. rangeFillGap seam merge removes the expanding newer stub fold via cancelFold.
+  api.reset();ranges=[];
+  [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,2)+stub([70,80])+row(100)));await drain();ranges=[];
+  expanding=folds(h)[1];
+  disclose(expanding);
+  const fillExpand=api.expand(expanding);
+  must('expanding stub is busy before rangeFillGap',[asked(),loadingOf(expanding),api.slots()],[[foldQuery(70,80)],[true,true,true],[1,0]]);
+  const fullDoc=templates(parse(full('a',eager([10,20])+eager([40,50])+stub([70,80])+row(100))));
+  must('rangeFillGap fills gap and merges seams',api.fill(g,fullDoc),1);
+  must('seam merge cancels expanding fold',[await fillExpand,loadingOf(expanding),folds(h).length],[false,[false,false,false],1]);
+  survivor=folds(h)[0];
+  must('survivor holds eager rows and asks stub span',[survivor.open,mounted(survivor),survivor.getAttribute('data-segments'),asked(1)],
+    [true,['e10','e20','e40','e50'],'e70:e80',[foldQuery(70,80)]]);
+  await send(0,expansion([70,80]));
+  must('late cancelled response ignored after seam merge',mounted(expanding),[]);
+  await send(1,expansion([70,80]));
+  must('survivor completes expansion after seam merge',[mounted(survivor),loadingOf(survivor),api.slots()],[['e10','e20','e40','e50','e70','e80'],[false,false,false],[0,0]]);
+  `);
+});
+
+test('rangeDrop calls admitted once on empty gap drop and skips duplicate admitted when pageInsert already admits', () => {
+  stubCase('range-drop-skip-admit', `
+  let admits=0;
+  const origBind=window.wbBindBoard;
+  window.wbBindBoard=function(node){admits++;if(origBind)return origBind.apply(this,arguments);};
+  try{
+    // 1. Empty gap drop (rows.length === 0) merging two folds calls admitted(h) once.
+    let [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,5)+eager([70,80])+row(100)));await drain();ranges=[];
+    admits=0;
+    await page(h,g,'',21,69,0);
+    must('empty gap drop admits once after merge',[admits,bounds(h),folds(h).length,mounted(folds(h)[0])],[1,[],1,['e10','e20','e70','e80']]);
+
+    // 2. Non-empty exhausting page (rows.length > 0) merging across gap drop calls admitted(h) once, not twice.
+    [h,g]=freshHistory(full('a',eager([10,20])+lgap(20,70,2)+eager([70,80])+row(100)));await drain();ranges=[];
+    admits=0;
+    await page(h,g,eager([40,50]),40,50,0);
+    must('non-empty pageInsert skips duplicate admitted on rangeDrop',[admits,bounds(h),folds(h).length,mounted(folds(h)[0])],[1,[],1,['e10','e20','e40','e50','e70','e80']]);
+
+    // 3. Empty gap drop without mergeable neighbors does not call admitted(h).
+    [h,g]=freshHistory(full('a',row(10)+lgap(10,70,5)+row(70)+row(100)));await drain();ranges=[];
+    admits=0;
+    await page(h,g,'',11,69,0);
+    must('empty gap drop without merge does not admit',[admits,bounds(h)],[0,[]]);
+  }finally{window.wbBindBoard=origBind;}
   `);
 });
