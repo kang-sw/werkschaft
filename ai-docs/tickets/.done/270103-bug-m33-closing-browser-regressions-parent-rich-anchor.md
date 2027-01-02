@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: skipped
 promoted: 2027-01-03
+completed: 2027-01-03
 ---
 
 # Fix M33 Closing Browser Regressions (ParentSession, Rich, Anchor)
@@ -113,3 +114,21 @@ Implement all three T0 fixes cleanly and add causal unit + browser regression co
    - Targeted Node unit tests (from repo root): `node --test agents-plugin-tool/internal/wsdashboard/testdata/board-panel-virtual-close-guard.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/board-panel-keep-open.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-controller.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-ownership.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/board-virtualize.test.cjs`.
    - Frontend & static contract checks: `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify` (runs `typecheck`, `npm test` including `patch.test.ts`, full `test:node` covering all `wsdashboard` virtualize/scroll suites, and `TestFrontendSourceContract|TestJSTestwaitRatchet` in `./internal/frontendcontract`), and `(cd agents-plugin-tool && go test -count=1 -run '^TestWindowsTestStaticGuards$' ./internal/wstestutil)`.
    - Targeted browser verification (from `agents-plugin-tool/`): `(cd agents-plugin-tool && go test -tags browser -count=1 -run '^(TestParentSessionBrowser|TestBoardJSONRichBrowser|TestBoardJSONAnchorBrowser|TestBoardDisclosurePersistenceBrowser|TestBoardHoldPillBrowser)$' ./internal/wsdashboard)` — all 5 must PASS with zero allow-list modifications.
+
+### Result (45c049625e) - 2027-01-03
+
+- **Landed (T0 transparent; 5 code/test commits `5cc2187606`..`45c049625e`):**
+  1. **ParentSession (`5cc2187606`):** Deferred measurement-dependent non-free virtual reconciliation during active `swapBoot` in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-virtual-reconcile.js` (`38,975 B < 40,960 B`) into the post-boot `wsReadPhase`/`wsWritePhase` pipeline with coalesced options, explicit `visibleSet`, hydration preservation until post-boot measurement, and `virtualReset()` / `cancelOwner("board-virtual")` / `virtualGeneration()` cancellation. Added causal `swapBoot` unit coverage in `agents-plugin-tool/internal/wsdashboard/testdata/board-panel-virtual-close-guard.test.cjs`.
+  2. **Rich (`37cdb4862b`, `52166c729d`):** Updated `agents-plugin-tool/internal/wsdashboard/testdata/board-json-rich.browser.cjs` to assert Wave #4 Owner `(11075)=a` historical-open retention (`data-open`, visible body, coherent `aria-expanded="true"`, independent `'Version one.'` content and promoted `'Version two.'` / browsing-context / no-reload invariants), then restore maximization via `.d-min`, close `#e1 .entry-panel` via its real `.entry-panel-tools > .pchev` fold control, wait for closed body/ARIA state, and hash-navigate to `#e1` to preserve closed-history ancestor reopening coverage.
+  3. **Anchor & HoldPill (`36fbf2944f`, `45c049625e`):** Removed `forgetEcho()` from `onScroll`'s `mode === GESTURING` branch in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-gesture.js` (`26,372 B < 40,960 B`) and removed `mode !== GESTURING` guards from the fresh-echo and still-`scrollend` branches of `measureFrame` in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-gesture-frame.js` (`29,757 B < 40,960 B`), preserving C6 `SCROLLED` foreign-motion `dropDest()` and non-`SCROLLED` unsignalled-motion `adoptTop(top)`. Added causal `GESTURING` echo/clamp/foreign-input/split-`scrollend` unit tests in `agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-controller.test.cjs`, and added `await idle()` after `.oq-seg[data-k="open"].click()` in `agents-plugin-tool/internal/wsdashboard/testdata/board-hold-pill.browser.cjs` so the landing's pending scheduler/RO settlement drains before raw `scroll('T05')`.
+- **Verification (against code HEAD `45c049625e`):**
+  - Classic JS size cap (`< 40,960 B`): `dashboard-board-virtual-reconcile.js` 38,975 B, `dashboard-board-gesture.js` 26,372 B, `dashboard-board-gesture-frame.js` 29,757 B.
+  - Targeted 5-file Node unit suite: 125/125 PASS (0 fail, 0 skip).
+  - `npm run --prefix agents-plugin-tool/frontend verify` (typecheck, vitest, 350/350 `test:node`, `TestFrontendSourceContract`, `TestJSTestwaitRatchet`): PASS.
+  - `go test -count=1 -run '^TestWindowsTestStaticGuards$' ./internal/wstestutil`: PASS.
+  - Integrated 5-test headless Playwright suite (`TestBoardDisclosurePersistenceBrowser` 7.57s, `TestBoardHoldPillBrowser` 34.38s, `TestBoardJSONRichBrowser` 56.65s, `TestBoardJSONAnchorBrowser` 19.09s, `TestParentSessionBrowser` 20.25s): 5/5 PASS (0 skips, zero edits to `release-compatibility.md` or `scripts/browser-allow-list.txt`).
+- **Pre-Review (`full`, all 4 `:large` read-only lenses over `5af7a394a941..45c049625e7c`):**
+  - `code-review-correctness:large`: clean (`95b700b7-01-findings.md`, receipt recorded).
+  - `code-review-fit:large`: clean (`0ec507f0-01-findings.md`).
+  - `code-review-test:large`: clean (`f3f9fa8a-01-findings.md`, receipt recorded).
+  - `code-review-performance:large`: clean (`3e5e868e-01-findings.md`, receipt recorded).

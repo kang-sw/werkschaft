@@ -824,3 +824,214 @@ test('newlyClosed protects session-opened .entry-panel across forgetOpen, morphB
   assert.equal(finSessPanel.hasAttribute('data-open'), true, 'openState session panel stays open');
   assert.equal(finDiscPanel.hasAttribute('data-open'), true, 'disclosure session panel stays open');
 });
+
+test('swapBoot defers non-free virtual reconciliation until post-boot read/write without flushing or reading layout', () => {
+  function makeSwapBootWorld(opts = {}) {
+    const nodes = Array.from({ length: 6 }, (_, i) => makeTopic(`t${i}`));
+    let phase = '';
+    let rectReads = 0;
+    let rectReadsInWrite = 0;
+    let flushCalls = 0;
+    const reads = [];
+    const writes = [];
+    const cancelledOwners = [];
+    const allReads = [];
+    const allWrites = [];
+    let genOverride = null;
+
+    function upsert(list, fn, meta) {
+      const key = meta && meta.owner && meta.key ? `${meta.owner}:${meta.key}` : '';
+      const existing = key ? list.find(s => s.active && s.slotKey === key) : null;
+      if (existing) {
+        existing.fn = fn;
+        existing.meta = meta;
+        return existing;
+      }
+      const s = { fn, meta, slotKey: key, active: true, cancel() { s.active = false; } };
+      list.push(s);
+      return s;
+    }
+
+    const scheduler = {
+      version: 1,
+      phase: () => phase,
+      readPhase(fn, meta) {
+        const s = upsert(reads, fn, meta);
+        allReads.push(s);
+        return s;
+      },
+      writePhase(fn, meta) {
+        const s = upsert(writes, fn, meta);
+        allWrites.push(s);
+        return s;
+      },
+      flush() {
+        flushCalls++;
+        const prev = phase;
+        try {
+          phase = 'read';
+          const rBatch = reads.splice(0);
+          for (const s of rBatch) if (s.active) { s.active = false; s.fn(); }
+          phase = 'write';
+          const wBatch = writes.splice(0);
+          for (const s of wBatch) if (s.active) { s.active = false; s.fn(); }
+        } finally {
+          phase = prev;
+        }
+      },
+      cancelOwner(owner) {
+        cancelledOwners.push(owner);
+        for (const s of reads) if (s.meta && s.meta.owner === owner) s.active = false;
+        for (const s of writes) if (s.meta && s.meta.owner === owner) s.active = false;
+      },
+    };
+
+    const w = loadVirtualWorld(nodes, false, {
+      doc: { hidden: false },
+      ctx: {
+        swapBoot: opts.swapBoot !== false,
+        dialScrubbing: false,
+        wsLayoutScheduler: scheduler,
+        wsReadPhase: (fn, meta) => scheduler.readPhase(fn, meta),
+        wsWritePhase: (fn, meta) => scheduler.writePhase(fn, meta),
+      },
+    });
+    const { ctx, bcol } = w;
+    bcol.clientLeft = 0; bcol.clientTop = 0; bcol.clientWidth = 800; bcol.clientHeight = 600;
+    bcol.getBoundingClientRect = () => {
+      rectReads++;
+      if (phase === 'write') rectReadsInWrite++;
+      return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 };
+    };
+    ctx.anchorBand = () => ({ top: 0, bot: 600 });
+    nodes.forEach((n, idx) => {
+      n.getBoundingClientRect = () => {
+        rectReads++;
+        if (phase === 'write') rectReadsInWrite++;
+        // t4 intersects [400, 650] beyond virtualNearSlots = 2 from t0; t5 is offscreen.
+        if (idx === 4) return { top: 400, bottom: 650, left: 0, right: 800, width: 800, height: 250 };
+        if (idx === 5) return { top: 900, bottom: 1100, left: 0, right: 800, width: 800, height: 200 };
+        return { top: idx * 100, bottom: idx * 100 + 80, left: 0, right: 800, width: 800, height: 80 };
+      };
+    });
+    const origGen = ctx.BoardViewport.generation;
+    ctx.BoardViewport.generation = () => (genOverride !== null ? genOverride : origGen());
+    return {
+      ctx, nodes, reads, writes, allReads, allWrites, cancelledOwners, scheduler,
+      rectReads: () => rectReads,
+      rectReadsInWrite: () => rectReadsInWrite,
+      flushCalls: () => flushCalls,
+      resetCounters() { rectReads = 0; rectReadsInWrite = 0; flushCalls = 0; },
+      bumpGen() { genOverride = (genOverride !== null ? genOverride : origGen()) + 1; },
+      setPhase(p) { phase = p; },
+    };
+  }
+
+  // (a) + (b): During swapBoot, reconcile/resumable/capture/measure do zero flush,
+  // zero geometry reads, keep all topics hydrated, and re-queue if an unrelated flush fires mid-boot.
+  {
+    const w = makeSwapBootWorld({ swapBoot: true });
+    const { ctx, nodes } = w;
+    ctx.WsBoardVirtual.resetStats();
+
+    assert.equal(ctx.WsBoardVirtual.reconcile({ full: true }), false);
+    assert.equal(ctx.WsBoardVirtual.reconcile({ full: false, prune: true }), false);
+    assert.equal(ctx.WsBoardVirtual.reconcile({ full: false, force: true }), false);
+    const steps = ctx.WsBoardVirtual.reconcile({ full: true, resumable: true });
+    while (!steps.next().done) {}
+    assert.equal(ctx.virtualCaptureNonFreeVisible(), null);
+    assert.equal(ctx.virtualMeasureNonFreeVisible(nodes, nodes[0], w.scheduler, ''), null);
+
+    // Defense-in-depth: direct virtualMergeNonFreeVisible during swapBoot does zero reads/flushes.
+    const near = new Set([nodes[0]]);
+    ctx.virtualMergeNonFreeVisible(nodes, near, nodes[0], { full: false });
+
+    assert.equal(w.flushCalls(), 0, 'swapBoot never calls boardFlushCapture/scheduler.flush');
+    assert.equal(w.rectReads(), 0, 'swapBoot performs zero getBoundingClientRect reads');
+    assert.equal(w.rectReadsInWrite(), 0);
+    assert.ok(nodes.every(n => !n.hasAttribute('data-wb-virtual')), 'all topics stay hydrated during swapBoot');
+    assert.equal(w.reads.filter(s => s.active && s.meta?.owner === 'board-virtual' && s.meta?.key === 'swap-boot-reconcile').length, 1,
+      'deferred swapBoot read job is coalesced by owner/key');
+
+    // An unrelated flush while swapBoot is still true must perform zero geometry reads
+    // and re-queue the deferred read via write phase for the next frame/flush.
+    w.scheduler.flush();
+    assert.equal(w.rectReads(), 0, 'mid-swapBoot unrelated flush performs zero geometry reads');
+    assert.equal(w.rectReadsInWrite(), 0);
+    assert.ok(nodes.every(n => !n.hasAttribute('data-wb-virtual')), 'topics stay hydrated after mid-swapBoot flush');
+    assert.equal(w.reads.filter(s => s.active && s.meta?.owner === 'board-virtual' && s.meta?.key === 'swap-boot-reconcile').length, 1,
+      'mid-swapBoot read re-queues via write phase for post-boot flush');
+
+    // (c): Post-boot flush runs read -> write with zero rect reads in write phase,
+    // preserves visible t4 beyond virtualNearSlots, collapses offscreen t5, and honors coalesced flags.
+    ctx.dialScrubbing = true;
+    ctx.swapBoot = false;
+    w.scheduler.flush();
+    assert.ok(w.rectReads() > 0, 'post-boot read phase measures fresh visibility');
+    assert.equal(w.rectReadsInWrite(), 0, 'post-boot write phase performs zero geometry reads');
+    assert.equal(nodes[4].hasAttribute('data-wb-virtual'), false, 'visible t4 stays hydrated after post-boot reconcile');
+    assert.equal(nodes[5].hasAttribute('data-wb-virtual'), true, 'offscreen t5 collapses after post-boot reconcile');
+    const stats = ctx.WsBoardVirtual.stats();
+    assert.equal(stats.fullReconciles, 1, 'coalesced full:true survives subsequent full:false calls');
+    assert.equal(stats.prunes, 1, 'coalesced prune:true survives subsequent calls');
+
+    // Explicit visibleSet bypasses swapBoot deferral without flushing or reading layout.
+    ctx.dialScrubbing = false;
+    ctx.virtualHydrate(nodes[5]);
+    ctx.swapBoot = true;
+    w.resetCounters();
+    ctx.WsBoardVirtual.reconcile({ full: false, visibleSet: new Set([nodes[5]]) });
+    assert.equal(w.flushCalls(), 0, 'explicit visibleSet does not flush during swapBoot');
+    assert.equal(w.rectReads(), 0, 'explicit visibleSet does not read layout during swapBoot');
+    assert.equal(nodes[5].hasAttribute('data-wb-virtual'), false, 'explicit visibleSet protects t5 during swapBoot');
+    assert.equal(nodes[4].hasAttribute('data-wb-virtual'), true, 'explicit visibleSet bypasses deferral and collapses omitted t4');
+  }
+
+  // (d1): virtualReset cancels board-virtual and ignores stale deferred read callbacks even if invoked directly.
+  {
+    const w = makeSwapBootWorld({ swapBoot: true });
+    w.ctx.WsBoardVirtual.reconcile({ full: true });
+    const staleRead = w.allReads[w.allReads.length - 1];
+    assert.ok(staleRead && staleRead.meta?.key === 'swap-boot-reconcile');
+    w.cancelledOwners.length = 0;
+    w.ctx.virtualReset();
+    assert.ok(w.cancelledOwners.includes('board-virtual'), 'virtualReset cancels board-virtual');
+    w.ctx.swapBoot = false;
+    staleRead.fn();
+    w.scheduler.flush();
+    assert.equal(w.rectReads(), 0, 'stale deferred read after virtualReset performs zero geometry reads');
+    assert.ok(w.nodes.every(n => !n.hasAttribute('data-wb-virtual')), 'stale deferred read after virtualReset does not collapse topics');
+  }
+
+  // (d2): Generation advance ignores stale deferred read callbacks without requiring virtualReset.
+  {
+    const w = makeSwapBootWorld({ swapBoot: true });
+    w.ctx.WsBoardVirtual.reconcile({ full: true });
+    const staleRead = w.allReads[w.allReads.length - 1];
+    w.bumpGen();
+    w.ctx.swapBoot = false;
+    staleRead.fn();
+    w.scheduler.flush();
+    assert.equal(w.rectReads(), 0, 'stale deferred read after generation advance performs zero geometry reads');
+    assert.ok(w.nodes.every(n => !n.hasAttribute('data-wb-virtual')), 'stale deferred read after generation advance does not collapse topics');
+  }
+
+  // (d3): virtualReset / generation advance between read and write ignores stale deferred write callbacks.
+  {
+    const w = makeSwapBootWorld({ swapBoot: true });
+    w.ctx.WsBoardVirtual.reconcile({ full: true });
+    const queuedRead = w.allReads[w.allReads.length - 1];
+    w.ctx.swapBoot = false;
+    w.setPhase('read');
+    queuedRead.fn();
+    w.setPhase('');
+    const staleWrite = w.allWrites[w.allWrites.length - 1];
+    assert.ok(staleWrite && staleWrite.meta?.key === 'swap-boot-reconcile');
+    w.bumpGen();
+    w.setPhase('write');
+    staleWrite.fn();
+    w.setPhase('');
+    assert.equal(w.rectReadsInWrite(), 0);
+    assert.ok(w.nodes.every(n => !n.hasAttribute('data-wb-virtual')), 'stale deferred write after generation advance does not collapse topics');
+  }
+});
