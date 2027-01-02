@@ -665,7 +665,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T06:49:23Z"
+        "touched_at": "2027-01-02T06:50:21Z",
+        "impl": {
+          "branch": "impl/develop/rigid-civic-colt"
+        }
       }
     },
     "270102-bug-ci-wsdashboard-mcp-remote-lock-test-portability": {
