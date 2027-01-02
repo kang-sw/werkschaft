@@ -858,3 +858,157 @@ test('moved scrollend retires stale land() dest while unsignalled GEOMETRY motio
   assert.equal(ctx.BoardScroll.destination(), null, 'post-echo scroll retires stale dest');
   assert.equal(bcol.scrollTop, 100);
 });
+
+function gesturingLandWorld(opts = {}) {
+  const w = require('./board-scroll-update-harness.cjs').createWorld(24);
+  const c = w.c;
+  w.select(7);
+  const card = c.anchorCards()[7];
+  const target = card.querySelector('p');
+  const desc = Object.getOwnPropertyDescriptor(w.bcol, 'scrollTop');
+  const shDesc = Object.getOwnPropertyDescriptor(w.bcol, 'scrollHeight');
+  let clampGap = 0;
+  Object.defineProperty(w.bcol, 'scrollHeight', {
+    configurable: true,
+    get() { return Math.max(800, shDesc.get.call(this) - clampGap); },
+  });
+  Object.defineProperty(w.bcol, 'scrollTop', {
+    configurable: true,
+    get() { return desc.get.call(this); },
+    set(v) {
+      const next = opts.round ? Math.round(v) : v;
+      const domLimit = Math.max(0, w.bcol.scrollHeight - w.bcol.clientHeight);
+      desc.set.call(this, clampGap ? Math.min(next, domLimit) : next);
+    },
+  });
+  return Object.assign(w, {
+    c, card, target,
+    setClampGap(px) { clampGap = px; },
+    pillClickLand(rawTargetTop) {
+      // Simulate clicking a pill segment: pointerdown enters GESTURING, pointerup
+      // arms the idle timer while mode remains GESTURING, then click calls land().
+      w.fire('pointerdown', { button: 0, pointerId: 1 });
+      w.fire('pointerup', { pointerId: 1 }, c);
+      assert.equal(c.BoardScroll.state(), 'GESTURING', 'mode stays GESTURING during idle window after pointerup');
+      const off = w.offset(target);
+      assert.equal(c.BoardScroll.land(target, rawTargetTop, false, off), true);
+      return off;
+    },
+  });
+}
+
+for (const splitFrames of [false, true]) {
+  test(`GESTURING fractional land() preserves dest on rounded echo (${splitFrames ? 'split frames' : 'coalesced'})`, () => {
+    const w = gesturingLandWorld({ round: true });
+    const { c, card, target } = w;
+    const off = w.offset(target);
+    const fractionalTop = w.top + off - 300.40625;
+    assert.ok(Math.abs(fractionalTop - Math.round(fractionalTop)) > 0.3, 'fixture writes fractional scrollTop');
+
+    w.pillClickLand(fractionalTop);
+    const roundedTop = Math.round(fractionalTop);
+    assert.equal(c.BoardScroll.destination()?.key, 't:t7');
+    assert.equal(w.top, roundedTop, 'browser rounds scrollTop write');
+    assert.equal(c.BoardScroll.state(), 'GESTURING');
+
+    if (splitFrames) {
+      // Frame 1: scroll consumes echo while mode stays GESTURING.
+      w.fire('scroll');
+      w.drain();
+      assert.equal(c.BoardScroll.destination()?.key, 't:t7', 'scroll echo preserves dest while GESTURING');
+      assert.equal(c.BoardScroll.state(), 'GESTURING', 'still GESTURING before scrollend');
+      // Frame 2: subsequent no-motion scrollend after echo consumption.
+      w.fire('scrollend');
+      w.drain();
+      assert.equal(c.BoardScroll.destination()?.key, 't:t7', 'split still scrollend preserves dest while GESTURING');
+    } else {
+      w.fire('scroll');
+      w.fire('scrollend');
+      w.drain();
+      assert.equal(c.BoardScroll.destination()?.key, 't:t7', 'coalesced rounded scroll+scrollend preserves dest while GESTURING');
+    }
+
+    const landedOffset = w.offset(target);
+    assert.ok(Math.abs(landedOffset - 300.40625) <= 0.6, 'landed near requested fractional offset');
+
+    // Late height growth above the target inside the same card must keep the target anchored.
+    card.querySelector('[data-before]').h += 180;
+    w.resize(card);
+    w.drain();
+    assert.equal(c.BoardScroll.destination()?.key, 't:t7', 'dest remains active across late height growth');
+    assert.equal(w.offset(target), landedOffset, 'target stays at its exact landed offset after growth above it');
+    assert.equal(w.top, roundedTop + 180, 'scrollTop compensates for growth above target');
+  });
+}
+
+for (const kind of ['wheel', 'pointerdown', 'keydown']) {
+  test(`fresh foreign ${kind} after land() immediately cancels dest and does not snap back`, () => {
+    const w = gesturingLandWorld();
+    const { c, target } = w;
+    const off = w.offset(target);
+    const landedTop = w.top + off - 300;
+    assert.equal(c.BoardScroll.land(target, landedTop, false, off), true);
+    w.drain();
+    assert.equal(c.BoardScroll.destination()?.key, 't:t7');
+    const before = w.top;
+
+    if (kind === 'wheel') w.fire('wheel', { deltaY: 60 });
+    else if (kind === 'pointerdown') w.fire('pointerdown', { button: 0, pointerId: 2 });
+    else w.fire('keydown', { key: 'ArrowDown' }, c);
+
+    assert.equal(c.BoardScroll.destination(), null, `${kind} immediately drops dest`);
+    const movedTop = before + 120;
+    w.native(movedTop);
+    w.drain();
+    assert.equal(c.BoardScroll.destination(), null);
+    assert.equal(w.top, movedTop, `no snap-back after ${kind} + scroll`);
+  });
+}
+
+test('fresh echo mismatch while GESTURING drops dest and adopts foreign scrollTop', () => {
+  const w = gesturingLandWorld();
+  const { c, target } = w;
+  const off = w.offset(target);
+  const landedTop = w.top + off - 300;
+
+  w.pillClickLand(landedTop);
+  assert.equal(c.BoardScroll.destination()?.key, 't:t7');
+  assert.equal(c.BoardScroll.state(), 'GESTURING');
+
+  // Within ECHO_MS (450ms) and IDLE_MS (280ms), move outside the 1.5px echo tolerance.
+  w.advance(50);
+  const foreignTop = landedTop + 40;
+  w.native(foreignTop);
+  w.drain();
+  assert.equal(c.BoardScroll.destination(), null, 'mismatched echo while GESTURING drops dest');
+  assert.equal(w.top, foreignTop, 'adopts foreign scrollTop without snap-back');
+  assert.equal(c.BoardScroll.state(), 'GESTURING');
+});
+
+test('native clamp echo while GESTURING preserves dest', () => {
+  const w = gesturingLandWorld();
+  const { c, bcol } = w;
+  const lastCard = c.anchorCards()[23];
+  const lastTarget = lastCard.querySelector('p');
+  const maxBefore = bcol.scrollHeight - bcol.clientHeight;
+  const requestedTop = maxBefore - 20;
+
+  // Simulate browser clamping col.scrollTop below land()'s written value while
+  // still reporting the clamped max as domMax().
+  w.fire('pointerdown', { button: 0, pointerId: 1 });
+  w.fire('pointerup', { pointerId: 1 }, c);
+  assert.equal(c.BoardScroll.state(), 'GESTURING');
+  assert.equal(c.BoardScroll.land(lastTarget, requestedTop, false, w.offset(lastTarget)), true);
+  assert.equal(c.BoardScroll.destination()?.key, 't:t23');
+
+  // Shrink DOM max after writeTop so echo.top exceeds domMax by >1.5px, and
+  // clamp col.scrollTop to the new domMax before firing scroll + scrollend.
+  w.setClampGap(120);
+  const clampedMax = bcol.scrollHeight - bcol.clientHeight;
+  assert.ok(requestedTop - clampedMax > 1.5, 'clamped delta exceeds 1.5px rounding tolerance');
+  w.native(clampedMax);
+  w.fire('scrollend');
+  w.drain();
+  assert.equal(c.BoardScroll.destination()?.key, 't:t23', 'native clamp echo while GESTURING preserves dest');
+  assert.equal(w.top, clampedMax, 'scrollTop remains at clamped domMax');
+});

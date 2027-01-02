@@ -317,7 +317,7 @@ function onRelease(e) {
 function onScroll() {
   if (applying || !col || isDead(true)) return;
   dirty |= SCROLLED;
-  if (mode === GESTURING) { forgetEcho(); idleUnlessHeld(); }
+  if (mode === GESTURING) { idleUnlessHeld(); }
   else if (!jump?.smooth && !inGlideTail() && (isNaN(echo.top) || Date.now() - echo.at > ECHO_MS)) {
     dropDest(); mode = GESTURING; idleUnlessHeld();
   }

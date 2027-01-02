@@ -21,11 +21,11 @@ function measureFrame() {
       if (Math.abs(top - jump.targetTop) <= 2 && !jump.key) { glideTail = { top: jump.targetTop, at: Date.now() }; dropJump(); mode = READING; }
     } else if (inGlideTail() && Math.abs(top - glideTail.top) <= 1.5) {
       flags &= ~SCROLLED; sampledTop = lastTop = top; // the landed glide's last native steps are no user motion
-    } else if (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS && mode !== GESTURING) {
+    } else if (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS) {
       var own = isEcho(top);
       forgetEcho();
       if (own) { flags &= ~SCROLLED; sampledTop = lastTop = top; } else { dropDest(); adoptTop(top); mode = GESTURING; idleUnlessHeld(); }
-    } else if (scrollEnded && mode !== GESTURING && Math.abs(top - lastTop) <= 1) flags &= ~SCROLLED; // a still scrollend (a landed glide's) is no motion
+    } else if (scrollEnded && Math.abs(top - lastTop) <= 1) flags &= ~SCROLLED; // a still scrollend (landed glide or post-echo) is no motion
     else { dropDest(); forgetEcho(); glideTail = null; adoptTop(top); }
     // Without a scroll event, the native rounding of our fractional write is no motion.
   } else if (Math.abs(top - lastTop) > 1) { flags |= SCROLLED; adoptTop(top); }
