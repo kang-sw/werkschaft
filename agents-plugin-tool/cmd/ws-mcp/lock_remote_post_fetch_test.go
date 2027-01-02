@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,20 +199,25 @@ func TestPostFetchCleanupPreservesUnsafeOrBusyWorkspace(t *testing.T) {
 				deps.Snapshot = func() (map[string]bool, error) { swap(f.work, true); return nil, nil }
 				want = "identity"
 			case "ancestor_swap":
-				// A new ancestor must not make the old captured workspace eligible.
-				old := filepath.Dir(f.work)
-				if err := os.Rename(old, old+".old"); err != nil {
+				// A mismatched captured ancestor identity must fail cleanup without
+				// renaming live claimed lock-file ancestors (blocked on Windows).
+				parent := filepath.Dir(f.work)
+				prev, ok := f.w.ancestry[parent]
+				if !ok {
+					t.Fatalf("missing captured ancestor identity for %q", parent)
+				}
+				other := filepath.Join(filepath.Dir(f.s.RemoteRoot), "other-ancestor")
+				if err := os.Mkdir(other, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Mkdir(old, 0700); err != nil {
+				_, id, err := remotePruneLstatIdentity(other)
+				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Rename(filepath.Join(old+".old", filepath.Base(f.work)), f.work); err != nil {
-					t.Fatal(err)
+				if id == prev {
+					t.Fatalf("other ancestor %q reused identity of %q", other, parent)
 				}
-				if err := os.Rename(filepath.Join(old+".old", ".ws-prune"), filepath.Join(old, ".ws-prune")); err != nil {
-					t.Fatal(err)
-				}
+				f.w.ancestry[parent] = id
 				want = "ancestor identity"
 			case "claim_swap", "payload_swap", "gate_swap":
 				path := map[string]string{"claim_swap": claimPath, "payload_swap": payloadPath, "gate_swap": f.gate}[scenario]
@@ -248,7 +254,7 @@ func TestPostFetchCleanupRemovalFailureReportsQuarantine(t *testing.T) {
 		Snapshot: func() (map[string]bool, error) { return nil, nil },
 		Remove:   func(path string) error { quarantined = path; return want },
 	})
-	if !errors.Is(err, want) || !strings.Contains(err.Error(), quarantined) || !strings.Contains(err.Error(), "quarantined") {
+	if !errors.Is(err, want) || !strings.Contains(err.Error(), strconv.Quote(quarantined)) || !strings.Contains(err.Error(), "quarantined") {
 		t.Fatalf("cleanup=%v", err)
 	}
 	pruneExists(t, f.work, false)
