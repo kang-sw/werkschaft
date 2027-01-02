@@ -70,10 +70,14 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         'js.wb.copy': 'Copy',
         'js.delivery.discard': 'Discard',
         'js.xhud.pk.copyfail': 'Copy failed',
+        'js.wb.fold.count': '{0} events · {1}',
+        'js.wb.fold.empty': 'System events only',
+        'js.wb.fold.system': 'Show {0} system events',
+        'js.wb.fold.system.hide': 'Hide system events',
       };
-      function wsT(key) {
+      function wsT(key, ...args) {
         if (!(key in TRANSLATIONS)) fail(`unexpected i18n key: ${key}`);
-        return TRANSLATIONS[key];
+        return TRANSLATIONS[key].replace(/\{(\d+)\}/g, (_, i) => (i in args ? String(args[i]) : `{${i}}`));
       }
 
       const hydrateCounts = new Map();

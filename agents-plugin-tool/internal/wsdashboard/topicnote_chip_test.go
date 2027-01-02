@@ -41,6 +41,7 @@ check("render reads the current stored note", document.querySelectorAll("[data-t
 clearTopicNote('Plan "x"'); renderChips();
 check("clear removes note and chip", [topicNote('Plan "x"'),document.querySelectorAll("[data-tchip]").length,changed,builds], [null,1,1,1]);
 focusTopicNote("Later"); focusTopicNote("Gone");
+window.wsLayoutScheduler.flush();
 check("focus uses the topic pen and ignores missing topics", focused,["Later"]);
 window.WsBoardNotes.set("topic:Keep", {note:"mine"});
 var stray=restoreTopics([{topic:"Empty",note:"back",voiceInput:true},{topic:"Keep",note:"theirs"},{topic:"Keep",note:"mine"},{topic:"Gone",note:"lost?"}]);
@@ -124,6 +125,7 @@ syncChips();
 check("stemless #p1 boardNoteKey", boardNoteKey("review#p1"), "topic:review#p1");
 check("stemless #p1 single chip attr", [cchips.querySelectorAll("[data-tchip]").length, cchips.querySelector("[data-tchip]").getAttribute("data-bpc-key"), cchips.querySelector("[data-tchip]").getAttribute("data-wb-topic")], [1, "topic:review#p1", wbTopicTarget("review#p1")]);
 focusTopicNote("review#p1");
+window.wsLayoutScheduler.flush();
 check("stemless #p1 focus hits topic toggle", clicks, ["topic:review#p1"]);
 
 // 2. Colliding topic:review#p1 + panel:review:p1 stay distinct locally across entries, chips, capsules, focus, and clear.
@@ -145,7 +147,9 @@ check("colliding chips render two distinct nodes", cchips.querySelectorAll("[dat
   ["review#p1", "panel:review:p1", wbTopicTarget("review")]
 ]);
 focusTopicNote("topic:review#p1");
+window.wsLayoutScheduler.flush();
 focusTopicNote("panel:review:p1");
+window.wsLayoutScheduler.flush();
 check("focus routes each typed key to its own board control", clicks, ["topic:review#p1", "panel:review:p1"]);
 
 clearTopicNote("panel:review:p1");

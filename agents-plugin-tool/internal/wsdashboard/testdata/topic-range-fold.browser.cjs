@@ -6,7 +6,7 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base, scenario] = process.argv.slice(2);
 const topic = 'section.topic[data-topic="range"]';
 const stub = id => topic + ' details.system-run[data-stub="1"][data-entries~="' + id + '"]';
-const initial = 'name=range&before=311&limit=50&stubs=1';
+const initial = 'name=range&before=312&limit=50&stubs=1';
 const small = 'name=range&fold=e302&through=e305&before=306&limit=200';
 
 (async () => {
@@ -82,7 +82,7 @@ const small = 'name=range&fold=e302&through=e305&before=306&limit=200';
         const r = node.getBoundingClientRect();
         return r.height > 0 && node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
       });
-      assert.deepEqual(reads, [initial, 'name=range&fold=e307&through=e310&before=311&limit=200']);
+      assert.deepEqual(reads, [initial, 'name=range&fold=e307&through=e311&before=312&limit=200']);
     } else if (scenario === 'restore') {
       const empty = await fold.evaluate(f => f.outerHTML);
       await fold.locator('summary').click();
