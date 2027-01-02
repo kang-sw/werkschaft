@@ -203,6 +203,15 @@ func TestContiguousFoldableTailCrossTopicIncrementalParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertDBProjection(t, cp, cur, cheld)
+		var cold timelineFacts
+		for _, dt := range cp.topics {
+			if dt.Metadata.Name == "a" {
+				cold = dt.Facts.Timeline
+			}
+		}
+		if !reflect.DeepEqual(cold.Anchors, full.Anchors) || !reflect.DeepEqual(cold.Spans, full.Spans) {
+			t.Fatalf("%s: cold reopen timeline != full rebuild\ngot  %+v\nwant %+v", label, cold, full)
+		}
 		*b = reopened
 	}
 
@@ -260,6 +269,62 @@ func TestContiguousFoldableTailCrossTopicIncrementalParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertParity(t, "restructured-reorder-changes-cross-input", dir, &b, []string{"e2", "e3", "e4", "e8"}, []string{"e1"})
+
+	// Cold-open cross-dirty assertion: refreshCrossDirtyLocked loads persisted
+	// $tail:<dir> shells via tailShellsLocked once and caches TailRows so a
+	// second cross-dirty batch performs 0 additional tail-shells-read calls.
+	fullWork := b.State()
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var coldObs displayObserver
+	coldDB := openTestBoardDB(t, dir, nil, coldObs.options())
+	coldDB.mu.Lock()
+	defer coldDB.mu.Unlock()
+	if coldDB.display.Topics["a"].TailRows != nil {
+		t.Fatal("cold-opened BoardDB unexpectedly preloaded TailRows")
+	}
+	if coldObs.count("tail-shells-read") != 0 {
+		t.Fatalf("cold open tail-shells-read = %d, want 0", coldObs.count("tail-shells-read"))
+	}
+	priorA := coldDB.display.Topics["a"]
+	next1 := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{"a": priorA}}
+	crossHeader := []inputHeader{{InboxID: "cold-cross3", SentAt: 1764288000000, Excerpt: "cold cross input"}}
+	actual1 := coldDB.refreshCrossDirtyLocked(next1, fullWork, map[string]bool{"a": true}, func(seq int) ([]inputHeader, bool) {
+		if seq == 3 {
+			return crossHeader, true
+		}
+		return nil, false
+	})
+	if !actual1["a"] {
+		t.Fatal("1st cold cross-dirty batch did not mark topic a dirty")
+	}
+	if coldObs.count("tail-shells-read") != 1 {
+		t.Fatalf("1st cold cross-dirty tail-shells-read = %d, want 1", coldObs.count("tail-shells-read"))
+	}
+	if next1.Topics["a"].TailRows == nil || priorA.TailRows == nil {
+		t.Fatal("refreshCrossDirtyLocked did not cache TailRows on summary and copy")
+	}
+	if !reflect.DeepEqual(next1.Topics["a"].TailRows, priorA.TailRows) {
+		t.Fatal("copied TailRows differs from cached prior TailRows; writeBoardDisplay would rewrite $tail:<dir>")
+	}
+	if !next1.Topics["a"].Facts.Timeline.Anchors["e3"] || next1.Topics["a"].Facts.Timeline.Anchors["e2"] {
+		t.Fatalf("1st cold cross-dirty anchors = %v, want e3 anchored and e2 in gap", next1.Topics["a"].Facts.Timeline.Anchors)
+	}
+	// 2nd cross-dirty batch on the same cached topic must do 0 additional tail-shells-read.
+	next2 := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{"a": next1.Topics["a"]}}
+	actual2 := coldDB.refreshCrossDirtyLocked(next2, fullWork, map[string]bool{"a": true}, func(seq int) ([]inputHeader, bool) {
+		return nil, false
+	})
+	if !actual2["a"] {
+		t.Fatal("2nd cold cross-dirty batch did not mark topic a dirty")
+	}
+	if coldObs.count("tail-shells-read") != 1 {
+		t.Fatalf("2nd cold cross-dirty tail-shells-read = %d, want 1 (0 additional)", coldObs.count("tail-shells-read"))
+	}
+	if !next2.Topics["a"].Facts.Timeline.Anchors["e2"] || !next2.Topics["a"].Facts.Timeline.Anchors["e3"] {
+		t.Fatalf("2nd cold cross-dirty anchors = %v, want e2 and e3 anchored", next2.Topics["a"].Facts.Timeline.Anchors)
+	}
 }
 
 func TestContiguousFoldableTailDisplayTailAndRangeCap(t *testing.T) {

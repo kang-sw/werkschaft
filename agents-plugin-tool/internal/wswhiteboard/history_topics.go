@@ -38,6 +38,18 @@ func (b *BoardDB) historyTopicsLocked(names []string, tail int) (*BoardDisplayPr
 	}
 	p := newDisplayProjection(meta, nil, b.display.References, b.generationLookupLocked(), slices.Clone(held), tail, b.display.ImagePaths)
 	p.history = context
+	var itemsByTopic map[string]map[int]Item
+	if tail > 0 && len(names) > 1 {
+		itemsByTopic = map[string]map[int]Item{}
+		for _, item := range meta.Items {
+			byID := itemsByTopic[item.Topic]
+			if byID == nil {
+				byID = map[int]Item{}
+				itemsByTopic[item.Topic] = byID
+			}
+			byID[item.ID] = item
+		}
+	}
 	seen := map[string]bool{}
 	for _, name := range names {
 		if seen[name] {
@@ -77,7 +89,13 @@ func (b *BoardDB) historyTopicsLocked(names []string, tail int) (*BoardDisplayPr
 			if err != nil {
 				return nil, gen, held, err
 			}
-			facts.Timeline = retargetTimeline(facts.Timeline, shells, entries, tail, facts.Stream, facts.Inputs, topicItems(meta.Items, name))
+			var items map[int]Item
+			if itemsByTopic != nil {
+				items = itemsByTopic[name]
+			} else {
+				items = topicItems(meta.Items, name)
+			}
+			facts.Timeline = retargetTimeline(facts.Timeline, shells, entries, tail, facts.Stream, facts.Inputs, items)
 		}
 		doc := TopicDoc{Name: name}
 		if d := folderDoc(&meta, name); d != nil {

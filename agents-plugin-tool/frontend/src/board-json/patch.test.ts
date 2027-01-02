@@ -23,6 +23,14 @@ function fixture(count: number, selector = "row") {
     if (adapted.has(el)) return el;
     adapted.add(el);
     Object.defineProperty(el, "localName", { get: () => el.tagName.toLowerCase() });
+    Object.defineProperty(el, "previousElementSibling", {
+      configurable: true,
+      get() {
+        const siblings = el.parentNode?.children;
+        const idx = siblings ? siblings.indexOf(el) : -1;
+        return idx > 0 ? siblings![idx - 1] ?? null : null;
+      },
+    });
     const matches = el.matches.bind(el);
     el.matches = (selector: string): boolean => {
       calls.matches++;
@@ -230,6 +238,14 @@ function patcherDocument() {
       },
     }) });
     Object.defineProperty(el, "localName", { configurable: true, get: () => el.tagName.toLowerCase() });
+    Object.defineProperty(el, "previousElementSibling", {
+      configurable: true,
+      get() {
+        const siblings = el.parentNode?.children;
+        const idx = siblings ? siblings.indexOf(el) : -1;
+        return idx > 0 ? siblings![idx - 1] ?? null : null;
+      },
+    });
     Object.defineProperty(el, "outerHTML", { get() {
       const tag = el.dom.localName;
       const attributes = Array.from(attrs, ([name, value]) => ` ${name}="${value}"`).join("");
@@ -2646,4 +2662,139 @@ test("BoardJsonOptions.labelFold threads into live history fold coalescing", () 
   assert.equal(host.children.length, 1);
   assert.deepEqual(labelCalls, [{ key: "system:e1", from: "15:00", to: "15:05" }]);
   assert.equal(doc.body.contains(section), true);
+});
+
+test("live append followed by coalescing relabels the surviving fold once, not twice", () => {
+  const { section, host, next: base, dict } = mountedTimeline();
+  const labelCalls: Array<{ key: string | null; from: string; to: string; entries: number }> = [];
+  const opts = {
+    isProtected: defaultIsProtected,
+    wsT: foldWsT,
+    labelFold(fold: Element, from: string, to: string) {
+      const members = Array.from(fold.children).filter(c => c.classList.contains("wb-entry"));
+      labelCalls.push({ key: fold.getAttribute("data-key"), from, to, entries: members.length });
+    },
+  };
+
+  // Mount initial fold row:e1 containing e1.
+  const p1 = resetLiveProjection(base, "0000000000000091");
+  addFoldRowToProjection(p1, dict, [{ id: "e1", clock: "10:01", text: "One" }]);
+  assert.equal(patchTopicDOM(section.dom, undefined, p1, dict, opts).status, "patched");
+  assert.equal(labelCalls.length, 0);
+
+  // One patch appends e2 into existing row:e1 AND mounts adjacent eager fold row:e3,
+  // which coalesces into row:e1 -> labelFold must run ONCE on the final 3-entry fold.
+  const p2 = resetLiveProjection(base, "0000000000000092");
+  addFoldRowToProjection(p2, dict, [
+    { id: "e1", clock: "10:01", text: "One" },
+    { id: "e2", clock: "10:02", text: "Two" },
+  ]);
+  addFoldRowToProjection(p2, dict, [{ id: "e3", clock: "10:03", text: "Three" }]);
+  const res = patchTopicDOM(section.dom, p1, p2, dict, opts);
+  assert.equal(res.status, "patched");
+  assert.equal(host.children.length, 1);
+  assert.equal(host.children[0]!.getAttribute("data-count"), "3");
+  assert.deepEqual(labelCalls, [{ key: "system:e1", from: "10:01", to: "10:03", entries: 3 }]);
+});
+
+test("closed-older + open-newer coalescing sets open and summary aria-expanded=true on survivor", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+  const opts = { isProtected: defaultIsProtected, wsT: foldWsT };
+
+  // Pre-mount a closed older fold (e1) and an open newer fold (e2) as adjacent rows.
+  const closedOlder = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e1" data-count="1" data-from="11:00" data-to="11:00">' +
+      foldDetailsShellHtml("e1", [{ id: "e1", clock: "11:00", text: "Older" }], "11:00", "11:00")
+        .replace("<wb-children></wb-children>", foldEntryHtml({ id: "e1", clock: "11:00", text: "Older" })) +
+      "</div>",
+  );
+  const openNewer = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e2" data-count="1" data-from="11:05" data-to="11:05">' +
+      foldDetailsShellHtml("e2", [{ id: "e2", clock: "11:05", text: "Newer" }], "11:05", "11:05")
+        .replace('<details class="system-run wb-lfold"', '<details class="system-run wb-lfold" open=""')
+        .replace('<summary aria-expanded="false">', '<summary aria-expanded="true">')
+        .replace("<wb-children></wb-children>", foldEntryHtml({ id: "e2", clock: "11:05", text: "Newer" })) +
+      "</div>",
+  );
+  host.appendChild(closedOlder);
+  host.appendChild(openNewer);
+
+  // Append e3 into openNewer so touched coalescing absorbs openNewer into closedOlder.
+  const p = resetLiveProjection(base, "0000000000000095");
+  addFoldRowToProjection(p, dict, [
+    { id: "e2", clock: "11:05", text: "Newer" },
+    { id: "e3", clock: "11:10", text: "Newest" },
+  ]);
+  const res = patchTopicDOM(section.dom, undefined, p, dict, opts);
+  assert.equal(res.status, "patched");
+  assert.equal(host.children.length, 1);
+  assert.equal(host.children[0], closedOlder);
+  const survivingFold = closedOlder.querySelector("details.system-run.wb-lfold")!;
+  const survivingSummary = survivingFold.querySelector("summary")!;
+  assert.equal(survivingFold.hasAttribute("open"), true, "surviving fold inherits open attribute");
+  assert.equal(survivingSummary.getAttribute("aria-expanded"), "true", "surviving summary updates aria-expanded=true inline");
+  assert.equal(closedOlder.getAttribute("data-count"), "3");
+});
+
+test("single tail arrival does not scan or relabel untouched distant folds earlier in history-live", () => {
+  const { section, doc, host, next: base, dict } = mountedTimeline();
+
+  // Mount distant untouched folds separated by non-foldable replies, plus a tail fold e30.
+  const distantRows: TestElement[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const fid = `e${i * 2 - 1}`;
+    const rid = `e${i * 2}`;
+    const clock = `09:0${i}`;
+    const fRow = parseRoot(
+      doc,
+      `<div class="timeline-row" data-row="${fid}" data-count="1" data-from="${clock}" data-to="${clock}">` +
+        foldDetailsShellHtml(fid, [{ id: fid, clock, text: `Distant ${i}` }], clock, clock)
+          .replace("<wb-children></wb-children>", foldEntryHtml({ id: fid, clock, text: `Distant ${i}` })) +
+        "</div>",
+    );
+    const rRow = parseRoot(
+      doc,
+      `<div class="timeline-row" data-row="${rid}"><article class="wb-entry reply" id="${rid}" data-entry="${rid}"><div class="wb-reply">Reply ${i}</div></article></div>`,
+    );
+    distantRows.push(fRow);
+    host.appendChild(fRow);
+    host.appendChild(rRow);
+  }
+  const tailRow = parseRoot(
+    doc,
+    '<div class="timeline-row" data-row="e30" data-count="1" data-from="10:00" data-to="10:00">' +
+      foldDetailsShellHtml("e30", [{ id: "e30", clock: "10:00", text: "Tail" }], "10:00", "10:00")
+        .replace("<wb-children></wb-children>", foldEntryHtml({ id: "e30", clock: "10:00", text: "Tail" })) +
+      "</div>",
+  );
+  host.appendChild(tailRow);
+
+  const labelCalls: Array<string | null> = [];
+  const inspectedRows = new Set<string>();
+  const opts = {
+    isProtected(el: Element) {
+      const r = el.getAttribute("data-row") ?? el.getAttribute("data-key");
+      if (r) inspectedRows.add(r);
+      return defaultIsProtected(el);
+    },
+    wsT: foldWsT,
+    labelFold(fold: Element) {
+      labelCalls.push(fold.getAttribute("data-key"));
+    },
+  };
+
+  // Single tail arrival e31 coalesces with e30 without touching distant folds e1..e9.
+  const p = resetLiveProjection(base, "0000000000000099");
+  addFoldRowToProjection(p, dict, [{ id: "e31", clock: "10:01", text: "Tail next" }]);
+  const res = patchTopicDOM(section.dom, undefined, p, dict, opts);
+  assert.equal(res.status, "patched");
+  assert.equal(tailRow.getAttribute("data-count"), "2");
+  assert.deepEqual(labelCalls, ["system:e30"]);
+  for (const dRow of distantRows) {
+    const id = dRow.getAttribute("data-row")!;
+    assert.equal(inspectedRows.has(id), false, `distant row ${id} should not be inspected`);
+    assert.equal(inspectedRows.has("system:" + id), false, `distant fold system:${id} should not be inspected`);
+  }
 });

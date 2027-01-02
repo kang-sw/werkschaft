@@ -402,7 +402,7 @@
     // A split's counts are an estimate (seekRange): at zero with cursor room
     // left, a one-row read decides whether the gap goes.
     var check = !spent && count <= 0 && gap.hasAttribute('data-wb-sought');
-    if (spent || count <= 0 && !check) rangeDrop(gap);
+    if (spent || count <= 0 && !check) rangeDrop(gap, rows.length > 0);
     else {
       gap.setAttribute(up ? 'data-before' : 'data-after', up ? first : last);
       if (rows.length) gap.setAttribute(up ? 'data-to' : 'data-from', '');
@@ -413,10 +413,10 @@
     if (rows.length) admitted(h);
     return check;
   }
-  function rangeDrop(gap) {
+  function rangeDrop(gap, skipAdmit) {
     var h = gap.closest('.wb-history'), older = gap.previousElementSibling, newer = gap.nextElementSibling;
     gap.remove();
-    if (rangeMerge(older, newer, false) && h) admitted(h);
+    if (rangeMerge(older, newer, false) && h && !skipAdmit) admitted(h);
   }
   // One row from the gap's own cursor; the page's flight stays busy until it
   // settles. A failed or outdated answer keeps the gap: never lose rows.

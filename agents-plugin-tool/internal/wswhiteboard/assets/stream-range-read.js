@@ -757,11 +757,27 @@
     fold.setAttribute('data-routes', members.map(function (m) { return m.route; }).join(' '));
     fold.setAttribute('data-segments', parts.map(function (p) { return p.join(':'); }).join(' '));
   }
+  // Lightweight member descriptor for rangeLabel on eager folds: skips
+  // Date.parse, item-id queries, and route encoding, reading entryTime only
+  // for first and last.
+  function foldLabelMembers(fold) {
+    var groups = entryGroups(rangeEntries(fold));
+    if (!groups.length) return groups;
+    for (var i = 0; i < groups.length; i++) groups[i].log = groups[i].nodes[0].matches('.agent');
+    var first = groups[0], firstTime = entryTime(first.nodes[0]);
+    first.at = firstTime.at; first.stamp = firstTime.stamp; first.clock = firstTime.clock;
+    var tail = groups[groups.length - 1];
+    if (tail !== first && tail.nodes.length === 1) {
+      var lastTime = entryTime(tail.nodes[0]);
+      tail.at = lastTime.at; tail.stamp = lastTime.stamp; tail.clock = lastTime.clock;
+    }
+    return groups;
+  }
   // Rebuild the same count, hover, preview and system toggle as node-fold.
   function rangeLabel(fold, from, to, members) {
     var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); }), T = window.wsT;
     var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to;
-    members = members || foldMembers(fold);
+    members = members || (isStub(fold) ? foldMembers(fold) : foldLabelMembers(fold));
     // The label counts events, as the server does. The range's end and the
     // system toggle read every mounted sibling; an unmounted stub member is
     // its own only sibling.

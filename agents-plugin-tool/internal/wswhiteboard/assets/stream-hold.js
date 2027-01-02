@@ -129,7 +129,7 @@
     if (topic) cacheFold(topic, members, groups);
     nodes.forEach(function (n) { fold.insertBefore(n, before || null); });
     // A cut may have removed the log or single system event the server supplied a preview for.
-    if (!fold.getAttribute('data-preview')) {
+    if (!fold.getAttribute('data-preview') && (+fold.getAttribute('data-log-count') || (+fold.getAttribute('data-count') || 0) === 1)) {
       var all = foldMembers(fold), logs = all.filter(function (m) { return m.log; });
       var singleSys = all.length === 1 && !logs.length && /^e[1-9][0-9]*$/.test(all[0].id);
       if (logs.length || singleSys) {

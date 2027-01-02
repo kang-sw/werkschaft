@@ -644,11 +644,13 @@ func summaryRebuilt(prior *boardDisplayCache, changed map[string]bool, name stri
 	return changed[name] || prior.Topics[name] == nil || prior.Topics[name].Range == nil
 }
 
-// refreshCrossDirty propagates selected input headers ONLY to untouched
+// refreshCrossDirtyLocked propagates selected input headers ONLY to untouched
 // topics sharing an affected batch Seq, copying each summary it changes and
 // retargeting its live tail anchors/spans when owner-input boundaries change.
-func refreshCrossDirty(next *boardDisplayCache, work *State, candidates map[string]bool, lookupInput func(int) ([]inputHeader, bool)) map[string]bool {
+func (b *BoardDB) refreshCrossDirtyLocked(next *boardDisplayCache, work *State, candidates map[string]bool, lookupInput func(int) ([]inputHeader, bool)) map[string]bool {
 	var actual map[string]bool
+	var docsByName map[string]*TopicDoc
+	var itemsByTopic map[string]map[int]Item
 	for name := range candidates {
 		summary := next.Topics[name]
 		if summary == nil {
@@ -666,12 +668,38 @@ func refreshCrossDirty(next *boardDisplayCache, work *State, candidates map[stri
 			cp.Facts.Inputs = h
 			cp.Range = rangeFacts
 			if work != nil {
-				if doc := folderDoc(work, name); doc != nil {
+				if docsByName == nil {
+					docsByName = make(map[string]*TopicDoc, len(work.Topics))
+					for i := range work.Topics {
+						docsByName[work.Topics[i].Name] = &work.Topics[i]
+					}
+					itemsByTopic = map[string]map[int]Item{}
+					for _, item := range work.Items {
+						byID := itemsByTopic[item.Topic]
+						if byID == nil {
+							byID = map[int]Item{}
+							itemsByTopic[item.Topic] = byID
+						}
+						byID[item.ID] = item
+					}
+				}
+				if doc := docsByName[name]; doc != nil {
 					shells := summary.TailRows
 					if shells == nil {
-						shells = timelineShells(doc.Entries)
+						if b != nil && b.db != nil {
+							if loaded, err := b.tailShellsLocked(name, summary); err == nil {
+								shells = loaded
+							}
+						}
+						if shells == nil {
+							shells = timelineShells(doc.Entries)
+							if shells == nil {
+								shells = []timelineShell{}
+							}
+						}
 					}
-					cp.Facts.Timeline = retargetTimeline(cp.Facts.Timeline, shells, doc.Entries, DisplayTail, cp.Facts.Stream, h, topicItems(work.Items, name))
+					cp.TailRows = shells
+					cp.Facts.Timeline = retargetTimeline(cp.Facts.Timeline, shells, doc.Entries, DisplayTail, cp.Facts.Stream, h, itemsByTopic[name])
 				}
 			}
 			next.Topics[name] = &cp
@@ -877,7 +905,7 @@ func (b *BoardDB) prepareDisplayLocked(work *State, delta boardDeltaChanges) pre
 	next := buildBoardDisplay(work, b.display, changed, inputsForChanged)
 	return preparedDisplay{
 		display:       next,
-		crossDirty:    refreshCrossDirty(next, work, candidateCrossDirty, lookupInput),
+		crossDirty:    b.refreshCrossDirtyLocked(next, work, candidateCrossDirty, lookupInput),
 		inputDeltas:   inputDeltas,
 		seqOverrides:  seqOverrides,
 		addedSeqs:     addedSeqs,
@@ -940,7 +968,7 @@ func (b *BoardDB) prepareRestructuredDisplayLocked(work *State, changed map[stri
 	next := buildBoardDisplay(work, b.display, changed, merged)
 	return preparedDisplay{
 		display:      next,
-		crossDirty:   refreshCrossDirty(next, work, candidates, lookupInput),
+		crossDirty:   b.refreshCrossDirtyLocked(next, work, candidates, lookupInput),
 		resetIndexes: true,
 	}
 }

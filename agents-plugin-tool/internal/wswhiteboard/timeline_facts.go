@@ -26,12 +26,16 @@ func liveAnchors(doc TopicDoc, stream streamFacts, timeline timelineFacts, input
 	if len(ids) > max(1, tail) {
 		cutoff = ids[len(ids)-max(1, tail)]
 	}
-	return selectLiveAnchors(doc.Entries, last.ID, last.Seq, cutoff, stream, timeline, inputs, items)
+	return selectLiveAnchorsWithHidden(doc.Entries, last.ID, last.Seq, cutoff, stream, hidden, timeline, inputs, items)
 }
 
 // selectLiveAnchors is shared by liveAnchors and retargetTimeline so full
 // builds and tail retargeting produce identical anchor sets.
 func selectLiveAnchors(entries []Entry, lastID string, lastSeq, cutoff int, stream streamFacts, timeline timelineFacts, inputs map[int][]inputHeader, items map[int]Item) map[string]bool {
+	return selectLiveAnchorsWithHidden(entries, lastID, lastSeq, cutoff, stream, pairedReplies(stream), timeline, inputs, items)
+}
+
+func selectLiveAnchorsWithHidden(entries []Entry, lastID string, lastSeq, cutoff int, stream streamFacts, hidden map[string]bool, timeline timelineFacts, inputs map[int][]inputHeader, items map[int]Item) map[string]bool {
 	out := map[string]bool{}
 	if stream.LatestMessageEntry != "" {
 		out[stream.LatestMessageEntry] = true
@@ -51,7 +55,7 @@ func selectLiveAnchors(entries []Entry, lastID string, lastSeq, cutoff int, stre
 			}
 		}
 	}
-	anchorContiguousFoldableTail(out, entries, cutoff, stream, timeline, inputs, items)
+	anchorContiguousFoldableTail(out, entries, cutoff, hidden, timeline, inputs, items)
 	extendPairSelection(out, stream)
 	return out
 }
@@ -60,8 +64,7 @@ func selectLiveAnchors(entries []Entry, lastID string, lastSeq, cutoff int, stre
 // newest non-foldable renderable entry within cutoff. It matches foldWalk.add's
 // before: true owner-input boundary: an entry carrying visible owner-input
 // headers joins the tail run as its oldest member, and older entries stop.
-func anchorContiguousFoldableTail(anchors map[string]bool, entries []Entry, cutoff int, stream streamFacts, timeline timelineFacts, inputs map[int][]inputHeader, items map[int]Item) {
-	hidden := pairedReplies(stream)
+func anchorContiguousFoldableTail(anchors map[string]bool, entries []Entry, cutoff int, hidden map[string]bool, timeline timelineFacts, inputs map[int][]inputHeader, items map[int]Item) {
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		if folderNumber(e.ID, "e") < cutoff {

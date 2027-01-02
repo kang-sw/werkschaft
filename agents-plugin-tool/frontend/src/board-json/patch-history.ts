@@ -100,8 +100,16 @@ function memberPreview(group: MemberGroup): string {
   return node.getAttribute("data-fold-preview") ?? "";
 }
 
+function directSummary(fold: Element): Element | null {
+  const kids = fold.children;
+  for (let i = 0; i < kids.length; i++) {
+    if (kids[i]!.localName === "summary") return kids[i]!;
+  }
+  return null;
+}
+
 function fallbackLabelFold(fold: Element, from: string, to: string, wsT: TranslateFn): void {
-  const head = Array.from(fold.children).find(el => el.localName === "summary");
+  const head = directSummary(fold);
   const label = head?.querySelector(".lbl");
   const range = from === to ? from : from + "–" + to;
   const groups = groupElements(foldMemberElements(fold));
@@ -193,15 +201,17 @@ function eagerFoldOf(row: Element, allowOwnerInput: boolean): Element | null {
   if (!row.classList.contains("timeline-row")) return null;
   if (row.classList.contains("history-gap") || row.classList.contains("wb-history-spacer")) return null;
   if (row.hasAttribute("data-wb-held")) return null;
-  const kids = Array.from(row.children);
+  const kids = row.children;
+  const len = kids.length;
   let i = 0;
   if (allowOwnerInput) {
-    while (i < kids.length && kids[i]!.classList.contains("owner-input")) i++;
-  } else if (kids.some(k => k.classList.contains("owner-input"))) {
+    while (i < len && kids[i]!.classList.contains("owner-input")) i++;
+  } else if (len !== 1) {
     return null;
   }
-  if (i !== kids.length - 1) return null;
+  if (i !== len - 1) return null;
   const fold = kids[i]!;
+  if (!allowOwnerInput && fold.classList.contains("owner-input")) return null;
   if (fold.localName !== "details" || !fold.classList.contains("system-run") || !fold.classList.contains("wb-lfold")) {
     return null;
   }
@@ -209,86 +219,116 @@ function eagerFoldOf(row: Element, allowOwnerInput: boolean): Element | null {
   return fold;
 }
 
-function coalesceAdjacentFolds(host: Element, options: PatchTopicOptions, ctx: MorphContext): void {
-  let cur: Element | null = host.firstElementChild;
-  let curFold: Element | null = null;
-  let curCount = 0;
-  let dirty = false;
+function coalesceAdjacentFolds(
+  host: Element,
+  touchedRows: ReadonlySet<Element>,
+  dirtyChrome: Set<Element>,
+  options: PatchTopicOptions,
+  ctx: MorphContext,
+): void {
+  if (touchedRows.size === 0) return;
+  const visited = new Set<Element>();
+  const replacements = new Map<Element, Element[]>();
 
-  const flush = (): void => {
-    if (dirty && cur && curFold) {
-      updateFoldChrome(curFold, cur, options);
-      dirty = false;
+  for (const seed of touchedRows) {
+    if (seed.parentElement !== host || visited.has(seed)) continue;
+    const seedFold = eagerFoldOf(seed, true);
+    if (!seedFold || options.isProtected(seed) || options.isProtected(seedFold)) {
+      visited.add(seed);
+      continue;
     }
-  };
 
-  while (cur) {
-    const nextSibling: Element | null = cur.nextElementSibling;
-    if (!nextSibling) break;
-    if (!curFold) {
-      const candidate = eagerFoldOf(cur, true);
-      if (!candidate || options.isProtected(cur) || options.isProtected(candidate)) {
+    // Walk left to the start of the contiguous eligible run that can still
+    // coalesce into seed. Stopping when prevCount + runStartCount > FOLD_MAX
+    // only stops at guaranteed split boundaries (counts never shrink), so
+    // distant full folds earlier in .history-live are never scanned.
+    let runStart = seed;
+    let runStartFold = seedFold;
+    let runStartCount = foldEventCount(seedFold, seed);
+    while (runStart.firstElementChild === runStartFold) {
+      const prev = runStart.previousElementSibling;
+      if (!prev || visited.has(prev)) break;
+      const prevFold = eagerFoldOf(prev, true);
+      if (!prevFold || options.isProtected(prev) || options.isProtected(prevFold)) break;
+      const prevCount = foldEventCount(prevFold, prev);
+      if (prevCount + runStartCount > FOLD_MAX) break;
+      runStart = prev;
+      runStartFold = prevFold;
+      runStartCount = prevCount;
+    }
+
+    let cur = runStart;
+    let curFold = runStartFold;
+    let curCount = runStartCount;
+    visited.add(cur);
+
+    while (true) {
+      const nextSibling: Element | null = cur.nextElementSibling;
+      if (!nextSibling || visited.has(nextSibling)) break;
+      const newerFold = eagerFoldOf(nextSibling, false);
+      if (!newerFold || options.isProtected(nextSibling) || options.isProtected(newerFold)) {
+        break;
+      }
+      const newerCount = foldEventCount(newerFold, nextSibling);
+      const combined = curCount + newerCount;
+      if (combined > FOLD_MAX) {
+        if (!touchedRows.has(nextSibling)) break;
         cur = nextSibling;
+        curFold = newerFold;
+        curCount = newerCount;
+        visited.add(cur);
         continue;
       }
-      curFold = candidate;
-      curCount = foldEventCount(curFold, cur);
-    }
-    const newerFold = eagerFoldOf(nextSibling, false);
-    if (!newerFold || options.isProtected(nextSibling) || options.isProtected(newerFold)) {
-      flush();
-      cur = nextSibling;
-      curFold = null;
-      continue;
-    }
-    const newerCount = foldEventCount(newerFold, nextSibling);
-    const combined = curCount + newerCount;
-    if (combined > FOLD_MAX) {
-      flush();
-      cur = nextSibling;
-      curFold = null;
-      continue;
-    }
-    const moved = foldMemberElements(newerFold);
-    for (const member of moved) {
-      if (curFold.moveBefore && curFold.isConnected && member.isConnected) {
-        curFold.moveBefore(member, null);
-      } else {
-        curFold.appendChild(member);
+      const moved = foldMemberElements(newerFold);
+      for (const member of moved) {
+        if (curFold.moveBefore && curFold.isConnected && member.isConnected) {
+          curFold.moveBefore(member, null);
+        } else {
+          curFold.appendChild(member);
+        }
       }
+      replacements.set(nextSibling, moved);
+      if (newerFold.hasAttribute("open") && !curFold.hasAttribute("open")) {
+        curFold.setAttribute("open", "");
+        const summary = directSummary(curFold);
+        if (summary) summary.setAttribute("aria-expanded", "true");
+      }
+      if (newerFold.classList.contains("wb-show-sys")) {
+        curFold.classList.add("wb-show-sys");
+      }
+      const newerTo = nextSibling.getAttribute("data-to");
+      if (newerTo !== null && newerTo !== "") {
+        cur.setAttribute("data-to", newerTo);
+      } else {
+        const clock = lastClock(moved);
+        if (clock) cur.setAttribute("data-to", clock);
+      }
+      curCount = combined;
+      cur.setAttribute("data-count", String(combined));
+      dirtyChrome.delete(nextSibling);
+      dirtyChrome.add(cur);
+      visited.add(nextSibling);
+      nextSibling.remove();
+      ctx.mutations++;
     }
-    const insertedIdx = ctx.inserted.indexOf(nextSibling);
-    if (insertedIdx >= 0) {
-      ctx.inserted.splice(insertedIdx, 1, ...moved);
-    }
-    if (newerFold.hasAttribute("open") && !curFold.hasAttribute("open")) {
-      curFold.setAttribute("open", "");
-    }
-    if (newerFold.classList.contains("wb-show-sys")) {
-      curFold.classList.add("wb-show-sys");
-    }
-    const newerTo = nextSibling.getAttribute("data-to");
-    if (newerTo !== null && newerTo !== "") {
-      cur.setAttribute("data-to", newerTo);
-    } else {
-      const clock = lastClock(moved);
-      if (clock) cur.setAttribute("data-to", clock);
-    }
-    curCount = combined;
-    cur.setAttribute("data-count", String(combined));
-    nextSibling.remove();
-    ctx.mutations++;
-    dirty = true;
   }
-  flush();
+
+  if (replacements.size > 0 && ctx.inserted.length > 0) {
+    const nextInserted: Element[] = [];
+    for (const el of ctx.inserted) {
+      const moved = replacements.get(el);
+      if (moved) nextInserted.push(...moved);
+      else nextInserted.push(el);
+    }
+    ctx.inserted.length = 0;
+    ctx.inserted.push(...nextInserted);
+  }
 }
 
 function createFallbackFoldShell(doc: Document, templateFold?: Element | null): Element {
   const fold = doc.createElement("details");
   fold.className = "system-run wb-lfold";
-  const existingSummary = templateFold
-    ? Array.from(templateFold.children).find(el => el.localName === "summary")
-    : undefined;
+  const existingSummary = templateFold ? directSummary(templateFold) : null;
   if (existingSummary) {
     fold.appendChild(existingSummary.cloneNode(true) as Element);
     return fold;
@@ -461,6 +501,8 @@ export function planHistory(
   }
 
   return { held, apply(ctx, deferred) {
+    const touchedRows = new Set<Element>();
+    const dirtyChrome = new Set<Element>();
     const merge = (key: string, change: ReturnType<typeof patchParts>) => {
       if (change.deferred) deferred.add(key);
       ctx.mutations += change.mutations;
@@ -536,7 +578,13 @@ export function planHistory(
         else prior.appendChild(child);
       }
       target.remove();
-      if (row && !row.querySelector("[data-entry]")) row.remove();
+      if (row && !row.querySelector("[data-entry]")) {
+        if (row.parentElement === host) {
+          if (row.previousElementSibling) touchedRows.add(row.previousElementSibling);
+          if (row.nextElementSibling) touchedRows.add(row.nextElementSibling);
+        }
+        row.remove();
+      }
       ctx.mutations++;
     }
     // Remove stale current tags even when their entries have slid outside
@@ -587,7 +635,7 @@ export function planHistory(
         freshRow.setAttribute("data-from", from);
         freshRow.setAttribute("data-to", to);
         freshRow.setAttribute("data-count", String(foldEventCount(freshFold, freshRow)));
-        updateFoldChrome(freshFold, freshRow, options);
+        dirtyChrome.add(freshRow);
         result.push(freshRow);
       }
       return result;
@@ -664,17 +712,22 @@ export function planHistory(
             for (const freshRow of freshRows) {
               mount(host, freshRow, anchor);
               finish(freshRow);
+              touchedRows.add(freshRow);
             }
           }
           anchor = row;
           continue;
         }
         if (fold) {
+          touchedRows.add(row);
           const existingCount = foldEventCount(fold, row);
           const missingGroups = groupElements(missing);
           const room = Math.max(0, FOLD_MAX - existingCount);
-          const fit = missingGroups.slice(0, room).flatMap(g => g.nodes);
-          const overflow = missingGroups.slice(room).flatMap(g => g.nodes);
+          const fitGroups = missingGroups.slice(0, room);
+          const fit = fitGroups.flatMap(g => g.nodes);
+          const overflowGroups = missingGroups.slice(room);
+          const overflow = overflowGroups.flatMap(g => g.nodes);
+          const total = existingCount + fitGroups.length;
           for (const leaf of fit) {
             mount(fold, leaf, null);
             finish(leaf);
@@ -687,7 +740,7 @@ export function planHistory(
               const from = firstClock(foldMemberElements(fold));
               if (from) row.setAttribute("data-from", from);
             }
-            row.setAttribute("data-count", String(foldEventCount(fold, row)));
+            row.setAttribute("data-count", String(total));
           }
           if (overflow.length) {
             const overflowRows = buildEagerFoldRows(
@@ -699,18 +752,18 @@ export function planHistory(
             for (const freshRow of overflowRows) {
               mount(host, freshRow, anchor);
               finish(freshRow);
+              touchedRows.add(freshRow);
             }
           }
-          const total = foldEventCount(fold, row);
           const projectedCount = projectedLeafEventCount(leaves);
-          const summary = Array.from(fold.children).find(el => el.localName === "summary");
+          const summary = directSummary(fold);
           const summaryProtected = !!summary && (selectionIn(summary) || options.isProtected(summary));
           const serverSummaryMatchesMounted = fit.length === 0 && overflow.length === 0 && total === projectedCount;
           if (fit.length > 0 || (foldKey && !same.has(foldKey) && !serverSummaryMatchesMounted)) {
             if (summaryProtected) {
               if (foldKey) deferred.add(foldKey);
             } else {
-              updateFoldChrome(fold, row, options);
+              dirtyChrome.add(row);
               ctx.mutations++;
             }
           } else if (foldKey && !same.has(foldKey)) {
@@ -752,14 +805,22 @@ export function planHistory(
             fresh.setAttribute("data-from", from);
             fresh.setAttribute("data-to", to);
             fresh.setAttribute("data-count", String(foldEventCount(fold, fresh)));
-            updateFoldChrome(fold, fresh, options);
+            dirtyChrome.add(fresh);
           }
         }
         mount(host, fresh, anchor);
         finish(fresh);
+        touchedRows.add(fresh);
         anchor = fresh;
       }
     }
-    coalesceAdjacentFolds(host, options, ctx);
+    coalesceAdjacentFolds(host, touchedRows, dirtyChrome, options, ctx);
+    for (const row of dirtyChrome) {
+      if (row.parentElement !== host) continue;
+      const fold = row.querySelector(":scope > .system-run");
+      if (fold && !fold.hasAttribute("data-stub")) {
+        updateFoldChrome(fold, row, options);
+      }
+    }
   } };
 }
