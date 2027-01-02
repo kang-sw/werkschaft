@@ -411,3 +411,32 @@ separate re-grade under this policy. In particular, cross-minor notices cannot
 replace a T3 refusal while an old writer can irrecoverably drop new fields.
 The discussion record and release review remain the checks for a change's
 source-backed tier until those mechanisms land.
+
+### Compatibility diff guard (Guard 7)
+
+`agents-plugin-tool/scripts/check-release-compat-diff.py` is a standalone
+developer, sweep, and release-gate script (excluded from blocking default CI
+and full-suite). It inspects `<base>..<head>` (default `--base`: latest `v*`
+tag on `main`, falling back to `origin/main`, then `HEAD`; default `--head`:
+`HEAD`) for touches to SQLite DDL/schema versions (`sqlite-ddl`), MCP tool/arg
+schemas and goldens (`mcp-schema`), `/mcp` hello/protocol surfaces
+(`mcp-hello-protocol`), durable store/tracker/wire schemas
+(`store-wire-schema`), and `*config-manifest.json` (`config-manifest`).
+
+- **Reviewed vs. unreviewed classification:** a compatibility-surface touch is
+  classified as `reviewed` when a touching commit message or its linked
+  ticket's `## Decisions` section records an explicit `T0`–`T4`
+  compatibility-tier assessment, and `unreviewed` otherwise.
+- **Advisory default vs. gated flags:** default mode is advisory (`exit 0`).
+  Pass `--fail-on-unreviewed` to exit `1` when any detected touch lacks a
+  `T0`–`T4` assessment, or `--fail-on-hit` to exit `1` on any detected
+  compatibility-surface touch (for release-gate/sweep enforcement). Use
+  `--json` for structured output and `--base <ref>` to override tag discovery.
+- **Partial-sync handling:** when `.git` metadata (or a default `v*` tag) is
+  unavailable (for example, partial remote syncs), the script prints a `SKIP:`
+  notice to stderr and exits `0`.
+- **Unit tests:**
+
+  ```bash
+  python3 -m unittest discover -s agents-plugin-tool/scripts -p 'test_check_release_compat_diff.py'
+  ```
