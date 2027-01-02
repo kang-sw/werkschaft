@@ -295,6 +295,7 @@ async function navigation(browser, {page, pill, section, scroll, update, idle}, 
       const r = __topic('T01').getBoundingClientRect(), sr = __holdScroller().getBoundingClientRect();
       return r.top >= sr.top && r.bottom <= sr.bottom;
     });
+    await idle();
     await protectedDraft();
     await scroll('T05');
     await home();
