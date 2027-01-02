@@ -3,12 +3,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -93,9 +95,14 @@ func TestPrepareClone(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertPrepareConfirmed(t, s.sessions, clone, false, false)
+		wantRoot, err := canonicalSetupRoot(wsgit.ExecRunner{}, s.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCwd := filepath.Clean(s.root)
 		entry, ok := s.sessions.lookup(clone)
-		if !ok || entry.root != s.root || entry.cwd != s.root || entry.scope != roleLead || entry.parent != "" {
-			t.Fatalf("clone identity = %+v, found=%v", entry, ok)
+		if !ok || entry.root != wantRoot || entry.cwd != wantCwd || entry.scope != roleLead || entry.parent != "" {
+			t.Fatalf("clone identity = %+v, found=%v (want root=%q cwd=%q)", entry, ok, wantRoot, wantCwd)
 		}
 	})
 }
