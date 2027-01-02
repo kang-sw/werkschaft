@@ -10,6 +10,23 @@ const withoutScripts = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
 const topic = name => `.topic[data-topic="${name}"]`;
 const badge = name => `${topic(name)} .wb-state-pill`;
 const tip = name => `${topic(name)} .sb-tip`;
+// Scroll off-screen or edge-adjacent badges into view and wait for Chromium's
+// deferred scroll event before hovering so scroll-to-close does not cancel the
+// hover popover's opening timer.
+async function scrollAndHover(locator) {
+  await locator.evaluate(async el => {
+    const r0 = el.getBoundingClientRect();
+    if (r0.top >= 80 && r0.bottom <= window.innerHeight - 40) return;
+    const y0 = window.scrollY;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    if (window.scrollY !== y0) {
+      await new Promise(resolve => {
+        window.addEventListener('scroll', () => requestAnimationFrame(() => requestAnimationFrame(resolve)), { once: true });
+      });
+    }
+  });
+  await locator.hover();
+}
 (async () => {
   fs.mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ headless: true });
@@ -47,7 +64,7 @@ const tip = name => `${topic(name)} .sb-tip`;
     assert((await p.locator(badge('impl')).getAttribute('class')).includes('wb-state-over'));
     assert(await p.evaluate(() => window.__pill === document.querySelector('[data-topic="impl"] .wb-state-pill') && window.__number === window.__pill.querySelector('b') && window.__icon === window.__pill.querySelector('svg')));
     await p.evaluate(n => { window.__stateNow = n; window.wbAgo(document); }, now);
-    await p.locator(topic('over') + ' .topic-state').hover();
+    await scrollAndHover(p.locator(topic('over') + ' .topic-state'));
     await p.waitForFunction(sel => document.querySelector(sel).matches(':popover-open'), tip('over'));
     assert.equal(await p.locator(tip('over')).evaluate(n => getComputedStyle(n).position), 'fixed');
     const r = await p.locator(tip('over')).boundingBox();
@@ -67,7 +84,7 @@ const tip = name => `${topic(name)} .sb-tip`;
     assert.equal(await p.locator(tip('over')).evaluate(n => n.hidden), true, 'fold click dismisses topic-state popover immediately');
     assert(await overState.evaluate(n => n === document.activeElement));
     const researchState = p.locator(topic('research') + ' .topic-state');
-    await researchState.hover();
+    await scrollAndHover(researchState);
     await p.waitForFunction(sel => document.querySelector(sel).matches(':popover-open'), tip('research'));
     await p.mouse.move(1278, 998);
     await p.waitForFunction(sel => document.querySelector(sel).hidden, tip('research'));
@@ -108,7 +125,7 @@ const tip = name => `${topic(name)} .sb-tip`;
       assert(fit.ellipsis && fit.title === fit.text);
       await capture.screenshot({ path: path.join(shots, `topic-state-${theme}.png`), fullPage: true });
       await capture.waitForTimeout(200);
-      await capture.locator(topic('over') + ' .topic-state').hover();
+      await scrollAndHover(capture.locator(topic('over') + ' .topic-state'));
       await capture.waitForFunction(sel => document.querySelector(sel).matches(':popover-open'), tip('over'));
       // A full-page capture can resize/scroll the viewport, which correctly
       // dismisses popovers. The open-tip capture keeps the viewport unchanged.
