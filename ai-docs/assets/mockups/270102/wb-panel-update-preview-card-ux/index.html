@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>패널 업데이트 미리보기 비교</title>
+<link rel="stylesheet" href="./live.css">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<main class="page">
+  <div class="controls">
+    <div class="seg" role="group" aria-label="보기">
+      <button type="button" data-view="compare" aria-pressed="true">나란히 비교 (현재 · 안 1 · 안 2)</button>
+      <button type="button" data-view="a" aria-pressed="false">안 1 단독 스트림</button>
+      <button type="button" data-view="b" aria-pressed="false">안 2 단독 스트림</button>
+    </div>
+    <button type="button" class="tog" id="clamp" aria-pressed="true">4줄 클램프 + 페이드 적용 (실제 카드 높이)</button>
+    <button type="button" class="tog" id="hover" aria-pressed="false">호버 상태 미리보기</button>
+  </div>
+
+  <div id="view-compare"></div>
+  <div id="view-a" class="stream" hidden></div>
+  <div id="view-b" class="stream" hidden></div>
+
+  <section class="foot">
+    <h2>폴백 · 신규 패널 또는 70% 이상 전면 개편</h2>
+    <p>바뀐 곳만 짚는 것이 의미가 없으므로, 안 1과 안 2 모두 지금처럼 패널 머리말을 그대로 보여줍니다.</p>
+    <div id="fallback"></div>
+  </section>
+</main>
+
+<!-- Case shells: live card chrome. The preview body is filled from the b* templates. -->
+<template id="s1">
+<article class="wbeffects wbupdate"><section class="wbupdate-topic">
+  <div class="wbupdate-bar"><span class="wbupdate-head">09:12</span><b>대시보드 · 아키텍처 정책</b><button type="button" class="wbupdate-mention" aria-label="토픽 언급">@</button></div>
+  <div class="wbupdate-rows"><div class="wbupdate-panel-wrap" data-wb-element="p871">
+    <div class="wbupdate-row wbupdate-panel wbupdate-panel-has-preview"><span class="wbupdate-panel-label">패널</span><span class="wbupdate-text">롤아웃 조건을 조정했습니다</span><a href="#p871">#p871</a></div>
+    <div class="wbupdate-panel-body md"></div>
+  </div></div>
+</section></article>
+</template>
+<template id="s2">
+<article class="wbeffects wbupdate"><section class="wbupdate-topic">
+  <div class="wbupdate-bar"><span class="wbupdate-head">10:04</span><b>릴리스 · 호환성 검증</b><button type="button" class="wbupdate-mention" aria-label="토픽 언급">@</button></div>
+  <div class="wbupdate-rows"><div class="wbupdate-panel-wrap" data-wb-element="p903">
+    <div class="wbupdate-row wbupdate-panel wbupdate-panel-has-preview"><span class="wbupdate-panel-label">패널</span><span class="wbupdate-text">검증 표를 최신 상태로 맞췄습니다</span><a href="#p903">#p903</a></div>
+    <div class="wbupdate-panel-body md"></div>
+  </div></div>
+</section></article>
+</template>
+<template id="s3">
+<article class="wbeffects wbupdate"><section class="wbupdate-topic">
+  <div class="wbupdate-bar"><span class="wbupdate-head">11:37</span><b>Canary · soak 관찰</b><button type="button" class="wbupdate-mention" aria-label="토픽 언급">@</button></div>
+  <div class="wbupdate-rows"><div class="wbupdate-pair" data-wb-element="p932">
+    <div class="wbupdate-row wbupdate-panel wbupdate-pair-bar"><span class="wbupdate-panel-label">패널</span><span class="wbupdate-text">Canary #149 soak 중간 결과</span><span class="wbupdate-pair-pid">#p932</span></div>
+    <div class="wbupdate-pair-band"><div class="wbupdate-reply">
+      <div class="wbupdate-reply-about"><span class="wbupdate-reply-aq">메모리가 아직도 계속 늘어나나요?</span></div>
+      <div class="wbupdate-reply-body"><div class="wbupdate-reply-prose md"><p>아니요, 눈에 띄게 내려왔습니다. 패널의 메모리 지표와 판정을 갱신했습니다.</p></div>
+      <div class="wbupdate-reply-foot"><span class="wbupdate-reply-tag">답글</span><a class="wbupdate-reply-jump" href="#p932">#p932 ↗</a></div></div>
+    </div></div>
+    <div class="wbupdate-pair-body"><div class="wbupdate-panel-body md"></div></div>
+  </div></div>
+</section></article>
+</template>
+<template id="s4">
+<article class="wbeffects wbupdate"><section class="wbupdate-topic">
+  <div class="wbupdate-bar"><span class="wbupdate-head">14:20</span><b>성능 · 힙 분석</b><button type="button" class="wbupdate-mention" aria-label="토픽 언급">@</button></div>
+  <div class="wbupdate-rows"><div class="wbupdate-panel-wrap" data-wb-element="p948">
+    <div class="wbupdate-row wbupdate-panel wbupdate-panel-has-preview"><span class="wbupdate-panel-label">패널</span><span class="wbupdate-text">할당 추이와 후속 후보를 갱신했습니다</span><a href="#p948">#p948</a></div>
+    <div class="wbupdate-panel-body md"></div>
+  </div></div>
+</section></article>
+</template>
+
+<!-- Case 1 bodies -->
+<template id="b1-base">
+<h2>패널 수명 주기 정책</h2>
+<p>화이트보드 패널은 만들어진 뒤에도 계속 고쳐 쓰는 문서입니다. 이 정책은 개정 이력을 어떻게 보관하고 언제 정리할지 정합니다.</p>
+<h3>1. 배경</h3>
+<p>지금까지는 개정본이 쌓이기만 해서 오래된 세션의 저장소가 커졌습니다.</p>
+<h3>2. 보관 규칙</h3>
+<p>최신 개정본과 고정한 개정본은 항상 남깁니다.</p>
+</template>
+<template id="b1-a">
+<div class="kicker">3. 롤아웃 단계<i>·</i>항목 수정, 제약 추가</div>
+<ul><li>2단계는 Canary soak를 24시간 통과한 뒤에 stable로 승격합니다.</li><li>제약: 승격 중에는 daemon을 자동으로 재시작하지 않습니다.</li></ul>
+</template>
+<template id="b1-b">
+<div class="kicker">3. 롤아웃 단계</div>
+<ul><li><span class="tag">수정</span>2단계는 Canary soak를 <span class="was">12시간</span><span class="to">→</span><b>24시간</b> 통과한 뒤에 stable로 승격합니다.</li><li class="added"><span class="tag">추가</span>승격 중에는 daemon을 자동으로 재시작하지 않습니다.</li></ul>
+</template>
+
+<!-- Case 2 bodies -->
+<template id="b2-base">
+<h2>릴리스 전 검증 항목</h2>
+<p>이번 릴리스에서 버전이 다른 daemon과 클라이언트가 섞여도 안전한지 확인하는 표입니다. 행마다 담당과 근거를 적고, 모두 완료되어야 태그를 만듭니다.</p>
+<table><tr><th>항목</th><th>상태</th><th>비고</th></tr><tr><td>Row 160 hello 핸드셰이크</td><td>완료</td><td>T0</td></tr><tr><td>M32 스윕</td><td>완료</td><td>회귀 없음</td></tr></table>
+</template>
+<template id="b2-a">
+<div class="kicker">검증 항목 표<i>·</i>2행 변경</div>
+<ul><li>Row 162 wsl-build 디스크 가드 추가: C: 여유 30 GB 미만이면 작업을 시작하지 않음</li><li>M32 스윕: 완료, 회귀 없음</li></ul>
+</template>
+<template id="b2-b">
+<div class="kicker">검증 항목 표</div>
+<table class="mini"><colgroup><col style="width:49%"><col style="width:27%"><col></colgroup>
+<tr><th>항목</th><th>상태</th><th>비고</th></tr>
+<tr class="new" title="추가된 행"><td title="Row 162 wsl-build 디스크 가드">Row 162 wsl-build 디스크 가드</td><td>대기</td><td title="C: 30 GB 하한">C: 30 GB 하한</td></tr>
+<tr class="upd" title="갱신된 행"><td>M32 스윕 상태</td><td><span class="was">진행 중</span><span class="to">→</span>완료</td><td>회귀 없음</td></tr>
+</table>
+</template>
+
+<!-- Case 3 bodies -->
+<template id="b3-base">
+<h2>Canary #149 soak 리포트</h2>
+<p>0.58.0-canary.149를 Office PC에서 24시간 돌리며 메모리, 힙, 응답 지연을 관찰한 결과입니다. 탭마다 원본 지표와 판정 근거를 정리했고, 승격 여부는 맨 아래에 적었습니다.</p>
+</template>
+<template id="b3-a">
+<div class="kicker">메모리·힙<i>·</i>핵심 지표와 판정</div>
+<p>RSS는 2,829 MiB, HeapInuse는 1,502 MiB로 내려왔습니다.</p>
+<p>판정 PASS_WATCH: 누수 징후는 없고, 24시간 더 지켜봅니다.</p>
+</template>
+<template id="b3-b">
+<div class="kicker">메모리·힙 탭</div>
+<div class="deltas"><span><span class="name">RSS</span><span class="was">4,583 MiB</span><span class="to">→</span><b>2,829 MiB</b></span><span><span class="name">HeapInuse</span><span class="was">1,920 MiB</span><span class="to">→</span><b>1,502 MiB</b></span></div>
+<div class="one"><span class="verdict">PASS_WATCH</span>누수 징후 없음, 24시간 추가 관찰</div>
+</template>
+
+<!-- Case 4 bodies -->
+<template id="b4-base">
+<h2>힙 할당 분석</h2>
+<p>부하 시험 중 힙이 어디서 늘어나는지 시간대별로 정리했습니다.</p>
+<p><span class="wbupdate-preview-badge">차트</span> <span class="wbupdate-preview-alt">시간대별 힙 할당 추이</span></p>
+<h3>관찰 요약</h3>
+<p>오전 구간의 할당이 가장 컸습니다.</p>
+</template>
+<template id="b4-a">
+<div class="kicker">후속 Track D 후보<i>·</i>외 1곳 변경</div>
+<ul><li>트랜스크립트 디코드 버퍼를 풀로 재사용합니다.</li><li>패널 미리보기 결과를 개정본 단위로 캐시합니다.</li></ul>
+</template>
+<template id="b4-b">
+<div class="one"><span class="pill">차트</span> 시간대별 힙 할당 추이 <span class="was">· 데이터·구성 갱신</span></div>
+<div class="kicker">후속 Track D 후보</div>
+<div class="one">트랜스크립트 디코드 버퍼를 풀로 재사용합니다.</div>
+<div><span class="pill quiet">외 1곳 변경</span></div>
+</template>
+
+<template id="fb">
+<article class="wbeffects wbupdate"><section class="wbupdate-topic">
+  <div class="wbupdate-bar"><span class="wbupdate-head">15:02</span><b>대시보드 · 미리보기 설계</b><button type="button" class="wbupdate-mention" aria-label="토픽 언급">@</button></div>
+  <div class="wbupdate-rows"><div class="wbupdate-panel-wrap" data-wb-element="p951">
+    <div class="wbupdate-row wbupdate-panel wbupdate-panel-has-preview"><span class="wbupdate-panel-label">패널</span><span class="wbupdate-text">새 패널: 미리보기 추출 방식</span><a href="#p951">#p951</a></div>
+    <div class="wbupdate-panel-body md"><h2>미리보기 추출 방식</h2><p>저장된 패널 개정본 두 개를 서버에서 비교해, 바뀐 부분을 읽기 좋은 요약으로 만듭니다. 에이전트가 따로 할 일은 없고 지난 기록에도 적용됩니다.</p><p>비교할 이전 개정본이 없으면 머리말을 보여줍니다.</p></div>
+  </div></div>
+</section></article>
+</template>
+
+<script src="./app.js"></script>
+</body>
+</html>

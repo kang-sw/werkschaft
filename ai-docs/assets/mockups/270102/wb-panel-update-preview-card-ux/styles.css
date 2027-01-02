@@ -1,0 +1,73 @@
+/* Mockup chrome and the two proposals. Live card rules: ./live.css (verbatim copy). Dark tonal ladder only. */
+:root {
+  --wb-bg: #141518; --wb-fg: #e7e7e4; --wb-card: #1e2024; --wb-muted: #2b2d32;
+  --wb-muted-fg: #a2a6ad; --wb-primary: #7aa2ff; --wb-topic: #2a2d33; --wb-on-topic: #e4e5e8;
+  --wb-ok: #6cc39a; --wb-radius: 12px;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-log-code-bg: color-mix(in srgb, var(--wb-muted) 86%, var(--wb-card));
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--wb-bg); color: var(--wb-fg); font: 14px/1.5 var(--wb-sans); word-break: keep-all; }
+[hidden] { display: none !important; }
+.page { max-width: 1360px; margin: 0 auto; padding: 0 16px 40px; }
+.controls { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0; background: var(--wb-bg); }
+.seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 18px; background: var(--wb-card); }
+.seg button, .tog { border: 0; border-radius: 999px; padding: 4px 12px; background: transparent; color: var(--wb-muted-fg); font: 600 12px/18px var(--wb-sans); cursor: pointer; }
+.tog { background: var(--wb-card); }
+.seg button:hover, .tog:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.seg button[aria-pressed="true"], .tog[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); }
+button:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+.case { margin-top: 22px; }
+.case h2 { margin: 0; font-size: 14px; }
+.case > p { margin: 2px 0 8px; font-size: 12px; color: var(--wb-muted-fg); }
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.cols > div { min-width: 0; }
+.colname { margin: 0 0 5px 2px; font-size: 11px; font-weight: 700; color: var(--wb-muted-fg); }
+@media (max-width: 1020px) { .cols { grid-template-columns: minmax(0, 1fr); max-width: 680px; } }
+
+.stream { display: flex; flex-direction: column; gap: 12px; max-width: 680px; margin: 16px auto 0; }
+.say { font-size: 13px; line-height: 1.65; padding: 0 8px; }
+.say.user { align-self: flex-end; max-width: 82%; padding: 7px 12px; border-radius: 12px; background: var(--wb-muted); }
+
+/* Forced hover preview: same values as the live :hover rules. */
+.hovering .wbupdate-panel-wrap > .wbupdate-panel { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); }
+.hovering .wbupdate-panel-wrap > .wbupdate-panel-body { border-left-color: color-mix(in srgb, var(--wb-primary) 55%, transparent); background: color-mix(in srgb, var(--wb-primary) 5%, var(--wb-card)); }
+.hovering .wbupdate-panel-wrap > .wbupdate-panel-body::after { background: linear-gradient(to bottom, color-mix(in srgb, var(--wb-primary) 0%, transparent), color-mix(in srgb, var(--wb-primary) 5%, var(--wb-card))); }
+.hovering .wbupdate-pair[data-wb-element] > .wbupdate-pair-bar { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+
+/* Clamp toggle off. */
+.unclamped .wbupdate-panel-body { max-height: none; }
+.unclamped .wbupdate-panel-body::after { display: none; }
+
+/* ---- Proposals: shared location kicker ---- */
+.kicker { overflow: hidden; margin: 0 0 1px; color: var(--wb-muted-fg); font-size: 11px; line-height: 15px; white-space: nowrap; text-overflow: ellipsis; }
+.kicker i { font-style: normal; opacity: .6; padding: 0 4px; }
+
+/* ---- Proposal B: structured summaries ---- */
+.wbupdate-panel-body .tag { margin-right: 5px; color: var(--wb-muted-fg); font-size: 10.5px; font-weight: 700; }
+.added { border-radius: 4px; background: color-mix(in srgb, var(--wb-ok) 9%, transparent); }
+.wbupdate-panel-body.md table.mini { table-layout: fixed; margin: 0; font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; }
+.wbupdate-panel-body.md table.mini :is(th, td) { overflow: hidden; padding: 0 6px; border: 0; background: transparent; white-space: nowrap; text-overflow: ellipsis; }
+.wbupdate-panel-body.md table.mini th { color: var(--wb-muted-fg); font-size: 10px; line-height: 14px; font-weight: 600; }
+.wbupdate-panel-body.md table.mini td { height: 16px; }
+.wbupdate-panel-body.md table.mini tr.new td { background: color-mix(in srgb, var(--wb-ok) 10%, transparent); }
+.wbupdate-panel-body.md table.mini tr.upd td { background: color-mix(in srgb, var(--wb-primary) 9%, transparent); }
+.was { color: var(--wb-muted-fg); }
+.to { padding: 0 4px; color: var(--wb-muted-fg); opacity: .6; }
+.deltas { display: flex; flex-wrap: wrap; column-gap: 18px; font-variant-numeric: tabular-nums; }
+.deltas > span { white-space: nowrap; }
+.deltas .name { display: inline-block; margin-right: 6px; color: var(--wb-muted-fg); }
+.deltas b { font-weight: 650; }
+.verdict { margin-right: 6px; color: var(--wb-ok); font-weight: 700; }
+.one { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pill { display: inline-block; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); color: var(--wb-primary); font-size: 10.5px; font-weight: 700; line-height: 15px; }
+.pill.quiet { background: color-mix(in srgb, var(--wb-muted) 80%, transparent); color: var(--wb-muted-fg); font-weight: 600; }
+
+.foot { margin-top: 34px; max-width: 680px; }
+.foot h2 { margin: 0; font-size: 14px; }
+.foot p { margin: 2px 0 8px; font-size: 12px; color: var(--wb-muted-fg); }
