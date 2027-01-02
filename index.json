@@ -659,7 +659,14 @@
       "registered_at": "2026-12-30T15:40:22Z"
     },
     "270102-bug-ci-rest-test-portability-shard-split-and-checksum-script": {
-      "registered_at": "2027-01-02T06:18:24Z"
+      "registered_at": "2027-01-02T06:18:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T06:49:23Z"
+      }
     },
     "270102-bug-ci-wsdashboard-mcp-remote-lock-test-portability": {
       "registered_at": "2027-01-02T06:18:18Z"
