@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"container/list"
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"slices"
@@ -32,6 +31,7 @@ type boardJSONTopicMemo struct {
 type boardJSONMemoEntry struct {
 	base, stamp, shared string
 	stampOK             bool
+	lastUsed            uint64
 	board               boardRender
 	topics              map[string]boardJSONTopicMemo
 }
@@ -74,9 +74,19 @@ func (c *boardNodeCache) remove(e *list.Element) {
 	c.lru.Remove(e)
 }
 
+func estimateNodeRenderBytes(v wswhiteboard.NodeRender) int {
+	n := len(v.Fragment.Hash) + len(v.Fragment.Kind) + len(v.Fragment.HTML) + 64
+	if f := v.Fragment.Frame; f != nil {
+		n += len(f.Key) + len(f.Topic) + len(f.Entry) + len(f.Sandbox) + 96
+		for _, r := range f.Relay {
+			n += len(r) + 16
+		}
+	}
+	return n
+}
+
 func (c *boardNodeCache) put(key string, value wswhiteboard.NodeRender, watch []string) {
-	raw, _ := json.Marshal(value)
-	size := len(key) + len(raw) + 256 // list/map/struct bookkeeping, besides retained text
+	size := len(key) + estimateNodeRenderBytes(value) + 256 // list/map/struct bookkeeping, besides retained text
 	for _, p := range watch {
 		size += len(p) + 16
 	}
@@ -123,7 +133,8 @@ func (src *DashboardSessionSource) renderBoardJSONTiming(key string, record sess
 		pre.ready = true
 	}
 	memoKey := replyID + "\x00" + lang + fmt.Sprintf("/assets/%d", assetRevision)
-	base := boardMemoBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
+	sharedBase := boardMemoSharedBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
+	base := boardMemoBaseFromShared(sharedBase, record)
 	m := &src.boards
 	m.mu.Lock()
 	prev, had := m.jsonEntries[memoKey]
@@ -132,11 +143,17 @@ func (src *DashboardSessionSource) renderBoardJSONTiming(key string, record sess
 	if had {
 		stamp = boardWatchStamp(prev.board.watch)
 		if prev.base == base && prev.stampOK && stamp == prev.stamp && src.BoardAgentStamp(replyID, prev.board.agents) == prev.board.agentStamp {
+			m.mu.Lock()
+			if cur, ok := m.jsonEntries[memoKey]; ok && cur.base == base && cur.stamp == prev.stamp && cur.stampOK && cur.board.agentStamp == prev.board.agentStamp {
+				cur.lastUsed = m.nextUse()
+				m.jsonEntries[memoKey] = cur
+			}
+			m.mu.Unlock()
 			decision = "hit"
 			return prev.board, true
 		}
 	}
-	shared := boardMemoSharedBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
+	shared := sharedBase
 	if had {
 		shared += boardWatchStamp(prev.board.externalWatch)
 	}
@@ -191,9 +208,15 @@ func (src *DashboardSessionSource) renderBoardJSONTiming(key string, record sess
 	if wsdevassets.Current() != snap {
 		return board, true
 	}
-	if _, replaces := m.jsonEntries[memoKey]; m.jsonEntries == nil || !replaces && len(m.jsonEntries) >= boardMemoMax {
+	if m.jsonEntries == nil {
 		m.jsonEntries = map[string]boardJSONMemoEntry{}
 	}
+	if _, replaces := m.jsonEntries[memoKey]; !replaces {
+		for len(m.jsonEntries) >= boardMemoMax {
+			evictOldestMemo(m.jsonEntries, func(e boardJSONMemoEntry) uint64 { return e.lastUsed })
+		}
+	}
+	entry.lastUsed = m.nextUse()
 	m.jsonEntries[memoKey] = entry
 	return board, true
 }
@@ -213,6 +236,7 @@ func (src *DashboardSessionSource) renderBoardJSONFor(snap *wsdevassets.Snapshot
 		watch(path)
 	}
 	in := servedViewInput(record, replyID)
+	in.SkipDeferredContent = true
 	in.Observe = src.boards.observe
 	agents := src.boardAgents(replyID)
 	in.Agents = agents
