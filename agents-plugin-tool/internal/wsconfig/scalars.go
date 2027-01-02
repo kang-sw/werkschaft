@@ -65,12 +65,24 @@ func (r *Resolver) ListScalars(sessionKey, prefix string) ([]ScalarValue, error)
 
 const PreferencePrefix = "preference."
 
+// ReviewRulePrefix names layered review routing rule slots consumed by review-router.
+const ReviewRulePrefix = "review.rules."
+
 // ValidPreferenceKey reports whether key names a lowercase preference slot.
 func ValidPreferenceKey(key string) bool {
-	if !strings.HasPrefix(key, PreferencePrefix) {
+	return validScalarSlotKey(key, PreferencePrefix)
+}
+
+// ValidReviewRuleKey reports whether key names a single-segment lowercase review rule slot.
+func ValidReviewRuleKey(key string) bool {
+	return validScalarSlotKey(key, ReviewRulePrefix)
+}
+
+func validScalarSlotKey(key, prefix string) bool {
+	if !strings.HasPrefix(key, prefix) {
 		return false
 	}
-	slot := strings.TrimPrefix(key, PreferencePrefix)
+	slot := strings.TrimPrefix(key, prefix)
 	if slot == "" {
 		return false
 	}

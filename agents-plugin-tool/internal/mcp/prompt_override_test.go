@@ -1268,14 +1268,14 @@ func TestConfigTuningCatalogProjectsPromptAndSchemaKnobs(t *testing.T) {
 	}
 
 	// The per-stage split and the per-phase review gate are listed with their
-	// value domains and their builtin defaults: design review is opt-in (off),
-	// per-phase review defaults to the lite tier.
+	// value domains and their builtin defaults: design review defaults to auto
+	// (risk-gated by review.rules.sage), per-phase review defaults to the lite tier.
 	for _, tc := range []struct {
 		key         string
 		domain      []string
 		wantBuiltin string
 	}{
-		{key: wsconfig.ItemSageReviewDesign, domain: []string{"off", "ask", "auto"}, wantBuiltin: "off"},
+		{key: wsconfig.ItemSageReviewDesign, domain: []string{"off", "ask", "auto"}, wantBuiltin: "auto"},
 		{key: wsconfig.ItemReviewPhase, domain: []string{"off", "lite", "full"}, wantBuiltin: "lite"},
 		{key: wsconfig.ItemTicketReviewAutoAck, domain: []string{"on", "off"}, wantBuiltin: "on"},
 	} {
