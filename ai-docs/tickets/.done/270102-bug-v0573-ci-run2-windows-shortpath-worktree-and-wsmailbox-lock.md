@@ -8,6 +8,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 9c432225ff7891c3
 promoted: 2027-01-02
+completed: 2027-01-02
 ---
 
 # v0.57.3 CI Run 2 Windows 8.3 Linked-Worktree Exclude and wsmailbox Lockfile Test Fixes
@@ -124,3 +125,32 @@ Exact-SHA `ws-mcp-ci.yml` Run 2 (`53270760679` on `release/0.57.3` @ `4c0459b1fa
   - `go test -race -count=1 -v -run '^Test(MigrationQueueTxAppendRollbackKeepsGuardsHoldsAndCapacity|ReplyEntryTxGenericParityAndNoops|ReplyEntryTxRollbackEntriesQueuesHoldsAndExpiry|ReplyEntryTxExpiryBoundRefreshWithoutDeletions|ReplyEntryTxTemporaryQueueProtectionRestoresBound|ReplyReapNoExpiryNoRevisionWriteOrAlloc|MemStoreTransientReadsWhileAnotherProcessHoldsTheRing|MemStoreSecondPersistentOpenWaitsForThePredecessor|RingBufferClose|RingBufferStoreRollback|RingBufferConcurrentStoreClose)$' ./internal/wsmailbox`
   - Full `go test -count=1 ./internal/wsmailbox` (Unix parity).
 - **Ticket closure vs release-gate verification boundary:** Commit 3 closes this ticket into `ai-docs/tickets/.done/` on `develop` once all local/`wsl-build` and cross-OS checks above pass; native Windows verification on Office PC `C0000146` (post-push if available) and authoritatively on GHA `windows-latest` CI Run 3 (`release/0.57.3` after cherry-picking Commits 1 and 2) serves as the release-gate check: `TestFSReadShortPathWindowsLinkedWorktreeMetadata` (all 12 original + new parent-only/sibling/glob+grep subtests) and `go test -tags=heavy,browser -count=1 ./internal/wsmailbox` (all 42 affected cases + controls, 0 skips; note `internal/wsmailbox` has no `heavy`/`browser` build tags, so `-tags=heavy,browser` matches the CI `rest-1` shard command and compiles the same test set).
+
+### Result (bb7eb7221d) - 2027-01-02
+
+Implemented Phase 1 on `impl/develop/java-apron-erupt` in two strictly separated, T0-transparent, cherry-pickable code/test commits (`a91f6304b48b4ce974d3cc85d8b47662971d05cc..bb7eb7221dd74c5bb384abb0ac9f988b960ad465`), separated from this ticket closure commit for clean cherry-picking onto `release/0.57.3`:
+
+- **Slice A (`internal/mcp` — Commit 1 `89d51ef43f`, `BRANCH_B_PRODUCTION_BUG`):**
+  - Updated `(*fsWalkOptions).linkedIgnore` in `agents-plugin-tool/internal/mcp/fs_read_git_metadata.go` to delegate to `linkedIgnoreWith` while keeping the absolute-path check, literal `"worktrees"` parent-basename fast path, and raw `admin` protected opens intact.
+  - When a non-literal parent basename satisfies `fsReadIsShortSegment(base)`, rejected trailing separator / `.` / `..` spellings (`filepath.Dir(filepath.Clean(admin)) != parent`), validated raw `admin` via `fsReadMetadataPath(admin)` (with `fsReadRawNoSymlink` on non-Windows so symlinks preceding `..` fail closed before probing while preserving legitimate relative `gitdir` pointers), and proved `<parent>` == `<common>\worktrees` directory identity (`isDir: true`) via pure `fsReadShortWorktreesParent` -> `fsReadShortPathSame` (failing closed on non-Windows without an injected probe, reparse/metadata errors, or aliased non-`worktrees` siblings). Kept `fsReadSamePathOrShort` unchanged for existing `fs_gitignore.go` callers and added `fsReadSamePathOrShortWith`.
+  - Added cross-platform injected-probe unit tests (`TestFSReadShortWorktreesParent`, `TestFSReadLinkedIgnoreShortWorktreesParent`) in `agents-plugin-tool/internal/mcp/fs_read_shortpath_test.go`.
+  - Expanded native Windows 8.3 tests in `agents-plugin-tool/internal/mcp/fs_read_shortpath_windows_test.go` (`TestFSReadShortPathWindowsLinkedWorktreeMetadata`): split `glob` and `grep` into independent subtests, logged `adminLong`/`adminShort`/parent basenames and asserted `os.SameFile` when parent basenames differ, and added `parent-only-short-gitdir` and `aliased-non-worktrees-sibling` subtests while preserving the existing 12-case matrix and `TestFSReadShortPathWindowsReparseFailClosed`.
+- **Slice B (`internal/wsmailbox` — Commit 2 `bb7eb7221d`, `BRANCH_A_TEST_ONLY`):**
+  - Updated `reapRingListing` in `agents-plugin-tool/internal/wsmailbox/reply_expiry_test.go` to skip `ringLockName` (`"lock"`) after `e.IsDir()` and before `os.ReadFile` (matching `agent_mail_routing_test.go` precedent `0cdbf3429a`), preserving full SHA-256 content-hash verification, directory rejection, revision checks, and replay assertions across all non-lock ring files.
+
+#### Verification Evidence (`bb7eb7221dd74c5bb384abb0ac9f988b960ad465`)
+
+- `gofmt -l` across all 4 modified `.go` files -> empty (0 files)
+- Home Mac (`GOOS={darwin,linux,windows} GOARCH=amd64 go vet ./internal/mcp ./internal/wsmailbox`) -> PASS (0 issues)
+- Home Mac (`GOOS=windows GOARCH=amd64 go test -c ./internal/mcp` and `./internal/wsmailbox` into isolated temp dir, cleaned) -> PASS
+- Home Mac (`go test -count=1 ./internal/wstestutil -run '^Test(WindowsTestStaticGuards|TestwaitRatchet)$'`) -> PASS (`5.706s`, 0 new ratchet rows); `./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'` -> PASS (`3.761s`)
+- Home Mac (`go test -race -count=1` targeted `./internal/mcp` `9.935s`, targeted `./internal/wsmailbox` `4.176s`, full `go test -count=1 ./internal/wsmailbox` `35.666s`) -> PASS (0 fail, 0 skip, 0 warnings)
+- Remote `wsl-build` (Linux, `umask 0022`): `go vet` (`linux` + `windows`), static guards (`6.466s`, `0.904s`), targeted `-race` `./internal/mcp` (`1.615s`), targeted `-race` `./internal/wsmailbox` (`3.759s`), full `go test -count=1 ./internal/wsmailbox` (`35.213s`) -> PASS (0 fail, 0 skip, 0 warnings)
+- PII scan across `a91f6304b48b..bb7eb7221dd7` -> PASS (0 hits outside Go module path)
+- Full 4-lens `:large` independent pre-review over `a91f6304b48b4ce974d3cc85d8b47662971d05cc..bb7eb7221dd74c5bb384abb0ac9f988b960ad465`: Round 1 all 4 lenses CLEAN (`correctness`: clean, `fit`: clean, `performance`: clean, `test`: clean with 2 minor observations only; 0 Critical, 0 Important, zero escalation signals).
+- Native Windows runtime confirmation (`TestFSReadShortPathWindowsLinkedWorktreeMetadata` and `go test -tags=heavy,browser -count=1 ./internal/wsmailbox`) deferred to post-push Office PC `C0000146` / GHA `windows-latest` CI Run 3 per ticket release-gate verification boundary.
+
+#### Decisions
+
+- Kept `fsReadSamePathOrShort` untouched and factored pure OS-independent `fsReadShortWorktreesParent` + `linkedIgnoreWith` so non-Windows hosts exercise the real `fsReadShortPathSame` proof via the injected `shortProbe` test seam without weakening production non-Windows fail-closed behavior (`89d51ef43f`).
+- Retained the two optional `r1-review-test` minor suggestions (`isDir: false` on both sides in `TestFSReadShortWorktreesParent` and a positive relative `gitdir` pointer case in `TestFSReadLinkedIgnoreShortWorktreesParent`) unpatched to avoid unnecessary churn before `release/0.57.3` cherry-pick.

@@ -232,11 +232,65 @@ func TestFSReadShortPathWindowsLinkedWorktreeMetadata(t *testing.T) {
 	commonShort := windowsEnsureShortSpelling(t, longBase, shortBase, commonLong)
 	linkedGitShort := filepath.Join(linkedShort, ".git")
 
+	adminLongParent := filepath.Dir(adminLong)
+	adminShortParent := filepath.Dir(adminShort)
+	t.Logf("adminLong=%q parentBase=%q adminShort=%q parentBase=%q",
+		adminLong, filepath.Base(adminLongParent), adminShort, filepath.Base(adminShortParent))
+	if !strings.EqualFold(adminLongParent, adminShortParent) {
+		longInfo, err := os.Stat(adminLongParent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shortInfo, err := os.Stat(adminShortParent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(longInfo, shortInfo) {
+			t.Fatalf("adminLongParent %q and adminShortParent %q are not the same directory", adminLongParent, adminShortParent)
+		}
+	}
+
 	mustWrite(t, adminLong, "gitdir", filepath.ToSlash(linkedGitShort)+"\n")
 	mustWrite(t, commonLong, "info/exclude", "excluded.txt\n")
 	mustWrite(t, linkedLong, ".gitignore", "ignored.txt\n")
 	for _, name := range []string{"visible.txt", "excluded.txt", "ignored.txt"} {
 		mustWrite(t, linkedLong, name, "needle\n")
+	}
+
+	runMatrix := func(t *testing.T, wantExcluded bool) {
+		t.Helper()
+		for _, tc := range []struct {
+			name string
+			root string
+		}{
+			{"short-root", linkedShort},
+			{"long-root", linkedLong},
+		} {
+			for _, mode := range []string{"warn", "enforce"} {
+				t.Run(fmt.Sprintf("%s/%s", tc.name, mode), func(t *testing.T) {
+					for _, tool := range []string{"glob", "grep"} {
+						t.Run(tool, func(t *testing.T) {
+							p, d := fsReadUnitProtection(mode, tc.root, tc.root, ".")
+							var out string
+							var err error
+							if tool == "glob" {
+								out, err = fsGlob(fsLimits{}, p.guard, tc.root, "*.txt", true, 0, 200, false)
+							} else {
+								out, err = fsGrepWithOptions(tc.root, tc.root, "needle", "*.txt", fsGrepOptions{
+									guard: p.guard, mode: "files", respectIgnore: true,
+								})
+							}
+							hasExcluded := strings.Contains(out, "excluded.txt")
+							if err != nil || !strings.Contains(out, "visible.txt") ||
+								hasExcluded == wantExcluded || strings.Contains(out, "ignored.txt") || d.active {
+								t.Fatalf("%s/%s/%s = %q, %v; wantExcluded=%v diagnostics=%s",
+									tc.name, mode, tool, out, err, wantExcluded, d.text(fsResultBudget))
+							}
+						})
+					}
+				})
+			}
+		}
 	}
 
 	for _, layout := range []struct {
@@ -251,36 +305,46 @@ func TestFSReadShortPathWindowsLinkedWorktreeMetadata(t *testing.T) {
 		t.Run(layout.name, func(t *testing.T) {
 			rewriteExistingFile(t, filepath.Join(linkedLong, ".git"), "gitdir: "+filepath.ToSlash(layout.gitdir)+"\n")
 			mustWrite(t, adminLong, "commondir", layout.commondir+"\n")
-			for _, tc := range []struct {
-				name string
-				root string
-			}{
-				{"short-root", linkedShort},
-				{"long-root", linkedLong},
-			} {
-				for _, mode := range []string{"warn", "enforce"} {
-					t.Run(fmt.Sprintf("%s/%s", tc.name, mode), func(t *testing.T) {
-						for _, tool := range []string{"glob", "grep"} {
-							p, d := fsReadUnitProtection(mode, tc.root, tc.root, ".")
-							var out string
-							var err error
-							if tool == "glob" {
-								out, err = fsGlob(fsLimits{}, p.guard, tc.root, "*.txt", true, 0, 200, false)
-							} else {
-								out, err = fsGrepWithOptions(tc.root, tc.root, "needle", "*.txt", fsGrepOptions{
-									guard: p.guard, mode: "files", respectIgnore: true,
-								})
-							}
-							if err != nil || !strings.Contains(out, "visible.txt") ||
-								strings.Contains(out, "excluded.txt") || strings.Contains(out, "ignored.txt") || d.active {
-								t.Fatalf("%s/%s/%s = %q, %v; diagnostics=%s", tc.name, mode, tool, out, err, d.text(fsResultBudget))
-							}
-						}
-					})
-				}
-			}
+			runMatrix(t, true)
 		})
 	}
+
+	worktreesShortBase := filepath.Base(windowsShortPathForTest(t, adminLongParent))
+	t.Run("parent-only-short-gitdir", func(t *testing.T) {
+		if !fsReadIsShortSegment(worktreesShortBase) {
+			t.Skipf("worktrees parent %q did not receive an 8.3 short name", adminLongParent)
+		}
+		parentOnlyShort := filepath.Join(commonLong, worktreesShortBase, filepath.Base(adminLong))
+		t.Logf("parentOnlyShort=%q worktreesShortBase=%q", parentOnlyShort, worktreesShortBase)
+		rewriteExistingFile(t, filepath.Join(linkedLong, ".git"), "gitdir: "+filepath.ToSlash(parentOnlyShort)+"\n")
+		mustWrite(t, adminLong, "commondir", "../..\n")
+		runMatrix(t, true)
+	})
+
+	t.Run("aliased-non-worktrees-sibling", func(t *testing.T) {
+		siblingAdminLong := filepath.Join(commonLong, "worktrees_other", filepath.Base(adminLong))
+		if err := os.MkdirAll(siblingAdminLong, 0700); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, siblingAdminLong, "gitdir", filepath.ToSlash(linkedGitShort)+"\n")
+		mustWrite(t, siblingAdminLong, "commondir", "../..\n")
+		siblingAdminShort := windowsEnsureShortSpelling(t, longBase, shortBase, siblingAdminLong)
+		siblingParentShortBase := filepath.Base(filepath.Dir(siblingAdminShort))
+		t.Logf("siblingAdminShort=%q parentBase=%q", siblingAdminShort, siblingParentShortBase)
+		if !fsReadIsShortSegment(siblingParentShortBase) || strings.EqualFold(siblingParentShortBase, worktreesShortBase) {
+			t.Skipf("sibling parent %q did not receive a distinct 8.3 short name (worktreesShortBase=%q)", siblingParentShortBase, worktreesShortBase)
+		}
+		gitFilePath := filepath.Join(linkedLong, ".git")
+		origGitFile, err := os.ReadFile(gitFilePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			rewriteExistingFile(t, gitFilePath, string(origGitFile))
+		})
+		rewriteExistingFile(t, gitFilePath, "gitdir: "+filepath.ToSlash(siblingAdminShort)+"\n")
+		runMatrix(t, false)
+	})
 
 	// Explicit reads of linked git metadata must still fail closed.
 	for _, external := range []string{

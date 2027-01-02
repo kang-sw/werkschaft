@@ -145,6 +145,11 @@ func reapRingListing(t *testing.T, ring string) map[string]ringFileSnapshot {
 		if e.IsDir() {
 			t.Fatalf("unexpected directory in ring: %s", e.Name())
 		}
+		// Skip the ring coordination lock file: Windows mandatory LockFileEx
+		// byte-range locks forbid reading a held lock file via another handle.
+		if e.Name() == ringLockName {
+			continue
+		}
 		raw, err := os.ReadFile(filepath.Join(ring, e.Name()))
 		if err != nil {
 			t.Fatal(err)
