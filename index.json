@@ -671,7 +671,14 @@
       "registered_at": "2027-01-02T02:25:07Z"
     },
     "270102-feat-review-router-small-and-layered-review-rules": {
-      "registered_at": "2027-01-02T02:25:01Z"
+      "registered_at": "2027-01-02T02:25:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T04:58:37Z"
+      }
     },
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
       "registered_at": "2027-01-01T23:58:23Z"
