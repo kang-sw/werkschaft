@@ -66,8 +66,8 @@ class WindowsVersionInfoTest(unittest.TestCase):
     def test_finish_signing_hashes_returned_bytes_and_refuses_finished_dist(self):
         with tempfile.TemporaryDirectory(prefix="runtime signing ") as folder:
             tool, dist, signed, windows, env, version = self.release_fixture(folder)
-            (dist / "LICENSE").write_text("license fixture\n", encoding="utf-8")
-            (dist / "THIRD_PARTY_NOTICES.md").write_text("notices fixture\n", encoding="utf-8")
+            (dist / "LICENSE").write_text("license fixture\n", encoding="utf-8", newline="\n")
+            (dist / "THIRD_PARTY_NOTICES.md").write_text("notices fixture\n", encoding="utf-8", newline="\n")
             prepared = {name: (dist / name).read_bytes() for name in windows}
             command = ["sh", str(tool / "scripts/build-release-assets.sh"), version,
                        "--finish-signing", str(signed)]
@@ -133,22 +133,25 @@ class WindowsVersionInfoTest(unittest.TestCase):
             tool, dist, signed, windows, env, version = self.release_fixture(folder)
             prepared = {name: (dist / name).read_bytes() for name in windows}
             script = tool / "scripts/build-release-assets.sh"
-            original = script.read_text(encoding="utf-8")
-            script.write_text(
-                original.replace(
-                    'write_sha256sums ws-mcp-* > "$tmp_sums" || exit $?',
-                    'printf "partial\\n" > "$tmp_sums"; exit 1',
-                ),
-                encoding="utf-8",
+            original = script.read_bytes()
+            mutated = original.replace(
+                b'write_sha256sums ws-mcp-* > "$tmp_sums" || exit $?',
+                b'printf "partial\\n" > "$tmp_sums"; exit 1',
             )
+            self.assertNotEqual(mutated, original)
+            script.write_bytes(mutated)
             command = ["sh", str(script), version, "--finish-signing", str(signed)]
             failed = subprocess.run(command, cwd=tool, env=env, capture_output=True, text=True)
             self.assertNotEqual(failed.returncode, 0)
+            # Confirm the run copied the signed binaries and reached checksum generation
+            # rather than aborting early (e.g. on CRLF shell parsing).
+            for name in windows:
+                self.assertEqual((dist / name).read_bytes(), (signed / name).read_bytes())
             self.assertFalse((dist / "SHA256SUMS").exists())
             self.assertEqual(list(dist.glob(".SHA256SUMS.tmp.*")), [])
             # Restoring the unsigned prepared binaries allows a clean retry because
             # no stale SHA256SUMS marker was left behind to trigger "already finished".
-            script.write_text(original, encoding="utf-8")
+            script.write_bytes(original)
             for name, raw in prepared.items():
                 (dist / name).write_bytes(raw)
             retried = subprocess.run(command, cwd=tool, env=env, capture_output=True, text=True)
@@ -225,6 +228,7 @@ class WindowsVersionInfoTest(unittest.TestCase):
                 cwd=work, env={"PATH": str(empty_bin)}, capture_output=True,
             )
             self.assertEqual(missing.returncode, 127)
+            self.assertIn(b"no SHA-256 tool available", missing.stderr)
 
     @unittest.skipUnless(all(shutil.which(cmd) for cmd in ("sh", "python3")),
                          "release shell requires sh and python3")
