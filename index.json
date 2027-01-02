@@ -659,7 +659,14 @@
       "registered_at": "2026-12-30T15:40:22Z"
     },
     "270102-bug-v0573-ci-run2-windows-shortpath-worktree-and-wsmailbox-lock": {
-      "registered_at": "2027-01-02T09:04:17Z"
+      "registered_at": "2027-01-02T09:04:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2027-01-02T09:12:39Z"
+      }
     },
     "270102-bug-wb-panel-auto-collapse-and-session-disclosure-persistence": {
       "registered_at": "2027-01-02T03:07:19Z",
