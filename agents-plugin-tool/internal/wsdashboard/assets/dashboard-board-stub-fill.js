@@ -9,7 +9,7 @@
     tpl.innerHTML = t.html || "";
     var node = tpl.content.firstElementChild;
     if (!node || topicKey(node) !== t.name || tpl.content.childNodes.length !== 1) {
-      stubFail(st, sec, t.name);
+      stubFail(st, sec, t.name, { reason: "invalid_html", httpStatus: 200, hashMatched: true });
       return false;
     }
     boardStubCanon(t.name, t.hash, node);
@@ -152,7 +152,7 @@
   }
   function stubFlushAsync(attempt) {
     var st = stubSession(), gen = st.gen;
-    if (!st.queue.length && !st.mount.length && !st.update && !st.reconcile) return Promise.resolve(0);
+    if (!st.queue.length && !st.mount.length && !st.post.length && !st.update && !st.reconcile) return Promise.resolve(0);
     // A tail without st.reconcile only sweeps owed chips; the full tail does too.
     if (!st.reconcile) st.tail = null;
     st.reconcile = true;
@@ -171,41 +171,62 @@
       }
       function slice() {
         if (!stubAttemptAlive(st, gen, attempt)) {
-          stubEnd(stubSpan("boardStubFlush"), { count: 0, remaining: st.queue.length + st.mount.length, generation: gen, cancelled: true, deferred: true, slice: st.flushSlice++, reason: "search-jump" });
+          stubEnd(stubSpan("boardStubFlush"), { count: 0, remaining: st.queue.length + st.mount.length + st.post.length, generation: gen, cancelled: true, deferred: true, slice: st.flushSlice++, reason: "search-jump" });
           handOff();
           done(0);
           return;
         }
-        var tok = stubSpan("boardStubFlush"), start = stubNow(), count = 0;
+        var tok = stubSpan("boardStubFlush"), start = stubNow(), budgetEnd = start + STUB_SLICE_MS, count = 0;
         var pending = st.update;
         st.update = null;
-        var update = BoardScroll.beginUpdate("stub-flush");
+        var postProcessed = 0;
+        if (st.post.length && typeof virtualHydratePost === "function") {
+          if (pending) { BoardScroll.commitUpdate(pending); pending = null; }
+          var prevPost = st.post.splice(0), prevImm = new Set();
+          st.postImm.forEach(function (s) { prevImm.add(s); });
+          st.postImm.clear();
+          var prevOverflow = [];
+          postProcessed = virtualHydratePost(prevPost, {
+            deferred: true, immediateSet: prevImm, budgetEnd: budgetEnd, overflow: prevOverflow, forceFirst: true
+          }) || 0;
+          if (prevOverflow.length) stubQueuePost(st, prevOverflow, prevImm);
+        }
         var hydrated = [], immSet = new Set();
-        try {
-          // A cancellation midway leaves the loops, not the function: the
-          // check after the commit still settles the promise.
-          while (st.queue.length && stubAttemptAlive(st, gen, attempt) && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
-            var t = stubDequeue(st.queue.shift()), r = stubFill(t, board);
-            if (r) {
-              filled++; count++;
-              if (r !== true && st.mount.indexOf(r) < 0) st.mount.push(r);
+        if (!st.post.length && (st.queue.length || st.mount.length || stubTailDue(st) || pending)) {
+          var update = BoardScroll.beginUpdate("stub-flush");
+          try {
+            // A cancellation midway leaves the loops, not the function: the
+            // check after the commit still settles the promise.
+            while (!st.post.length && st.queue.length && stubAttemptAlive(st, gen, attempt) && ((count === 0 && postProcessed === 0) || stubNow() < budgetEnd)) {
+              var t = stubDequeue(st.queue.shift()), r = stubFill(t, board);
+              if (r) {
+                filled++; count++;
+                if (r !== true && st.mount.indexOf(r) < 0) st.mount.push(r);
+              }
             }
+            while (!st.post.length && st.mount.length && stubAttemptAlive(st, gen, attempt) && ((count === 0 && postProcessed === 0) || stubNow() < budgetEnd)) {
+              stubHydrateMount(st, st.mount.shift(), hydrated, immSet);
+              count++;
+            }
+            if (!st.post.length && stubAttemptAlive(st, gen, attempt) && !st.queue.length && !st.mount.length) stubSettleTail(st, gen, start, count + postProcessed);
+          } finally {
+            if (pending) BoardScroll.commitUpdate(pending);
+            BoardScroll.commitUpdate(update);
+            stubEnd(tok, { count: count, remaining: st.queue.length + st.mount.length + st.post.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
           }
-          while (st.mount.length && stubAttemptAlive(st, gen, attempt) && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
-            stubHydrateMount(st, st.mount.shift(), hydrated, immSet);
-            count++;
-          }
-          if (stubAttemptAlive(st, gen, attempt) && !st.queue.length && !st.mount.length) stubSettleTail(st, gen, start, count);
-        } finally {
-          if (pending) BoardScroll.commitUpdate(pending);
-          BoardScroll.commitUpdate(update);
-          stubEnd(tok, { count: count, remaining: st.queue.length + st.mount.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
+        } else {
+          if (pending && window.BoardScroll) BoardScroll.commitUpdate(pending);
+          stubEnd(tok, { count: postProcessed, remaining: st.queue.length + st.mount.length + st.post.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
         }
         if (!stubAttemptAlive(st, gen, attempt)) { handOff(); done(0); return; }
         if (hydrated.length && typeof virtualHydratePost === "function") {
-          virtualHydratePost(hydrated, { deferred: true, immediateSet: immSet });
+          var overflow = [];
+          virtualHydratePost(hydrated, {
+            deferred: true, immediateSet: immSet, budgetEnd: budgetEnd, overflow: overflow, forceFirst: false
+          });
+          if (overflow.length) stubQueuePost(st, overflow, immSet);
         }
-        if (st.queue.length || st.mount.length || st.tail || st.reconcile) {
+        if (st.queue.length || st.mount.length || st.post.length || st.tail || st.reconcile) {
           stubLoadingApply(true, filled + "/" + total);
           stubYieldTask(step);
           return;
@@ -286,15 +307,34 @@
   // It resolves {name, hash, html}, or null when the topic is gone, the read
   // failed or the attempt ended.
   function boardTopicFetch(name, attempt) {
-    if (!window.fetch || attempt.cancelled) return Promise.resolve(null);
+    if (attempt) { attempt.lastStatus = 0; attempt.lastReason = ""; }
+    if (!window.fetch || (attempt && attempt.cancelled)) {
+      if (attempt && attempt.cancelled) attempt.lastReason = "aborted";
+      return Promise.resolve(null);
+    }
     return fetch("/s/" + rid + "/board/topics?name=" + encodeURIComponent(name), {
       credentials: "same-origin", signal: attempt.controller ? attempt.controller.signal : undefined
     }).then(function (r) {
-      if (!r.ok) throw new Error("HTTP " + r.status);
+      var status = r && typeof r.status === "number" ? r.status : 0;
+      if (attempt) attempt.lastStatus = status;
+      if (!r.ok) {
+        var err = new Error("HTTP " + r.status);
+        err.httpStatus = status;
+        err.reason = "http_error";
+        throw err;
+      }
       return r.json();
     }).then(function (ans) {
       return (ans && ans.topics || []).filter(function (t) { return t && t.name === name; })[0] || null;
-    }).catch(function () { return null; });
+    }).catch(function (err) {
+      if (attempt) {
+        if (err && err.name === "AbortError") attempt.lastReason = "aborted";
+        else if (err && err.reason === "http_error") attempt.lastReason = "http_error";
+        else if (attempt.lastStatus >= 400) attempt.lastReason = "http_error";
+        else attempt.lastReason = "network_error";
+      }
+      return null;
+    });
   }
   // boardStubTarget resolves the named topic's section with its body mounted,
   // or null. A stub or evicted body loads by itself: no other stub joins the
@@ -335,4 +375,5 @@
     var stubConnected = connected;
     connected = function (on) { stubConnected(on); if (on) boardStubStreamOpen(); };
   }
+  if (typeof onSessionBoot === "function") onSessionBoot(function () { if (boardStubs().length) boardStubSchedule(0); });
   if (boardStubs().length) boardStubSchedule(0);

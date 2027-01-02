@@ -323,6 +323,7 @@ func TestFSReadConfinementUnitConfigErrors(t *testing.T) {
 	if err := os.WriteFile(path, []byte("malformed-private-input"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 	if _, err := s.resolveFSReadConfinement(key, s.root); !errors.Is(err, errFSReadConfinement) {
 		t.Fatalf("malformed selected config silently became off: %v", err)
 	}

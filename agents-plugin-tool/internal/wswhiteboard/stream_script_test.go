@@ -244,6 +244,72 @@ process.stdout.write(bad.join("\n"));`
 	}
 }
 
+func TestStreamPayloadKeepBeforeOwnOrdering(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; stream-payload ordering case not executed")
+	}
+	asset, err := readPageSource(embeddedAsset, "stream-payload.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(asset)
+	start := strings.Index(src, "  function progressBatch(items) {")
+	if start < 0 {
+		t.Fatal("progressBatch not found in stream-payload.js")
+	}
+	end := strings.Index(src[start:], "\n  }\n  function load(")
+	if end < 0 {
+		t.Fatal("progressBatch end not found in stream-payload.js")
+	}
+	script := src[start:start+end+4] + `
+var order = [];
+var scroller = {};
+var gap = { isConnected: true, parentElement: {}, children: [], nextElementSibling: null };
+var h = { isConnected: true, _wbHistoryPending: [], _wbHistoryFilling: false };
+var op = { gap: gap, direction: 'up', height: 0, row: null, loaded: true, explicit: true, done: false };
+h._wbHistoryPending.push(op);
+var kit = {
+  snapshot: function () { return { scroller: function () { return scroller; } }; },
+  keep: function (node, opts) {
+    if (opts && opts.capture === false) return { scroller: scroller };
+    order.push('keep');
+    return { scroller: scroller, apply: function () { order.push('apply'); } };
+  },
+  own: function (list) {
+    if (list.length !== 1 || list[0] !== scroller) throw Error('unexpected scrollers owned');
+    order.push('own');
+  }
+};
+var rollingHosts = new Map();
+function historyOpLive() { return true; }
+function ownerLoad() { return true; }
+function measureAvailable() { return true; }
+function autoHistory() { return true; }
+function topicVisible() { return true; }
+function releasePending() {}
+function resume() {}
+function fillLater() {}
+function takeForMeasure() { return null; }
+function payload() { return { children: [] }; }
+function refresh() {}
+function recordLastHeight() {}
+function clearPlaceholder() {}
+function admitted() {}
+function queueRolling() {}
+function continueHistoryFill() {}
+var WINDOW_PX = 1000, MEASURE_BUDGET = 64, measureSpent = 0;
+progressBatch([{ h: h, op: op }]);
+if (order.join(',') !== 'keep,own,apply') throw Error('unexpected order: ' + order.join(','));
+`
+	if out, err := nodeScript(node, script).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
 const historyDOMPrelude = `
 Object.defineProperty(E.prototype,'id',{get:function(){return this.attrs.id||'';}});
 Object.defineProperty(E.prototype,'tagName',{get:function(){return this.tag.toUpperCase();}});

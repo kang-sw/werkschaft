@@ -328,29 +328,50 @@ func boardInputs(st *State) map[int][]inputHeader {
 // and lists its open asks in creation order (eventless items first). Open
 // asks render only as their ask-time line in the history; they never anchor
 // the history or pull rows out of its folds.
+func topicItemMap(topic string, items []Item) map[int]Item {
+	count := 0
+	for i := range items {
+		if items[i].Topic == topic {
+			count++
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	byID := make(map[int]Item, count)
+	for i := range items {
+		if items[i].Topic == topic {
+			byID[items[i].ID] = items[i]
+		}
+	}
+	return byID
+}
+
+func topicEntryCount(t TopicView) int {
+	n := t.Stream.Count
+	for i := range t.Older {
+		n += t.Older[i].Count
+	}
+	return n
+}
+
 func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *time.Location, held map[int]bool) ([]timelinePart, []askGroup) {
 	if loc == nil {
 		loc = time.Local
 	}
-	byID := map[int]Item{}
-	for _, item := range items {
-		if item.Topic == t.Name {
-			byID[item.ID] = item
-		}
-	}
-	var all []EntryView
-	for i := len(t.Older) - 1; i >= 0; i-- {
-		all = append(all, timelineEntries(t.Older[i])...)
-	}
-	all = append(all, timelineEntries(t.Stream)...)
+	byID := topicItemMap(t.Name, items)
+	all := make([]EntryView, 0, topicEntryCount(t))
+	forEachTimelineEntry(t, func(e EntryView) {
+		all = append(all, e)
+	})
 	facts := collectTimelineFacts(all, byID)
-	doc := TopicDoc{Name: t.Name}
-	for _, e := range all {
-		if e.Kind != "item" {
-			doc.Entries = append(doc.Entries, e.Entry)
+	doc := TopicDoc{Name: t.Name, Entries: make([]Entry, 0, len(all))}
+	for i := range all {
+		if all[i].Kind != "item" {
+			doc.Entries = append(doc.Entries, all[i].Entry)
 		}
 	}
-	facts.Anchors = liveAnchors(doc, collectStreamFacts(doc), DisplayTail)
+	facts.Anchors = liveAnchors(doc, collectStreamFacts(doc), facts, inputs, byID, DisplayTail)
 	facts.Spans = timelineSpans(all, byID, facts)
 	return timelineViewFacts(t, items, inputs, loc, held, facts)
 }
@@ -360,19 +381,18 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		loc = time.Local
 	}
 	clock := func(at string) string { return displayClock(at, loc) }
-	byID := map[int]Item{}
-	for _, item := range items {
-		if item.Topic == t.Name {
-			byID[item.ID] = item
+	byID := topicItemMap(t.Name, items)
+	firstAsk, lastAnswer, comments, createdAt := facts.FirstAsk, facts.LastAnswer, facts.Comments, facts.CreatedAt
+	eventlessSettled := 0
+	for i := range items {
+		if items[i].Topic == t.Name && firstAsk[items[i].ID] == "" && items[i].Status != StatusOpen {
+			eventlessSettled++
 		}
 	}
-	var all []EntryView
-	for i := len(t.Older) - 1; i >= 0; i-- {
-		all = append(all, timelineEntries(t.Older[i])...)
-	}
-	all = append(all, timelineEntries(t.Stream)...)
-	firstAsk, lastAnswer, comments, createdAt := facts.FirstAsk, facts.LastAnswer, facts.Comments, facts.CreatedAt
 	var rows []timelineRow
+	if capRows := topicEntryCount(t) + eventlessSettled; capRows > 0 {
+		rows = make([]timelineRow, 0, capRows)
+	}
 	var asks []openAsk
 	// Converted items deliberately have no synthetic add event or clock; an
 	// open one has no ask-time line and shows only in the bottom stack.
@@ -391,11 +411,11 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		}
 		rows = append(rows, timelineRow{Key: "item-" + strconv.Itoa(id), Item: &iv, Ask: true, AnswerTarget: lastAnswer[id]})
 	}
-	for _, e := range all {
+	forEachTimelineEntry(t, func(e EntryView) {
 		// The unified stream already carries undated settled-item prefixes;
 		// the head rows above hold them (open items stack at the bottom).
 		if e.Kind == "item" {
-			continue
+			return
 		}
 		r := timelineRow{Key: e.ID, From: e.Clock, To: e.Clock, Page: EntryPage{Count: 1, Runs: []EntryRun{{Entry: e}}}}
 		r.Inputs = visibleInputs(e.Entry, inputs[e.Seq], facts, byID, loc)
@@ -469,7 +489,7 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 				Members: []timelineRow{member}}
 		}
 		rows = append(rows, r)
-	}
+	})
 	out := assembleTimeline(rows, facts, clock, loc)
 	var groups []askGroup
 	for _, a := range asks {
@@ -522,6 +542,26 @@ func visibleInputs(e Entry, inputs []inputHeader, facts timelineFacts, items map
 		}
 	}
 	return out
+}
+
+func forEachPageEntry(p EntryPage, fn func(EntryView)) {
+	for i := range p.Runs {
+		run := &p.Runs[i]
+		if len(run.Systems) > 0 {
+			for j := range run.Systems {
+				fn(run.Systems[j])
+			}
+		} else {
+			fn(run.Entry)
+		}
+	}
+}
+
+func forEachTimelineEntry(t TopicView, fn func(EntryView)) {
+	for i := len(t.Older) - 1; i >= 0; i-- {
+		forEachPageEntry(t.Older[i], fn)
+	}
+	forEachPageEntry(t.Stream, fn)
 }
 
 func timelineEntries(p EntryPage) []EntryView {
@@ -624,3 +664,8 @@ func (r timelineData) Event() EntryView {
 	}
 	return r.timelineRow.Page.Runs[0].Entry
 }
+
+// FoldPreview returns the bounded single-line inline summary for non-.entry-text
+// system rows (owner answers and timeline asks) so client rangeLabel matches
+// server Preview() verbatim.
+func (r timelineData) FoldPreview() string { return r.Page.entryFoldPreview(r.Event().Entry) }

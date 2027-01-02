@@ -77,6 +77,7 @@ func (b *BoardDB) importState(state *State, meta *folderSession, legacy FolderSt
 		return err
 	}
 	b.state = state
+	b.panelOwners = nil
 	b.full = true
 	b.display = display
 	b.generation = meta.Generation
@@ -287,6 +288,7 @@ func (b *BoardDB) loadMode(full bool) error {
 		return err
 	}
 	b.state = &state
+	b.panelOwners = nil
 	b.full = full
 	b.stateEventsCache = nil
 	b.noticePlans = nil

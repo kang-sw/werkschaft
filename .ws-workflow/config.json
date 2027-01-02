@@ -1,6 +1,9 @@
 {
   "overrides": {
     "git.commit_provenance": "commit",
-    "sage_review_design": "auto"
+    "review.rules.default_posture": "Default to skip (with routed_skip receipt on code diffs) for routine UI/CSS/layout, docs, tests, and single-module mechanical changes covered by devenv static guards and live dogfooding; use lite only for multi-file non-trivial logic outside high_risk.",
+    "review.rules.high_risk": "Run targeted 2-lens :large (correctness, performance) ONLY when touching: (1) SQLite/durable stores or T3/T4 compatibility surfaces, (2) daemon reload/cutover/lock-supervisor/process-exit, (3) auth/credentials/ACL/write-confinement, (4) Windows installer/updater or remote-build disk safety, (5) downstream shipped playbooks or MCP tool contracts.",
+    "review.rules.sage": "Skip Sage review for routine bounded non-epic bugfix/UI/chore tickets with grounded Route Facts (stamped skipped with 261223 self-audit); run design+completeness only for epics, T3/compatibility boundaries, new protocols/stores, or multi-phase architectural tickets.",
+    "review.rules.sweep": "Suite-only: skip LLM code review on post-merge sweeps — including Pre-Review: skip units covered by devenv static guards and declared full-suite: (which runs independently). Run integration lens only on concurrent merges touching the 5 high_risk areas; honor Mandatory full: yes as 4-lens full."
   }
 }

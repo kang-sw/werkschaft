@@ -1,12 +1,77 @@
 package wsdashboard
 
 import (
+	"container/list"
 	"encoding/json"
 	"html/template"
 	"maps"
+	"sync"
 
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
+
+const (
+	boardJSONPayloadCacheMaxEntries = 32
+	boardJSONPayloadCacheMaxBytes   = 4 << 20
+)
+
+type boardJSONPayloadKey struct {
+	delta   bool
+	baseRev string
+	rev     string
+	theme   string
+}
+
+type boardJSONPayloadEntry struct {
+	key     boardJSONPayloadKey
+	payload []byte
+}
+
+// boardJSONPayloadCache memoizes immutable pre-marshaled board JSON snapshot
+// and delta payloads across SSE subscribers sharing a Daemon.
+type boardJSONPayloadCache struct {
+	mu      sync.Mutex
+	entries map[boardJSONPayloadKey]*list.Element
+	lru     list.List
+	bytes   int
+}
+
+func (c *boardJSONPayloadCache) get(key boardJSONPayloadKey) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.entries[key]; e != nil {
+		c.lru.MoveToFront(e)
+		return e.Value.(boardJSONPayloadEntry).payload, true
+	}
+	return nil, false
+}
+
+func (c *boardJSONPayloadCache) removeLocked(e *list.Element) {
+	v := e.Value.(boardJSONPayloadEntry)
+	delete(c.entries, v.key)
+	c.bytes -= len(v.payload)
+	c.lru.Remove(e)
+}
+
+func (c *boardJSONPayloadCache) put(key boardJSONPayloadKey, payload []byte) {
+	if len(payload) > boardJSONPayloadCacheMaxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.entries[key]; e != nil {
+		c.removeLocked(e)
+	}
+	if c.entries == nil {
+		c.entries = map[boardJSONPayloadKey]*list.Element{}
+	}
+	v := boardJSONPayloadEntry{key: key, payload: payload}
+	c.entries[key] = c.lru.PushFront(v)
+	c.bytes += len(payload)
+	for len(c.entries) > boardJSONPayloadCacheMaxEntries || c.bytes > boardJSONPayloadCacheMaxBytes {
+		c.removeLocked(c.lru.Back())
+	}
+}
 
 // JSON wire revisions are <canonical bj1:hash>[.light|.dark]. Fragment hashes
 // stay canonical, but pinned frame bytes differ, so resume and base_rev include
@@ -31,6 +96,7 @@ type boardJSONState struct {
 	resumeRev string
 	initial   bool
 	disabled  bool
+	cache     *boardJSONPayloadCache
 }
 
 // send advances only after both the event write and flush succeed. The source
@@ -43,24 +109,54 @@ func (s *boardJSONState) send(sink streamSink, next *wswhiteboard.BoardProjectio
 		return false, true
 	}
 	event := wswhiteboard.BoardJSONSnapshotEvent
-	var data any
+	var key boardJSONPayloadKey
+	var payload []byte
+	var cached bool
 	if s.previous == nil {
-		snapshot := next.Snapshot()
-		snapshot.Rev = rev
-		snapshot.ContentDict = themeBoardDictionary(snapshot.ContentDict, theme)
-		data = snapshot
+		key = boardJSONPayloadKey{delta: false, rev: next.Rev, theme: theme}
+		if s.cache != nil {
+			payload, cached = s.cache.get(key)
+		}
+		if !cached {
+			snapshot := next.Snapshot()
+			snapshot.Rev = rev
+			snapshot.ContentDict = themeBoardDictionary(snapshot.ContentDict, theme)
+			var err error
+			payload, err = json.Marshal(snapshot)
+			if err != nil {
+				return false, false
+			}
+			if s.cache != nil {
+				s.cache.put(key, payload)
+			}
+		}
 	} else {
-		delta, changed := next.DeltaFrom(s.previous)
-		if !changed {
+		if s.previous.Rev == next.Rev {
 			return false, true
 		}
 		event = wswhiteboard.BoardJSONDeltaEvent
-		delta.Rev, delta.BaseRev = rev, boardJSONWireRev(s.previous.Rev, theme)
-		delta.ContentDict = themeBoardDictionary(delta.ContentDict, theme)
-		data = delta
+		key = boardJSONPayloadKey{delta: true, baseRev: s.previous.Rev, rev: next.Rev, theme: theme}
+		if s.cache != nil {
+			payload, cached = s.cache.get(key)
+		}
+		if !cached {
+			delta, changed := next.DeltaFrom(s.previous)
+			if !changed {
+				return false, true
+			}
+			delta.Rev, delta.BaseRev = rev, boardJSONWireRev(s.previous.Rev, theme)
+			delta.ContentDict = themeBoardDictionary(delta.ContentDict, theme)
+			var err error
+			payload, err = json.Marshal(delta)
+			if err != nil {
+				return false, false
+			}
+			if s.cache != nil {
+				s.cache.put(key, payload)
+			}
+		}
 	}
-	payload, err := json.Marshal(data)
-	if err != nil || sink.event(event, payload) != nil || sink.flush() != nil {
+	if sink.event(event, payload) != nil || sink.flush() != nil {
 		return false, false
 	}
 	s.previous, s.initial = next, false

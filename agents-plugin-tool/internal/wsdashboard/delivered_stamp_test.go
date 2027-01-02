@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bytes"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -155,7 +156,7 @@ func TestDeliveredStampProjection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		file, err := wsinbox.TextFileBlock(1, "notes.txt", "/fixture/notes.txt", []byte("\n"+line+"\n"))
+		file, err := wsinbox.TextFileBlock(1, "notes.txt", filepath.Join(t.TempDir(), "notes.txt"), []byte("\n"+line+"\n"))
 		if err != nil {
 			t.Fatal(err)
 		}

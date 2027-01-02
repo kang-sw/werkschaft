@@ -83,8 +83,13 @@
   function growCtext() { if (ctext) grow(); }
   if (ctext && !ctext.wsc && !ctextFieldSizing) {
     var ctextW = -1;
-    if (window.ResizeObserver) new ResizeObserver(function () {
-      var w = ctext.offsetWidth;
+    if (window.ResizeObserver) new ResizeObserver(function (entries) {
+      var entry = entries && entries[0];
+      if (!entry) return;
+      var box = entry.borderBoxSize && entry.borderBoxSize[0];
+      var raw = box && typeof box.inlineSize === "number" ? box.inlineSize : (entry.contentRect && typeof entry.contentRect.width === "number" ? entry.contentRect.width : NaN);
+      if (!isFinite(raw)) return;
+      var w = Math.round(raw);
       if (w === ctextW) return;
       ctextW = w;
       grow();

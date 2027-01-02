@@ -337,7 +337,12 @@ func collectTopicFacts(state *State) map[string]topicFacts {
 // facts from them.
 func collectTopicFactsTail(state *State, tail int) map[string]topicFacts {
 	fold := foldTopicStateEventsMode(state.stateEvents(), true, false)
-	return collectTopicFactsFromFold(state, tail, fold.states, fold.waiting)
+	return collectTopicFactsFromFold(state, tail, fold.states, fold.waiting, nil)
+}
+
+func collectTopicFactsWithInputs(state *State, inputs map[int][]inputHeader) map[string]topicFacts {
+	fold := foldTopicStateEventsMode(state.stateEvents(), true, false)
+	return collectTopicFactsFromFold(state, DisplayTail, fold.states, fold.waiting, inputs)
 }
 
 // topicInputsForTopic deep-copies only board-resolved headers whose Seq
@@ -369,10 +374,10 @@ func collectTopicFactsFromParsed(state *State, parsed *parsedStateEvents) map[st
 	if parsed == nil {
 		return collectTopicFacts(state)
 	}
-	return collectTopicFactsFromFold(state, DisplayTail, parsed.topicStates, parsed.waitingDecls)
+	return collectTopicFactsFromFold(state, DisplayTail, parsed.topicStates, parsed.waitingDecls, nil)
 }
 
-func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicStateView, waiting map[string]waitingDeclaration) map[string]topicFacts {
+func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicStateView, waiting map[string]waitingDeclaration, boardIn map[int][]inputHeader) map[string]topicFacts {
 	out := map[string]topicFacts{}
 	docs := state.Topics
 	known := map[string]bool{}
@@ -391,7 +396,9 @@ func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicSt
 	// Input headers belong to an update, even when their only stamped row
 	// lives in another topic. Resolve precedence once across the board,
 	// then give each topic only the headers its own entries reference.
-	boardIn := boardInputs(state)
+	if boardIn == nil {
+		boardIn = boardInputs(state)
+	}
 	for _, doc := range docs {
 		f := topicFacts{Stream: collectStreamFacts(doc), State: cloneTopicStateView(states[doc.Name]), Waiting: cloneWaitingDeclaration(waiting[doc.Name]),
 			Agents: topicAgentRelations(doc), Relations: topicRelations(doc), Head: cloneEntryPtr(doc.LatestSummary()), Inputs: topicInputsForTopic(doc.Entries, boardIn)}
@@ -449,7 +456,7 @@ func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicSt
 			}
 		}
 		f.Timeline = collectTimelineFacts(all, byID)
-		f.Timeline.Anchors = liveAnchors(doc, f.Stream, tail)
+		f.Timeline.Anchors = liveAnchors(doc, f.Stream, f.Timeline, f.Inputs, byID, tail)
 		f.Timeline.Spans = timelineSpans(all, byID, f.Timeline)
 		f.ImagePaths = FileImagePaths(&State{Topics: []TopicDoc{doc}})
 		out[doc.Name] = f

@@ -54,8 +54,26 @@
     },
     // Positions the mount range at prefix-sum Y and takes everything else out
     // of the band. Incremental calls only touch the previous and next ranges.
-    applyFree: function (col, board, nodes, mount, model, layout, prevStart, prevEnd, full) {
+    // During a ResizeObserver settle pass (settleOnly), keep before-paint
+    // board minHeight expansion and mounted-card prefix-sum positions without
+    // mutating data-wb-offwindow/inert attributes (deferred to next frame).
+    applyFree: function (col, board, nodes, mount, model, layout, prevStart, prevEnd, full, settleOnly) {
       var last = nodes.length - 1, showMore = !!(layout.more && mount.end >= last), i;
+      if (settleOnly) {
+        var bh = model.boardHeight();
+        vpSetStyle(board, "minHeight", bh > 0 ? Math.ceil(bh) + "px" : "");
+        if (showMore && !vpHas(layout.more, "data-wb-offwindow")) {
+          var moreTop = model.moreY() - layout.boardOriginY;
+          if (typeof moreTop === "number" && isFinite(moreTop)) vpSetStyle(layout.more, "top", Math.round(moreTop) + "px");
+        }
+        for (i = Math.max(0, mount.start); i <= Math.min(last, mount.end); i++) {
+          var card = nodes[i];
+          if (card && !vpIsMaximized(card) && !vpHas(card, "data-wb-offwindow")) {
+            vpSetStyle(card, "top", vpPx(layout.topPadding + model.prefix[i]));
+          }
+        }
+        return;
+      }
       BoardViewportDOM.setFreeOutput(col, board, true, model.boardHeight(), layout.more, showMore ? model.moreY() - layout.boardOriginY : null);
       var snap = typeof virtualExemptSnapshot === "function" ? virtualExemptSnapshot() : null;
       var inBand = function (k) { return k >= mount.start && k <= mount.end; };

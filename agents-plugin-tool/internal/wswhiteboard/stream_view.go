@@ -121,6 +121,9 @@ func (r StreamRow) Logs() int {
 
 func (r StreamRow) Sys() int { return len(r.Systems) - r.Logs() }
 
+// SingleSystem reports a fold holding exactly one non-log (system) event.
+func (r StreamRow) SingleSystem() bool { return len(r.Systems) == 1 && !r.Systems[0].IsLog() }
+
 // foldEligible is the 1-line event fold rule ((7595)=a): every log and every
 // system event folds by default. (8401) supersedes Fold Bar B's (2956)
 // owner-answer and owner-settled (answered/commented) exclusions, and (8405)
@@ -276,13 +279,46 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 	if loc == nil {
 		loc = time.Local
 	}
-	hidden := pairedReplies(facts)
-	entries := map[string]Entry{}
-	priors := map[string]Entry{}
-	for _, e := range doc.Entries {
-		entries[e.ID] = e
-		if e.Kind == EntryPanel {
-			priors[e.ID] = e
+	var hidden map[string]bool
+	if len(facts.Replies) > 0 || len(facts.Embeds) > 0 {
+		hidden = pairedReplies(facts)
+	}
+	var entries map[string]Entry
+	for _, replyID := range facts.Embeds {
+		if replyID != "" {
+			if entries == nil {
+				entries = make(map[string]Entry, len(facts.Embeds))
+			}
+			entries[replyID] = Entry{}
+		}
+	}
+	var priors map[string]Entry
+	if len(facts.Panels) > 0 {
+		for _, panel := range facts.Panels {
+			if m, ok := facts.Versions[panel.Latest.ID]; ok && m.Prior.ID != "" {
+				if priors == nil {
+					priors = make(map[string]Entry, len(facts.Panels))
+				}
+				priors[m.Prior.ID] = Entry{}
+			}
+		}
+	}
+	if len(entries) > 0 || len(priors) > 0 {
+		for i := range doc.Entries {
+			e := &doc.Entries[i]
+			if e.ID == "" {
+				continue
+			}
+			if len(entries) > 0 {
+				if _, want := entries[e.ID]; want {
+					entries[e.ID] = *e
+				}
+			}
+			if len(priors) > 0 && e.Kind == EntryPanel {
+				if _, want := priors[e.ID]; want {
+					priors[e.ID] = *e
+				}
+			}
 		}
 	}
 	viewOf := func(e Entry) EntryView {
@@ -305,7 +341,7 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 		}
 		return v
 	}
-	var all []EntryView
+	all := make([]EntryView, 0, len(doc.Entries))
 	for _, e := range doc.Entries {
 		if !renderableEntry(e) || hidden[e.ID] {
 			continue
@@ -329,10 +365,13 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 			v.Version = m.Version
 			v.Prior = versionRef(m.Prior, m.Version-1, loc)
 			v.Newest = versionRef(panel.Latest, panel.Count, loc)
-			if old, ok := priors[m.Prior.ID]; !v.Historical && ok && e.Mockup == nil && old.Mockup == nil {
+			if old, ok := priors[m.Prior.ID]; !v.Historical && ok && old.ID != "" && e.Mockup == nil && old.Mockup == nil {
 				v.Diff = diffPanelMemoized(old, e)
 			}
 			if !v.Historical {
+				if latest == nil {
+					latest = make([]EntryView, 0, len(facts.Panels))
+				}
 				latest = append(latest, v)
 			}
 		}
@@ -350,16 +389,36 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 	all = projectHistoryItemsFacts(all, items, facts.Transitions)
 	page := func(entries []EntryView) EntryPage {
 		out := EntryPage{Count: len(entries)}
-		for _, entry := range entries {
-			n := len(out.Runs)
-			if entry.Kind == EntrySystem && entry.Item == nil {
-				if n == 0 || len(out.Runs[n-1].Systems) == 0 {
-					out.Runs = append(out.Runs, EntryRun{})
-					n++
+		if len(entries) == 0 {
+			return out
+		}
+		runs := 0
+		inSys := false
+		for i := range entries {
+			if entries[i].Kind == EntrySystem && entries[i].Item == nil {
+				if !inSys {
+					runs++
+					inSys = true
 				}
-				out.Runs[n-1].Systems = append(out.Runs[n-1].Systems, entry)
 			} else {
-				out.Runs = append(out.Runs, EntryRun{Entry: entry})
+				runs++
+				inSys = false
+			}
+		}
+		out.Runs = make([]EntryRun, 0, runs)
+		for i := 0; i < len(entries); {
+			if entries[i].Kind == EntrySystem && entries[i].Item == nil {
+				j := i + 1
+				for j < len(entries) && entries[j].Kind == EntrySystem && entries[j].Item == nil {
+					j++
+				}
+				sys := make([]EntryView, j-i)
+				copy(sys, entries[i:j])
+				out.Runs = append(out.Runs, EntryRun{Systems: sys})
+				i = j
+			} else {
+				out.Runs = append(out.Runs, EntryRun{Entry: entries[i]})
+				i++
 			}
 		}
 		return out
@@ -367,6 +426,9 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 	start := max(0, len(all)-HistoryWindow)
 	stream = page(all[start:])
 	// Nearest older page first, so loading prepends one page without reversal.
+	if start > 0 {
+		older = make([]EntryPage, 0, (start+HistoryWindow-1)/HistoryWindow)
+	}
 	for end := start; end > 0; {
 		from := max(0, end-HistoryWindow)
 		older = append(older, page(all[from:end]))

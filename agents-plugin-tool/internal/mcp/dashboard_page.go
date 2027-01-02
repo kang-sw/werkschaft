@@ -1,12 +1,15 @@
 package mcp
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"hash"
 	"html/template"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -145,6 +148,7 @@ type boardRender struct {
 // (wsdashboard.StampWatched).
 type boardMemo struct {
 	mu           sync.Mutex
+	accessSeq    uint64
 	entries      map[string]boardMemoEntry
 	jsonEntries  map[string]boardJSONMemoEntry
 	ticketStamps map[string]*boardTicketStamp
@@ -171,10 +175,11 @@ type boardMemoEntry struct {
 	ticketStamp string
 	// stampOK is false when the stamp was taken over another watch list
 	// than this render's: the next read renders again.
-	stampOK bool
-	board   boardRender
-	shared  string
-	topics  map[string]boardTopicMemo
+	stampOK  bool
+	lastUsed uint64
+	board    boardRender
+	shared   string
+	topics   map[string]boardTopicMemo
 }
 
 type boardTopicMemo struct {
@@ -201,8 +206,28 @@ func (m *boardMemo) forget(replyID string) {
 	m.mailbox.forget(replyID)
 }
 
-// boardMemoMax bounds the entries; a new key past it starts the memo over.
+// boardMemoMax bounds the entries; a new key past it evicts the least recently used entry.
 const boardMemoMax = 64
+
+func (m *boardMemo) nextUse() uint64 {
+	m.accessSeq++
+	return m.accessSeq
+}
+
+func evictOldestMemo[V any](entries map[string]V, lastUsed func(V) uint64) {
+	var oldestKey string
+	var oldestUse uint64
+	first := true
+	for k, v := range entries {
+		u := lastUsed(v)
+		if first || u < oldestUse || (u == oldestUse && k < oldestKey) {
+			oldestKey, oldestUse, first = k, u, false
+		}
+	}
+	if !first {
+		delete(entries, oldestKey)
+	}
+}
 
 // renderBoard renders the board of record (session key key, reply-id
 // replyID) in lang, or reuses the memoized render when none of its inputs
@@ -241,7 +266,8 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 		pre.ready = true
 	}
 	memoKey := replyID + "\x00" + lang + fmt.Sprintf("/assets/%d", assetRevision)
-	base := boardMemoBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
+	sharedBase := boardMemoSharedBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
+	base := boardMemoBaseFromShared(sharedBase, record)
 	m := &src.boards
 	m.mu.Lock()
 	prev, had := m.entries[memoKey]
@@ -251,11 +277,16 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 		stamp = boardWatchStamp(prev.board.watch)
 		ticketsCurrent := prev.ticketStamp == "" || m.ticketDirectoryStamp(record.Root, boardTicketDirectoryStamp) == prev.ticketStamp
 		if prev.base == base && prev.stampOK && stamp == prev.stamp && ticketsCurrent && src.BoardAgentStamp(replyID, prev.board.agents) == prev.board.agentStamp {
+			m.mu.Lock()
+			if cur, ok := m.entries[memoKey]; ok && cur.base == base && cur.stamp == prev.stamp && cur.ticketStamp == prev.ticketStamp && cur.stampOK && cur.board.agentStamp == prev.board.agentStamp {
+				cur.lastUsed = m.nextUse()
+				m.entries[memoKey] = cur
+			}
+			m.mu.Unlock()
 			decision = "hit"
 			return prev.board, true
 		}
 	}
-	sharedBase := boardMemoSharedBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
 	topics := map[string]boardTopicMemo{}
 	images := prev.board.imagePaths
 	if !had || prev.board.imageRevision != record.boardRevision {
@@ -340,9 +371,15 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 	if wsdevassets.Current() != snap {
 		return board, true
 	}
-	if _, replaces := m.entries[memoKey]; m.entries == nil || !replaces && len(m.entries) >= boardMemoMax {
+	if m.entries == nil {
 		m.entries = map[string]boardMemoEntry{}
 	}
+	if _, replaces := m.entries[memoKey]; !replaces {
+		for len(m.entries) >= boardMemoMax {
+			evictOldestMemo(m.entries, func(e boardMemoEntry) uint64 { return e.lastUsed })
+		}
+	}
+	entry.lastUsed = m.nextUse()
 	m.entries[memoKey] = entry
 	return board, true
 }
@@ -360,8 +397,12 @@ func boardMemoBase(key string, record sessionRecord, lang string, reasked map[in
 }
 
 func boardMemoBaseWithMarker(record sessionRecord, lang string, reasked map[int]int64, replies string, marker wsmailbox.ListeningMarker, hasMarker bool) string {
+	return boardMemoBaseFromShared(boardMemoSharedBaseWithMarker(record, lang, reasked, replies, marker, hasMarker), record)
+}
+
+func boardMemoBaseFromShared(sharedBase string, record sessionRecord) string {
 	h := sha256.New()
-	fmt.Fprint(h, boardMemoSharedBaseWithMarker(record, lang, reasked, replies, marker, hasMarker))
+	fmt.Fprint(h, sharedBase)
 	fmt.Fprintf(h, "seq\x00%d\x00", record.boardMetadata().Seq)
 	fmt.Fprintf(h, "instance\x00%d\x00", record.boardInstance)
 	// Board writes can change content without advancing the render sequence.
@@ -405,15 +446,100 @@ func boardMemoSharedBase(key string, record sessionRecord, lang string, reasked 
 
 func boardMemoSharedBaseWithMarker(record sessionRecord, lang string, reasked map[int]int64, replies string, marker wsmailbox.ListeningMarker, hasMarker bool) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "lang\x00%s\x00replies\x00%s\x00", lang, replies)
-	todos, _ := json.Marshal(record.Todos)
-	agenda, _ := json.Marshal(record.Agenda)
-	asked, _ := json.Marshal(reasked)
-	fmt.Fprintf(h, "todos\x00%s\x00agenda\x00%s\x00reasked\x00%s\x00", todos, agenda, asked)
-	if hasMarker {
-		fmt.Fprintf(h, "marker\x00%d\x00%t\x00", marker.PID, markerAlive(marker.PID))
+	var buf [256]byte
+	writeHashString(h, &buf, "lang")
+	writeHashString(h, &buf, lang)
+	writeHashString(h, &buf, "replies")
+	writeHashString(h, &buf, replies)
+	writeHashString(h, &buf, "todos")
+	writeHashInt64(h, &buf, int64(len(record.Todos)))
+	for i := range record.Todos {
+		item := &record.Todos[i]
+		writeHashString(h, &buf, item.Key)
+		writeHashString(h, &buf, item.Title)
+		writeHashString(h, &buf, string(item.Status))
+		if item.Instruction != nil {
+			writeHashBool(h, &buf, true)
+			writeHashString(h, &buf, *item.Instruction)
+		} else {
+			writeHashBool(h, &buf, false)
+		}
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	writeHashString(h, &buf, "agenda")
+	writeHashInt64(h, &buf, int64(len(record.Agenda)))
+	if len(record.Agenda) > 0 {
+		keys := make([]string, 0, len(record.Agenda))
+		for k := range record.Agenda {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			writeHashString(h, &buf, k)
+			writeHashBytes(h, &buf, record.Agenda[k])
+		}
+	}
+	writeHashString(h, &buf, "reasked")
+	writeHashInt64(h, &buf, int64(len(reasked)))
+	if len(reasked) > 0 {
+		keys := make([]int, 0, len(reasked))
+		for k := range reasked {
+			keys = append(keys, k)
+		}
+		slices.SortFunc(keys, compareDecimalInt)
+		for _, k := range keys {
+			writeHashInt64(h, &buf, int64(k))
+			writeHashInt64(h, &buf, reasked[k])
+		}
+	}
+	writeHashBool(h, &buf, hasMarker)
+	if hasMarker {
+		writeHashInt64(h, &buf, int64(marker.PID))
+		writeHashBool(h, &buf, markerAlive(marker.PID))
+	}
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(h.Sum(sum[:0]))
+}
+
+func writeHashUint64(h hash.Hash, buf *[256]byte, v uint64) {
+	binary.LittleEndian.PutUint64(buf[:8], v)
+	_, _ = h.Write(buf[:8])
+}
+
+func writeHashInt64(h hash.Hash, buf *[256]byte, v int64) {
+	writeHashUint64(h, buf, uint64(v))
+}
+
+func writeHashBool(h hash.Hash, buf *[256]byte, v bool) {
+	if v {
+		buf[0] = 1
+	} else {
+		buf[0] = 0
+	}
+	_, _ = h.Write(buf[:1])
+}
+
+func writeHashString(h hash.Hash, buf *[256]byte, s string) {
+	writeHashUint64(h, buf, uint64(len(s)))
+	for len(s) > 0 {
+		n := copy(buf[:], s)
+		_, _ = h.Write(buf[:n])
+		s = s[n:]
+	}
+}
+
+func writeHashBytes(h hash.Hash, buf *[256]byte, b []byte) {
+	writeHashUint64(h, buf, uint64(len(b)))
+	if len(b) > 0 {
+		_, _ = h.Write(b)
+	}
+}
+
+func compareDecimalInt(a, b int) int {
+	var ab, bb [24]byte
+	return bytes.Compare(
+		strconv.AppendInt(ab[:0], int64(a), 10),
+		strconv.AppendInt(bb[:0], int64(b), 10),
+	)
 }
 
 // markerAlive reports whether a listening marker's process runs (a test
@@ -461,6 +587,7 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMailFor(snap *wsdevasset
 		watch(path)
 	}
 	in := servedViewInput(record, replyID)
+	in.SkipDeferredContent = true
 	agents := src.boardAgents(replyID)
 	in.Agents = agents
 	in.Tickets = &whiteboardTickets{root: record.Root, watch: watch}

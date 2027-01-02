@@ -948,3 +948,77 @@ defaults, sanctioned helpers, `// testwait:allow-negative <reason>` (with a
 shared named constant, never a literal), and `// testwait:allow <reason>` for
 real-timer-mechanism fixtures. Full helper API and scan surface:
 [frontend-authoring.md](frontend-authoring.md).
+
+## Repo static guards and pre-merge test selector
+
+`devenv` pairs five automated static guards (running in default CI and local
+full-suite lanes) with two standalone developer/sweep/release-gate scripts under
+`agents-plugin-tool/scripts/` (excluded from blocking default CI and
+full-suite).
+
+### Automated guards (Guards 1–5)
+
+1. **`TestRegexpCompileGuard` (`internal/wstestutil/regexp_guard_test.go`):**
+   forbids `regexp.Compile`, `regexp.MustCompile`, `regexp.CompilePOSIX`, and
+   `regexp.MustCompilePOSIX` inside non-`init()` production function bodies
+   outside `internal/regexcache` (hoist literals to package-level `var`/`init()`
+   or use `internal/regexcache.Compile`).
+2. **`TestResourceCloseGuard` (`internal/wstestutil/resource_close_guard_test.go`):**
+   AST check verifying `Close()` coverage on cleanup and error paths for
+   production `*os.File` (`os.Open`, `os.Create`, `os.OpenFile`,
+   `os.CreateTemp`) and `wsalarm.NewWatcher` acquisitions; narrow
+   `// resource-close:allow <reason>` exemptions fail closed when unused or
+   reasonless.
+3. **`TestPrivfileGuard` (`internal/wstestutil/privfile_guard_test.go`):**
+   forbids raw `0600`/`0o600` `os.WriteFile`, `os.OpenFile`, and `os.Chmod`
+   calls in guarded Windows-buildable auth/secret files
+   (`internal/wscred`, `internal/wshttpauth`, `internal/wssecret`,
+   `internal/wsconvidx`, `internal/wsdashboard/access*.go`, and
+   `internal/wsagent/agy_slots.go`, excluding `internal/wsprivfile/`,
+   `internal/wscred/private_file.go`, and non-Windows build-constrained files)
+   in favor of `wsprivfile.CreateExclusive` or `wscred.RestrictPrivateFile`.
+4. **`TestClientScriptKeyGuard` (`internal/wsi18n/keys_test.go`):**
+   rejects unallowlisted dynamic `js.*` key construction (`+`, `.concat()`,
+   template interpolation) and literal `wsT`/`wsTn` calls not shipped by
+   `isClientKey` or missing from `ClientTable(Default)` across `wsdashboard`,
+   `wswhiteboard`, `mcp`, and `frontend/src`.
+5. **`internal/wsdashboard/testdata/css-z-and-anchor.test.cjs`:**
+   runs automatically in `npm run --prefix agents-plugin-tool/frontend verify`
+   (via `frontend/test-node-suites.mjs`); enforces monotonic canonical `--z-*`
+   ordering in `dashboard-shell.css`, `var(--z-*, N)` fallback parity, and
+   `overflow-anchor: none` on pinned live-scroll containers while allowing
+   explicit `ALLOWED_ANCHOR_AUTO` overrides (`.dgrid.{worktree,history,live} > .bcol`,
+   `.rhist-list`, and `.rc-messages`).
+
+### Standalone pre-merge test selector (Guard 6)
+
+`agents-plugin-tool/scripts/select-affected-tests.py` maps changed files to
+their enclosing Go packages plus 1-hop direct importers (`Imports`,
+`TestImports`, `XTestImports`) via `go list -json ./...`, excluded from
+blocking default CI/full-suite:
+
+```bash
+python3 agents-plugin-tool/scripts/select-affected-tests.py --base main
+python3 agents-plugin-tool/scripts/select-affected-tests.py --range A..B --json
+python3 agents-plugin-tool/scripts/select-affected-tests.py --files internal/foo/foo.go
+python3 agents-plugin-tool/scripts/select-affected-tests.py --base main --run --test-args="-short -v"
+```
+
+- Flags: `--base`, `--range`, `--files`, `--files-from`, `--module-dir`,
+  `--repo`, `--json`, `--run`, `--dry-run`, and `--test-args` (or trailing
+  `-- <args>`).
+- In git mode (`--base`/`--range`), missing `.git` metadata logs `SKIP:` to
+  stderr and exits `0` cleanly (for partial remote syncs such as `wsl-build`);
+  file mode (`--files`/`--files-from`) works without `.git`.
+- Unit tests:
+
+  ```bash
+  python3 -m unittest discover -s agents-plugin-tool/scripts -p 'test_select_affected_tests.py'
+  ```
+
+### Compatibility diff guard (Guard 7)
+
+`agents-plugin-tool/scripts/check-release-compat-diff.py` is a companion
+standalone script (excluded from blocking default CI/full-suite) that inspects
+compatibility-surface diffs against the latest `v*` release tag on `main`; see
+`## Enforcement State` in [release-compatibility.md](release-compatibility.md).

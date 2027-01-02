@@ -182,7 +182,7 @@ func TestBoardDBDisplayColdBoundedAndWarmCached(t *testing.T) {
 }
 
 func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
-	for _, mode := range []string{"missing", "generation", "format", "format-10", "corrupt"} {
+	for _, mode := range []string{"missing", "generation", "format", "format-10", "format-11", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			s := displayDBFixture(false)
 			// Retain the broad projection fixture and add ordering boundaries far
@@ -244,6 +244,8 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 					}
 				}
 				_, err = raw.db.Exec("UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'", folderJSON(boardDisplayStamp{1, 10}))
+			case "format-11":
+				_, err = raw.db.Exec("UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'", folderJSON(boardDisplayStamp{1, 11}))
 			case "format":
 				_, err = raw.db.Exec(`UPDATE display_summary SET payload=? WHERE topic_dir='$stamp'`, folderJSON(boardDisplayStamp{1, summaryFormat + 1}))
 			case "corrupt":
@@ -301,8 +303,8 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stamp boardDisplayStamp
-			if err := json.Unmarshal(stampRaw, &stamp); err != nil || stamp.Format != 11 {
-				t.Fatalf("ordering summaries did not rebuild to format 11: %+v, %v", stamp, err)
+			if err := json.Unmarshal(stampRaw, &stamp); err != nil || stamp.Format != summaryFormat {
+				t.Fatalf("ordering summaries did not rebuild to format %d: %+v, %v", summaryFormat, stamp, err)
 			}
 			if err := b.Close(); err != nil {
 				t.Fatal(err)
@@ -324,7 +326,7 @@ func TestBoardDBDisplaySummaryRebuildCompatibility(t *testing.T) {
 				t.Fatalf("warm order projection reread/rebuilt: %v", err)
 			}
 			if reopened.full || next.count("entries-full-load") != 0 || next.count("display-summary-rebuild") != 0 {
-				t.Fatal("valid format-11 reopen loaded full history or rebuilt")
+				t.Fatalf("valid format-%d reopen loaded full history or rebuilt", summaryFormat)
 			}
 		})
 	}
@@ -1673,9 +1675,6 @@ func TestBoardDBDisplayTimelineCacheConcurrentRace(t *testing.T) {
 		assertDBProjectionAt(t, finalP, finalState, finalHeld, loc)
 	}
 	distinctLocs := map[*time.Location]bool{}
-	for k := range finalP.timelineCache {
-		distinctLocs[k.loc] = true
-	}
 	if warm := finalP.loadWarmSnapshot(); warm != nil {
 		for k := range warm.entries {
 			distinctLocs[k.loc] = true
@@ -2134,18 +2133,13 @@ func TestBoardDBProjectedViewMutationIsolatedFromTimelineCache(t *testing.T) {
 	assertDBProjection(t, p1, b.State(), held1)
 }
 
-// timelineCacheResidency is the combined inherited plus warm residency.
+// timelineCacheResidency returns a copy of the projection's resident timeline
+// cache snapshot (seeded base plus any warm admissions).
 func timelineCacheResidency(p *BoardDisplayProjection) map[timelineTopicLocKey]*cachedTimelineView {
-	out := maps.Clone(p.timelineCache)
-	if out == nil {
-		out = map[timelineTopicLocKey]*cachedTimelineView{}
+	if warm := p.loadWarmSnapshot(); warm != nil && warm.entries != nil {
+		return maps.Clone(warm.entries)
 	}
-	if warm := p.loadWarmSnapshot(); warm != nil {
-		for k, v := range warm.entries {
-			out[k] = v
-		}
-	}
-	return out
+	return map[timelineTopicLocKey]*cachedTimelineView{}
 }
 
 func assertTimelineCacheBudget(t *testing.T, p *BoardDisplayProjection) map[timelineTopicLocKey]*cachedTimelineView {
@@ -2239,16 +2233,30 @@ func TestTimelineCacheBudgetEvictionOrderAndClosedTransition(t *testing.T) {
 		t.Fatalf("byte eviction kept %v, want big3 and big4", slices.Sorted(maps.Keys(topicsOf(all))))
 	}
 
-	// A base already at the entry cap admits nothing new.
+	// A base already at the entry cap evicts its oldest entry in the replacement
+	// warm snapshot to admit a new active entry, without mutating the prior
+	// snapshot held by concurrent readers.
 	base := newTimelineCacheSet()
 	for i := 0; i < maxCachedTimelineEntries; i++ {
 		base.add(key(fmt.Sprintf("base%03d", i)), entry(uint64(10+i), false, 100))
 	}
 	full := &BoardDisplayProjection{warm: &timelineWarmCache{}}
 	full.setTimelineBase(base)
+	priorSnap := full.loadWarmSnapshot()
+	priorBefore := maps.Clone(priorSnap.entries)
 	full.storeWarmedTimeline(time.UTC, []timelineAdmission{{topic: "late", view: entry(1000, false, 100)}})
-	if got := len(timelineCacheResidency(full)); got != maxCachedTimelineEntries {
+	res := timelineCacheResidency(full)
+	if got := len(res); got != maxCachedTimelineEntries {
 		t.Fatalf("full base residency = %d, want %d", got, maxCachedTimelineEntries)
+	}
+	if res[key("late")] == nil {
+		t.Fatal("late entry was not admitted when base was full")
+	}
+	if res[key("base000")] != nil {
+		t.Fatal("oldest base entry base000 was not evicted when admitting late")
+	}
+	if !maps.Equal(priorSnap.entries, priorBefore) {
+		t.Fatal("storeWarmedTimeline mutated previously published warm snapshot")
 	}
 
 	// Harvest: closed idle entries retire first (oldest first), then active.

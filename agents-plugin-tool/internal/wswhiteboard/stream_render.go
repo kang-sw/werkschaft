@@ -1,11 +1,14 @@
 package wswhiteboard
 
 import (
+	"fmt"
 	"html"
 	"html/template"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
 // entryData pairs an entry with the rendering page without changing its model.
@@ -54,36 +57,76 @@ const (
 
 var markupTag = regexp.MustCompile(`<[^>]*>`)
 
-// Preview is the fold's second line: the plain text of its last folded log,
-// as that log row shows it, cut to foldPreviewRunes. Empty when the fold holds
-// no log; the template then shows the empty-log note. The bar reserves this
-// slot for a later summary. stream-range.js derives the same text from the
-// row's DOM when a history load cuts or merges the fold.
+// FoldPreview returns the bounded single-line inline summary for non-.entry-text
+// system rows (item history cards) so client rangeLabel matches server Preview().
+func (d entryData) FoldPreview() string { return d.Page.entryFoldPreview(d.Entry) }
+
+// clampFoldBytes caps source to foldPreviewSource bytes at a valid UTF-8 boundary.
+func clampFoldBytes(source string) string {
+	if len(source) <= foldPreviewSource {
+		return source
+	}
+	cut := foldPreviewSource
+	for cut > 0 && !utf8.RuneStart(source[cut]) {
+		cut--
+	}
+	return source[:cut]
+}
+
+// entryFoldPreview renders one entry's bounded plain-text inline preview using
+// EntryReferenceSource, capped to foldPreviewSource bytes and foldPreviewRunes.
+// Immutable comment events render with their localized label and owner quote so
+// the raw internal storage phrasing never leaks into fold chrome or attributes.
+func (p *pageData) entryFoldPreview(e Entry) string {
+	if quote := (EntryView{Entry: e}).CommentQuote(); quote != "" {
+		var parts []string
+		if ref := foldText(string(p.Inline(fmt.Sprintf(`<ws:wref q="%d"/>`, e.ItemID)))); ref != "" {
+			parts = append(parts, ref)
+		}
+		if label := strings.TrimSpace(wsi18n.T(p.Lang, "wb.commented")); label != "" {
+			parts = append(parts, label)
+		}
+		quote = clampFoldBytes(quote)
+		if head := strings.Join(parts, " · "); head != "" {
+			return clampFoldText(head + ": " + quote)
+		}
+		return clampFoldText(quote)
+	}
+	source := clampFoldBytes(EntryReferenceSource(e))
+	return foldText(string(p.Inline(source)))
+}
+
+// Preview is the fold's inline summary: the plain text of its last folded log,
+// or for a single-event system-only fold, that event's bounded 1-line summary.
+// Empty when a multi-event fold holds no log (or a single system event has no
+// text); the template then shows the empty-log note. stream-range-read.js
+// derives the same text from the row's DOM when a history load cuts or merges
+// the fold.
 func (r rowData) Preview() string {
 	for i := len(r.Systems) - 1; i >= 0; i-- {
 		if e := r.Systems[i]; e.IsLog() {
-			source := EntryReferenceSource(e.Entry)
-			if len(source) > foldPreviewSource {
-				cut := foldPreviewSource
-				for cut > 0 && !utf8.RuneStart(source[cut]) {
-					cut--
-				}
-				source = source[:cut]
-			}
-			return foldText(string(r.Page.Inline(source)))
+			return r.Page.entryFoldPreview(e.Entry)
 		}
 	}
+	if r.SingleSystem() {
+		return r.Page.entryFoldPreview(r.Systems[0].Entry)
+	}
 	return ""
+}
+
+// clampFoldText collapses whitespace and cuts plain text to foldPreviewRunes.
+func clampFoldText(raw string) string {
+	text := strings.Join(strings.Fields(raw), " ")
+	if utf8.RuneCountInString(text) <= foldPreviewRunes {
+		return text
+	}
+	return string([]rune(text)[:foldPreviewRunes]) + "…"
 }
 
 // foldText is rendered inline HTML's text content, whitespace collapsed and
 // cut to foldPreviewRunes. The template escapes the result again.
 func foldText(markup string) string {
-	text := strings.Join(strings.Fields(html.UnescapeString(markupTag.ReplaceAllString(markup, ""))), " ")
-	if utf8.RuneCountInString(text) <= foldPreviewRunes {
-		return text
-	}
-	return string([]rune(text)[:foldPreviewRunes]) + "…"
+	return clampFoldText(html.UnescapeString(markupTag.ReplaceAllString(markup, "")))
 }
 
 // ReplyHTML renders a reply body as the board's compact block Markdown:

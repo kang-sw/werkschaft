@@ -3,6 +3,7 @@ package mcp
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -33,11 +34,80 @@ func fsReadSamePath(a, b string) bool {
 	return filepath.IsAbs(a) && filepath.IsAbs(b) && fsReadWithin(a, b) && fsReadWithin(b, a)
 }
 
-// Internal metadata may not borrow authority through a symlink, even in warn
-// mode. In addition to this pre-open proof, its handle must name this exact path.
+func fsReadSamePathOrShort(a, b string) bool {
+	return fsReadSamePath(a, b) || (filepath.IsAbs(a) && filepath.IsAbs(b) && fsReadShortPathEqual(a, b))
+}
+
+func fsReadSamePathOrShortWith(a, b string, probe func(string) fsShortPathIdentity) bool {
+	if probe == nil {
+		return fsReadSamePathOrShort(a, b)
+	}
+	return fsReadSamePath(a, b) || (filepath.IsAbs(a) && filepath.IsAbs(b) && fsReadShortPathSame(a, b, probe))
+}
+
+// fsReadShortWorktreesParent verifies that parent (whose final segment is an
+// 8.3 short name) refers to the exact same no-reparse directory as <common>\worktrees.
+func fsReadShortWorktreesParent(parent, common string, probe func(string) fsShortPathIdentity) bool {
+	if probe == nil {
+		return false
+	}
+	vol, pSegs, ok := fsReadWindowsCleanSplit(parent)
+	if !ok || len(pSegs) == 0 || !fsReadIsShortSegment(pSegs[len(pSegs)-1]) {
+		return false
+	}
+	cVol, cSegs, cOK := fsReadWindowsCleanSplit(common)
+	if !cOK || !strings.EqualFold(vol, cVol) || len(cSegs)+1 != len(pSegs) {
+		return false
+	}
+	for i := range cSegs {
+		if !strings.EqualFold(cSegs[i], pSegs[i]) {
+			return false
+		}
+	}
+	want := fsReadWindowsJoin(cVol, append(append([]string(nil), cSegs...), "worktrees"))
+	dirProbe := func(path string) fsShortPathIdentity {
+		id := probe(path)
+		if !id.isDir {
+			return fsShortPathIdentity{}
+		}
+		return id
+	}
+	return fsReadShortPathSame(parent, want, dirProbe)
+}
+
+// Internal metadata may not borrow authority through a symlink or reparse
+// point, even in warn mode. In addition to this pre-open proof, its handle
+// must name this exact path (or a proven no-reparse 8.3 equivalent on Windows).
 func fsReadMetadataPath(path string) bool {
-	real, ok := fsReadPhysicalPath(path)
-	return ok && fsReadSamePath(path, real)
+	return fsReadMetadataPathPlatform(path)
+}
+
+// fsReadRawNoSymlink inspects every raw path component before collapsing ".."
+// on non-Windows hosts (matching Windows' fsReadWindowsNoReparsePath) so a
+// symlink preceding ".." fails closed even when it resolves to the same dir.
+func fsReadRawNoSymlink(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	vol := filepath.VolumeName(path)
+	cur := vol + string(filepath.Separator)
+	parts := strings.FieldsFunc(path[len(vol):], func(r rune) bool { return r == '/' || r == filepath.Separator })
+	for _, part := range parts {
+		switch part {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		info, err := os.Lstat(next)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		cur = next
+	}
+	return true
 }
 
 func (o *fsWalkOptions) readGitMetadata(path string) ([]byte, os.FileInfo, bool) {
@@ -55,25 +125,51 @@ func (o *fsWalkOptions) readGitMetadata(path string) ([]byte, os.FileInfo, bool)
 // prove the connection before commondir or info/exclude can supply ignore rules.
 // No authority is added to the caller's guard or the process-wide parse cache.
 func (o *fsWalkOptions) linkedIgnore(repo, gitPath, pointer, scope string) []fsIgnoreRule {
+	return o.linkedIgnoreWith(repo, gitPath, pointer, scope, fsReadShortWorktreesParent)
+}
+
+func (o *fsWalkOptions) linkedIgnoreWith(
+	repo, gitPath, pointer, scope string,
+	sameWorktreesParent func(parent, common string, probe func(string) fsShortPathIdentity) bool,
+) []fsIgnoreRule {
 	reach := fsWalkReach(o.protection)
-	if reach == nil || !fsReadSamePath(repo, reach.root) || !fsReadMetadataPath(gitPath) {
+	if reach == nil || !fsReadSamePathOrShortWith(repo, reach.root, reach.shortProbe) || !fsReadMetadataPath(gitPath) {
 		return nil
 	}
 	admin := fsReadMetadataResolve(repo, pointer)
-	if !filepath.IsAbs(admin) || filepath.Base(filepath.Dir(admin)) != "worktrees" {
+	if !filepath.IsAbs(admin) {
 		return nil
 	}
-	common := filepath.Dir(filepath.Dir(admin))
+	parent := filepath.Dir(admin)
+	// Reject trailing separator, ".", or ".." so raw admin's final segment
+	// names the worktree entry directly under parent.
+	if filepath.Dir(filepath.Clean(admin)) != parent {
+		return nil
+	}
+	common := filepath.Dir(parent)
+	if base := filepath.Base(parent); base != "worktrees" {
+		if !fsReadIsShortSegment(base) {
+			return nil
+		}
+		probe := reach.shortProbe
+		if probe == nil {
+			probe = fsReadShortPathDefaultProbe()
+		}
+		// Keep raw admin (not cleaned) below so reparse/junction defenses run unchanged.
+		if probe == nil || !fsReadMetadataPath(admin) || (runtime.GOOS != "windows" && !fsReadRawNoSymlink(admin)) || sameWorktreesParent == nil || !sameWorktreesParent(parent, common, probe) {
+			return nil
+		}
+	}
 	backlink, _, ok := o.readGitMetadata(fsReadMetadataResolve(admin, "gitdir"))
 	back := filepath.FromSlash(strings.TrimSpace(string(backlink)))
 	backPath := fsReadMetadataResolve(admin, back)
-	if !ok || filepath.Clean(back) != back || !fsReadSamePath(backPath, gitPath) || !fsReadMetadataPath(backPath) {
+	if !ok || filepath.Clean(back) != back || !fsReadMetadataPath(backPath) || !fsReadSamePathOrShortWith(backPath, gitPath, reach.shortProbe) {
 		return nil
 	}
 	data, _, ok := o.readGitMetadata(fsReadMetadataResolve(admin, "commondir"))
 	link := filepath.FromSlash(strings.TrimSpace(string(data)))
 	if !ok || link != filepath.Join("..", "..") &&
-		(filepath.Clean(link) != link || !fsReadSamePath(link, common)) {
+		(filepath.Clean(link) != link || !fsReadSamePathOrShortWith(link, common, reach.shortProbe)) {
 		return nil
 	}
 	path := filepath.Join(common, "info", "exclude")

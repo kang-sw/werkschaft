@@ -637,6 +637,13 @@ func (r ReferenceText) restoreHTMLWith(fragment string, init *inlineRestoreConte
 	if len(r.refs) == 0 {
 		return fragment
 	}
+	if (init == nil || init.blocked == 0) && canFastRestoreHTML(fragment, r.prefix) {
+		return r.replaceMarkers(fragment, func(ref Reference) string { return render(ref, false) })
+	}
+	return r.restoreHTMLTokenizer(fragment, init, render)
+}
+
+func (r ReferenceText) restoreHTMLTokenizer(fragment string, init *inlineRestoreContext, render func(Reference, bool) string) string {
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
 	var context inlineRestoreContext
@@ -663,6 +670,98 @@ func (r ReferenceText) restoreHTMLWith(fragment string, init *inlineRestoreConte
 		b.WriteString(raw)
 	}
 	return b.String()
+}
+
+// canFastRestoreHTML reports whether fragment contains only plain text and
+// simple attribute-free, non-blocking, non-rawtext HTML tags so restoreHTMLWith
+// can skip xhtml.NewTokenizer without changing a single output byte. It fails
+// closed on any comment, declaration, attribute, quote, unclosed '<', marker
+// inside a tag, blocking control, or rawtext/foreign element.
+func canFastRestoreHTML(fragment, prefix string) bool {
+	if !strings.ContainsRune(fragment, '<') {
+		return true
+	}
+	for i := 0; i < len(fragment); {
+		rel := strings.IndexByte(fragment[i:], '<')
+		if rel < 0 {
+			return true
+		}
+		lt := i + rel
+		gtRel := strings.IndexByte(fragment[lt+1:], '>')
+		if gtRel < 0 {
+			return false
+		}
+		gt := lt + 1 + gtRel
+		inner := fragment[lt+1 : gt]
+		if len(inner) == 0 || inner[0] == '!' || inner[0] == '?' {
+			return false
+		}
+		if prefix != "" && strings.Contains(inner, prefix) {
+			return false
+		}
+		pos := 0
+		closing := false
+		if inner[0] == '/' {
+			closing = true
+			pos = 1
+		}
+		if pos >= len(inner) || !isASCIIAlpha(inner[pos]) {
+			return false
+		}
+		nameStart := pos
+		pos++
+		for pos < len(inner) && (isASCIIAlpha(inner[pos]) || inner[pos] >= '0' && inner[pos] <= '9' || inner[pos] == '-') {
+			pos++
+		}
+		name := inner[nameStart:pos]
+		// Reject everything after the tag name except ASCII whitespace and,
+		// on non-end tags, at most one optional trailing '/'.
+		for pos < len(inner) && isHTMLSpace(inner[pos]) {
+			pos++
+		}
+		if pos < len(inner) && inner[pos] == '/' {
+			if closing {
+				return false
+			}
+			pos++
+			for pos < len(inner) && isHTMLSpace(inner[pos]) {
+				pos++
+			}
+		}
+		if pos != len(inner) || isFastRestoreRejectedTag(name) {
+			return false
+		}
+		i = gt + 1
+	}
+	return true
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isHTMLSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}
+
+func isFastRestoreRejectedTag(name string) bool {
+	if len(name) > len("plaintext") {
+		return false
+	}
+	var buf [len("plaintext")]byte
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	switch string(buf[:len(name)]) {
+	case "a", "button",
+		"script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "plaintext", "noscript", "svg", "math":
+		return true
+	}
+	return false
 }
 
 // inlineRestoreContext tracks enclosing controls and math without confusing a

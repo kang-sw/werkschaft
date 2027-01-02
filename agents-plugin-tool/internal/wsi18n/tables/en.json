@@ -9872,5 +9872,9 @@
   "js.settings.review_rules.preview": "ReviewRules preview",
   "js.settings.review_rules.preview_empty": "(no active review.rules.* slots; all slots hidden)",
   "js.settings.review_rules.reset_help": "Remove this layer’s value to reveal the fallback. Built-in slots return to their default text.",
-  "js.settings.review_rules.title": "Review routing rules"
+  "js.settings.review_rules.title": "Review routing rules",
+  "js.tab.board": "Board",
+  "js.wb.closed.showmore": "show more closed topics ({0})",
+  "js.imgtag.title": "attached image #{0}",
+  "js.wb.stream.older": "Load older"
 }

@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/regexcache"
 )
 
 type curlPayload struct {
@@ -501,7 +503,7 @@ func curlReplaceTokens(out io.Writer, body []byte, replacements []string) error 
 		patterns = append(patterns, regexp.QuoteMeta(token))
 		values[token] = replacements[i+1]
 	}
-	matcher, err := regexp.Compile(strings.Join(patterns, "|"))
+	matcher, err := regexcache.Compile(strings.Join(patterns, "|"))
 	if err != nil {
 		return errors.New("file placeholder pattern is too complex")
 	}

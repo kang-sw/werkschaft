@@ -23,7 +23,9 @@ const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir T
 // Format 9 adds each topic's entry-derived last activity time (ActivityAt).
 // Format 10 adds the canonical whole-history latest-message entry target.
 // Format 11 adds immutable whole-history creation/reopen order coordinates.
-const summaryFormat = 11
+// Format 12 widens live tail anchors to the contiguous foldable tail after
+// the newest non-foldable entry (stopping at owner-input headers / DisplayTail).
+const summaryFormat = 12
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection
@@ -153,7 +155,11 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 	}
 	rangeFacts := supplied
 	if rangeFacts == nil {
-		rangeFacts = collectTopicFacts(&subset)
+		if len(inputs) > 0 {
+			rangeFacts = collectTopicFactsWithInputs(&subset, inputs[0])
+		} else {
+			rangeFacts = collectTopicFacts(&subset)
+		}
 	}
 	topics, _ := selectDisplayTopics(subset, DisplayTail, rangeFacts, nil)
 	out := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}, References: NewReferenceLookup(&meta)}
@@ -388,6 +394,7 @@ func (b *BoardDB) ensureFullLocked() error {
 		}
 	}
 	b.state.Topics = topics
+	b.panelOwners = nil
 	b.full = true
 	b.stateEventsCache = nil
 	b.noticePlans = nil
@@ -641,10 +648,13 @@ func summaryRebuilt(prior *boardDisplayCache, changed map[string]bool, name stri
 	return changed[name] || prior.Topics[name] == nil || prior.Topics[name].Range == nil
 }
 
-// refreshCrossDirty propagates selected input headers ONLY to untouched
-// topics sharing an affected batch Seq, copying each summary it changes.
-func refreshCrossDirty(next *boardDisplayCache, candidates map[string]bool, lookupInput func(int) ([]inputHeader, bool)) map[string]bool {
+// refreshCrossDirtyLocked propagates selected input headers ONLY to untouched
+// topics sharing an affected batch Seq, copying each summary it changes and
+// retargeting its live tail anchors/spans when owner-input boundaries change.
+func (b *BoardDB) refreshCrossDirtyLocked(next *boardDisplayCache, work *State, candidates map[string]bool, lookupInput func(int) ([]inputHeader, bool)) map[string]bool {
 	var actual map[string]bool
+	var docsByName map[string]*TopicDoc
+	var itemsByTopic map[string]map[int]Item
 	for name := range candidates {
 		summary := next.Topics[name]
 		if summary == nil {
@@ -653,7 +663,7 @@ func refreshCrossDirty(next *boardDisplayCache, candidates map[string]bool, look
 		h := map[int][]inputHeader{}
 		for seq := range summary.Facts.Timeline.FirstBatch {
 			if v, ok := lookupInput(seq); ok {
-				h[seq] = v
+				h[seq] = cloneInputHeaders(v)
 			}
 		}
 		rangeFacts := refreshRangeInputsLookup(summary.Range, lookupInput)
@@ -661,6 +671,33 @@ func refreshCrossDirty(next *boardDisplayCache, candidates map[string]bool, look
 			cp := *summary
 			cp.Facts.Inputs = h
 			cp.Range = rangeFacts
+			if work != nil {
+				if docsByName == nil {
+					docsByName = make(map[string]*TopicDoc, len(work.Topics))
+					for i := range work.Topics {
+						docsByName[work.Topics[i].Name] = &work.Topics[i]
+					}
+					itemsByTopic = topicItemsByName(work.Items)
+				}
+				if doc := docsByName[name]; doc != nil {
+					shells := summary.TailRows
+					if shells == nil {
+						if b != nil && b.db != nil {
+							if loaded, err := b.tailShellsLocked(name, summary); err == nil {
+								shells = loaded
+							}
+						}
+						if shells == nil {
+							shells = timelineShells(doc.Entries)
+							if shells == nil {
+								shells = []timelineShell{}
+							}
+						}
+					}
+					cp.TailRows = shells
+					cp.Facts.Timeline = retargetTimeline(cp.Facts.Timeline, shells, doc.Entries, DisplayTail, cp.Facts.Stream, h, itemsByTopic[name])
+				}
+			}
 			next.Topics[name] = &cp
 			if actual == nil {
 				actual = map[string]bool{}
@@ -864,7 +901,7 @@ func (b *BoardDB) prepareDisplayLocked(work *State, delta boardDeltaChanges) pre
 	next := buildBoardDisplay(work, b.display, changed, inputsForChanged)
 	return preparedDisplay{
 		display:       next,
-		crossDirty:    refreshCrossDirty(next, candidateCrossDirty, lookupInput),
+		crossDirty:    b.refreshCrossDirtyLocked(next, work, candidateCrossDirty, lookupInput),
 		inputDeltas:   inputDeltas,
 		seqOverrides:  seqOverrides,
 		addedSeqs:     addedSeqs,
@@ -927,7 +964,7 @@ func (b *BoardDB) prepareRestructuredDisplayLocked(work *State, changed map[stri
 	next := buildBoardDisplay(work, b.display, changed, merged)
 	return preparedDisplay{
 		display:      next,
-		crossDirty:   refreshCrossDirty(next, candidates, lookupInput),
+		crossDirty:   b.refreshCrossDirtyLocked(next, work, candidates, lookupInput),
 		resetIndexes: true,
 	}
 }
@@ -1092,9 +1129,8 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)
-	p.setTimelineBase(nextTimelineCache)
-	p.timelineLocs = nextTimelineLocs
 	p.warm = &timelineWarmCache{}
+	p.setTimelineBase(nextTimelineCache, nextTimelineLocs...)
 	p.onTimelineCompute = func() { b.timelineViewComputes.Add(1) }
 
 	b.displayProjection = p

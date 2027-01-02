@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c594fe2a87d75850
 sage-review-completeness-reviewed: c594fe2a87d75850
 promoted: 2027-01-02
+completed: 2027-01-02
 ---
 
 # Fix v0.57.3 Windows Runtime Defects (card_open Relative Path, Nested Prepare Spill Read, and 8.3 Short-Name Worktree Confinement)
@@ -160,3 +161,28 @@ Native Windows verification (completed by the lead / release pipeline on Office 
 - Per-path/transport `TestPrepareSpillReadAdmission`
 - `TestFSReadGit*` and the dedicated Windows 8.3 short-name confinement/linked-Git/pipe regression (verifying `info/exclude`, `ws/fs.pipe`, external-read denial, and reparse-point fail-closed denial)
 - `TestFSPipeSurfacePrepareBaselineAndLatch`
+
+### Result (321776cd35) - 2027-01-02
+
+Implemented all Phase 1 fixes on `impl/develop/curry-pecan-zesty` across 6 self-contained, T0-transparent, C1/C2-disjoint code/test commits (`40ae7a6a3376a92f6e08b2d2cd1f63063a36b58b..321776cd35e5a9210198ed4a0b8b80d5713ed1f4`), strictly separated from this ticket closure commit for clean cherry-picking onto `release/0.57.3`:
+
+- **`7b` (`card_open` relative parent confirmation — `b8d6bb1699`, `47d9fd9412`):** Updated `cardOpenOutsideTarget` in `agents-plugin-tool/internal/wsdashboard/card_open_confirm_path.go` to keep raw checks (UTF-8, max length, NUL, `!networkPath`, `!deviceElementBeforeClean`) on the relative input while running full `validEntrySyntax` / `driveOrRootPath` validation on the resolved absolute path, with regressions in `card_open_confirm_path_test.go`.
+- **`5h` (nested Windows prepare spill read — `ee8763d6f4`):** Updated `prepareSpillReadPath` in `agents-plugin-tool/internal/mcp/prepare_spill_read.go` to check `strings.ContainsAny(filepath.ToSlash(rel), "\\:")` so nested Windows spill paths pass while Unix literal backslash, colon/ADS, `IsLocal`, canonical equality, and reparse/symlink denials remain enforced; split `TestPrepareSpillReadAdmission` subtests by path/transport and added boundary denial cases in `prepare_spill_read_test.go`.
+- **`5e`+`5f` (Windows 8.3 confinement, linked Git metadata, and `ws/fs.pipe` — `79a1c8f225`, `321776cd35`):** Added bounded Windows-only no-reparse 8.3-to-long prefix/path identity proof inside `internal/mcp` (`fs_read_shortpath.go`, `fs_read_shortpath_windows.go`, `fs_read_shortpath_other.go`, `fs_read_confinement.go`, `fs_cache_guard.go`, `fs_read_git_metadata.go`, `fs_gitignore.go`), walking from drive root with `OBJ_DONT_REPARSE`/`FILE_OPEN_REPARSE_POINT` and rejecting reparse points/devices/non-disk handles, with per-root positive/negative `shortRoots` memoization, `containsFast` in-memory short-circuit, bounded `verifiedDirs` (`fsVerifiedDirCap = 256`) eliminating per-entry `DeniesEntry` short-path probes, single-walk Windows `fsReadMetadataPathPlatform`, `fsReadSamePath` case-insensitive boundary stops in `initialIgnore`, and both cross-platform (`fs_read_shortpath_test.go`) and native Windows (`fs_read_shortpath_windows_test.go`) regressions. Left `wsagent` production code untouched (`(11099)` Option A).
+- **`5c`+`5d` & shared fixtures (`57830a2771`):** Updated `TestFSReadGitRawWalkSpelling` and `TestFSReadGitRelativeLinkedWorktree` (`rewriteExistingFile` with `O_WRONLY|O_TRUNC`) in `fs_read_git_metadata_test.go`, and canonicalized shared temp roots via `wstestutil.CanonicalTempDir` in `note_tools_test.go` (`twoWorktreesOfOneRepo`) and `hosted_key_test.go` (`newHostedKeyFixture`, which also covers `hostedBackendConnection` / `prepare_surface_matrix_test.go` `matrixRole`).
+
+#### Verification Evidence (`321776cd35e5a9210198ed4a0b8b80d5713ed1f4`)
+
+- `go test -v -count=1 ./internal/wsdashboard -run '^TestCardOpen.*$'` -> PASS (0 fail, 0 skip, 0 warnings)
+- `go test -v -count=1 ./internal/mcp -run '^Test(FSReadGit.*|FSReadShortPath.*|FSReadIsShortSegment|FSReadConfinementCase.*|FSPipeSurfacePrepareBaselineAndLatch|PrepareSpillRead.*|PrepareToggleSurfaceMatrix|HostedSessionKey.*|NoteWorktreeLayerIsolatedAcrossWorktrees|NoteCloneLayerIsProjectScopedAndWorktreeAgnostic)$'` -> PASS (0 fail, 0 skip, 0 warnings)
+- `go test -v -count=1 ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'` -> PASS
+- `go test -v -count=1 ./internal/wstestutil -run '^Test(WindowsTestStaticGuards|TestwaitRatchet)$'` -> PASS (0 new ratchet rows)
+- `GOOS=windows GOARCH=amd64 go vet ./...` -> PASS (0 issues)
+- `GOOS=windows GOARCH=amd64 go test -c ./internal/wsdashboard` and `./internal/mcp` (into isolated temp dir, cleaned) -> PASS
+- Full 4-lens `:large` independent review over `40ae7a6a3376a92f6e08b2d2cd1f63063a36b58b..321776cd35e5a9210198ed4a0b8b80d5713ed1f4` (Round 1 resolved in `321776cd35`; Round 2 all 4 lenses CLEAN: correctness, fit, performance, test; zero escalation signals).
+- Native Windows runtime confirmation (`TestCardOpenPathRefusedAtPublish/dotdot_dir`, `TestPrepareSpillReadAdmission`, `TestFSReadGit*`, `TestFSReadShortPathWindows*`, `TestFSPipeSurfacePrepareBaselineAndLatch`) deferred to post-cherry-pick Office PC `C0000146` / Windows GHA CI Run 2 per Decision `(11101)`.
+
+#### Decisions
+
+- Kept `fsShortPathFinalName` local in `fs_read_shortpath_windows.go` instead of refactoring `fs_handle_path_windows.go` (optional `r1-fit` minor) to keep the `release/0.57.3` cherry-pick footprint minimal.
+- Confirmed `prepare_surface_matrix_test.go` (`matrixRole`) inherits `s.root` from `hostedBackendConnection` -> `newHostedKeyFixture` (`hosted_key_test.go:82`), so canonicalizing `newHostedKeyFixture` covers both without modifying `prepare_surface_matrix_test.go`.

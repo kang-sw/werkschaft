@@ -82,7 +82,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 	delta2 := query.Get("rowdelta") == "2"
 	var boardJSON *boardJSONState
 	if src.key.boardJSON {
-		boardJSON = &boardJSONState{initial: true, resumeRev: query.Get(wswhiteboard.BoardJSONRevQuery)}
+		boardJSON = &boardJSONState{initial: true, resumeRev: query.Get(wswhiteboard.BoardJSONRevQuery), cache: &d.boardJSONPayloads}
 		delete(held, regionBoard)
 	}
 	var topics *boardTopicState

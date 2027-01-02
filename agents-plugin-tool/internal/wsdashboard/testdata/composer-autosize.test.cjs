@@ -83,9 +83,9 @@ assert.equal(h.writes.at(-1), '94px');
 assert.equal(h.field.measure.textContent, 'a\n\u200b', 'trailing newline retains its final line');
 h.field.value = ''; h.field.ph = ''; h.input(); h.frame();
 assert.equal(h.field.measure.textContent, '\u200b', 'empty field measures a line');
-h.observers[0](); h.frame();
-h.observers[0](); assert.equal(h.pending, 0, 'height-only resize cannot loop');
-h.field.offsetWidth = 200; h.observers[0](); h.frame();
+h.observers[0]([{ target: h.field, borderBoxSize: [{ inlineSize: 100 }] }]); h.frame();
+h.observers[0]([{ target: h.field, borderBoxSize: [{ inlineSize: 100 }] }]); assert.equal(h.pending, 0, 'height-only resize cannot loop');
+h.field.offsetWidth = 200; h.observers[0]([{ target: h.field, borderBoxSize: [{ inlineSize: 200 }] }]); h.frame();
 h.fontReady[0](); h.frame();
 
 const css = readAssetSource('wsdashboard', 'dashboard.css');

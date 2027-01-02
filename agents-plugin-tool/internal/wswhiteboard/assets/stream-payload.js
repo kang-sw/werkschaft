@@ -203,19 +203,19 @@
       runnable.push(item);
     });
     if (!runnable.length) return;
-    // Own scrollers together before any keep() reads so overflow-anchor writes
-    // never interleave with reading-line measurements.
+    // Capture reading-line geometry before kit.own() writes overflow-anchor
+    // styles so ownership writes never force a synchronous layout for keep().
     var scrollers = new Set();
     runnable.forEach(function (item) {
       item.scroller = snap && snap.scroller ? snap.scroller(item.h) : kit.keep(item.h, { capture: false }).scroller;
       if (item.scroller) scrollers.add(item.scroller);
     });
-    if (kit.own && scrollers.size) kit.own(Array.from(scrollers));
     runnable.forEach(function (item) {
       item.op.busy = true;
       item.kept = kit.keep(item.h, item.scroller ? { scroller: item.scroller } : undefined);
       item.touched = new Set(); item.changed = false; item.addedHeight = 0;
     });
+    if (kit.own && scrollers.size) kit.own(Array.from(scrollers));
     var nextSlice = [];
     try {
       var active = runnable.slice(), rounds = 0;

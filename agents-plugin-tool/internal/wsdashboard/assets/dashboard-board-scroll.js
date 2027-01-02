@@ -121,8 +121,9 @@ function vpComputeFrame(m, input) {
 
 // Thin ResizeObserver adapter: inner cards only. A delivery runs the frame's
 // anchor hold before paint; mount changes wait for the next animation frame.
-var vpCardRO = null, vpCardROGen = 0, vpObserved = new Set(), vpColRO = null, vpFaceEl = null, vpReplyEl = null;
+var vpCardRO = null, vpCardROGen = 0, vpObserved = new Set(), vpColRO = null, vpColROGen = 0, vpColSeen = new WeakMap(), vpFaceEl = null, vpReplyEl = null;
 const vpBox = e => e.borderBoxSize?.[0]?.blockSize ?? e.contentRect?.height ?? 0;
+const vpBoxW = e => e.borderBoxSize?.[0]?.inlineSize ?? e.contentRect?.width ?? 0;
 const vpRO = (m, n) => { if (vpCardRO) try { vpCardRO[m](n); } catch {} };
 function vpSyncObserved(set, gen) {
   if (!set?.size) { vpCardRO?.disconnect(); vpObserved.clear(); return; }
@@ -132,14 +133,28 @@ function vpSyncObserved(set, gen) {
   set.forEach(n => { if (n?.isConnected && !vpObserved.has(n) && !vpHas(n, "data-max") && !vpHas(n, "data-overview-placeholder") && !vpHas(n, "data-overview-live")) { vpRO("observe", n); vpObserved.add(n); } });
 }
 function vpUnobserveNode(n) { if (n && vpObserved.has(n)) { vpRO("unobserve", n); vpObserved.delete(n); } }
+function vpColTargetChanged(target, w, h) {
+  var prev = vpColSeen.get(target);
+  if (prev && Math.abs(w - prev.w) < 1 && Math.abs(h - prev.h) < 1) return false;
+  vpColSeen.set(target, { w, h });
+  return true;
+}
+function vpSyncReplyObserver(reply) {
+  if (reply === vpReplyEl || !vpColRO) return;
+  if (vpReplyEl) { vpColRO.unobserve(vpReplyEl); vpColSeen.delete(vpReplyEl); }
+  vpReplyEl = reply;
+  if (reply) vpColRO.observe(reply);
+}
 function vpAttachColObserver(col) {
   if (typeof ResizeObserver !== "function" || !col) return;
-  vpColRO?.disconnect(); vpFaceEl = anchorToolbarFace(); vpReplyEl = col.querySelector?.(".reply") || null;
-  var g = BoardViewport.generation();
+  vpColRO?.disconnect(); vpColSeen = new WeakMap(); vpFaceEl = anchorToolbarFace(); vpReplyEl = col.querySelector?.(".reply") || null;
+  var g = vpColROGen = BoardViewport.generation();
   var observer = vpColRO = new ResizeObserver(es => {
-    if (observer !== vpColRO || g !== BoardViewport.generation()) return;
+    if (observer !== vpColRO || g !== vpColROGen || g !== BoardViewport.generation()) return;
     var p = {}, any = false;
     for (var e of es) {
+      var w = Math.round(vpBoxW(e)), h = Math.round(vpBox(e));
+      if (!vpColTargetChanged(e.target, w, h)) continue;
       // Invalidate only. A client box includes rounded padding even for
       // zero content, but a hidden column has no client box at all.
       if (e.target === col) any = true;
@@ -150,4 +165,4 @@ function vpAttachColObserver(col) {
   });
   for (var t of [col, vpFaceEl, vpReplyEl]) if (t) vpColRO.observe(t);
 }
-function vpDisconnectObservers() { vpCardRO?.disconnect(); vpColRO?.disconnect(); vpCardRO = vpColRO = vpFaceEl = vpReplyEl = null; vpObserved.clear(); }
+function vpDisconnectObservers() { vpCardRO?.disconnect(); vpColRO?.disconnect(); vpCardRO = vpColRO = vpFaceEl = vpReplyEl = null; vpColROGen = 0; vpColSeen = new WeakMap(); vpObserved.clear(); }

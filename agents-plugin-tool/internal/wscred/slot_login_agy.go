@@ -2,6 +2,8 @@ package wscred
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,14 +107,15 @@ func agySlotAuthReady(slotHome string) bool {
 }
 
 // RestrictAgySlotToken tightens the AgY OAuth token file under slotHome to
-// owner-only (0600) after a login; a missing file is not an error.
+// owner-only permissions (0600 on POSIX, protected owner-only DACL on Windows)
+// after a login; a missing file is not an error.
 func RestrictAgySlotToken(slotHome string) error {
 	dir := AgyCLIDir(slotHome)
 	if dir == "" {
 		return nil
 	}
-	err := os.Chmod(filepath.Join(dir, "antigravity-oauth-token"), 0o600)
-	if os.IsNotExist(err) {
+	err := RestrictPrivateFile(filepath.Join(dir, "antigravity-oauth-token"))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err

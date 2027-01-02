@@ -55,11 +55,11 @@
       const registry = window.WsCompanionScenes;
       if (canWrite() && registry && getConfig && setConfig) {
         const cfg = getConfig() || {}, scene = cfg.stageScene || "off";
-        function selector(key, choices, selected) {
+        function selector(key, labelKey, choices, selected) {
           const label = doc.createElement("label"), select = doc.createElement("select");
           select.dataset.configKey = key;
           selects[key] = select;
-          label.textContent = wsT("js.settings.key." + key + ".label");
+          label.textContent = wsT(labelKey);
           for (const view of choices) {
             const option = doc.createElement("option");
             option.value = view.id;
@@ -90,11 +90,15 @@
           label.append(select);
           menu.append(label);
         }
-        selector("dashboard.companion_stage_scene", registry.SCENES.map(id => ({ id, labelKey: registry.SCENE_LABELS[id] })), scene);
+        selector("dashboard.companion_stage_scene", "js.settings.key.dashboard.companion_stage_scene.label", registry.SCENES.map(id => ({ id, labelKey: registry.SCENE_LABELS[id] })), scene);
         const views = registry.viewsFor(scene);
-        if (views.length > 1) selector("dashboard.companion_stage_scene_view", views, registry.resolveView(scene, cfg.stageSceneView).id);
-        if (scene !== "off") selector("dashboard.companion_window_mode",
-          ["bottom", "scene-front", "menu-slot", "menu-full"].map(id => ({ id, labelKey: "js.settings.key.dashboard.companion_window_mode." + id })), cfg.windowMode || "bottom");
+        if (views.length > 1) selector("dashboard.companion_stage_scene_view", "js.settings.key.dashboard.companion_stage_scene_view.label", views, registry.resolveView(scene, cfg.stageSceneView).id);
+        if (scene !== "off") selector("dashboard.companion_window_mode", "js.settings.key.dashboard.companion_window_mode.label", [
+          { id: "bottom", labelKey: "js.settings.key.dashboard.companion_window_mode.bottom" },
+          { id: "scene-front", labelKey: "js.settings.key.dashboard.companion_window_mode.scene-front" },
+          { id: "menu-slot", labelKey: "js.settings.key.dashboard.companion_window_mode.menu-slot" },
+          { id: "menu-full", labelKey: "js.settings.key.dashboard.companion_window_mode.menu-full" }
+        ], cfg.windowMode || "bottom");
       }
       action("js.companion.return_home", returnHome);
       action("js.companion.reset_size", resetSize);

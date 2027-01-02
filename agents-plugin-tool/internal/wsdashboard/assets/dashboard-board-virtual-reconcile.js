@@ -59,9 +59,16 @@
   });
   function virtualHydratePost(secs, o) {
     var list = Array.isArray(secs) ? secs : (secs ? [secs] : []);
-    if (!list.length) return;
+    if (!list.length) return 0;
     var immAll = !!(o && o.immediate), immSet = o && o.immediateSet;
     var deferred = !!(o && o.deferred);
+    var hasBudget = !!(o && typeof o.budgetEnd === "number");
+    var overflow = o && Array.isArray(o.overflow) ? o.overflow : null;
+    var forceFirst = !!(o && o.forceFirst);
+    var nowFn = typeof stubNow === "function" ? stubNow : function () {
+      return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+    };
+    var processed = 0;
     var queueRich = function (s, k) {
       var run = function () {
         if (s && s.isConnected === false) return;
@@ -72,9 +79,13 @@
       else run();
     };
     for (var i = 0; i < list.length; i++) {
+      if (hasBudget && (processed > 0 || !forceFirst) && nowFn() >= o.budgetEnd) {
+        if (overflow) for (var j = i; j < list.length; j++) overflow.push(list[j]);
+        break;
+      }
       var s = list[i];
       virtualPostPending.delete(s);
-      if (!s || (deferred && s.isConnected === false)) continue;
+      if (!s || (deferred && (s.isConnected === false || (s.hasAttribute && s.hasAttribute("data-wb-virtual"))))) continue;
       var imm = immAll || !!(immSet && immSet.has(s)), k = topicKey(s);
       if (typeof bandBoard === "function") bandBoard(s);
       if (imm && typeof mountFrames === "function") mountFrames(s);
@@ -83,8 +94,10 @@
       if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(s);
       virtualRefreshTopic(s);
       queueRich(s, k);
+      processed++;
     }
-    if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+    if (processed && window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+    return processed;
   }
   function virtualHydrate(s, o) {
     if (typeof s === "string") s = virtualFindTopic(s);
@@ -275,7 +288,7 @@
   function* virtualAdmitExcluded() {
     if (!boardLedger || !anchorCache) return;
     var pending = typeof stubState !== "undefined" && stubState, mounts = pending && new Set(pending.mount);
-    var batch = { sweep: false };
+    var batch = { sweep: false }, collapsed = false;
     for (var n of anchorCache.excluded) {
       yield;
       if (n.isConnected === false || virtualPostPending.has(n) || !virtualExcluded(n)) continue;
@@ -286,12 +299,13 @@
       // publication. Only collapse a new, unprotected section on admission.
       if ((!st || st.ref.deref() !== n) && !d.collapsed && !virtualLanding(d.key) && !virtualHasAskItem(n) &&
           !(pending && (pending.want.has(k) || mounts.has(n))) &&
-          virtualCollapse(n, d, { cold: true, excluded: batch })) continue;
+          virtualCollapse(n, d, { cold: true, excluded: batch, batch: true })) { collapsed = true; continue; }
       virtualSyncLeases(n, d);
     }
     // Cancel detached hosts' pending rolling reads together. Otherwise
     // each disconnected read independently schedules a document sweep.
     if (batch.sweep && window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
+    if (collapsed && window.wbRail && typeof window.wbRail.prune === "function") window.wbRail.prune();
   }
   function virtualPrune(pKeys) { return virtualDrainSteps(virtualPruneSteps(pKeys)); }
   function* virtualPruneSteps(pKeys) {
@@ -327,7 +341,7 @@
   }
   function virtualBatchCollapse(nodes, cold) { return virtualDrainSteps(virtualBatchCollapseSteps(nodes, cold)); }
   function* virtualBatchCollapseSteps(nodes, cold) {
-    var plan = [], i, chg = false;
+    var plan = [], i, chg = false, collapsed = false;
     for (i = 0; i < nodes.length; i++) {
       yield;
       var n = nodes[i];
@@ -355,9 +369,10 @@
       var p = plan[i];
       if (p.n.isConnected === false) continue;
       if (p.hyd) { if (virtualHydrate(p.n, { immediate: false, fromReconcile: true })) chg = true; }
-      else if (virtualCollapse(p.n, p.d, { snapshot: p.snap })) chg = true;
+      else if (virtualCollapse(p.n, p.d, { snapshot: p.snap, batch: true })) chg = collapsed = true;
       else if (boardLedger) virtualDescribeNode(p.n);
     }
+    if (collapsed && window.wbRail && typeof window.wbRail.prune === "function") window.wbRail.prune();
     return chg;
   }
   function virtualReconcileNear(n, cur, delta) {

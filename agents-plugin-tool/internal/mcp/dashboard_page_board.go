@@ -58,6 +58,7 @@ func (src *DashboardSessionSource) ReadClosedTopics(reg wsdashboard.Registration
 		return "", false
 	}
 	in := servedViewInput(record, reg.ReplyID)
+	in.SkipDeferredContent = true
 	in.Observe = src.observeTopicHistory
 	in.Agents = src.boardAgents(reg.ReplyID)
 	in.Closed = &wswhiteboard.ClosedWindow{From: from, N: n}

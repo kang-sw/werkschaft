@@ -1,8 +1,13 @@
 package wsdashboard
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestSplitBoardTopics(t *testing.T) {
@@ -30,4 +35,76 @@ func TestSplitBoardTopics(t *testing.T) {
 	if empty := splitBoardTopics(`<div class="reply"></div>`); empty == nil || len(empty.order) != 0 {
 		t.Fatalf("empty board = %+v", empty)
 	}
+}
+
+func TestBoardTopicsPreCanceledReturns503AndDoesNotPoison(t *testing.T) {
+	f, _, _, _, _ := boardTopicsDemandFixture(t)
+	boardTopicsDemandSet(f, "canceled-topic")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/s/boardsession/board/topics?name=A", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	f.d.handleBoardTopics(w, req, "boardsession")
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("pre-canceled status = %d, want %d (body=%q)", w.Code, http.StatusServiceUnavailable, w.Body.String())
+	}
+
+	boardTopicsDemandAnswer(t, boardTopicsDemandRequest(f.d), "canceled-topic")
+}
+
+func TestBoardTopicsCanceledDuringCacheWaitReturns503AndDoesNotPoison(t *testing.T) {
+	f, _, _, _, _ := boardTopicsDemandFixture(t)
+	boardTopicsDemandSet(f, "wait-topic")
+	probeReq := httptest.NewRequest(http.MethodGet, "/s/boardsession/board/topics?name=A", nil)
+	lang, _ := requestLang(probeReq)
+	theme := requestTheme(probeReq)
+	src := f.d.sessionPageSourceWith("boardsession", lang, theme, false, nil)
+	src.onDemand = true
+	page := f.d.cache.acquire(src.key, nil)
+	pr, _ := f.d.cache.get(page, src, false)
+	f.d.cache.release(src.key, page)
+	status, etag := boardTopicsETag(pr, []string{"A"})
+	if status != http.StatusOK || etag == "" {
+		t.Fatalf("etag lookup = (%d, %q)", status, etag)
+	}
+
+	flight := &boardTopicsFlight{done: make(chan struct{})}
+	boardTopicResponses.mu.Lock()
+	if boardTopicResponses.flights == nil {
+		boardTopicResponses.flights = make(map[string]*boardTopicsFlight)
+	}
+	boardTopicResponses.flights[etag] = flight
+	boardTopicResponses.mu.Unlock()
+	released := false
+	releaseFlight := func() {
+		if released {
+			return
+		}
+		released = true
+		boardTopicResponses.mu.Lock()
+		delete(boardTopicResponses.flights, etag)
+		delete(boardTopicResponses.entries, etag)
+		close(flight.done)
+		boardTopicResponses.mu.Unlock()
+	}
+	defer releaseFlight()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	entered, done := make(chan struct{}), make(chan struct{})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/s/boardsession/board/topics?name=A", nil).WithContext(boardTopicsWaitContext{Context: ctx, entered: entered})
+	go func() {
+		defer close(done)
+		f.d.handleBoardTopics(w, req, "boardsession")
+	}()
+	wstestutil.WaitSignal(t, "board topics cache waiter entered", entered)
+	cancel()
+	wstestutil.WaitSignal(t, "board topics canceled waiter returned", done)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("cache-wait canceled status = %d, want %d (body=%q)", w.Code, http.StatusServiceUnavailable, w.Body.String())
+	}
+
+	releaseFlight()
+	boardTopicsDemandAnswer(t, boardTopicsDemandRequest(f.d), "wait-topic")
 }

@@ -295,16 +295,16 @@ func TestStreamHistoryWindowsAreFiftyChronologicalEntries(t *testing.T) {
 	}
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
 	live := regexp.MustCompile(`(?s)<template data-history-gap>.*?</template>`).ReplaceAllString(out, "")
-	if strings.Count(live, `class="wb-entry agent`) != 1 || !strings.Contains(live, `id="e123"`) || strings.Contains(live, `id="e122"`) {
-		t.Fatal("initial live DOM must hold the current line and legacy latest entry, not a fifty-entry tail")
+	if strings.Count(live, `class="wb-entry agent`) != DisplayTail || !strings.Contains(live, `id="e123"`) || !strings.Contains(live, `id="e74"`) || strings.Contains(live, `id="e73"`) {
+		t.Fatalf("initial live DOM must hold the %d-entry contiguous foldable tail (e74..e123), not older entries", DisplayTail)
 	}
-	// All log entries are visible (no run-fold disclosure); only e123 is current.
+	// The 50-entry contiguous tail collapses into one live fold; only e123 is current.
 	wantAll(t, live, `class="wb-entry agent current" id="e123"`)
 	wantNone(t, live, `class="run-fold"`)
 	if strings.Count(live, ` current"`) != 1 {
 		t.Fatal("more than one line is current")
 	}
-	wantAll(t, out, `<div class="history-gap" data-count="122"`, `<template data-history-gap>`, `data-load="up"`, `data-load="down" hidden`)
+	wantAll(t, out, `<div class="history-gap" data-count="73"`, `<template data-history-gap>`, `data-load="up"`, `data-load="down" hidden`)
 }
 
 // The history header stays a plain row. Loading controls now belong to
@@ -531,8 +531,9 @@ func TestStreamRoleMarkerPinsToFirstLine(t *testing.T) {
 
 func TestBidirectionalHistoryGapTwoRowLayout(t *testing.T) {
 	st := &State{}
-	// Topic "s" has a single-sided top gap (Above: false -> data-gap-dir="up").
-	for i := 1; i <= 5; i++ {
+	// Topic "s" exceeds DisplayTail so it has a single-sided top gap
+	// (Above: false -> data-gap-dir="up").
+	for i := 1; i <= DisplayTail+2; i++ {
 		mustApply(t, st, fmt.Sprintf(`<wb:topic name="s"><wb:log>single line %d</wb:log></wb:topic>`, i))
 	}
 	// Topic "t" has a live current agent anchor followed by older panel entries

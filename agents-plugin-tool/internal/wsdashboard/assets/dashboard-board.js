@@ -211,7 +211,7 @@
       if (tail) {
         tail.setAttribute("data-closed-next", String(+more.getAttribute("data-closed-next") + count));
         tail.setAttribute("data-closed-more", String(left));
-        if (own && count && window.wsT) tail.textContent = window.wsT("wb.closed.showmore", left);
+        if (own && count && window.wsT) tail.textContent = window.wsT("js.wb.closed.showmore", left);
       }
       want.splice.apply(want, [want.indexOf(more), own ? 0 : 1].concat(pages));
       if (!own) ins.splice(ins.indexOf(more), 1);

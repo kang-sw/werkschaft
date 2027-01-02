@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
@@ -83,7 +84,7 @@ func parseSiteRegex(ctx context.Context, runner wsgit.Runner, root, site string,
 	if m := spanRE.FindStringSubmatch(tail); m != nil {
 		span, _ = strconv.Atoi(m[1])
 	}
-	re, err := regexp.Compile(pattern)
+	re, err := regexcache.Compile(pattern)
 	if err != nil {
 		return parsedSite{}, fmt.Errorf("malformed site: bad regex %q: %w", pattern, err)
 	}

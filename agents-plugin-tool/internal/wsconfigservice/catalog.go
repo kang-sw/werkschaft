@@ -25,9 +25,9 @@ func (e InvalidValue) Error() string        { return ErrInvalid.Error() + ": " +
 func (e InvalidValue) Is(target error) bool { return target == ErrInvalid }
 
 type Rule struct {
-	Key, Type        string
-	Default          string
-	Seed             *string
+	Key, Type string
+	Default   string
+	Seed      *string
 	// BuiltinSlots seeds per-slot default text for slot-map families (review.rules.*).
 	BuiltinSlots     map[string]string
 	Enum             []string

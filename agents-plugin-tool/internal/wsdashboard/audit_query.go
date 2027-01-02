@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 )
@@ -703,7 +704,7 @@ func (m *seamMatcher) compiled(left, right int) (*regexp.Regexp, error) {
 		return re, nil
 	}
 	// Group 1 is the pattern's match; the sentinels end and start the text.
-	re, err := regexp.Compile(`\A` + regexp.QuoteMeta(seamSentinels[left]) + `(?s:.*?)((?:` + m.pattern + `))(?s:.*)` + regexp.QuoteMeta(seamSentinels[right]) + `\z`)
+	re, err := regexcache.Compile(`\A` + regexp.QuoteMeta(seamSentinels[left]) + `(?s:.*?)((?:` + m.pattern + `))(?s:.*)` + regexp.QuoteMeta(seamSentinels[right]) + `\z`)
 	if err != nil {
 		return nil, err
 	}

@@ -22,16 +22,19 @@ func cardOpenOutsideTarget(root string, kind CardOpenKind, path string) (string,
 	if kind != CardOpenPreview && kind != CardOpenExplorer {
 		return "", errCardOpenKind
 	}
-	if !utf8.ValidString(path) || !validEntrySyntax(path) || deviceElementBeforeClean(path) {
+	if !utf8.ValidString(path) || len(path) > openTargetMax || strings.ContainsRune(path, 0) || networkPath(path) || deviceElementBeforeClean(path) {
 		return "", errCardPathDenied
 	}
-	full := resolveAgainst(root, filepath.FromSlash(path))
-	if !filepath.IsAbs(full) || !driveOrRootPath(full) || networkPath(full) || deviceElement(full) {
+	raw := filepath.FromSlash(path)
+	if filepath.VolumeName(raw) != "" && !filepath.IsAbs(raw) {
+		return "", errCardPathDenied
+	}
+	full := resolveAgainst(root, raw)
+	if !filepath.IsAbs(full) || !driveOrRootPath(full) || !validEntrySyntax(full) {
 		return "", errCardPathDenied
 	}
 	deny := newDenySet()
 	// Retain unresolved components for credential aliases followed by "..".
-	raw := filepath.FromSlash(path)
 	if !filepath.IsAbs(raw) {
 		raw = root + string(filepath.Separator) + raw
 	}

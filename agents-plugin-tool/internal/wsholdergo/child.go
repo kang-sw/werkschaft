@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/cpubudget"
+	"github.com/kang-sw/devenv/internal/regexcache"
 )
 
 type inputChunk struct {
@@ -116,7 +117,7 @@ func normalizeSpecForKind(spec SpawnSpec, kind holderType) (SpawnSpec, [32]byte,
 		return spec, zero, 0, bad("coalesce requires exec kind")
 	}
 	if spec.RingSkip != "" {
-		if _, err := regexp.Compile("^(?:" + spec.RingSkip + ")"); err != nil {
+		if _, err := regexcache.Compile("^(?:" + spec.RingSkip + ")"); err != nil {
 			return spec, zero, 0, bad("invalid ring_skip pattern")
 		}
 	}
@@ -229,7 +230,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	}
 	var skip *regexp.Regexp
 	if spec.RingSkip != "" {
-		skip, err = regexp.Compile("^(?:" + spec.RingSkip + ")")
+		skip, err = regexcache.Compile("^(?:" + spec.RingSkip + ")")
 		if err != nil {
 			return Status{}, bad("invalid ring_skip pattern")
 		}

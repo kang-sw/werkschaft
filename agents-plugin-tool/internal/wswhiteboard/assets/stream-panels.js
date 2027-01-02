@@ -427,6 +427,7 @@
       if (topic) hydrateTopic(topic);
       return false;
     },
+    labelFold: function (fold, from, to) { rangeLabel(fold, from, to); },
     watch: kit.watch, unwatch: kit.unwatch, sweep: sweepHistory, seen: kit.seen, keep: kit.keep, pin: kit.pin, pinning: kit.pinning, place: kit.place, keeping: kit.keeping, jump: kit.jump, bands: kit.bands, snapshot: kit.snapshot, rendered: kit.rendered, own: kit.own };
   // Keep the exact local timestamp visible on hover after live updates.
   document.addEventListener('mouseover', function (e) {

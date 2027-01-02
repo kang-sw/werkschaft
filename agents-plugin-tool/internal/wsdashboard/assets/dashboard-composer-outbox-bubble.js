@@ -92,7 +92,7 @@
         if (match.index > last) appendText(parent, text.slice(last, match.index));
         var tagEl = doc.createElement("span");
         tagEl.className = "imgtag";
-        tagEl.setAttribute("title", wsT("imgtag.title", match[1]));
+        tagEl.setAttribute("title", wsT("js.imgtag.title", match[1]));
         tagEl.textContent = "#" + match[1];
         parent.appendChild(tagEl);
         last = match.index + match[0].length;

@@ -96,17 +96,10 @@ type markdown struct {
 }
 
 func newMarkdown(p *pageData) *markdown {
-	// Inline only: the paragraph is the one block parser, so list markers,
-	// headings, fences, and quotes stay literal text, and no paragraph
-	// transformer turns a "[x]: y" title into a link definition.
-	inlineOptions := []parser.Option{
-		parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
-		parser.WithInlineParsers(inlineParsers(false, !p.noInlineTags, true)...),
+	inlineParser := inlineParserWithTags
+	if p.noInlineTags {
+		inlineParser = inlineParserNoTags
 	}
-	if !p.noInlineTags {
-		inlineOptions = append(inlineOptions, parser.WithASTTransformers(util.Prioritized(inlineTagTransformer{}, 100)))
-	}
-	inlineParser := parser.NewParser(inlineOptions...)
 	inline := goldmark.New(
 		goldmark.WithParser(inlineParser),
 		goldmark.WithRendererOptions(
@@ -120,12 +113,7 @@ func newMarkdown(p *pageData) *markdown {
 		),
 	)
 	plain := goldmark.New(
-		goldmark.WithParser(parser.NewParser(
-			parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
-			// No emphasis parser: link fields and readings are paths and
-			// identifiers, so * and _ stay literal.
-			parser.WithInlineParsers(inlineParsers(false, false, false)...),
-		)),
+		goldmark.WithParser(inlineTextParser),
 		goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, inline: true}, 100))),
 	)
 	return &markdown{block: blockMarkdown(p, false), inline: inline, inlineText: plain, recapInline: recapInline}
@@ -154,9 +142,22 @@ func blockMarkdown(p *pageData, rawHTML bool, panel ...bool) goldmark.Markdown {
 }
 
 func blockMarkdownWith(p *pageData, opts blockMarkdownOpts) goldmark.Markdown {
+	// Attach only renderer-side extension options to per-page Markdown:
+	// passing goldmark.WithExtensions alongside a shared parser.Parser would
+	// call ext.Extend(m), mutating the parser's options and racing under -race.
+	// Parser-side options for Table, DoubleTildeStrikethrough, TaskList, and
+	// Footnote are already baked into the immutable sharedBlockParser singleton.
 	options := []renderer.Option{
 		html.WithHardWraps(),
-		renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, keepSingleP: opts.keepSingleP}, 100)),
+		renderer.WithNodeRenderers(
+			util.Prioritized(&mdRenderer{page: p, keepSingleP: opts.keepSingleP}, 100),
+			util.Prioritized(extension.NewTableHTMLRenderer(), 500),
+			util.Prioritized(extension.NewStrikethroughHTMLRenderer(), 500),
+			util.Prioritized(extension.NewTaskCheckBoxHTMLRenderer(), 500),
+			util.Prioritized(extension.NewFootnoteHTMLRenderer(extension.WithFootnoteIDPrefixFunction(func(ast.Node) []byte {
+				return []byte(p.footnotePrefix)
+			})), 500),
+		),
 	}
 	if opts.rawHTML {
 		options = append(options, html.WithUnsafe(), renderer.WithNodeRenderers(util.Prioritized(&rawHTMLRenderer{page: p}, 100)))
@@ -165,23 +166,15 @@ func blockMarkdownWith(p *pageData, opts blockMarkdownOpts) goldmark.Markdown {
 		options = append(options, renderer.WithNodeRenderers(util.Prioritized(&wsViewRenderer{page: p}, 50)))
 	}
 	return goldmark.New(
-		goldmark.WithParser(blockParserFor(p.noInlineTags, opts)),
-		goldmark.WithExtensions(blockMarkdownExtensions(p)...),
+		goldmark.WithParser(sharedBlockParser(p.noInlineTags, opts)),
 		goldmark.WithRendererOptions(options...),
 	)
 }
 
-// blockMarkdownExtensions are the extensions every block pipeline shares:
-// tables, strikethrough, task lists and footnotes. The footnote extender
-// differs by caller: real pipelines pass a NewFootnote whose ID-prefix
-// function reads the page's current prefix, while the parse-only panel
-// parser passes the default Footnote (see newPanelDiffParser).
-func blockMarkdownExtensions(p *pageData) []goldmark.Extender {
-	return blockMarkdownExtensionsWithFootnote(extension.NewFootnote(extension.WithFootnoteIDPrefixFunction(func(ast.Node) []byte {
-		return []byte(p.footnotePrefix)
-	})))
-}
-
+// blockMarkdownExtensionsWithFootnote are the extensions every block pipeline
+// shares: tables, strikethrough, task lists, and footnotes. Only the immutable
+// shared parser singletons call Extend with these; per-page blockMarkdownWith
+// attaches only their renderer-side node renderers.
 func blockMarkdownExtensionsWithFootnote(footnote goldmark.Extender) []goldmark.Extender {
 	return []goldmark.Extender{
 		extension.Table, DoubleTildeStrikethrough, extension.TaskList,
@@ -234,27 +227,83 @@ func blockParserFor(noInlineTags bool, opts blockMarkdownOpts) parser.Parser {
 	return parser.NewParser(append(parserOptions, parser.WithBlockParsers(blocks...))...)
 }
 
-// panelDiffParser is the page-independent, parse-only twin of the panel
-// pipeline (blockMarkdown(p, true, true) with noInlineTags off, as an empty
-// page had it): diffPanel consumes only the AST, so it shares this one
-// parser instead of building a page-bound Markdown per call. Only the
-// Parser() is retained and published - the temporary goldmark.Markdown and
-// its renderer are discarded at construction, never shared, and no pageData
-// is captured anywhere in this factory. The footnote extender is the
-// default extension.Footnote rather than a page's prefix-bound NewFootnote:
-// the prefix option is renderer-only, so the parser grammar is identical.
-// goldmark's Parse creates a fresh parser context (and diffPanel a fresh
-// text.Reader) per call, so concurrent use shares no parse state; the
-// parser's options are never mutated after this package-level
-// initialization.
-var panelDiffParser = newPanelDiffParser()
+type blockParserKey struct {
+	inlineTags     bool
+	rawHTML        bool
+	panel          bool
+	noIndentedCode bool
+}
 
-func newPanelDiffParser() parser.Parser {
+// newInlineParser builds an immutable inline-only parser singleton: the
+// paragraph is the one block parser, so list markers, headings, fences, and
+// quotes stay literal text, and no paragraph transformer turns a "[x]: y"
+// title into a link definition.
+func newInlineParser(noInlineTags bool) parser.Parser {
+	inlineOptions := []parser.Option{
+		parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
+		parser.WithInlineParsers(inlineParsers(false, !noInlineTags, true)...),
+	}
+	if !noInlineTags {
+		inlineOptions = append(inlineOptions, parser.WithASTTransformers(util.Prioritized(inlineTagTransformer{}, 100)))
+	}
+	return parser.NewParser(inlineOptions...)
+}
+
+// newSharedBlockParser builds an immutable, page-independent block parser
+// singleton with all extension parser options baked in. Only the Parser() is
+// retained and published - the temporary goldmark.Markdown and its renderer
+// are discarded at construction, never shared, and no pageData is captured.
+// The footnote extender is the default extension.Footnote because the prefix
+// option is renderer-only, so the parser grammar is identical across pages.
+// goldmark's Parse initializes lazily via sync.Once and creates a fresh parser
+// context per call, so concurrent use shares no mutable state.
+func newSharedBlockParser(key blockParserKey) parser.Parser {
 	md := goldmark.New(
-		goldmark.WithParser(blockParserFor(false, blockMarkdownOpts{rawHTML: true, panel: true, noIndentedCode: true})),
+		goldmark.WithParser(blockParserFor(!key.inlineTags, blockMarkdownOpts{
+			rawHTML:        key.rawHTML,
+			panel:          key.panel,
+			noIndentedCode: key.noIndentedCode,
+		})),
 		goldmark.WithExtensions(blockMarkdownExtensionsWithFootnote(extension.Footnote)...),
 	)
 	return md.Parser()
+}
+
+var (
+	inlineParserWithTags = newInlineParser(false)
+	inlineParserNoTags   = newInlineParser(true)
+	inlineTextParser     = parser.NewParser(
+		parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
+		// No emphasis parser: link fields and readings are paths and
+		// identifiers, so * and _ stay literal.
+		parser.WithInlineParsers(inlineParsers(false, false, false)...),
+	)
+
+	// panelDiffParser is the page-independent, parse-only twin of the panel
+	// pipeline (blockMarkdown(p, true, true)); diffPanel consumes only the AST,
+	// so it shares this immutable parser singleton instead of building a
+	// page-bound Markdown per call.
+	panelDiffParser = newSharedBlockParser(blockParserKey{rawHTML: true, panel: true, noIndentedCode: true})
+
+	sharedBlockParsers = map[blockParserKey]parser.Parser{
+		{inlineTags: true, noIndentedCode: true}:           newSharedBlockParser(blockParserKey{inlineTags: true, noIndentedCode: true}),
+		{inlineTags: false, noIndentedCode: true}:          newSharedBlockParser(blockParserKey{inlineTags: false, noIndentedCode: true}),
+		{rawHTML: true, noIndentedCode: true}:              newSharedBlockParser(blockParserKey{rawHTML: true, noIndentedCode: true}),
+		{rawHTML: true, panel: true, noIndentedCode: true}: panelDiffParser,
+	}
+)
+
+func sharedBlockParser(noInlineTags bool, opts blockMarkdownOpts) parser.Parser {
+	key := blockParserKey{
+		inlineTags:     !opts.rawHTML && !noInlineTags,
+		rawHTML:        opts.rawHTML,
+		panel:          opts.panel,
+		noIndentedCode: opts.noIndentedCode,
+	}
+	if bp, ok := sharedBlockParsers[key]; ok {
+		return bp
+	}
+	panic(fmt.Sprintf("wswhiteboard: missing shared block parser for %+v", key))
 }
 
 // inlineParsers is goldmark's default inline set, its code span parser

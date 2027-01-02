@@ -24,7 +24,13 @@ func writeAgyToken(t *testing.T, slotHome, body string) {
 func TestRestrictAgySlotToken(t *testing.T) {
 	home := t.TempDir()
 	if err := RestrictAgySlotToken(home); err != nil {
-		t.Fatalf("missing token file must not error: %v", err)
+		t.Fatalf("missing token directory must not error: %v", err)
+	}
+	if err := os.MkdirAll(AgyCLIDir(home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestrictAgySlotToken(home); err != nil {
+		t.Fatalf("missing token file in existing directory must not error: %v", err)
 	}
 	if err := RestrictAgySlotToken(""); err != nil {
 		t.Fatalf("empty home must not error: %v", err)

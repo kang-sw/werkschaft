@@ -4,7 +4,7 @@
 import type { BoardDraftOwner } from "../board-json.ts";
 
 export type IsProtectedFn = (el: Element) => boolean;
-export type TranslateFn = (key: string) => string;
+export type TranslateFn = (key: string, ...args: (string | number)[]) => string;
 export type ConflictKind = "changed" | "settled" | "deleted";
 
 export const CONFLICT_CLASS = "wb-csr-conflict";

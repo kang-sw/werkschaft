@@ -23,6 +23,8 @@ type fsReadReach struct {
 	root, key               string
 	roots                   []string
 	caseRoots               []string // at most one verified stored spelling per authority
+	shortRoots              []fsShortPathRootCache
+	shortProbe              func(string) fsShortPathIdentity
 	mode                    string
 	diagnostics             *fsReadDiagnostics
 	requested, requestedRaw string
@@ -267,9 +269,30 @@ func fsReadCaseMatch(root, path string, probe func(string) (string, os.FileInfo)
 	return prefix, stored
 }
 
+func (r *fsReadReach) matchShortRoot(i int, target, path string) (string, string) {
+	probe := r.shortProbe
+	if probe == nil {
+		probe = fsReadShortPathDefaultProbe()
+	}
+	if probe == nil {
+		return "", ""
+	}
+	if len(r.shortRoots) > i && r.shortRoots[i].probed && !r.shortRoots[i].id.valid() {
+		return "", ""
+	}
+	if strings.IndexByte(target, '~') < 0 && strings.IndexByte(path, '~') < 0 {
+		return "", ""
+	}
+	if r.shortRoots == nil {
+		r.shortRoots = make([]fsShortPathRootCache, len(r.roots))
+	}
+	return fsReadShortPathMatchCached(target, path, false, &r.shortRoots[i], probe)
+}
+
 // admittedRoot finds the narrowest admitted subtree for internal discovery.
-// Case-only Darwin mismatches require a no-follow authority-prefix proof.
-// Exact-file artifacts never become enumerable.
+// Case-only Darwin mismatches and Windows 8.3 short-name mismatches require a
+// no-follow/no-reparse authority-prefix proof. Exact-file artifacts never
+// become enumerable.
 func (r *fsReadReach) admittedRoot(path string) string {
 	best := ""
 	for i, root := range r.roots {
@@ -281,12 +304,19 @@ func (r *fsReadReach) admittedRoot(path string) string {
 			} else {
 				var stored string
 				matched, stored = fsReadCasePrefix(root, path)
+				if matched == "" {
+					target := root
+					if len(r.caseRoots) > i && r.caseRoots[i] != "" {
+						target = r.caseRoots[i]
+					}
+					matched, stored = r.matchShortRoot(i, target, path)
+				}
 				if stored != "" {
 					if r.caseRoots == nil {
 						r.caseRoots = make([]string, len(r.roots))
 					}
 					// Retain only the exact stored spelling, never an arbitrary
-					// case-folded variant or a resolved symlink destination.
+					// case-folded or short-name variant or a resolved symlink destination.
 					r.caseRoots[i] = stored
 				}
 			}
@@ -298,7 +328,22 @@ func (r *fsReadReach) admittedRoot(path string) string {
 	return best
 }
 
+func (r *fsReadReach) containsFast(path string) bool {
+	for i, root := range r.roots {
+		if fsReadWithin(root, path) {
+			return true
+		}
+		if len(r.caseRoots) > i && r.caseRoots[i] != "" && fsReadWithin(r.caseRoots[i], path) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *fsReadReach) contains(path string) bool {
+	if r.containsFast(path) {
+		return true
+	}
 	return r.admittedRoot(path) != "" || (r.guard != nil && r.guard.execVerdict(path) == execjob.CacheArtifact)
 }
 
@@ -317,11 +362,16 @@ func (r *fsReadReach) report(path, reason string, walk bool) error {
 	return nil
 }
 
-func (r *fsReadReach) check(path, real string, verified, walk bool) error {
+func (r *fsReadReach) checkAdmitted(path, real string, verified, walk bool) (bool, error) {
 	if !verified || !r.contains(path) || !r.contains(real) {
-		return r.report(path, "outside_reach", walk)
+		return false, r.report(path, "outside_reach", walk)
 	}
-	return nil
+	return true, nil
+}
+
+func (r *fsReadReach) check(path, real string, verified, walk bool) error {
+	_, err := r.checkAdmitted(path, real, verified, walk)
+	return err
 }
 
 // fsReadPhysicalPath preserves link/.. semantics and resolves the existing

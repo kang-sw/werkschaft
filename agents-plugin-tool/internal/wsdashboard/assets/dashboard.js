@@ -533,11 +533,20 @@
   // never probe its geometry.
   var paneScroll = {}, paneMoved = {}, paneVisible = {}, PANE_JOB = { owner: "pane-scroll", key: "note" };
   var paneObserver = window.ResizeObserver ? new ResizeObserver(function (entries) {
+    var scheduleNote = false;
     entries.forEach(function (entry) {
-      var el = entry.target, shown = entry.contentRect.width > 0 && entry.contentRect.height > 0 && !cvOff(el.id);
+      var el = entry.target;
+      var box = entry.borderBoxSize && entry.borderBoxSize[0];
+      var rw = box && typeof box.inlineSize === "number" ? box.inlineSize : (entry.contentRect ? entry.contentRect.width : 0);
+      var rh = box && typeof box.blockSize === "number" ? box.blockSize : (entry.contentRect ? entry.contentRect.height : 0);
+      var shown = rw > 0 && rh > 0 && !cvOff(el.id);
       paneVisible[el.id] = shown;
-      if (shown && PANES.indexOf(el.id) >= 0 && !el.wbScrollOwner) paneScroll[el.id] = el.scrollTop;
+      if (shown && PANES.indexOf(el.id) >= 0 && !el.wbScrollOwner) {
+        paneMoved[el.id] = true;
+        scheduleNote = true;
+      }
     });
+    if (scheduleNote && typeof wsReadPhase === "function") wsReadPhase(notePanes, PANE_JOB);
   }) : null;
   function notePanes() {
     PANES.forEach(function (id) {

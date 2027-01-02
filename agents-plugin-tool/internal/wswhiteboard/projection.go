@@ -76,9 +76,9 @@ func ClampDisplayLimit(n int) int {
 // retained in a published projection's per-topic timeline cache.
 const maxCachedTimelineLocs = 4
 
-// Hard per-board budgets across a projection's inherited timelineCache plus
-// its warm snapshot. Closed idle topics (closed, nothing waiting) retire
-// first, oldest admission first; then active topics, oldest first.
+// Hard per-board budgets on a projection's atomic timeline-cache snapshot.
+// Closed idle topics (closed, nothing waiting) retire first, oldest
+// admission first; then active topics, oldest first.
 const (
 	maxCachedTimelineEntries       = 128
 	maxCachedClosedTimelineEntries = ClosedCap
@@ -138,15 +138,24 @@ func (v *cachedTimelineView) withClosedIdle(idle bool) *cachedTimelineView {
 	return cp
 }
 
-type timelineCacheUsage struct{ entries, closed, bytes int }
+type timelineCacheUsage struct {
+	entries     int
+	closed      int
+	bytes       int
+	closedBytes int
+}
 
 func (u *timelineCacheUsage) add(v *cachedTimelineView, sign int) {
 	u.entries += sign
+	u.bytes += sign * v.estBytes
 	if v.closedIdle {
 		u.closed += sign
+		u.closedBytes += sign * v.estBytes
 	}
-	u.bytes += sign * v.estBytes
 }
+
+func (u timelineCacheUsage) activeEntries() int { return u.entries - u.closed }
+func (u timelineCacheUsage) activeBytes() int   { return u.bytes - u.closedBytes }
 
 func (u timelineCacheUsage) over() bool {
 	return u.entries > maxCachedTimelineEntries || u.closed > maxCachedClosedTimelineEntries || u.bytes > maxCachedTimelineBytes
@@ -218,11 +227,6 @@ type BoardDisplayProjection struct {
 	topicRevs         map[string]topicRevision
 	holdRev           uint64
 	epoch             uint64
-	timelineCache     map[timelineTopicLocKey]*cachedTimelineView
-	timelineUsage     timelineCacheUsage
-	timelineActiveQ   []timelineQueueItem
-	timelineClosedQ   []timelineQueueItem
-	timelineLocs      []*time.Location
 	warm              *timelineWarmCache
 	onTimelineCompute func()
 }
@@ -439,13 +443,10 @@ func harvestTimelineCache(prev *BoardDisplayProjection, nextMeta *State, topicRe
 			out.add(k, v)
 		})
 	}
-	add(prev.baseCacheSet())
-	if prev.warm != nil {
-		if warm := prev.warm.warmSnap.Load(); warm != nil {
-			add(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
-		}
+	if warm := prev.loadWarmSnapshot(); warm != nil {
+		add(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
 	}
-	out.enforce(timelineCacheUsage{})
+	out.enforce()
 	return out, locs
 }
 
@@ -488,13 +489,10 @@ func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProje
 			out.add(k, v)
 		})
 	}
-	copyFrom(p.baseCacheSet())
-	if p.warm != nil {
-		if warm := p.warm.warmSnap.Load(); warm != nil {
-			copyFrom(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
-		}
+	if warm := p.loadWarmSnapshot(); warm != nil {
+		copyFrom(&timelineCacheSet{entries: warm.entries, usage: warm.usage, active: warm.activeQ, closed: warm.closedQ})
 	}
-	out.enforce(timelineCacheUsage{})
+	out.enforce()
 	filtered := &BoardDisplayProjection{
 		board:             p.board,
 		topics:            topics,
@@ -508,11 +506,10 @@ func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProje
 		topicRevs:         filteredRevs,
 		holdRev:           p.holdRev,
 		epoch:             projectionEpochSeq.Add(1),
-		timelineLocs:      tlLocs,
 		warm:              &timelineWarmCache{},
 		onTimelineCompute: p.onTimelineCompute,
 	}
-	filtered.setTimelineBase(out)
+	filtered.setTimelineBase(out, tlLocs...)
 	return filtered
 }
 
@@ -524,14 +521,12 @@ func (p *BoardDisplayProjection) loadWarmSnapshot() *timelineWarmSnapshot {
 }
 
 func (p *BoardDisplayProjection) lookupTimelineCached(warm *timelineWarmSnapshot, topic string, loc *time.Location, rev topicRevision) (*cachedTimelineView, bool) {
-	key := timelineTopicLocKey{topic: topic, loc: loc}
-	if v := p.timelineCache[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
-		return v, true
+	if warm == nil || warm.entries == nil {
+		return nil, false
 	}
-	if warm != nil {
-		if v := warm.entries[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
-			return v, true
-		}
+	key := timelineTopicLocKey{topic: topic, loc: loc}
+	if v := warm.entries[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
+		return v, true
 	}
 	return nil, false
 }
@@ -545,14 +540,49 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 
 	old := p.warm.warmSnap.Load()
 	var locs []*time.Location
+	var oldEntries map[timelineTopicLocKey]*cachedTimelineView
+	var oldUsage timelineCacheUsage
 	if old != nil {
 		locs = old.locs
-	} else {
-		locs = p.timelineLocs
+		oldEntries = old.entries
+		oldUsage = old.usage
 	}
 
 	locPresent := slices.Contains(locs, loc)
 	if !locPresent && len(locs) >= maxCachedTimelineLocs {
+		return
+	}
+
+	// Pre-check before cloning old's map and queues: if every candidate is
+	// already resident, oversized, or a closedIdle entry that cannot fit
+	// alongside resident active usage, leave the published snapshot untouched.
+	hasCandidate := false
+	for _, m := range missed {
+		v := m.view
+		if v == nil || v.estBytes > maxCachedTimelineBytes {
+			continue
+		}
+		key := timelineTopicLocKey{topic: m.topic, loc: loc}
+		existing := oldEntries[key]
+		if existing != nil && existing.entryRev == v.entryRev && existing.itemsRev == v.itemsRev && existing.holdRev == v.holdRev {
+			continue
+		}
+		if v.closedIdle {
+			activeEntries, activeBytes := oldUsage.activeEntries(), oldUsage.activeBytes()
+			if existing != nil && !existing.closedIdle {
+				activeEntries--
+				activeBytes -= existing.estBytes
+			}
+			if maxCachedClosedTimelineEntries <= 0 ||
+				activeEntries+1 > maxCachedTimelineEntries ||
+				activeBytes+v.estBytes > maxCachedTimelineBytes {
+				continue
+			}
+		}
+		hasCandidate = true
+		break
+	}
+	if !hasCandidate {
 		return
 	}
 
@@ -562,23 +592,53 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 	} else {
 		set = newTimelineCacheSet()
 	}
-	added := false
+	var addedKeys []timelineTopicLocKey
+	var addedSeqs []uint64
 	for _, m := range missed {
 		v := m.view
-		if v == nil {
+		if v == nil || v.estBytes > maxCachedTimelineBytes {
 			continue
 		}
 		key := timelineTopicLocKey{topic: m.topic, loc: loc}
-		if p.timelineCache[key] != nil || set.get(key) != nil || v.estBytes > maxCachedTimelineBytes {
+		existing := set.get(key)
+		if existing != nil && existing.entryRev == v.entryRev && existing.itemsRev == v.itemsRev && existing.holdRev == v.holdRev {
 			continue
+		}
+		if v.closedIdle {
+			activeEntries, activeBytes := set.usage.activeEntries(), set.usage.activeBytes()
+			if existing != nil && !existing.closedIdle {
+				activeEntries--
+				activeBytes -= existing.estBytes
+			}
+			if maxCachedClosedTimelineEntries <= 0 ||
+				activeEntries+1 > maxCachedTimelineEntries ||
+				activeBytes+v.estBytes > maxCachedTimelineBytes {
+				continue
+			}
 		}
 		// Final admission sequence under warmMu: concurrent warmers then
 		// publish in queue order. The entry is still private here.
 		v.admitSeq = timelineAdmitSeq.Add(1)
 		set.add(key, v)
-		added = true
+		addedKeys = append(addedKeys, key)
+		addedSeqs = append(addedSeqs, v.admitSeq)
 	}
-	if !added {
+	if len(addedKeys) == 0 {
+		return
+	}
+
+	// Combined budgets apply across the entire snapshot; the previous
+	// warmSnap stays immutable for concurrent readers that loaded it before
+	// this replacement is published.
+	set.enforce()
+	survived := false
+	for i, key := range addedKeys {
+		if cur := set.entries[key]; cur != nil && cur.admitSeq == addedSeqs[i] {
+			survived = true
+			break
+		}
+	}
+	if !survived {
 		return
 	}
 
@@ -588,9 +648,6 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 		copy(nextLocs, locs)
 		nextLocs[len(locs)] = loc
 	}
-	// The published base map is immutable; only warm entries are evicted so
-	// the combined residency stays within every budget.
-	set.enforce(p.timelineUsage)
 	activeQ, closedQ := set.publishQueues()
 	p.warm.warmSnap.Store(&timelineWarmSnapshot{entries: set.entries, locs: nextLocs, usage: set.usage, activeQ: activeQ, closedQ: closedQ})
 }

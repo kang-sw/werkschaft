@@ -156,12 +156,36 @@ func outsideParityURL(t *testing.T, markup, tag, attr, suffix string) string {
 	}
 }
 
+// Extract a rendered attribute value verbatim without URL parsing, for
+// attributes that hold native OS paths such as body[data-abs].
+func outsideParityAttr(t *testing.T, markup, tag, attr string) string {
+	t.Helper()
+	z := html.NewTokenizer(strings.NewReader(markup))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			t.Fatalf("no %s[%s]", tag, attr)
+		case html.StartTagToken, html.SelfClosingTagToken:
+			token := z.Token()
+			if token.Data != tag {
+				continue
+			}
+			for _, a := range token.Attr {
+				if a.Key == attr {
+					return a.Val
+				}
+			}
+		}
+	}
+}
+
 func (p *outsideParityFixture) refusedPath(t *testing.T, target string) {
 	t.Helper()
 	w := p.request(t, p.local, http.MethodGet, target, "", nil)
-	// The router canonicalizes literal dot segments before dispatch. Follow
-	// that response to verify the resulting URL still cannot read a parent.
-	if w.Code == http.StatusTemporaryRedirect {
+	// The router canonicalizes literal dot segments before dispatch (Go 1.23
+	// sends 301; newer stdlib sends 307). Follow that response once to verify
+	// the resulting URL still cannot read a parent.
+	if w.Code == http.StatusMovedPermanently || w.Code == http.StatusTemporaryRedirect {
 		target = w.Header().Get("Location")
 		if !strings.HasPrefix(target, "/s/"+p.anchor+"/fs/") {
 			t.Fatalf("unexpected traversal redirect: %s", target)
@@ -571,9 +595,9 @@ func TestOutsideParityRemintAfterExpiryAndRestart(t *testing.T) {
 						t.Fatal("stale document GET served content or minted a redirect")
 					}
 					mint := outsideParityURL(t, w.Body.String(), "body", "data-mint", "/fs/outside")
-					abs := outsideParityURL(t, w.Body.String(), "body", "data-abs", "/page.html")
-					if abs != filepath.ToSlash(path) && abs != path {
-						t.Fatalf("remint changed source file: %q", abs)
+					abs := outsideParityAttr(t, w.Body.String(), "body", "data-abs")
+					if abs != path && filepath.ToSlash(abs) != filepath.ToSlash(path) {
+						t.Fatalf("remint changed source file: %q (want %q)", abs, path)
 					}
 					body, _ := json.Marshal(fsOutsideRequest{Path: abs})
 					freshResponse := p.request(t, p.local, http.MethodPost, mint, string(body), nil)

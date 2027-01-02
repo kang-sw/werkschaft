@@ -466,7 +466,7 @@
         q(":scope > .closed-page", el).forEach(function (page) { page.remove(); });
       }
       if ((shellChanged || pages) && !boardJsonModule.patchBoardShell(el, shell, input.shellHTML, boardJsonHydrate,
-          function (n) { return wsT("wb.closed.showmore", n); }, pages ? boardLone : undefined)) {
+          function (n) { return wsT("js.wb.closed.showmore", n); }, pages ? boardLone : undefined)) {
         throw new Error("Unknown board shell root");
       }
       if (reorder) {
