@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -39,16 +40,36 @@ func TestPrepareSpillReadAdmission(t *testing.T) {
 	s, key, path := prepareSpillReadRig(t)
 	nested := filepath.Join(filepath.Dir(path), "nested", "payload.md")
 	fsCacheGuardWrite(t, nested, "prepared payload needle\n")
-	for _, path := range []string{path, nested} {
-		for _, resp := range []response{
-			prepareGateCall(s, key, "fs.read", map[string]any{"path": path, "format": "json"}),
-			runDo(t, s, key, fmt.Sprintf(`return ws.fs_read({path:%q,format:"json"});`, path)),
-			prepareSpillRuntimeRead(s, key, path),
-		} {
-			if responseIsError(resp) || !strings.Contains(doResponseText(resp), "prepared payload needle") || strings.Contains(doResponseText(resp), key) {
-				t.Fatalf("own prepare file unreadable or key exposed: %s", doResponseText(resp))
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "top-level", path: path},
+		{name: "nested", path: nested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, transport := range []struct {
+				name string
+				run  func() response
+			}{
+				{name: "direct", run: func() response {
+					return prepareGateCall(s, key, "fs.read", map[string]any{"path": tc.path, "format": "json"})
+				}},
+				{name: "do", run: func() response {
+					return runDo(t, s, key, fmt.Sprintf(`return ws.fs_read({path:%q,format:"json"});`, tc.path))
+				}},
+				{name: "runtime", run: func() response {
+					return prepareSpillRuntimeRead(s, key, tc.path)
+				}},
+			} {
+				t.Run(transport.name, func(t *testing.T) {
+					resp := transport.run()
+					if responseIsError(resp) || !strings.Contains(doResponseText(resp), "prepared payload needle") || strings.Contains(doResponseText(resp), key) {
+						t.Fatalf("own prepare file unreadable or key exposed: %s", doResponseText(resp))
+					}
+				})
 			}
-		}
+		})
 	}
 	// Closed literals and last-write-proven paths use the existing ws/do proof.
 	for _, args := range []string{
@@ -101,6 +122,16 @@ func TestPrepareSpillReadBoundaryDenials(t *testing.T) {
 		"traversal-outside": filepath.Dir(path) + string(filepath.Separator) + ".." + string(filepath.Separator) + "other" + string(filepath.Separator) + "payload.md",
 		"dot-component":     filepath.Dir(path) + string(filepath.Separator) + "." + string(filepath.Separator) + "payload.md",
 		"padded":            " " + path,
+		"colon-ads":         path + ":stream",
+		"nested-colon-ads":  filepath.Join(filepath.Dir(path), "nested", "payload.md:stream"),
+	}
+	if runtime.GOOS != "windows" {
+		unixColon := filepath.Join(filepath.Dir(path), "bad:name.md")
+		unixBackslash := filepath.Join(filepath.Dir(path), `bad\name.md`)
+		fsCacheGuardWrite(t, unixColon, "must not read\n")
+		fsCacheGuardWrite(t, unixBackslash, "must not read\n")
+		paths["unix-colon-file"] = unixColon
+		paths["unix-backslash-file"] = unixBackslash
 	}
 	for name, raw := range paths {
 		t.Run(name, func(t *testing.T) {

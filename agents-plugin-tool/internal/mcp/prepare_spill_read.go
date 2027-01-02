@@ -24,7 +24,7 @@ func (s *Server) prepareSpillReadPath(raw any) bool {
 	}
 	root := filepath.Join(session, "prepare")
 	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == "." || !filepath.IsLocal(rel) || strings.ContainsAny(rel, `\:`) {
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || strings.ContainsAny(filepath.ToSlash(rel), `\:`) {
 		return false
 	}
 	// CheckScratchBoundary rejects links and reparse points in every existing
