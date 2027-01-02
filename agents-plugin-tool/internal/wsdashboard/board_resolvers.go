@@ -118,12 +118,16 @@ func (r projectedPanelPriorResolver) LookupMeta(reqs []wswhiteboard.PanelPriorRe
 	return r.projection.LookupPanelPriorMeta(reqs)
 }
 
+// panelPriorBatch is a non-zero-sized token giving each attributeBoardNavigation
+// pass a guaranteed distinct pointer identity for cache-miss prior batching.
+type panelPriorBatch struct{ _ byte }
+
 // resolvedPanelPriors keeps batched lightweight metadata for cache-key checks
 // while deferring full prior body text lookups to cache-miss renders.
 type resolvedPanelPriors struct {
 	meta  map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
 	full  PanelPriorResolver
-	batch *struct{}
+	batch *panelPriorBatch
 }
 
 func (r resolvedPanelPriors) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {

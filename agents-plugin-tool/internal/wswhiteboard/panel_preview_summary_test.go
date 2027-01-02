@@ -601,3 +601,43 @@ func joinSummaryMarkdown(s *PanelRevisionSummary) string {
 	}
 	return strings.Join(parts, "\n")
 }
+
+func TestEscapeLiteralWSTagsUTF8CaseFoldLength(t *testing.T) {
+	// U+212A Kelvin sign shrinks under strings.ToLower (3 bytes -> 1 byte),
+	// and U+0130 dotted I expands (2 bytes -> 3 bytes). Neither may panic or
+	// shift ASCII prefix offsets.
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{in: "300\u212a <ws:wref/> <", want: "300\u212a \\<ws:wref/> <"},
+		{in: "\u212a\u212a\u212a\u212a\u212a\u212a<WS:WREF p=\"44\"/>", want: "\u212a\u212a\u212a\u212a\u212a\u212a\\<WS:WREF p=\"44\"/>"},
+		{in: "\u0130stanbul <ws:wref p=\"44\"/> and </WS:ACT>", want: "\u0130stanbul \\<ws:wref p=\"44\"/> and \\</WS:ACT>"},
+		{in: "Already \\<ws:wref/> stays escaped", want: "Already \\<ws:wref/> stays escaped"},
+		{in: "Unicode long-s <w\u017f:wref/> untouched", want: "Unicode long-s <w\u017f:wref/> untouched"},
+	}
+	for _, tc := range cases {
+		if got := escapeLiteralWSTagsInText(tc.in); got != tc.want {
+			t.Errorf("escapeLiteralWSTagsInText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	prior := Entry{
+		ID:   "e1",
+		Kind: EntryPanel,
+		Text: "<ws:view>\n<v:article title=\"Temp\">\n\n## Notes\n\nAlpha line.\n\nBeta line.\n\nGamma line.\n\n</v:article>\n</ws:view>",
+	}
+	cur := Entry{
+		ID:   "e2",
+		Kind: EntryPanel,
+		Text: "<ws:view>\n<v:article title=\"Temp\">\n\n## Notes\n\nAlpha line.\n\n\u0130stanbul 300\u212a \\<ws:wref p=\"44\"/> <\n\nGamma line.\n\n</v:article>\n</ws:view>",
+	}
+	sum, ok := SummarizePanelRevision(prior, cur)
+	if !ok {
+		t.Fatalf("expected summary for UTF-8 article edit, got fallback")
+	}
+	got := joinSummaryMarkdown(sum)
+	if !strings.Contains(got, `\<ws:wref p="44"/>`) {
+		t.Fatalf("expected escaped literal ws:wref in summary, got %q", got)
+	}
+}

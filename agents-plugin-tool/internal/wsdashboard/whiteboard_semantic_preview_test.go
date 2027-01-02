@@ -789,3 +789,106 @@ func TestSemanticPreviewHistoryAndSSEParity(t *testing.T) {
 		}
 	}
 }
+
+type countingMetaPriorResolver struct {
+	meta        map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+	full        map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+	lookupCalls int
+}
+
+func (r *countingMetaPriorResolver) LookupMeta(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	out := make(map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision, len(reqs))
+	for _, req := range reqs {
+		if v, ok := r.meta[req]; ok {
+			out[req] = v
+		}
+	}
+	return out
+}
+
+func (r *countingMetaPriorResolver) Lookup(reqs []wswhiteboard.PanelPriorRequest) map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision {
+	r.lookupCalls++
+	out := make(map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision, len(reqs))
+	for _, req := range reqs {
+		if v, ok := r.full[req]; ok {
+			out[req] = v
+		}
+	}
+	return out
+}
+
+func TestPrefetchPanelPriorsForMissesSharesMapAndIsolatesBatches(t *testing.T) {
+	req1 := wswhiteboard.PanelPriorRequest{Topic: "plan", PanelID: "p1", EntryID: "e2"}
+	req2 := wswhiteboard.PanelPriorRequest{Topic: "plan", PanelID: "p2", EntryID: "e4"}
+	req3 := wswhiteboard.PanelPriorRequest{Topic: "other", PanelID: "p3", EntryID: "e6"}
+
+	resA := &countingMetaPriorResolver{
+		meta: map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision{
+			req1: {EntryID: "e1", HasPrior: true},
+			req2: {EntryID: "e3", HasPrior: true},
+		},
+		full: map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision{
+			req1: {EntryID: "e1", HasPrior: true, Text: "prior1"},
+			req2: {EntryID: "e3", HasPrior: true, Text: "prior2"},
+		},
+	}
+	resB := &countingMetaPriorResolver{
+		meta: map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision{
+			req3: {EntryID: "e5", HasPrior: true},
+		},
+		full: map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision{
+			req3: {EntryID: "e5", HasPrior: true, Text: "prior3"},
+		},
+	}
+
+	cvA := ConversationView{
+		Entries: []ConvEntry{
+			{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "plain user message"}, Key: "u1"},
+			{RingEntry: semanticPanelEffect("plan", "e2", "p1", "one", "cur1"), Key: "wb1"},
+			{RingEntry: semanticPanelEffect("plan", "e4", "p2", "two", "cur2"), Key: "wb2"},
+		},
+	}
+	cvB := ConversationView{
+		Entries: []ConvEntry{
+			{RingEntry: semanticPanelEffect("other", "e6", "p3", "three", "cur3"), Key: "wb3"},
+		},
+	}
+	attributeBoardNavigation(&cvA, nil, PageContent{PanelPriors: resA})
+	attributeBoardNavigation(&cvB, nil, PageContent{PanelPriors: resB})
+
+	rpA := cvA.Entries[1].PanelPriors.(resolvedPanelPriors)
+	rpB := cvB.Entries[0].PanelPriors.(resolvedPanelPriors)
+	if rpA.batch == nil || rpB.batch == nil || rpA.batch == rpB.batch {
+		t.Fatalf("expected distinct non-nil batch tokens across attributeBoardNavigation calls: %p vs %p", rpA.batch, rpB.batch)
+	}
+
+	prepared := []ConvEntry{cvA.Entries[0], cvA.Entries[1], cvA.Entries[2], cvB.Entries[0]}
+	prefetchPanelPriorsForMisses(prepared, []int{0, 1, 2, 3})
+
+	if resA.lookupCalls != 1 || resB.lookupCalls != 1 {
+		t.Fatalf("expected 1 batched lookup per resolver, got A=%d B=%d", resA.lookupCalls, resB.lookupCalls)
+	}
+	// Non-panel entry stays untouched as resolvedPanelPriors (no wasted map clone).
+	if _, ok := prepared[0].PanelPriors.(resolvedPanelPriors); !ok {
+		t.Fatalf("expected non-panel entry to skip map replacement, got %T", prepared[0].PanelPriors)
+	}
+	// Panel entries in batch A receive full text from resA, and batch B from resB.
+	mapA1, ok1 := prepared[1].PanelPriors.(PanelPriorMap)
+	mapA2, ok2 := prepared[2].PanelPriors.(PanelPriorMap)
+	mapB, okB := prepared[3].PanelPriors.(PanelPriorMap)
+	if !ok1 || !ok2 || !okB {
+		t.Fatalf("expected merged PanelPriorMap on panel targets: %T, %T, %T", prepared[1].PanelPriors, prepared[2].PanelPriors, prepared[3].PanelPriors)
+	}
+	if mapA1[req1].Text != "prior1" || mapA2[req2].Text != "prior2" || mapB[req3].Text != "prior3" {
+		t.Fatalf("unexpected fetched prior bodies: A1=%+v A2=%+v B=%+v", mapA1[req1], mapA2[req2], mapB[req3])
+	}
+	// Shared map identity check: mutating a sentinel key on mapA1 is visible via mapA2.
+	sentinel := wswhiteboard.PanelPriorRequest{Topic: "__shared__"}
+	mapA1[sentinel] = wswhiteboard.PanelPriorRevision{EntryID: "ok"}
+	if mapA2[sentinel].EntryID != "ok" {
+		t.Fatalf("expected batch A targets to share one merged PanelPriorMap, got separate clones")
+	}
+	if _, leaked := mapB[sentinel]; leaked {
+		t.Fatalf("batch A map leaked into batch B")
+	}
+}

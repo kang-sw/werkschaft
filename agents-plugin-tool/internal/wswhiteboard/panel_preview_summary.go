@@ -1305,15 +1305,10 @@ func escapeLiteralWSTagsInText(s string) string {
 	if !strings.Contains(s, "<") {
 		return s
 	}
-	lower := strings.ToLower(s)
-	if !strings.Contains(lower, "<ws:wref") && !strings.Contains(lower, "<ws:act") &&
-		!strings.Contains(lower, "</ws:wref") && !strings.Contains(lower, "</ws:act") {
-		return s
-	}
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(s); i++ {
-		if s[i] != '<' || !hasWSTagPrefix(lower[i:]) {
+		if s[i] != '<' || !hasASCIIWSTagPrefix(s[i:]) {
 			continue
 		}
 		escaped := false
@@ -1335,19 +1330,33 @@ func escapeLiteralWSTagsInText(s string) string {
 	return b.String()
 }
 
-func hasWSTagPrefix(lower string) bool {
+func hasASCIIWSTagPrefix(s string) bool {
 	for _, prefix := range []string{"<ws:wref", "<ws:act", "</ws:wref", "</ws:act"} {
-		if strings.HasPrefix(lower, prefix) {
-			if len(lower) == len(prefix) {
-				return true
-			}
-			c := lower[len(prefix)]
-			if c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
-				return true
-			}
+		if len(s) < len(prefix) || !hasASCIICasePrefix(s, prefix) {
+			continue
+		}
+		if len(s) == len(prefix) {
+			return true
+		}
+		c := s[len(prefix)]
+		if c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
+			return true
 		}
 	}
 	return false
+}
+
+func hasASCIICasePrefix(s, lowerPrefix string) bool {
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerPrefix[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func serializeWSTag(n *xhtml.Node, tag string) string {

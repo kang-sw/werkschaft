@@ -349,59 +349,68 @@ func renderEntryFragments(a *dashboardAssets, cache *entryCache, replyID string,
 }
 
 // prefetchPanelPriorsForMisses resolves full prior body text once per batch
-// across all cache-missed entries and their UserBlocks, replacing each missed
-// entry's resolvedPanelPriors with a merged PanelPriorMap so repeated
-// WhiteboardCard calls during template execution perform zero SQLite reads.
+// across all cache-missed panel-bearing entries and their UserBlocks, replacing
+// their resolvedPanelPriors with one shared merged PanelPriorMap per batch so
+// repeated WhiteboardCard calls during template execution perform zero SQLite
+// reads without O(N*M) map cloning.
 func prefetchPanelPriorsForMisses(prepared []ConvEntry, missIdxs []int) {
 	type priorBatchGroup struct {
-		full    PanelPriorResolver
-		reqs    []wswhiteboard.PanelPriorRequest
-		seen    map[wswhiteboard.PanelPriorRequest]struct{}
-		fetched map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
-		targets []*ConvEntry
-		metas   []map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+		full     PanelPriorResolver
+		baseMeta map[wswhiteboard.PanelPriorRequest]wswhiteboard.PanelPriorRevision
+		reqs     []wswhiteboard.PanelPriorRequest
+		seen     map[wswhiteboard.PanelPriorRequest]struct{}
+		targets  []*ConvEntry
 	}
 	var groups []*priorBatchGroup
-	byBatch := map[*struct{}]*priorBatchGroup{}
+	byBatch := map[*panelPriorBatch]*priorBatchGroup{}
 
 	var collect func(*ConvEntry)
 	collect = func(e *ConvEntry) {
 		if rp, ok := e.PanelPriors.(resolvedPanelPriors); ok {
-			var g *priorBatchGroup
-			if rp.batch != nil {
-				g = byBatch[rp.batch]
-				if g == nil {
-					g = &priorBatchGroup{full: rp.full}
-					byBatch[rp.batch] = g
+			changes := e.WhiteboardChanges()
+			hasPanelPayload := false
+			for _, effect := range changes {
+				if effect.Kind == "panel" && effect.Field == "payload" {
+					hasPanelPayload = true
+					break
+				}
+			}
+			if hasPanelPayload {
+				var g *priorBatchGroup
+				if rp.batch != nil {
+					g = byBatch[rp.batch]
+					if g == nil {
+						g = &priorBatchGroup{full: rp.full, baseMeta: rp.meta}
+						byBatch[rp.batch] = g
+						groups = append(groups, g)
+					}
+				} else {
+					g = &priorBatchGroup{full: rp.full, baseMeta: rp.meta}
 					groups = append(groups, g)
 				}
-			} else {
-				g = &priorBatchGroup{full: rp.full}
-				groups = append(groups, g)
-			}
-			g.targets = append(g.targets, e)
-			g.metas = append(g.metas, rp.meta)
-			if rp.full != nil {
-				for _, effect := range e.WhiteboardChanges() {
-					if effect.Kind != "panel" || effect.Field != "payload" {
-						continue
+				g.targets = append(g.targets, e)
+				if rp.full != nil {
+					for _, effect := range changes {
+						if effect.Kind != "panel" || effect.Field != "payload" {
+							continue
+						}
+						req, valid := panelPriorRequestFor(effect)
+						if !valid {
+							continue
+						}
+						meta, found := rp.meta[req]
+						if !found || !meta.HasPrior || meta.Mockup || meta.Text != "" {
+							continue
+						}
+						if g.seen == nil {
+							g.seen = make(map[wswhiteboard.PanelPriorRequest]struct{})
+						}
+						if _, dup := g.seen[req]; dup {
+							continue
+						}
+						g.seen[req] = struct{}{}
+						g.reqs = append(g.reqs, req)
 					}
-					req, valid := panelPriorRequestFor(effect)
-					if !valid {
-						continue
-					}
-					meta, found := rp.meta[req]
-					if !found || !meta.HasPrior || meta.Mockup || meta.Text != "" {
-						continue
-					}
-					if g.seen == nil {
-						g.seen = make(map[wswhiteboard.PanelPriorRequest]struct{})
-					}
-					if _, dup := g.seen[req]; dup {
-						continue
-					}
-					g.seen[req] = struct{}{}
-					g.reqs = append(g.reqs, req)
 				}
 			}
 		}
@@ -414,17 +423,23 @@ func prefetchPanelPriorsForMisses(prepared []ConvEntry, missIdxs []int) {
 		collect(&prepared[idx])
 	}
 	for _, g := range groups {
+		var merged PanelPriorMap
 		if len(g.reqs) > 0 && g.full != nil {
-			g.fetched = g.full.Lookup(g.reqs)
+			fetched := g.full.Lookup(g.reqs)
+			if len(fetched) > 0 {
+				merged = make(PanelPriorMap, len(g.baseMeta))
+				for k, v := range g.baseMeta {
+					merged[k] = v
+				}
+				for k, v := range fetched {
+					merged[k] = v
+				}
+			}
 		}
-		for i, target := range g.targets {
-			merged := make(PanelPriorMap, len(g.metas[i])+len(g.fetched))
-			for k, v := range g.metas[i] {
-				merged[k] = v
-			}
-			for k, v := range g.fetched {
-				merged[k] = v
-			}
+		if merged == nil {
+			merged = PanelPriorMap(g.baseMeta)
+		}
+		for _, target := range g.targets {
 			target.PanelPriors = merged
 		}
 	}
