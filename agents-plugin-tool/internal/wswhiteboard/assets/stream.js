@@ -59,7 +59,7 @@
   function setPanelOpen(p, open) {
     if (!p) return;
     open = !!open;
-    if (p.tagName === 'DETAILS') { if (p.open !== open) p.open = open; return; }
+    if (p.tagName === 'DETAILS') { if (p.open !== open) { p._wbProgToggle = { open: open }; p.open = open; } return; }
     var body = p.querySelector(':scope > .entry-body');
     if (!body || p.hasAttribute('data-open') === open) return;
     p.toggleAttribute('data-open', open);

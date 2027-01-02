@@ -53,7 +53,7 @@
   }
   function openTarget(node, opts) {
     var quiet = !!(opts && opts.quiet);
-    for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+    for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS') setPanelOpen(p, true);
     // A target inside a folded panel's body needs that panel open too.
     var body = !quiet && node.closest('.entry-panel > .entry-body');
     if (body) setPanelOpen(body.parentElement, true);
@@ -397,6 +397,19 @@
       if (d.matches('.system-run')) return;
       var key = d.getAttribute('data-key');
       if (folds.has(key) && isPanelOpen(d) !== folds.get(key)) setPanelOpen(d, folds.get(key));
+    });
+    var disc = window.wbHistory && window.wbHistory.disclosure;
+    if (disc) h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
+      var dk = disc.keyOf(d);
+      var dv = dk ? disc.get(dk) : undefined;
+      if (typeof dv !== 'boolean') return;
+      if (dv && d.matches('.system-run') && isStub(d) && !rangeFlights.has(d)) {
+        var size = d.children.length;
+        var restored = restoreFold(d);
+        if (d.children.length !== size) changed = true;
+        if (!restored) expandFold(d);
+      }
+      if (isPanelOpen(d) !== dv) setPanelOpen(d, dv);
     });
     // Latest pN identity wins over obsolete latest-version entry keys.
     if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
