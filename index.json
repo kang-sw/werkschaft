@@ -687,7 +687,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2027-01-02T04:58:37Z"
+        "touched_at": "2027-01-02T05:01:36Z",
+        "impl": {
+          "branch": "impl/develop/chant-lake-raven"
+        }
       }
     },
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
