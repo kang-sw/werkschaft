@@ -797,6 +797,7 @@ type pageAssetsData struct {
 	TextFileFile           string
 	WrefHoverFile          string
 	TopbarGitDiffFile      string
+	WbUpdateOverflowFile   string
 	ContextBarFile         string
 	SessionUsageFile       string
 	RailFolderDropFile     string
@@ -1076,6 +1077,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	tasksPanelName, _ := asset(tasksPanelAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
+	wbupdateOverflowName, _ := asset(wbupdateOverflowAssetFor(snap))
 	contextBarName, _ := asset(contextBarAssetFor(snap))
 	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
@@ -1292,6 +1294,7 @@ window.WsRecoveryDump = { run: function () {
 			TasksPanelFile:          tasksPanelName,
 			WrefHoverFile:           wrefHoverName,
 			TopbarGitDiffFile:       topbarGitDiffName,
+			WbUpdateOverflowFile:    wbupdateOverflowName,
 			ContextBarFile:          contextBarName,
 			SessionUsageFile:        sessionUsageName,
 			RailFolderDropFile:      railFolderDropName,

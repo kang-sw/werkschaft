@@ -70,7 +70,8 @@ details[open] > summary.conv-row > .row-chevron { transform: rotate(0deg); }
 .wbupdate-log .wbupdate-text a:where(:not([class~="wbref"])) { font-size: inherit; color: var(--wb-primary); text-decoration: underline; text-underline-offset: 2px; }
 .wbupdate-panel a:where(:not([class~="wbref"])) { flex: none; }
 .wbupdate-panel-body { position: relative; min-width: 0; margin: 0; padding: 6px 8px 6px 10px; border-left: 3px solid color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line)); border-radius: 0 0 6px 4px; font-size: 12px; line-height: 1.45; color: var(--wb-fg); max-height: calc(4 * 1.45em + 12px); overflow: hidden; cursor: inherit; user-select: text; white-space: normal; overflow-wrap: anywhere; }
-.wbupdate-panel-body::after { content: ""; position: absolute; left: 0; right: 0; top: calc(4 * 1.45em - 12px); height: 24px; pointer-events: none; background: linear-gradient(to bottom, color-mix(in srgb, var(--wb-card) 0%, transparent), var(--wb-card)); }
+.wbupdate-panel-body::after { display: none; content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 24px; pointer-events: none; background: linear-gradient(to bottom, color-mix(in srgb, var(--wb-card) 0%, transparent), var(--wb-card)); }
+.wbupdate-panel-body[data-overflow="1"]::after { display: block; }
 .wbupdate-panel-wrap[data-wb-element]:hover > .wbupdate-panel { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); }
 .wbupdate-panel-wrap[data-wb-element]:hover > .wbupdate-panel-body { border-left-color: color-mix(in srgb, var(--wb-primary) 55%, transparent); background: color-mix(in srgb, var(--wb-primary) 5%, var(--wb-card)); }
 .wbupdate-panel-wrap[data-wb-element]:hover > .wbupdate-panel-body::after { background: linear-gradient(to bottom, color-mix(in srgb, var(--wb-primary) 0%, transparent), color-mix(in srgb, var(--wb-primary) 5%, var(--wb-card))); }
@@ -93,6 +94,8 @@ details[open] > summary.conv-row > .row-chevron { transform: rotate(0deg); }
 .wbupdate-panel-body.md input[type="checkbox"] { accent-color: var(--wb-primary); margin: 0 4px 0 0; vertical-align: -1px; }
 .wbupdate-preview-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); color: var(--wb-primary); font-size: 10.5px; font-weight: 700; line-height: 1.35; vertical-align: baseline; }
 .wbupdate-preview-alt { color: var(--wb-muted-fg); font-size: 11px; }
+.wbupdate-panel-body.md p.wbupdate-preview-kicker { overflow: hidden; margin: 0 0 1px; color: var(--wb-muted-fg); font-size: 11px; line-height: 15px; white-space: nowrap; text-overflow: ellipsis; }
+.wbupdate-preview-kicker-sep { opacity: .6; padding: 0 4px; }
 .wbupdate-status { display: block; padding: 0 12px; font-size: 11px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .wbupdate-status:empty { display: none; }
 summary.conv-row:focus-visible, .conv-row a:focus-visible, .wbupdate :is(a, summary):focus-visible, .child-report > summary:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 3px; }
