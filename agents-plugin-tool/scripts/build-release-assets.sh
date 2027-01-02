@@ -148,9 +148,48 @@ for asset in $assets; do
     --version "$version" --source-commit "$source_commit"
 done
 
+write_sha256sums() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$@" <<'PY'
+import hashlib, sys
+for name in sys.argv[1:]:
+    h = hashlib.sha256()
+    with open(name, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    sys.stdout.buffer.write(f"{h.hexdigest()}  {name}\n".encode("utf-8"))
+PY
+    return $?
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    raw_sums=$(sha256sum "$@") || return $?
+    printf '%s\n' "$raw_sums" | awk '{ sub(/^\*/, "", $2); printf "%s  %s\n", $1, $2 }'
+    return $?
+  fi
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$@"
+    return $?
+  fi
+  printf 'no SHA-256 tool available (need python3, sha256sum, or shasum)\n' >&2
+  return 127
+}
+
 (
   cd "$dist_dir"
-  shasum -a 256 ws-mcp-* > SHA256SUMS
+  LC_ALL=C
+  export LC_ALL
+  tmp_sums=".SHA256SUMS.tmp.$$"
+  trap 'rm -f "$tmp_sums"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  write_sha256sums ws-mcp-* > "$tmp_sums" || exit $?
+  test -s "$tmp_sums" || exit 1
+  mv -f "$tmp_sums" SHA256SUMS
+  trap - EXIT HUP INT TERM
 )
 
 printf '%s\n' "$dist_dir"

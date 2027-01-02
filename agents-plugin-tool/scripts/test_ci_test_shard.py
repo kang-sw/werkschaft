@@ -566,7 +566,7 @@ list*)
   exit 0
   ;;
 *"-list ."*)
-  printf 'Test1\\nTest2\\nTest3\\nTest4\\nTest5\\nTest6\\nTest7\\nTest8\\n'
+  printf 'Test1\\nTest2\\nTest3\\nTest4\\nTest5\\nTest6\\nTest7\\nTest8\\nTest9\\nTest10\\nTest11\\nTest12\\n'
   exit 0
   ;;
 test*)
@@ -588,12 +588,12 @@ exit 2
         for line in verify_lines:
             self.assertIn("rest[1,1,1,1]", line)
             self.assertIn("rest/4, rest/3 and legacy rest/2 package partitions", line)
-            for shards in ("mcp/8", "wsdashboard/3+6", "ws-mcp/3", "wsagent/7"):
+            for shards in ("mcp/2+12", "wsdashboard/3+6", "ws-mcp/3", "wsagent/7"):
                 self.assertIn(shards, line)
 
         list_out = self.run_raw(["all", "-list", "."], go_script)
         self.assertEqual(list_out.returncode, 0, list_out.stdout + list_out.stderr)
-        self.assertEqual(list_out.stdout.strip(), "\n".join(f"Test{i}" for i in range(1, 9)))
+        self.assertEqual(list_out.stdout.strip(), "\n".join(f"Test{i}" for i in range(1, 13)))
         self.assertNotIn("log_dir=", list_out.stdout)
         self.assertNotIn("[ci-test-shard]", list_out.stdout)
 
@@ -775,6 +775,90 @@ class SelectiveRetryTest(unittest.TestCase):
                 out, calls = self.run_fixture({"initial": self.failed()}, extra)
                 self.assertNotEqual(out.returncode, 0)
                 self.assertEqual(len(self.execution_calls(calls)), 1)
+
+    def test_timeout_diagnostics_distinguish_retry_window_and_shard_deadline(self):
+        import contextlib
+        import importlib.util
+        import io
+        import json
+        from unittest import mock
+
+        # 1. Expired WS_TEST_RETRY_DEADLINE during inventory reports retry window expired.
+        out, calls = self.run_fixture({"initial": self.failed()}, {"WS_TEST_RETRY_DEADLINE": "1"})
+        self.assertEqual(out.returncode, 124, out.stdout + out.stderr)
+        self.assertEqual(len(self.execution_calls(calls)), 1)
+        summary_log = (self.root / "logs" / "retry-summary.log").read_text()
+        for text in (out.stdout, summary_log):
+            self.assertIn("retry window expired during inventory example/pkg", text)
+            self.assertNotIn("shard deadline exceeded", text)
+
+        # 2. Expired WS_TEST_RETRY_DEADLINE during exact-names retry attempt reports retry window expired.
+        retry_logs = self.root / "exact-retry-logs"
+        retry_logs.mkdir()
+        (self.root / "calls").unlink(missing_ok=True)
+        (self.root / "scenario.json").write_text(json.dumps({"initial": self.failed()}))
+        exact_out = subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("ci_go_retry.py")),
+             "--mode", "go", "--log", str(retry_logs / "packages.log"),
+             "--deadline", str(time.time() + 120), "--",
+             "go", "test", "-run", "^(TestA)$", "example/pkg"],
+            cwd=self.root, env=dict(self.env, WS_TEST_RETRY_DEADLINE="1"),
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(exact_out.returncode, 124, exact_out.stdout + exact_out.stderr)
+        exact_calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+        self.assertEqual(len(self.execution_calls(exact_calls)), 1)
+        exact_summary = (retry_logs / "retry-summary.log").read_text()
+        for text in (exact_out.stdout, exact_summary):
+            self.assertIn("retry window expired example/pkg TestA attempt=1/5", text)
+            self.assertNotIn("shard deadline exceeded", text)
+
+        # 3. Expired shard deadline (without an earlier retry deadline) reports shard deadline exceeded.
+        spec = importlib.util.spec_from_file_location("go_retry_diag_test", SCRIPT.with_name("ci_go_retry.py"))
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        for case, test_args, expected in (
+            ("inventory", ["go", "test", "example/pkg"],
+             "shard deadline exceeded during inventory example/pkg"),
+            ("exact_names", ["go", "test", "-run", "^(TestA)$", "example/pkg"],
+             "shard deadline exceeded example/pkg TestA attempt=1/5"),
+        ):
+            with self.subTest(case=case):
+                case_logs = self.root / f"shard-deadline-{case}"
+                case_logs.mkdir()
+                (self.root / "calls").unlink(missing_ok=True)
+                (self.root / "scenario.json").write_text(json.dumps({"initial": self.failed()}))
+                clock = [100.0]
+
+                def fake_time():
+                    return clock[0]
+
+                orig_execute = helper.Runner.run
+
+                def advancing_run(runner_self, command, log, cwd=None, stdin=None):
+                    rc = orig_execute(runner_self, command, log, cwd=cwd, stdin=stdin)
+                    clock[0] = 200.0
+                    return rc
+
+                env_patch = dict(self.env)
+                env_patch.pop("WS_TEST_RETRY_DEADLINE", None)
+                stdout = io.StringIO()
+                argv = ["ci_go_retry.py", "--mode", "go",
+                        "--log", str(case_logs / "packages.log"),
+                        "--deadline", "150", "--"] + test_args
+                with mock.patch.dict(os.environ, env_patch, clear=True), \
+                     mock.patch.object(helper.time, "time", side_effect=fake_time), \
+                     mock.patch.object(helper.Runner, "run", advancing_run), \
+                     mock.patch.object(helper.sys, "argv", argv), \
+                     mock.patch.object(helper.signal, "signal"), \
+                     contextlib.redirect_stdout(stdout):
+                    rc = helper.main()
+                self.assertEqual(rc, 124)
+                case_calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+                self.assertEqual(len(self.execution_calls(case_calls)), 1)
+                case_summary = (case_logs / "retry-summary.log").read_text()
+                for text in (stdout.getvalue(), case_summary):
+                    self.assertIn(expected, text)
+                    self.assertNotIn("retry window expired", text)
 
     def test_interrupted_selection_includes_never_started_test(self):
         out, calls = self.run_fixture({
@@ -1499,7 +1583,7 @@ exec sleep 120''')
                 self.assertNotIn("browser skips:", out.stderr)
         self.fake("go", '''case "$*" in
   list*) printf 'example/%s\\n' cmd/ws-mcp internal/{mcp,wsagent,wsdashboard,wsdoc,wsfuture,wsindex,wsledger,wsreview,wstrackerhost} ;;
-  *) printf 'Test%s\\n' 1 2 3 4 5 6 7 8 ;;
+  *) printf 'Test%s\\n' 1 2 3 4 5 6 7 8 9 10 11 12 ;;
 esac
 ''')
         out = self.shard("verify")
