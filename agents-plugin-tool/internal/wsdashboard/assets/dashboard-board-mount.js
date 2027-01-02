@@ -485,6 +485,9 @@
         if (k) k.h.apply();
       },
       changed: function () { doc.dispatchEvent(new Event("ws-overview")); },
+      onRestorePreview: function (node) {
+        if (node) bandBoard(node);
+      },
       onPreview: function (node) {
         if (!node) return;
         if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) window.WsBoardAnchor.hydrate(node, { immediate: true });
@@ -493,9 +496,6 @@
           mountFrames(cur);
           q("iframe.doc-frame", cur).forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
         }
-      },
-      onRestorePreview: function (node) {
-        if (node) bandBoard(node);
       }
       });
     }
