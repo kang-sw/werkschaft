@@ -1905,3 +1905,28 @@ test('rangeDrop calls admitted once on empty gap drop and skips duplicate admitt
   }finally{window.wbBindBoard=origBind;}
   `);
 });
+
+test('remount restore counts Row-164 eager foldable tail as one unit per <=200 missing members on &stubs=1', () => {
+  stubCase('row164-eager-tail-restore', `
+  const seq = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  // Mirror long-a: 6 stubs (e2101..e3250) + Row-164 eager foldable tail (e3251..e3300, 50 entries, stub=false).
+  const beforeHtml = stub(seq(2101, 2250)) + stub(seq(2251, 2450)) + stub(seq(2451, 2650)) +
+    stub(seq(2651, 2850)) + stub(seq(2851, 3050)) + stub(seq(3051, 3250)) + eager(seq(3251, 3300));
+  freshHistory(full('a', beforeHtml));
+  await drain();
+  const saved = window.wbHistory.capture(root);
+  must('captured 6 stubs plus 1 eager fold', saved[0].folds.map(f => [f[0], f[1].stub, f[1].first, f[1].last]), [
+    ['system:e2101', true, 2101, 2250], ['system:e2251', true, 2251, 2450], ['system:e2451', true, 2451, 2650],
+    ['system:e2651', true, 2651, 2850], ['system:e2851', true, 2851, 3050], ['system:e3051', true, 3051, 3250],
+    ['system:e3251', false, 3251, 3300]
+  ]);
+  // After a trailing panel import (e7246), the remounted tail shrinks to [e3300, e7246]
+  // with lazy gap before=3300; e3251..e3299 (49 eager members) are now behind the gap.
+  ranges = [];
+  root = templates(parse(lsec('a', 0, 3300, 1199, row(3300) + row(7246))));
+  saved[0].shown = true;
+  window.wbHistory.restore(root, saved);
+  await drain();
+  must('restore counts eager fold as 1 unit (limit=50, not 55)', asked(), ['name=a&before=3300&limit=50&stubs=1']);
+  `);
+});
