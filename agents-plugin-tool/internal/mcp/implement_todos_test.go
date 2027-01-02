@@ -338,12 +338,12 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 		t.Fatalf("lite review title = %q, want the lite allocation mode", item.Title)
 	}
 	review := requireInstruction(t, item)
-	for _, want := range []string{"`code-review-lite`", "`code-review-performance:medium`", "unresolved:", "review.stamp"} {
+	for _, want := range []string{"`review-router:small`", "`routed_skip`", "`ws/review.receipt`", "`code-review-lite`", "`code-review-performance:medium`", "`selective`", "`full`", "unresolved:", "review.stamp"} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("lite review instruction missing %q: %q", want, review)
 		}
 	}
-	for _, forbidden := range []string{"Round 2", "Accepted dispositions", "`reviewer`", "code-review-correctness", "code-review-fit", "code-review-test"} {
+	for _, forbidden := range []string{"`reviewer`", "review-scope"} {
 		if strings.Contains(review, forbidden) {
 			t.Fatalf("lite review instruction carries %q: %q", forbidden, review)
 		}
@@ -376,9 +376,9 @@ func TestImplementReviewCarriesTierAndEscalationTokens(t *testing.T) {
 			}
 		}
 		if alloc == "lite" {
-			for _, forbidden := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "Round 2"} {
-				if strings.Contains(text, forbidden) {
-					t.Errorf("%s carries non-lite token %q: %s", alloc, forbidden, text)
+			for _, want := range []string{"review-router:small", "code-review-lite", "code-review-performance:medium", "selective", "full"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s missing %q: %s", alloc, want, text)
 				}
 			}
 			continue
@@ -448,56 +448,38 @@ func TestImplementFinalGateAdHocOmitsTicketClosure(t *testing.T) {
 	}
 }
 
-// Check each lead reply independently so full's protocol cannot satisfy lite.
-func TestImplementReviewScopeReplyOptions(t *testing.T) {
+// Verify review_phase=full uses the direct 4-lens :large fast-path (no
+// review-scope lead pause) while review_phase=lite dispatches review-router:small.
+func TestImplementReviewFullFastPathAndLiteRouter(t *testing.T) {
 	signal := reviewEscalationSignalForTest(t)
-	review := implementReviewInstruction(implementTodoVerdict{
+	full := implementReviewInstruction(implementTodoVerdict{
 		ReviewPhase: "full", ReviewOverride: "auto",
 		ReviewAlloc: "partitioned: correctness, fit, test, performance",
 	})
-	if !strings.Contains(review, "review-scope") {
-		t.Fatal(review)
+	requireNoRetiredReviewRoles(t, "full", full)
+	if strings.Contains(full, "review-scope") {
+		t.Fatalf("full fast-path must retire review-scope pause: %s", full)
 	}
-	_, options, ok := strings.Cut(review, "\nskip: ")
-	if !ok {
-		t.Fatal(review)
-	}
-	skip, options, ok := strings.Cut(options, "\nlite: ")
-	if !ok {
-		t.Fatal(review)
-	}
-	lite, full, ok := strings.Cut(options, "\nfull: ")
-	if !ok {
-		t.Fatal(review)
-	}
-	requireNoRetiredReviewRoles(t, "review-scope", review)
-	if !strings.Contains(skip, "omitted:") || strings.Contains(skip, "code-review-") || strings.Contains(skip, "escalation:") || strings.Contains(skip, "review-handler") {
-		t.Fatal(skip)
-	}
-	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "unresolved:", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:"} {
-		if !strings.Contains(lite, token) {
-			t.Fatalf("lite missing %q: %s", token, lite)
-		}
-	}
-	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "Round 2", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:"} {
+	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "Round 2", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:", "review.stamp"} {
 		if !strings.Contains(full, token) {
 			t.Fatalf("full missing %q: %s", token, full)
-		}
-	}
-	for _, option := range []string{skip, lite} {
-		for _, forbidden := range []string{"Round 2", "code-review-correctness", "code-review-fit", "code-review-test"} {
-			if strings.Contains(option, forbidden) {
-				t.Fatalf("option carries %q: %s", forbidden, option)
-			}
 		}
 	}
 	if strings.Contains(full, "code-review-lite") {
 		t.Fatal(full)
 	}
 
-	for _, option := range []string{skip, lite, full} {
-		if !strings.Contains(option, "review.stamp") {
-			t.Fatal(option)
+	lite := implementReviewInstruction(implementTodoVerdict{
+		ReviewPhase: "lite", ReviewOverride: "auto",
+		ReviewAlloc: implementReviewAllocLite,
+	})
+	requireNoRetiredReviewRoles(t, "lite", lite)
+	if strings.Contains(lite, "review-scope") {
+		t.Fatalf("lite router path must not contain review-scope: %s", lite)
+	}
+	for _, token := range []string{"review-router:small", "routed_skip", "ws/review.receipt", "code-review-lite", "code-review-performance:medium", "selective", "full", "unresolved:", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:", "review.stamp", "durable storage", "auth, credentials", "public API/wire/protocol", "destructive operations"} {
+		if !strings.Contains(lite, token) {
+			t.Fatalf("lite missing %q: %s", token, lite)
 		}
 	}
 }

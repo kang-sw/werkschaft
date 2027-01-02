@@ -1306,22 +1306,21 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			if review.Instruction != nil {
 				instruction = *review.Instruction
 			}
-			wantQuery := strings.Contains(tc.wantCondition, "=full") && (tc.override == "" || tc.override == "auto")
-			if strings.Contains(instruction, "review-scope") != wantQuery {
-				t.Fatalf("review query eligibility = %v, want %v: %s", !wantQuery, wantQuery, instruction)
+			if strings.Contains(instruction, "review-scope") {
+				t.Fatalf("legacy review-scope pause must be retired: %s", instruction)
 			}
 			if tc.wantAlloc == "lite" {
-				if review.Title != "Review (lite)" || !strings.Contains(instruction, "Run `code-review-lite`") || strings.Contains(instruction, "two rounds") {
+				if review.Title != "Review (lite)" || !strings.Contains(instruction, "review-router:small") || !strings.Contains(instruction, "code-review-lite") {
 					t.Fatalf("lite review todo = %q: %q", review.Title, instruction)
 				}
-				if !strings.Contains(result.NextInstruction, "the one-pass lite review") {
+				if !strings.Contains(result.NextInstruction, "review-router:small-routed review") {
 					t.Fatalf("lite next instruction = %q", result.NextInstruction)
 				}
 				return
 			}
-			// Every non-lite allocation, an override under knob lite included,
-			// installs the two-round protocol.
-			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || (!wantQuery && strings.Contains(instruction, "code-review-lite")) {
+			// Every non-lite allocation, including review_phase=full fast-path and
+			// explicit overrides, installs the two-round protocol directly.
+			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || strings.Contains(instruction, "code-review-lite") {
 				t.Fatalf("two-round review todo = %q: %q", review.Title, instruction)
 			}
 		})

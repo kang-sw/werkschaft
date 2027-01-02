@@ -237,7 +237,7 @@ func TestProjectDanglingLegacyGroupBundleIsolation(t *testing.T) {
 
 // Adding a packaged role must not make previously valid stored bundles unreadable.
 func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
-	for _, role := range []string{"playbook-web-research", "ops-runner", "prose-writer", fileEditorTierRole} {
+	for _, role := range []string{"playbook-web-research", "ops-runner", "prose-writer", fileEditorTierRole, "review-router"} {
 		parent := ""
 		if role == "ops-runner" {
 			parent = "ops:*"
@@ -245,6 +245,8 @@ func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
 			parent = "design:*"
 		} else if role == fileEditorTierRole {
 			parent = "implement:*"
+		} else if role == "review-router" {
+			parent = "review:*"
 		}
 		roles := []TierRole{{Name: role, Parent: parent, Size: "small"}}
 		for shape, bundle := range legacyBundleShapes {

@@ -404,7 +404,7 @@ declare namespace ws {
        */
       stage: "design" | "completeness" | "combined";
       /**
-       * Reviewer verdicts: [{reviewer, verdict, issues:[{title, severity, resolution}]}]. verdict is pass|concern|block.
+       * Reviewer verdicts: [{reviewer, verdict, issues:[{title, severity, resolution}], reason?, matched_rules?}]. verdict is pass|concern|block|skipped; skipped requires nonblank reason or matched_rules and is refused for epic design review.
        */
       verdicts: Array<object>;
       /**

@@ -72,6 +72,111 @@ func TestParseSageVerdictsReviewerField(t *testing.T) {
 	}
 }
 
+func TestParseSageVerdictsSkipMetadata(t *testing.T) {
+	t.Parallel()
+
+	got, err := parseSageVerdicts([]any{
+		map[string]any{
+			"reviewer":      "design",
+			"verdict":       "skipped",
+			"reason":        "bounded bugfix",
+			"matched_rules": "review.rules.sage",
+		},
+	})
+	if err != nil {
+		t.Fatalf("parseSageVerdicts skip metadata: %v", err)
+	}
+	if got[0].Verdict != "skipped" || got[0].Reason != "bounded bugfix" || got[0].MatchedRules != "review.rules.sage" {
+		t.Fatalf("unexpected parsed skip verdict: %+v", got[0])
+	}
+	for _, field := range []string{"reason", "matched_rules"} {
+		for _, bad := range []any{42, nil, true, []any{"a"}} {
+			if _, err := parseSageVerdicts([]any{map[string]any{"reviewer": "design", "verdict": "skipped", field: bad}}); err == nil || !strings.Contains(err.Error(), field+" must be a string") {
+				t.Fatalf("field %s=%v: expected string type error, got %v", field, bad, err)
+			}
+		}
+	}
+}
+
+func TestFormatSageRecordSkipped(t *testing.T) {
+	t.Parallel()
+
+	out := formatSageRecord(wsdoc.SageRecordResult{
+		Verdict: "skipped",
+		Posture: map[string]string{"sage-review-design": "skipped", "sage-review-completeness": "skipped"},
+	})
+	for _, want := range []string{"verdict: skipped", "sage-review-design: skipped", "sage-review-completeness: skipped", "next_instruction:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("formatSageRecord skipped missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "commit:") || strings.Contains(out, "blocked_section:") {
+		t.Fatalf("formatSageRecord skipped unexpected fields:\n%s", out)
+	}
+}
+
+func TestServeStdioSageStampSkipped(t *testing.T) {
+	t.Parallel()
+	useLeadProfile(t)
+	root := t.TempDir()
+	featRel := filepath.Join("ai-docs", "tickets", "todo", "260101-feat-skip.md")
+	epicRel := filepath.Join("ai-docs", "tickets", "todo", "260101-epic-skip.md")
+	mustWrite(t, root, featRel,
+		"---\ntitle: Feat\nsage-review-design: required\nsage-review-completeness: required\n---\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\nBody.\n")
+	mustWrite(t, root, epicRel,
+		"---\ntitle: Epic\nsage-review-design: required\n---\n\nBody.\n")
+	initGit(t, root)
+	runGit(t, root, "add", "-A")
+	runGit(t, root, "commit", "-m", "initial")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	key, _ := parseLoginResponse(t, callLogin(t, server, 9821, root, nil))
+
+	missingMeta := callToolWithKey(t, server, 9822, key, "tickets.sage_stamp", map[string]any{
+		"stem":     "260101-feat-skip",
+		"stage":    "design",
+		"verdicts": []any{map[string]any{"reviewer": "design", "verdict": "skipped"}},
+	})
+	if !strings.Contains(missingMeta, "reason or matched_rules") {
+		t.Fatalf("expected missing metadata refusal, got:\n%s", missingMeta)
+	}
+
+	epicRefused := callToolWithKey(t, server, 9823, key, "tickets.sage_stamp", map[string]any{
+		"stem":     "260101-epic-skip",
+		"stage":    "design",
+		"verdicts": []any{map[string]any{"reviewer": "design", "verdict": "skipped", "reason": "skip attempt"}},
+	})
+	if !strings.Contains(epicRefused, "epic") {
+		t.Fatalf("expected epic design skip refusal, got:\n%s", epicRefused)
+	}
+
+	resp := callToolWithKey(t, server, 9824, key, "tickets.sage_stamp", map[string]any{
+		"stem":  "260101-feat-skip",
+		"stage": "design",
+		"verdicts": []any{map[string]any{
+			"reviewer":      "design",
+			"verdict":       "skipped",
+			"matched_rules": "review.rules.sage",
+			"reason":        "bounded bugfix",
+		}},
+	})
+	if !strings.Contains(resp, "verdict: skipped") || !strings.Contains(resp, "sage-review-design: skipped") {
+		t.Fatalf("expected skipped stamp success, got:\n%s", resp)
+	}
+	body, err := os.ReadFile(filepath.Join(root, featRel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "sage-review-design: skipped") || strings.Contains(string(body), "sage-review-design-reviewed:") {
+		t.Fatalf("unexpected stamped frontmatter:\n%s", body)
+	}
+	status := strings.TrimRight(string(runGitOutput(t, root, "status", "--porcelain", featRel)), "\n")
+	if status != " M "+filepath.ToSlash(featRel) {
+		t.Fatalf("expected unstaged modification, got %q", status)
+	}
+}
+
 func TestFormatSageGateRoundTrip(t *testing.T) {
 	t.Parallel()
 

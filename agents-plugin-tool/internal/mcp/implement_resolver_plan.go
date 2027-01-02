@@ -360,14 +360,11 @@ func implementBranchNextInstruction(verdict implementVerdict) string {
 }
 
 func implementNextAfterBranch(verdict implementVerdict) string {
-	if implementReviewScopeQueryEligible(verdict.ReviewPhase, verdict.ReviewOverride) {
-		return "execute the installed Edit todo, pause for the lead review-scope decision, execute only the selected skip/lite/full option, and then the final action gate in order."
-	}
 	if !verdict.NeedReview {
 		return "execute the installed Edit todo and the final action gate in order; per-phase review is off (review_phase), so no reviewer is dispatched."
 	}
 	if verdict.ReviewAlloc == implementReviewAllocLite {
-		return "execute the installed Edit todo, the one-pass lite review, and the final action gate in order."
+		return "execute the installed Edit todo, the review-router:small-routed review, and the final action gate in order."
 	}
 	return fmt.Sprintf("execute the installed Edit todo, %s review, and the final action gate in order.", verdict.ReviewAlloc)
 }
