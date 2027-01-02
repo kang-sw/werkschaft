@@ -664,6 +664,9 @@
     "270102-feat-review-routing-stage1-sweep-sage-and-lenses": {
       "registered_at": "2027-01-01T23:58:23Z"
     },
+    "270102-feat-wb-event-fold-coalescing-and-single-inline-summary": {
+      "registered_at": "2027-01-02T01:43:24Z"
+    },
     "270102-feat-wb-panel-update-semantic-preview-and-overflow-fade": {
       "registered_at": "2027-01-02T01:24:35Z"
     }
