@@ -141,10 +141,10 @@
       if (openPanels && openPanels.length) candidates.push({ section: section, panels: openPanels });
     });
     if (!candidates.length) return null;
+    var col = typeof $ === "function" ? $("bcol") : null;
+    var board = typeof region === "function" ? region("board") : null;
+    if (!col || !board || typeof boardReadingBand !== "function" || typeof col.getBoundingClientRect !== "function") return null;
     function measure() {
-      var col = typeof $ === "function" ? $("bcol") : null;
-      var board = typeof region === "function" ? region("board") : null;
-      if (!col || !board || typeof boardReadingBand !== "function") return null;
       var set = new WeakSet(), bands = new Map();
       var main = col.closest && col.closest(".dgrid.board") ? (doc.scrollingElement || doc.documentElement) : col;
       for (var i = 0; i < candidates.length; i++) {
@@ -157,6 +157,7 @@
           if (!bands.has(box)) bands.set(box, boardReadingBand(box));
           var b = bands.get(box);
           if (!b || b.bot <= b.top || b.right <= b.left) continue;
+          if (typeof panel.getBoundingClientRect !== "function") continue;
           var r = panel.getBoundingClientRect();
           if (r && r.height > 0 && r.bottom > b.top && r.top < b.bot) set.add(panel);
         }
