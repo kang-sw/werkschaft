@@ -361,6 +361,14 @@
       if (opts?.discard) node.remove();
       else o.board.appendChild(node);
     });
+    // Parts laid out at the narrow preview width hold a stale content-visibility
+    // remembered size; drop data-wbcv so #bcol measures the real board height.
+    if (!opts?.discard && node.hasAttribute && node.hasAttribute("data-topic")) overviewStep("preview cv", function () {
+      for (var ci = 0, kids = node.children; kids && ci < kids.length; ci++) {
+        if (kids[ci].removeAttribute) kids[ci].removeAttribute("data-wbcv");
+      }
+      if (o && o.onRestorePreview) o.onRestorePreview(node);
+    });
     preview.node = preview.placeholder = preview.key = null;
     preview.changed = false;
     overviewStep("preview loading", function () { setPreviewLoading(false); });

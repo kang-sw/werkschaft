@@ -493,6 +493,9 @@
           mountFrames(cur);
           q("iframe.doc-frame", cur).forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
         }
+      },
+      onRestorePreview: function (node) {
+        if (node) bandBoard(node);
       }
       });
     }
