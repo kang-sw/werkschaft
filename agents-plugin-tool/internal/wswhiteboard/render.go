@@ -214,9 +214,9 @@ type pageData struct {
 	frameSpec    *FramedDocSpec
 
 	// Only finished conversation replies may emit interactive actions.
-	allowActions      bool
-	actionViewToken   string
-	actionViewUsed    bool
+	allowActions    bool
+	actionViewToken string
+	actionViewUsed  bool
 	// preserveWSTags keeps literal <ws:wref>/<ws:act> tags for semantic summary
 	// extraction instead of lowering them to HTML chips or plain labels.
 	preserveWSTags    bool
@@ -250,11 +250,11 @@ type pageData struct {
 
 	// Mermaid records blocks outside body frames so the hosting page can
 	// load Mermaid for those regions. Each body frame loads its own assets.
-	Mermaid                        bool
-	hasMath                        bool
+	Mermaid                                   bool
+	hasMath                                   bool
 	hasView, viewMermaid, viewMath, viewChart bool
-	replyViewKey                   string
-	replyViews                     []replyView
+	replyViewKey                              string
+	replyViews                                []replyView
 	// noMermaid renders a mermaid fence as a plain code block (RenderText
 	// without TextTargets.Mermaid).
 	noMermaid bool

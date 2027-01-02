@@ -153,13 +153,13 @@ A-->B</v:mermaid>
 	}
 
 	priors := PanelPriorMap{
-		{Topic: "policy", PanelID: "p871", EntryID: "e2"}:  {EntryID: "e1", Text: c1Prior, HasPrior: true},
-		{Topic: "release", PanelID: "p903", EntryID: "e4"}: {EntryID: "e3", Text: c2Prior, HasPrior: true},
-		{Topic: "soak", PanelID: "p932", EntryID: "e6"}:    {EntryID: "e5", Text: c3Prior, HasPrior: true},
+		{Topic: "policy", PanelID: "p871", EntryID: "e2"}:   {EntryID: "e1", Text: c1Prior, HasPrior: true},
+		{Topic: "release", PanelID: "p903", EntryID: "e4"}:  {EntryID: "e3", Text: c2Prior, HasPrior: true},
+		{Topic: "soak", PanelID: "p932", EntryID: "e6"}:     {EntryID: "e5", Text: c3Prior, HasPrior: true},
 		{Topic: "heap", PanelID: "p948", EntryID: "e8"}:     {EntryID: "e7", Text: c4Prior, HasPrior: true},
 		{Topic: "rollout", PanelID: "p949", EntryID: "e81"}: {EntryID: "e80", Text: c4bPrior, HasPrior: true},
 		{Topic: "check", PanelID: "p960", EntryID: "e11"}:   {EntryID: "e10", Text: c6Prior, HasPrior: true},
-		{Topic: "resize", PanelID: "p970", EntryID: "e13"}: {EntryID: "e12", Text: c7Prior, HasPrior: true},
+		{Topic: "resize", PanelID: "p970", EntryID: "e13"}:  {EntryID: "e12", Text: c7Prior, HasPrior: true},
 	}
 
 	mustEntry := func(effs []wswhiteboard.Effect) wslive.RingEntry {

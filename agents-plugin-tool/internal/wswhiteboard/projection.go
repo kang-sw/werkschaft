@@ -204,16 +204,16 @@ type timelineWarmCache struct {
 // callers may build views concurrently. Entry payloads are immutable values;
 // ProjectState shares those payloads rather than cloning the complete ledger.
 type BoardDisplayProjection struct {
-	board       State
-	topics      []displayTopic
-	references  ReferenceLookup
+	board           State
+	topics          []displayTopic
+	references      ReferenceLookup
 	lookup          EntryLookup
 	priorLookup     PanelPriorLookup
 	priorMetaLookup PanelPriorLookup
-	held        []int
-	tail        int
-	imagePaths  []string
-	history     *historyContext
+	held            []int
+	tail            int
+	imagePaths      []string
+	history         *historyContext
 
 	topicRevs         map[string]topicRevision
 	holdRev           uint64
